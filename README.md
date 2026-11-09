@@ -219,10 +219,15 @@
 git clone https://github.com/vilminessa/Omnistash.git
 cd Omnistash
 pip install -r requirements.txt
-python omnistash.py             # окно
-python omnistash.py --scan      # переиндексация без окна (для watchdog)
-python omnistash.py --serve     # окно + HTTPS-слушатель клиента (нужен
-                                # включённый «Доступ по HTTPS» — это согласие)
+python omnistash.py                # сервер «всё в одном» без окна; окно
+                                   # программы - Flutter (debug.bat [I])
+python omnistash.py --dev-window   # сервер + Flutter-окно на loopback
+                                   # (debug.bat [1]; ключ окну выдаётся в
+                                   # этом же процессе, токен в консоль не печатается)
+python omnistash.py --serve        # сервер: сводка состояния HTTPS-доступа
+                                   # в терминал (нужен включённый
+                                   # «Доступ по HTTPS» - это согласие)
+python omnistash.py --scan         # переиндексация без окна (для watchdog)
 ```
 
 ### Сборка exe и CI
@@ -231,7 +236,9 @@ python omnistash.py --serve     # окно + HTTPS-слушатель клиен
 python -m PyInstaller Omnistash.spec --distpath . --workpath build --noconfirm
 # получится один Omnistash.exe (~28 МБ): ui_src вшит внутрь, профиль
 # (настройки и индекс) остаётся в %LOCALAPPDATA%\Omnistash, версию exe
-# берёт из version.py, иконку - из assets/omnistash.ico
+# берёт из version.py, иконку - из assets/omnistash.ico. Omnistash.exe -
+# процесс сервера (без окна): окно программы - omnistash_ui.exe, его
+# собирает debug.bat [I] (flutter build windows --release).
 ```
 
 Иконка exe собирается своим инструментом (`python tools/make_icon.py`) из
@@ -304,23 +311,31 @@ exe и прямые зависимости из `requirements.txt`, и отка�
 
 ```powershell
 debug.bat            # меню (Enter показывает список)
-debug.bat 4          # тесты офлайн
-debug.bat 5          # тесты + живые на YouTube
-debug.bat 6          # проверка синтаксиса python и node
-debug.bat 7          # собрать preview.html и открыть в браузере
-debug.bat 9          # git статус и последние коммиты
+debug.bat 1          # Omnistash: сервер в фоне + Flutter-окно (журнал сервера в файл)
+debug.bat 2          # Omnistash с логами в консоль (Ctrl+C остановит сервер)
+debug.bat 3          # Omnistash + Stashroom: сервер в фоне, клиент называет причину
+                     # (Stashroom.exe не построен: волна W3, код возврата 2)
+debug.bat 4          # то же с логами в консоль (Stashroom - отказ W3 первым)
+debug.bat 5          # Stashroom - отдельный клиентский exe (не построен: волна W3)
+debug.bat 6          # Stashroom с логами в консоль (не построен: волна W3)
+debug.bat 7          # переиндексация без окна (--scan)
+debug.bat 8          # синхронизация без окна (--sync)
+debug.bat 9          # тесты офлайн
+debug.bat 10         # тесты + живые на YouTube
+debug.bat 11         # проверка синтаксиса python и node
+debug.bat 12         # собрать preview.html и открыть в браузере
+debug.bat 13         # превью первого запуска (диалог выбора папки)
+debug.bat T          # git статус и последние коммиты
 debug.bat A          # git add + commit + push (спросит сообщение)
-debug.bat B          # убить процессы Omnistash
+debug.bat B          # убить процессы Omnistash (сервер, Flutter-окно, сироты webview2)
 debug.bat C          # копия базы библиотеки в %LOCALAPPDATA%\Omnistash\backup
 debug.bat D          # открыть папку профиля
-debug.bat E          # синхронизация без окна (--sync)
 debug.bat F          # собрать exe и сверить его состав по TOC
 debug.bat G          # flutter-страж: токены, колонки и табы против app.js/repo/CSS
 debug.bat H          # flutter analyze + test (нужен локальный SDK в PATH)
 debug.bat I          # flutter build windows --release (продуктовый exe, Skia)
 debug.bat J          # ассеты: .ico из темы «Бренд», SVG-иконки, бренд-тема, токены
 debug.bat K          # бандл клиента и юр-пак (--check) и сверка воркфлоу
-debug.bat L          # окно с живым фасадом --serve (HTTPS слушатель рядом)
 ```
 
 **Превью интерфейса** (`tools/build_preview.py` → `preview.html`, в git не
@@ -1035,11 +1050,11 @@ Register-ScheduledTask -TaskName "Omnistash Sync" `
 Тесты:
 
 ```powershell
-python tools/run_tests.py                          # офлайн, 1855 проверок (прогон 09.11.2026, skipped=17),
+python tools/run_tests.py                          # офлайн, 1873 проверок (прогон 09.11.2026, skipped=17),
 #   параллельно по ядрам (модули независимы: свой профиль во временной папке);
 #   --jobs 1 - последовательно, --only test_i18n - выборка модулей
 $env:OMNISTASH_LIVE='1'; python -m unittest tests.test_live   # на живом YouTube
-# то же через консоль: debug.bat 4 (офлайн) и debug.bat 5 (+ живые,
+# то же через консоль: debug.bat 9 (офлайн) и debug.bat 10 (+ живые,
 # там реально качается ролик - это и проверка, что загрузка работает)
 ```
 
