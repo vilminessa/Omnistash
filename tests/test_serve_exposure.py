@@ -700,19 +700,23 @@ class TestServeExposureInGui(GuiCase):
         self.assertFalse(api.serve_token_revoke({}).get("ok"))
 
     def test_run_serve_summary_names_the_mode_and_reaches_the_journal(self):
-        """Запуск `--serve`: строка называет режим и пишется в журнал программы."""
+        """Сводка доступа в headless-запуске сервера (run() без окна с 09.11.2026):
+        строка называет режим, пишется в журнал и читает публичную цель."""
         text = BACKEND.read_text(encoding="utf-8")
-        start = text.index("        if serve:")
-        block = text[start:text.index("webview.start(", start)]
+        start = text.index("        state = api.serve_state()")
+        block = text[start:text.index("        if dev_window:", start)]
         self.assertIn("api.serve_state()", block,
                       "снимок доступа читается приватным полем вместо публичной цели")
         self.assertIn("api._log(", block,
-                      "в окне exe консоли нет: планировщик читает omnistash.log, "
+                      "планировщик и фондовый режим читают omnistash.log, "
                       "и строка о доступе должна туда попадать")
         self.assertIn("согласие наружу", block,
                       "строка не говорит, принято ли согласие на выход наружу")
         self.assertNotIn("шаг S6", block,
                          "журнал обещает привязку будущим шагом - S6 уже сделан")
+        self.assertNotIn("webview.create_window(", text[text.index("def run(",):],
+                         "run() поднимает старое pywebview-окно: окно программы - "
+                         "Flutter omnistash_ui.exe (docs/FLUTTER-TRANSITION.md)")
 
     def test_schema_fields_are_the_documented_modes(self):
         self.assertEqual([pair[0] for pair in

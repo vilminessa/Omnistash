@@ -1,16 +1,26 @@
 """Omnistash - загрузка, синхронизация и организация YouTube-архивов.
 
-Точка входа: поднимает профиль (%LOCALAPPDATA%\\Omnistash), открывает базу
-библиотеки и показывает главное окно (pywebview).
+Точка входа сервера (модель как в Jellyfin - «всё в одном», решение человека
+от 09.11.2026): поднимает профиль (%LOCALAPPDATA%\\Omnistash), открывает базу
+библиотеки и фоновые воркеры. Программное окно - Flutter `omnistash_ui.exe`
+(docs/FLUTTER-TRANSITION.md), старое pywebview-окно больше не запускается;
+Stashroom - клиентское приложение к этому серверу (волна W3).
+
+HTTPS-слушатель поднимается только при включённом serve_enabled
+(доступ по HTTPS - согласие человека), права решает токен со скоупами
+(docs/SERVER-CLIENT.md §2, §4).
 
 Запуск из исходников:
-    python omnistash.py            # окно
-    python omnistash.py --scan     # переиндексация без окна (для watchdog)
-    python omnistash.py --sync     # синхронизация + очередь, без окна
-                                  # (для планировщика Windows)
-    python omnistash.py --serve    # окно + HTTPS-слушатель клиента: слушатель
-                                  # поднимается только при включённом
-                                  # serve_enabled (доступ по HTTPS - согласие)
+    python omnistash.py                # сервер без окна (журнал - в файле)
+    python omnistash.py --dev-window   # сервер + Flutter-окно на loopback
+                                       # (debug.bat [1]; ключ окну выдаётся
+                                       # в этом же процессе, токен в консоль
+                                       # не печатается)
+    python omnistash.py --serve        # тот же сервер: сводка состояния
+                                       # доступа в терминал (для планировщика)
+    python omnistash.py --scan         # переиндексация без окна (для watchdog)
+    python omnistash.py --sync         # синхронизация + очередь, без окна
+                                       # (для планировщика Windows)
 """
 
 from __future__ import annotations
@@ -29,13 +39,20 @@ def main() -> int:
         from app.gui import headless_sync
         return headless_sync()
 
+    if "--dev-window" in sys.argv:
+        # Согласие, которое человек печатает в консоли: слушатель на loopback
+        # и dev-ключ Flutter-окну (app/http/devlaunch.py).
+        from app.gui import run
+        return run(dev_window=True)
+
     if "--serve" in sys.argv:
-        # SV-C S1: тот же процесс, что окно, только добавляется слушатель
-        # клиента. База, хранилища и очередь остаются здесь - второго
-        # владельца не появляется; флаг serve_enabled решает, поднимать ли его.
+        # SV-C S1: тот же процесс сервера, слушатель поднимает serve_enabled
+        # (согласие). Флаг добавляет сводку состояния в терминал: планировщик
+        # видит «поднят/не поднят» с причиной, а не молчание.
         from app.gui import run
         return run(serve=True)
 
+    # Головной сервер: база, воркеры, фоновый журнал; окно - Flutter отдельно.
     from app.gui import run
     return run()
 

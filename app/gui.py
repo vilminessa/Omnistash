@@ -8,6 +8,12 @@
   * настройки: чтение с проверкой mtime (правки файла снаружи видны сразу);
   * «тяжёлые» агрегаты (stats/tree/sources) - не чаще раза в секунду,
     чтобы GROUP BY по большой библиотеке не жрал половину ядра на опросе.
+
+С 09.11.2026 главное окно больше не поднимается: окно программы - Flutter
+(omnistash_ui.exe, docs/FLUTTER-TRANSITION.md), а этот модуль - фасад `Api`
+для HTTPS-сервера и headless-запуск. Диалоги pywebview живут только в
+вспомогательных окнах (вход Google, watch-страница); путь главного окна
+убирается отдельным шагом (scope чистки согласуется с человеком).
 """
 
 from __future__ import annotations
@@ -338,10 +344,13 @@ class Api:
         # (значение одно на весь проект - app.__version__).
         self._log(f"Omnistash {__version__}")
         # Версия pywebview в журнале: API между мажорными версиями
-        # меняется (диалог папки уже переезжал) - пусть видно, с чем работаем.
+        # меняется (диалог папки уже переезжал). Главное окно на Flutter
+        # (09.11.2026), но диалоги входа Google и watch-страницы живут на
+        # pywebview - пусть видно, с чем работаем.
         try:
             from importlib.metadata import version as _package_version
-            self._log(f"pywebview {_package_version('pywebview')}")
+            self._log(f"pywebview {_package_version('pywebview')} "
+                      "(диалоги; главное окно - Flutter)")
         except Exception:  # noqa: BLE001 - версия не обязательна для работы
             pass
         if self._boot.get("created"):
@@ -390,12 +399,21 @@ class Api:
         self._window = window
 
     def _log(self, text: str) -> None:
-        """Строка в памяти (окно) и в файл (переживает закрытие окна)."""
+        """Строка в памяти (фасад) и в файл (переживает закрытие процесса).
+
+        `OMNISTASH_LOG_STDOUT=1` - режим «с логами в консоль» (debug.bat [2]):
+        та же строка печатается в stdout, журнал человека виден не только в
+        файле. Печать вне замка: медленный stdout не должен держать блокировку
+        кольцевого списка.
+        """
+        line = _log_line(text)
         with self._lock:
-            self._logs.append(_log_line(text))
+            self._logs.append(line)
             if len(self._logs) > MAX_LOG:
                 del self._logs[: len(self._logs) - MAX_LOG]
             self._write_log_file(text)
+        if os.environ.get("OMNISTASH_LOG_STDOUT") == "1":
+            print(line)
 
     def _write_log_file(self, text: str) -> None:
         """Добавить строку в omnistash.log.
@@ -5537,82 +5555,137 @@ def headless_sync() -> int:
         api.close()
 
 
-def run(serve: bool = False) -> int:
-    """Открыть окно. Код возврата != 0 - окно не поднялось.
+def run(serve: bool = False, dev_window: bool = False) -> int:
+    """Запуск процесса сервера - headless (решение человека от 09.11.2026:
+    окно программы - Flutter `omnistash_ui.exe`, старое pywebview-окно
+    больше не поднимается; docs/FLUTTER-TRANSITION.md).
 
-    `serve=True` (`omnistash.py --serve`) - тот же процесс и то же окно,
-    только добавляется HTTPS-слушатель клиента (docs/SERVER-CLIENT.md §2):
-    сервер остаётся единственным владельцем базы, хранилищ и очереди.
-    Слушатель поднимается исключительно при включённом `serve_enabled`
-    (согласие человека); когда флаг выключен, причина пишется честно -
-    «не поднят», а не молчание.
+    Процесс владеет индексом, хранилищами, очередью и фоновыми воркерами;
+    HTTPS-слушатель поднимается только при включённом `serve_enabled`
+    (согласие человека, docs/SERVER-CLIENT.md §2). `serve` (--serve) - тот
+    же запуск: сводка состояния доступа печатается в терминал (планировщик
+    и человек видят «не поднят» с причиной, а не молчание).
+
+    `dev_window` (--dev-window, debug.bat [1]) - согласие, которое человек
+    печатает в консоли: слушатель поднимается на loopback (наружу ничего не
+    уходит - `bind.resolve` для loopback согласия наружу не требует), ключ
+    окна выдаётся тем же реестром, что обслуживает клиентов наружу
+    (app/http/devlaunch.py), адрес/ключ/пин пишутся в dev_client.env профиля
+    и `omnistash_ui.exe` запускается с ними. Значение токена в консоль не
+    печатается; бинарь не построен - причина названа (debug.bat [I]).
+
+    Код возврата != 0 - сервер не поднялся, слушатель не выдан или окно не
+    запущено. Ctrl+C - остановка сервера (код 0).
     """
     if hasattr(sys.stdout, "reconfigure"):
         try:
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            # line_buffering: в режиме логов строки журнала видны сразу, даже
+            # когда stdout перенаправлен в файл (debug.bat [1]).
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace",
+                                   line_buffering=True)
         except (OSError, ValueError):
             pass
-    try:
-        import webview
-    except Exception as exc:  # noqa: BLE001
-        print(f"pywebview недоступен: {exc}", file=sys.stderr)
-        return 1
 
-    from .ui import build_page
+    from .http import devlaunch
 
-    api = Api()
+    if dev_window:
+        # Настройки пишутся до старта Api: _serve_apply на boot читает
+        # новые значения и слушатель поднимается вместе с процессом.
+        settings.set_value("serve_enabled", True)
+        settings.set_value("serve_bind", "loopback")
+
+    api = None
     try:
-        page = build_page()
-        window = webview.create_window(
-            "Omnistash",
-            html=page,
-            js_api=api,
-            width=1240,
-            height=840,
-            min_size=(940, 620),
-            background_color="#0c1622",
-        )
-        api.bind_window(window)
-        if serve:
-            # Что человек должен увидеть в терминале планировщика: поднят ли
-            # слушатель, где, какой режим наружу и сколько ключей живёт.
-            # Строки пишутся и в консоль, и в журнал: в окне exe консоли нет
-            # (console=False), а планировщик смотрит omnistash.log.
-            state = api.serve_state()
-            if state["running"]:
-                print(f"Доступ по HTTPS: {state['url']} "
-                      f"(режим: {state['mode']}, слушает: {state['bind']}, "
-                      f"согласие наружу: {'принято' if state['consent'] else 'не принято'}, "
-                      f"ключей: {state['count']})")
-                api._log(f"Доступ по HTTPS поднят: {state['url']} "
-                         f"(режим {state['mode']}, ключей: {state['count']}, "
-                         "код привязки показывает окно сервера - раздел "
-                         "«Доступ по HTTPS»")
-            elif state["problem"]:
-                print(f"Доступ по HTTPS: {state['problem']}", file=sys.stderr)
-                api._log(f"Доступ по HTTPS: {state['problem']}")
-            elif state["error"]:
-                print(f"Доступ по HTTPS не поднят: {state['error']}",
+        api = Api()
+        if serve or dev_window:
+            # Слушатель поднимается в фоновом потоке boot'а: ждём, но не
+            # больше 10 секунд - «не поднят» называется причиной, не молчанием.
+            deadline = time.time() + 10.0
+            while not api._serve_server.running and time.time() < deadline:
+                time.sleep(0.2)
+
+        state = api.serve_state()
+        if state["running"]:
+            print(f"Доступ по HTTPS: {state['url']} "
+                  f"(режим: {state['mode']}, слушает: {state['bind']}, "
+                  f"согласие наружу: {'принято' if state['consent'] else 'не принято'}, "
+                  f"ключей: {state['count']})")
+            api._log(f"Доступ по HTTPS поднят: {state['url']} "
+                     f"(режим {state['mode']}, ключей: {state['count']})")
+        elif state["problem"]:
+            print(f"Доступ по HTTPS: {state['problem']}", file=sys.stderr)
+            api._log(f"Доступ по HTTPS: {state['problem']}")
+        elif state["error"]:
+            print(f"Доступ по HTTPS не поднят: {state['error']}",
+                  file=sys.stderr)
+            api._log(f"Доступ по HTTPS не поднят: {state['error']}")
+        else:
+            print("Доступ по HTTPS не поднят: включите «Доступ по HTTPS» "
+                  "(serve_enabled); сервер работает без слушателя",
+                  file=sys.stderr)
+            api._log("Доступ по HTTPS не поднят: serve_enabled выключен - "
+                     "флаг включения доступа это согласие человека")
+
+        if dev_window:
+            if not state["running"]:
+                print("Flutter-окно не запущено: слушатель не поднят "
+                      "(причина - строка выше)", file=sys.stderr)
+                api.close()
+                return 1
+            tokens = api._serve_server.tokens_store
+            pairing = api._serve_server.pairing
+            if tokens is None or pairing is None:
+                print("Flutter-окно не запущено: реестр ключей или коды "
+                      "привязки не открыты (причина - строка выше)",
                       file=sys.stderr)
-                api._log(f"Доступ по HTTPS не поднят: {state['error']}")
-            else:
-                print("Доступ по HTTPS не поднят: включите «Доступ по HTTPS» "
-                      "в настройках (serve_enabled); окно работает как обычно",
-                      file=sys.stderr)
-                api._log("Доступ по HTTPS не поднят: serve_enabled выключен - "
-                         "флаг включения доступа это согласие человека")
-        webview.start(debug="--debug" in sys.argv)
-    except Exception as exc:  # noqa: BLE001 - окно не поднялось, но причина видна
-        print(f"Окно не открылось: {exc}", file=sys.stderr)
+                api.close()
+                return 1
+            result = devlaunch.issue_key(tokens, pairing)
+            if not result.get("ok"):
+                print(f"Ключ окна не выдан: {result['error']}", file=sys.stderr)
+                api._log(f"Dev-запуск: ключ не выдан: {result['error']}")
+                api.close()
+                return 1
+            pin = api._serve_server.cert_der_sha256
+            if not pin:
+                print("Ключ окна не выдан: сертификат слушателя не разобран "
+                      "- пин неизвестен", file=sys.stderr)
+                api._log("Dev-запуск: сертификат слушателя не разобран - пин пуст")
+                api.close()
+                return 1
+            devlaunch.write_env(devlaunch.env_path(), state["url"],
+                                result["token"], pin)
+            print(f"Dev-ключ выдан окну (права: {'+'.join(result['scopes'])}, "
+                  f"прежних dev-ключей снято: {result['dev_revoked_prev']})")
+            print("Значение токена в консоль не печатается: dev_client.env "
+                  "в папке профиля")
+            api._log(f"Dev-запуск: ключ выдан ({result['label']}), слушатель "
+                     "на loopback, окно - Flutter omnistash_ui.exe")
+            spawn = devlaunch.spawn_window(
+                devlaunch.read_env(devlaunch.env_path()),
+                logs=os.environ.get("OMNISTASH_LOG_STDOUT") == "1")
+            if not spawn["ok"]:
+                print(spawn["error"], file=sys.stderr)
+                api._log(f"Dev-запуск: {spawn['error']}")
+                api.close()
+                return 1
+        else:
+            print("Сервер без окна: окно программы - Flutter "
+                  "omnistash_ui.exe (debug.bat [I]); добавь --dev-window, "
+                  "чтобы запустить окно вместе с сервером")
+
+        # Сервер живёт до остановки человеком: воркеры (очередь, синк, mesh)
+        # в фоновых потоках, процесс закрывается через api.close().
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("Сервер остановлен (Ctrl+C)")
+        if api:
+            api.close()
+        return 0
+    except Exception as exc:  # noqa: BLE001 - сервер не поднялся, но причина видна
+        print(f"Сервер не поднялся: {exc}", file=sys.stderr)
         traceback.print_exc()
-        try:
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(
-                0, f"Omnistash не смог открыть окно:\n\n{exc}",
-                "Omnistash", 0x10)
-        except Exception:  # noqa: BLE001
-            pass
-        api.close()
+        if api:
+            api.close()
         return 1
-    api.close()
-    return 0

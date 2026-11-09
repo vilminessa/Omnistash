@@ -720,6 +720,10 @@ class ServeServer:
         self._marker = page_marker if page_marker is not None else {"base": ""}
         self._httpd: _ServeServer | None = None
         self._thread: threading.Thread | None = None
+        # Эфемерный PEM текущего подъёма: Flutter-клиент (W0 форма) пинит
+        # DER-хеш всего сертификата - dev-запуск отдаёт его один раз за
+        # прогон (app/http/devlaunch.py); материал меняется при каждом старте.
+        self._cert_pem: bytes | None = None
 
     @property
     def port(self) -> int:
@@ -741,10 +745,29 @@ class ServeServer:
         """Реестр кодов привязки (окно показывает код, клиент вводит его)."""
         return self._pairing
 
+    @property
+    def tokens_store(self) -> TokenStore | None:
+        """Реестр ключей доступа (dpapi-файл профиля). Dev-запуск окна
+        (app/http/devlaunch.py) выдаёт ключ этим же объектом, что
+        обслуживает клиентов наружу: право живёт в одном реестре, а не в
+        втором списке, который слушатель бы не видел."""
+        return self._tokens
+
     def base_url(self) -> str:
         """Адрес, с которого человек открывает страницу (https всегда)."""
         host = self._bind if self._bind not in ("0.0.0.0", "") else "127.0.0.1"
         return f"https://{host}:{self.port}"
+
+    @property
+    def cert_der_sha256(self) -> str:
+        """DER-хеш эфемерного сертификата текущего подъёма - пин для
+        Flutter-окна (форма api_client.dart). Пусто - слушатель не поднят."""
+        if not self._cert_pem:
+            return ""
+        try:
+            return tls.der_fingerprint(self._cert_pem)
+        except Exception:  # noqa: BLE001 - сертификат не разобран
+            return ""
 
     def start(self) -> int:
         """Поднять слушатель. Возвращает порт (повторный вызов - без вреда)."""
@@ -827,6 +850,7 @@ class ServeServer:
         try:
             cert_pem, key_pem = tls.material(_san_hosts(self._bind))
             httpd.ctx = tls.context_from(cert_pem, key_pem)
+            self._cert_pem = cert_pem
         except Exception as exc:  # noqa: BLE001 - нет профиля и материала TLS
             httpd.server_close()
             raise ServeError(f"TLS-контекст не построен: {exc}") from exc

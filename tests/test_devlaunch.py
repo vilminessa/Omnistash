@@ -1,0 +1,303 @@
+"""Dev-запуск Flutter-окна поверх сервера (app/http/devlaunch.py + omnistash.py --dev-window).
+
+Модель от 09.11.2026: сервер headless, окно программы - `omnistash_ui.exe`,
+Stashroom - волна W3. Проверки офлайн: профиль, реестр токенов и коды
+привязки во временной папке; слушатель - loopback с системным портом (тот же
+класс, что test_serve). Реальное окно не запускается: `subprocess.Popen`
+мокируется (факт прогона консоли человека строит пункт [I]).
+
+Что проверяется:
+  * форма dev_client.env: три ключа, пустое значение не читается, файла нет -
+    пустой результат с названным отказом вызывающего кода;
+  * значение токена не печатается в stdout ни на одном шаге выдачи;
+  * dev-ключи одной метки снимаются перед выдачей (лимит реестра не копится);
+  * права окна = операторский пресет (всё кроме desktop);
+  * отказ по лимиту ключей и отказ чужого/повторного кода - подписью i18n,
+    не молчанием;
+  * пин Flutter-клиента: sha256 всего DER (форма api_client.dart) отличается
+    от SPKI-отпечатка, и сверяется с реальным рукопожатием loopback-слушателя;
+  * spawn_window: бинарь не построен - причина названа; Popen получает env,
+    DEVNULL без режима логов и None с ним;
+  * tools/launch_ui.py: Stashroom называет волну W3 и код 2; omni без env и
+    без бинаря - отказ с причиной.
+"""
+
+import hashlib
+import importlib.util
+import io
+import socket
+import ssl
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from app import i18n
+from app.http import audit as serve_audit
+from app.http import devlaunch
+from app.http import pair as serve_pair
+from app.http import server as serve_http
+from app.http import tls as serve_tls
+from app.http import tokens as serve_tokens
+from app.http.scopes import SCOPES
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class DevLaunchCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.store = serve_tokens.TokenStore(self.root / "tokens.json")
+        self.logs: list[str] = []
+        self.pairing = serve_pair.Pairing(self.store, log=self.logs.append)
+
+    # -- env-файл ---------------------------------------------------------
+
+    def test_env_form_and_round_trip(self):
+        path = self.root / "dev_client.env"
+        devlaunch.write_env(path, "https://127.0.0.1:1001", "sekret-tOKEN",
+                            "abc123")
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        for key in devlaunch.ENV_KEYS:
+            self.assertTrue(any(line.startswith(f"{key}=") for line in lines),
+                            f"{key}: форма строки key=value не прочитана")
+        self.assertEqual(len(lines), len(devlaunch.ENV_KEYS),
+                         "env-файл содержит лишние строки")
+        self.assertEqual(devlaunch.read_env(path), {
+            "OMNISTASH_API_URL": "https://127.0.0.1:1001",
+            "OMNISTASH_API_TOKEN": "sekret-tOKEN",
+            "OMNISTASH_API_CERT_SHA256": "abc123",
+        })
+
+    def test_read_env_blank_and_missing_are_empty(self):
+        """Пустое значение - не право: read_env его не отдаёт; файла нет -
+        пустой результат (вызывающий код называет «сервер не запущен» сам)."""
+        path = self.root / "dev_client.env"
+        path.write_text("OMNISTASH_API_URL=\nOMNISTASH_API_TOKEN=x\n",
+                        encoding="utf-8")
+        self.assertEqual(devlaunch.read_env(path), {"OMNISTASH_API_TOKEN": "x"},
+                         "пустое значение прочитано как право")
+        self.assertEqual(devlaunch.read_env(self.root / "нет.env"), {})
+
+    def test_token_value_never_printed(self):
+        """Ни один шаг выдачи и записи не печатает значение токена."""
+        buf = io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(buf):
+            result = devlaunch.issue_key(self.store, self.pairing)
+            devlaunch.write_env(self.root / "dev_client.env",
+                                "https://127.0.0.1:1", result["token"], "пин")
+        self.assertNotIn(result["token"], buf.getvalue(),
+                         "значение токена попало в консоль - отказ по модели §5")
+
+    # -- выдача ключа -----------------------------------------------------
+
+    def test_issue_key_operator_scopes_and_label(self):
+        result = devlaunch.issue_key(self.store, self.pairing)
+        self.assertTrue(result.get("ok"), f"выдача не удалась: {result}")
+        self.assertEqual(result["label"], devlaunch.DEV_LABEL)
+        self.assertEqual(sorted(result["scopes"]),
+                         sorted(s for s in SCOPES if s != "desktop"),
+                         "права окна - не операторский пресет (без desktop)")
+        self.assertEqual(result["dev_revoked_prev"], 0)
+        self.assertTrue(result["token"])
+        self.assertEqual(self.store.list()[0]["label"], devlaunch.DEV_LABEL)
+
+    def test_prev_dev_keys_revoked_before_issue(self):
+        first = devlaunch.issue_key(self.store, self.pairing)
+        second = devlaunch.issue_key(self.store, self.pairing)
+        self.assertEqual(second["dev_revoked_prev"], 1,
+                         "предыдущий dev-ключ не снят - реестр копится молча")
+        self.assertEqual(len(self.store.list()), 1)
+        self.assertNotEqual(first["token"], second["token"])
+        # Снятый ключ не право: реестр знает только второй.
+        self.assertIsNone(self.store.verify(first["token"]))
+
+    def test_other_labels_not_touched(self):
+        client = self.store.issue(["read", "watch"], label="ноутбук клиента")
+        devlaunch.issue_key(self.store, self.pairing)
+        ids = [record["id"] for record in self.store.list()]
+        self.assertIn(client.id, ids, "чужой ключ снят dev-запуском")
+
+    def test_limit_refusal_named_from_i18n(self):
+        """Лимит реестра: отказ подписью i18n с числом, право не выдано."""
+        other = serve_tokens.TokenStore(self.root / "limit.json", max_tokens=1)
+        other.issue(["read"], label="единственный")
+        pairing = serve_pair.Pairing(other)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            result = devlaunch.issue_key(other, pairing)
+        self.assertFalse(result.get("ok"))
+        self.assertEqual(result["code"], "tokens")
+        self.assertTrue(result["error"].startswith(
+            i18n.t("http.tokens_limit", "ru")),
+            f"отказ по лимиту назван иначе: {result['error']}")
+        self.assertEqual(len(other.list()), 1)
+        self.assertNotIn("token", result,
+                         "отказ по лимиту не должен отдавать выдуманный token")
+
+    def test_wrong_code_denied_and_reuse_named(self):
+        """Неверный код - «не принят» с попыткой; повтор снятого кода -
+        «уже использован», а не «не принят» (право выдано кому-то)."""
+        shown = self.pairing.begin(devlaunch.DEV_PRESET, 3.0, "digits")
+        wrong = self.pairing.consume("000000" if shown["code"] != "000000"
+                                     else "111111", "127.0.0.1", devlaunch.DEV_LABEL)
+        self.assertFalse(wrong.get("ok"))
+        self.assertEqual(wrong["error"], i18n.t("http.pair_denied", "ru"))
+        self.assertEqual(self.pairing.attempts("127.0.0.1"), 1)
+        ok = self.pairing.consume(shown["code"], "127.0.0.1", devlaunch.DEV_LABEL)
+        self.assertTrue(ok.get("ok"))
+        again = self.pairing.consume(shown["code"], "127.0.0.1")
+        self.assertFalse(again.get("ok"))
+        self.assertEqual(again["error"], i18n.t("http.pair_used", "ru"))
+
+    # -- пин сертификата --------------------------------------------------
+
+    def test_der_fingerprint_differs_from_spki(self):
+        cert_pem, _ = serve_tls.material(("127.0.0.1",))
+        from cryptography import x509
+        from cryptography.hazmat.primitives.serialization import Encoding
+        whole = x509.load_pem_x509_certificate(cert_pem).public_bytes(Encoding.DER)
+        self.assertEqual(serve_tls.der_fingerprint(cert_pem),
+                         hashlib.sha256(whole).hexdigest(),
+                         "der_fingerprint сверяется не со всем DER")
+        self.assertNotEqual(serve_tls.der_fingerprint(cert_pem),
+                            serve_tls.fingerprint(cert_pem),
+                            "DER-пин и SPKI-отпечатки совпали - формы пина не различаются")
+
+    def test_cert_pin_matches_loopback_handshake(self):
+        server = serve_http.ServeServer(object(), bind="127.0.0.1", port=0,
+                                        tokens=self.store,
+                                        audit=serve_audit.Audit(self.root / "audit.log"),
+                                        pairing=self.pairing)
+        self.assertEqual(server.cert_der_sha256, "",
+                         "пин известен до подъёма слушателя")
+        port = server.start()
+        try:
+            # DER снимается с рукопожатия (у HTTPSConnection нет getpeercert -
+            # тот же приём, что test_serve читает TLS-версию и SAN).
+            sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+            try:
+                tlssock = ssl._create_unverified_context().wrap_socket(
+                    sock, server_hostname="127.0.0.1")
+                der = tlssock.getpeercert(binary_form=True)
+                tlssock.close()
+            finally:
+                sock.close()
+            self.assertEqual(hashlib.sha256(der).hexdigest(),
+                             server.cert_der_sha256,
+                             "Flutter-окно с pin из env отвергло бы живой слушатель")
+        finally:
+            server.stop()
+
+    # -- запуск окна ------------------------------------------------------
+
+    def test_spawn_missing_exe_names_reason(self):
+        result = devlaunch.spawn_window({"OMNISTASH_API_URL": "https://x"},
+                                        exe=self.root / "нет.exe")
+        self.assertFalse(result["ok"])
+        self.assertIn("не построено", result["error"])
+        self.assertIn("debug.bat [I]", result["error"],
+                      "отказ не называет, где собирать бинарь")
+
+    def test_spawn_passes_env_and_log_mode(self):
+        exe = self.root / "omnistash_ui.exe"
+        exe.write_bytes(b"MZ")
+        calls: list[dict] = []
+
+        def fake_popen(argv, env=None, stdout=None, stderr=None, **kwargs):
+            calls.append({"argv": argv, "env": env, "stdout": stdout,
+                          "stderr": stderr})
+            return object()
+
+        env = {"OMNISTASH_API_URL": "https://127.0.0.1:1",
+               "OMNISTASH_API_TOKEN": "t", "OMNISTASH_API_CERT_SHA256": "p"}
+        with mock.patch.object(devlaunch.subprocess, "Popen", fake_popen):
+            quiet = devlaunch.spawn_window(env, exe=exe)
+            self.assertTrue(quiet["ok"])
+            self.assertEqual(calls[0]["stdout"], devlaunch.subprocess.DEVNULL,
+                             "окно без режима логов не DEVNULL")
+            loud = devlaunch.spawn_window(env, logs=True, exe=exe)
+            self.assertTrue(loud["ok"])
+            self.assertIsNone(calls[1]["stdout"],
+                              "режим логов должен отдавать stdout консоли")
+        self.assertEqual(calls[0]["env"]["OMNISTASH_API_TOKEN"], "t")
+        self.assertEqual(calls[0]["env"]["OMNISTASH_API_URL"],
+                         "https://127.0.0.1:1")
+        self.assertEqual(calls[0]["argv"], [str(exe)])
+
+
+def load_launch_ui():
+    spec = importlib.util.spec_from_file_location(
+        "omnistash_launch_ui", ROOT / "tools" / "launch_ui.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class LauncherCase(unittest.TestCase):
+    """tools/launch_ui.py: честные отказы по flavor'ам (Stashroom - W3)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.module = load_launch_ui()
+
+    def run_ui(self, argv):
+        err = io.StringIO()
+        out = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(out):
+            rc = self.module.main(argv)
+        return rc, err.getvalue(), out.getvalue()
+
+    def test_stashroom_names_wave_w3(self):
+        rc, err, _ = self.run_ui(["--flavor", "stashroom"])
+        self.assertEqual(rc, 2)
+        self.assertIn("Stashroom.exe не построен", err)
+        self.assertIn("W3", err)
+
+    def test_stashroom_logs_mode_names_w3_too(self):
+        rc, err, _ = self.run_ui(["--flavor", "stashroom", "--logs"])
+        self.assertEqual(rc, 2)
+        self.assertIn("волна W3", err)
+
+    def test_omni_without_env_names_server_not_started(self):
+        with mock.patch.object(devlaunch, "env_path",
+                               lambda: self.root / "нет.env"):
+            rc, err, _ = self.run_ui([])
+        self.assertEqual(rc, 2)
+        self.assertIn("--dev-window", err,
+                      "отказ не называет, как поднять сервер")
+
+    def test_omni_partial_env_names_missing_keys(self):
+        path = self.root / "dev_client.env"
+        path.write_text("OMNISTASH_API_TOKEN=t\n", encoding="utf-8")
+        with mock.patch.object(devlaunch, "env_path", lambda: path), \
+                mock.patch.object(devlaunch, "UI_EXE", self.root / "нет.exe"):
+            rc, err, _ = self.run_ui([])
+        self.assertEqual(rc, 2)
+        self.assertIn("не прочитаны ключи", err)
+        self.assertIn("OMNISTASH_API_URL", err)
+        self.assertIn("OMNISTASH_API_CERT_SHA256", err)
+
+    def test_omni_without_exe_names_build_point(self):
+        path = self.root / "dev_client.env"
+        devlaunch.write_env(path, "https://127.0.0.1:1", "t", "p")
+        with mock.patch.object(devlaunch, "env_path", lambda: path), \
+                mock.patch.object(devlaunch, "UI_EXE", self.root / "нет.exe"):
+            rc, err, _ = self.run_ui([])
+        self.assertEqual(rc, 2)
+        self.assertIn("debug.bat [I]", err)
+
+    def test_unknown_flavor_is_named(self):
+        rc, err, _ = self.run_ui(["--flavor", "watchroom"])
+        self.assertEqual(rc, 2)
+        self.assertIn("неизвестный flavor", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,9 +7,15 @@ set "PYTHONIOENCODING=utf-8"
 rem ============================================================
 rem  Omnistash - консоль управления проектом
 rem  debug.bat          - меню
-rem  debug.bat 4        - сразу выполнить пункт (для скриптов/CI)
+rem  debug.bat 9        - сразу выполнить пункт (для скриптов/CI)
 rem  Подсказка: в текстах меню нет спецсимволов cmd (| & >),
 rem  а метки только латиницей - так надёжнее с UTF-8.
+rem
+rem  Модель запуска от 09.11.2026 (решение человека): Omnistash - сервер
+rem  (всё в одном: база, воркеры, HTTPS-фасад), окно программы - Flutter
+rem  omnistash_ui.exe (пункт [I]), Stashroom - клиентский exe (волна W3,
+rem  не построен: пункты [3]-[6] называют причину и код возврата). Старое
+rem  pywebview-окно больше не запускается.
 rem ============================================================
 
 set "scripted="
@@ -31,26 +37,29 @@ echo    Omnistash - консоль управления проектом
 echo  ===============================================================
 echo    ветка: %branch%    не закоммичено файлов: %dirty%
 echo  ---------------------------------------------------------------
-echo    [1] Запустить приложение (окно)
-echo    [2] Запустить с отладкой WebView (--debug)
-echo    [3] Переиндексация без окна (--scan)
-echo    [4] Тесты: офлайн
-echo    [5] Тесты: все, включая живые на YouTube
-echo    [6] Проверка синтаксиса: python и node
-echo    [7] Собрать превью интерфейса и открыть
-echo    [8] Превью первого запуска (диалог выбора папки)
+echo    [1] Запустить Omnistash (сервер в фоне + Flutter-окно; журнал сервера в файл)
+echo    [2] Запустить Omnistash с логами в консоль (Ctrl+C остановит сервер)
+echo    [3] Запустить Omnistash и Stashroom (Stashroom не построен: волна W3)
+echo    [4] Запустить Omnistash и Stashroom с логами в консоль (W3 - причина)
+echo    [5] Запустить Stashroom (клиент; не построен: волна W3)
+echo    [6] Запустить Stashroom с логами в консоль (не построен: волна W3)
+echo    [7] Переиндексация без окна (--scan)
+echo    [8] Синхронизация без окна (--sync)
+echo    [9] Тесты: офлайн
+echo    [10] Тесты: все, включая живые на YouTube
+echo    [11] Проверка синтаксиса: python и node
+echo    [12] Собрать превью интерфейса и открыть
+echo    [13] Превью первого запуска (диалог выбора папки)
 echo    [G] Flutter: сверка токенов, колонок и табов с источниками
 echo    [H] Flutter: анализ и тесты экрана (нужен SDK на сборочное время; RAM под лимитом)
 echo    [I] Flutter: собрать release exe окна (нужен SDK; RAM под лимитом)
 echo    [J] Ассеты: иконки .ico, SVG, тема Бренд, токены Flutter
 echo    [K] Бандл клиента и юр-пак: сверка и воркфлоу
-echo    [L] Запустить окно с живым фасадом (--serve)
-echo    [E] Синхронизация без окна (--sync)
 echo    [F] Собрать exe и сверить состав по TOC
 echo  ---------------------------------------------------------------
-echo    [9] git: статус и последние коммиты
+echo    [T] git: статус и последние коммиты
 echo    [A] git: добавить всё, закоммитить, запушить
-echo    [B] Остановить процессы Omnistash
+echo    [B] Остановить процессы Omnistash (сервер, Flutter-окно, сироты webview2)
 echo    [C] Копия базы библиотеки (backup)
 echo    [D] Открыть папку профиля
 echo  ---------------------------------------------------------------
@@ -63,13 +72,18 @@ if "%sel%"=="0" exit /b 0
 
 :dispatch
 if "%sel%"=="1" goto op_run
-if "%sel%"=="2" goto op_debug
-if "%sel%"=="3" goto op_scan
-if "%sel%"=="4" goto op_tests
-if "%sel%"=="5" goto op_tests_all
-if "%sel%"=="6" goto op_syntax
-if "%sel%"=="7" goto op_preview
-if "%sel%"=="8" goto op_preview_first
+if "%sel%"=="2" goto op_run_logs
+if "%sel%"=="3" goto op_both
+if "%sel%"=="4" goto op_both_logs
+if "%sel%"=="5" goto op_stashroom
+if "%sel%"=="6" goto op_stashroom_logs
+if "%sel%"=="7" goto op_scan
+if "%sel%"=="8" goto op_sync
+if "%sel%"=="9" goto op_tests
+if "%sel%"=="10" goto op_tests_all
+if "%sel%"=="11" goto op_syntax
+if "%sel%"=="12" goto op_preview
+if "%sel%"=="13" goto op_preview_first
 if "%sel%"=="G" goto op_flutter_mirror
 if "%sel%"=="g" goto op_flutter_mirror
 if "%sel%"=="H" goto op_flutter_check
@@ -80,13 +94,10 @@ if "%sel%"=="J" goto op_assets
 if "%sel%"=="j" goto op_assets
 if "%sel%"=="K" goto op_packs
 if "%sel%"=="k" goto op_packs
-if "%sel%"=="L" goto op_serve
-if "%sel%"=="l" goto op_serve
-if "%sel%"=="E" goto op_sync
-if "%sel%"=="e" goto op_sync
 if "%sel%"=="F" goto op_build_exe
 if "%sel%"=="f" goto op_build_exe
-if "%sel%"=="9" goto op_git_status
+if "%sel%"=="T" goto op_git_status
+if "%sel%"=="t" goto op_git_status
 if "%sel%"=="A" goto op_git_push
 if "%sel%"=="a" goto op_git_push
 if "%sel%"=="B" goto op_kill
@@ -99,24 +110,63 @@ if defined scripted (echo Неизвестный пункт: %~1 & exit /b 2)
 goto menu
 
 rem ---------------------------------------------------------------
-rem  Запуск
+rem  Запуск (модель: сервер + Flutter-окно; Stashroom - волна W3)
 rem ---------------------------------------------------------------
 
 :op_run
-echo Запуск Omnistash...
-python omnistash.py
+echo Omnistash: сервер в фоне + Flutter-окно (окно получает адрес, ключ и пин из dev_client.env)...
+start "" cmd /c "python omnistash.py --dev-window > %LOCALAPPDATA%\Omnistash\server_console.log 2>&1"
+echo Сервер запущен в фоне; журнал консоли: %LOCALAPPDATA%\Omnistash\server_console.log
+echo Если окно не открылось, бинарь не построен: собери пункт [I] (flutter build windows --release)
+echo Остановить процессы: пункт [B]
+set "rc=0"
+goto after
+
+:op_run_logs
+echo Omnistash: сервер в этой консоли (строки журнала в stdout) + Flutter-окно... Ctrl+C остановит сервер.
+set "OMNISTASH_LOG_STDOUT=1"
+python omnistash.py --dev-window
+set "rc=%errorlevel%"
+set "OMNISTASH_LOG_STDOUT="
+goto after
+
+:op_both
+echo Omnistash + Stashroom: сервер в фоне, затем клиент...
+start "" cmd /c "python omnistash.py --dev-window > %LOCALAPPDATA%\Omnistash\server_console.log 2>&1"
+python tools\launch_ui.py --flavor stashroom
 set "rc=%errorlevel%"
 goto after
 
-:op_debug
-echo Запуск с отладкой WebView (откроется консоль JS)...
-python omnistash.py --debug
+:op_both_logs
+echo Omnistash + Stashroom с логами: сначала клиент (причина отказа ниже), затем сервер в этой консоли... Ctrl+C остановит сервер.
+python tools\launch_ui.py --flavor stashroom --logs
+set "rc=%errorlevel%"
+set "OMNISTASH_LOG_STDOUT=1"
+python omnistash.py --dev-window
+set "OMNISTASH_LOG_STDOUT="
+goto after
+
+:op_stashroom
+echo Stashroom: клиентское окно к серверу Omnistash...
+python tools\launch_ui.py --flavor stashroom
+set "rc=%errorlevel%"
+goto after
+
+:op_stashroom_logs
+echo Stashroom с логами в консоль...
+python tools\launch_ui.py --flavor stashroom --logs
 set "rc=%errorlevel%"
 goto after
 
 :op_scan
 echo Переиндексация без окна...
 python omnistash.py --scan
+set "rc=%errorlevel%"
+goto after
+
+:op_sync
+echo Синхронизация без окна (синк + очередь)...
+python omnistash.py --sync
 set "rc=%errorlevel%"
 goto after
 
@@ -150,7 +200,7 @@ if "%rc%"=="0" echo Синтаксис в порядке.
 goto after
 
 rem ---------------------------------------------------------------
-rem  Интерфейс
+rem  Интерфейс (браузерное превью канонного зеркала ui_src - до волны W6)
 rem ---------------------------------------------------------------
 
 :op_preview
@@ -290,18 +340,6 @@ python tools\check_workflows.py
 set "rc=%errorlevel%"
 goto after
 
-:op_serve
-echo Запуск окна с живым фасадом --serve (HTTPS слушатель рядом с окном)...
-python omnistash.py --serve
-set "rc=%errorlevel%"
-goto after
-
-:op_sync
-echo Синхронизация без окна (синк + очередь)...
-python omnistash.py --sync
-set "rc=%errorlevel%"
-goto after
-
 rem ---------------------------------------------------------------
 rem  Сборка exe и сверка его состава
 rem ---------------------------------------------------------------
@@ -348,8 +386,12 @@ rem  Процессы и данные
 rem ---------------------------------------------------------------
 
 :op_kill
-echo Ищу процессы python с omnistash.py...
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.CommandLine -like '*omnistash.py*' } | ForEach-Object { Write-Host ('kill ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+echo Ищу процессы сервера (python с omnistash.py)...
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.CommandLine -like '*omnistash.py*' } | ForEach-Object { Write-Host ('kill сервер ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+echo Ищу Flutter-окно (omnistash_ui.exe)...
+powershell -NoProfile -Command "Get-Process -Name omnistash_ui -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('kill окно ' + $_.Id); Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }"
+echo Ищу сироты webview2 (старые окна pywebview: кластер выживает после kill сервера - факт прогона, снимаем по отсутствующему родителю)...
+powershell -NoProfile -Command "$ids = @(Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\"); $all = @(Get-Process | ForEach-Object { $_.Id }); foreach ($w in $ids) { if ($all -notcontains $w.ParentProcessId) { Write-Host ('kill сирота webview2 ' + $w.ProcessId); Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue } }"
 echo Готово.
 set "rc=0"
 goto after

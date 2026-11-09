@@ -141,3 +141,14 @@ def fingerprint(cert_pem: bytes) -> str:
     spki = cert.public_key().public_bytes(
         Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     return hashlib.sha256(spki).hexdigest()
+
+
+def der_fingerprint(cert_pem: bytes) -> str:
+    """SHA-256 всего DER-сертификата (hex) - форма пина, которую сверяет
+    Flutter-клиент (ui_flutter/lib/api_client.dart: `_derFromPem` +
+    `sha256.convert(der)`). Отличается от `fingerprint` (SPKI): W0-стенд
+    пинил DER, переезд на SPKI-пин - волна W3 (названо в api_client.dart:47-50).
+    Эфемерный материал слушателя меняется при каждом подъёме, поэтому пин в
+    dev-запуске пишется на один прогон (app/http/devlaunch.py)."""
+    cert = x509.load_pem_x509_certificate(cert_pem)
+    return hashlib.sha256(cert.public_bytes(Encoding.DER)).hexdigest()
