@@ -7,8 +7,8 @@
 отсоединёнными процессами (переживают выход watch) и пишет строку в
 link_data/watch.log.
 
-    python tools/link_watch.py once --id vilmpc --token T --peer IP:18571
-    python tools/link_watch.py loop  --id vilmpc --token T --peer IP:18571
+    python tools/link_watch.py once --id pcA --token T --peer IP:18571
+    python tools/link_watch.py loop  --id pcA --token T --peer IP:18571
 
 Задача Windows (раз в минуту, без админа):
     schtasks /Create /TN OmnistashLinkWatch /SC MINUTE /MO 1 /F /TR \\

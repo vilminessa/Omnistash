@@ -13,6 +13,9 @@ config.local.*
 *.conf
 !*.conf.example
 ftp.conf
+dev_client.env
+token.txt
+*.env
 
 # Журналы
 *.log

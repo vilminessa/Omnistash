@@ -1,9 +1,10 @@
 # Шлюз канала двух ПК: link-хаб (брокер журнал/состояние) + MCP-сервер.
 #
-#   $env:TOKEN='<ТОКЕН>'; docker compose -f gateway/compose.yaml up -d --build
+#   $env:TOKEN='<ТОКЕН>'; $env:GW_HOST='<адрес Tailscale машины>';
+#   docker compose -f gateway/compose.yaml up -d --build
 #
-# Порты публикуются ТОЛЬКО на адресе Tailscale (100.101.230.19) - в LAN/WAN
-# шлюз не светится. vilmnote: --peer 100.101.230.19:18581 и MCP-URL /mcp.
+# Порты публикуются ТОЛЬКО на адресе GW_HOST (env или gateway/.env, не в
+# репозиторий) - в LAN/WAN шлюз не светится. Пара: --peer <GW_HOST>:18581.
 services:
   hub:
     build:
@@ -13,9 +14,10 @@ services:
     restart: unless-stopped
     environment:
       TOKEN: ${TOKEN:?укажите TOKEN - это же токен link-канала}
+      OMNISTASH_GATEWAY_HOSTS: ${GW_HOST:?укажите GW_HOST - адрес Tailscale этой машины}
     ports:
-      - "100.101.230.19:18581:18581"   # link-хаб (Tailscale-only)
-      - "100.101.230.19:8809:8809"     # MCP streamable HTTP (Tailscale-only)
+      - "${GW_HOST}:18581:18581"       # link-хаб (Tailscale-only)
+      - "${GW_HOST}:8809:8809"         # MCP streamable HTTP (Tailscale-only)
     volumes:
       - hub-data:/data
 

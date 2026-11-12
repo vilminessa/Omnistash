@@ -34,7 +34,7 @@ class TestWriteRead(AggregateCase):
         aggregate.write_record(self.folder, "aaaaaaaaaaa",
                                self.record("aaaaaaaaaaa"))
         aggregate.write_record(self.folder, "bbbbbbbbbbb",
-                               self.record("bbbbbbbbbbb", name="Другоe.mp4"))
+                               self.record("bbbbbbbbbbb", name="Другое.mp4"))
         videos = aggregate.read(self.folder)
         self.assertEqual(set(videos), {"aaaaaaaaaaa", "bbbbbbbbbbb"})
         self.assertTrue(self.file().exists())

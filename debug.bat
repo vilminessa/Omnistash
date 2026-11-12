@@ -190,7 +190,7 @@ goto after
 
 :op_syntax
 echo Python...
-python -m compileall -q app omnistash.py tests tools
+python -m compileall -q app omnistash.py tests tools gateway
 set "rc=%errorlevel%"
 if not "%rc%"=="0" goto after
 echo JavaScript...

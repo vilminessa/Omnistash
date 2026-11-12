@@ -280,13 +280,13 @@ class DHTCase(unittest.TestCase):
         self.assertEqual(dht.path_class("192.168.0.12:1000"), "LAN")
         self.assertEqual(dht.path_class("10.0.0.5:1"), "LAN")
         self.assertEqual(dht.path_class("172.31.0.9:1"), "LAN")
-        self.assertEqual(dht.path_class("100.101.230.19:38574"), "VPN")
+        self.assertEqual(dht.path_class("100.64.0.9:38574"), "VPN")
         self.assertEqual(dht.path_class("203.0.113.9:443"), "внешний")
         self.assertEqual(dht.path_class(""), "")
         self.assertEqual(dht.path_class("не адрес"), "")
 
     def test_announce_then_lookup(self):
-        """АнOUNCE доходит по сети; локальное значение видно и себе же."""
+        """ANOUNCE доходит по сети; локальное значение видно и себе же."""
         self._wire()
         accepted = self.a.announce_sync("vid000000001", 4321)
         self.assertGreater(accepted, 0, "B обязан принять announce_peer")
@@ -495,7 +495,7 @@ class DHTCase(unittest.TestCase):
         """Без UPnP-проброса посторонним не разбрасываем адрес (Ф6).
 
         Парная ловушка: у машин за ОДНИМ НАТОМ публичный IP одинаковый
-        (vilmpc/vilmnote = обе 2.60.152.240, порт 38574) - запись узла
+        (замер живой пары: обе машины = один внешний адрес и порт) - запись узла
         без проброса указывала бы на ЧУЖОЙ порт. С флагом выкл - только
         локальная самозапись (LAN-соседи читают её напрямую).
         """

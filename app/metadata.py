@@ -354,7 +354,7 @@ def flat_entry(entry, position: int, platform: str = PLATFORM) -> dict:
         "description": to_text(entry.get("description")),
         "category": to_text(entry.get("category")),
         "thumb": thumb,
-        # Сырой info-dict записи: в быстром режиме тонкий (упsert с
+        # Сырой info-dict записи: в быстром режиме тонкий (upsert с
         # full=False всё равно не затрёт им богатую карточку), в полном -
         # полный.
         "raw": slim_info(entry),

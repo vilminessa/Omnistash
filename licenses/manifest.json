@@ -28,7 +28,7 @@
    "license": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones) (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\pyinstaller-6.22.2.dist-info"
+    "detail": "pyinstaller-6.22.2.dist-info"
    },
    "files": [
     {
@@ -45,7 +45,7 @@
    "license": "BSD (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\PySocks-1.7.1.dist-info"
+    "detail": "PySocks-1.7.1.dist-info"
    },
    "files": [
     {
@@ -103,7 +103,7 @@
    "license": "MIT (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\altgraph-0.17.5.dist-info"
+    "detail": "altgraph-0.17.5.dist-info"
    },
    "files": [
     {
@@ -120,7 +120,7 @@
    "license": "MIT (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\bottle-0.13.4.dist-info"
+    "detail": "bottle-0.13.4.dist-info"
    },
    "files": [
     {
@@ -137,7 +137,7 @@
    "license": "MPL-2.0 (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\certifi-2026.7.22.dist-info"
+    "detail": "certifi-2026.7.22.dist-info"
    },
    "files": [
     {
@@ -154,7 +154,7 @@
    "license": "MIT-0 (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\cffi-2.1.1.dist-info"
+    "detail": "cffi-2.1.1.dist-info"
    },
    "files": [
     {
@@ -171,7 +171,7 @@
    "license": "MIT (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\charset_normalizer-3.5.2.dist-info"
+    "detail": "charset_normalizer-3.5.2.dist-info"
    },
    "files": [
     {
@@ -188,7 +188,7 @@
    "license": "MIT (из текста файла)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\clr_loader-0.3.1.dist-info"
+    "detail": "clr_loader-0.3.1.dist-info"
    },
    "files": [
     {
@@ -205,7 +205,7 @@
    "license": "Apache-2.0 OR BSD-3-Clause (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\cryptography-50.0.1.dist-info"
+    "detail": "cryptography-50.0.1.dist-info"
    },
    "files": [
     {
@@ -268,7 +268,7 @@
    "license": "BSD-3-Clause (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\idna-3.19.dist-info"
+    "detail": "idna-3.19.dist-info"
    },
    "files": [
     {
@@ -303,7 +303,7 @@
    "license": "Apache-2.0 OR BSD-2-Clause (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\packaging-26.3.dist-info"
+    "detail": "packaging-26.3.dist-info"
    },
    "files": [
     {
@@ -330,7 +330,7 @@
    "license": "MIT (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\pefile-2024.8.26.dist-info"
+    "detail": "pefile-2024.8.26.dist-info"
    },
    "files": [
     {
@@ -365,7 +365,7 @@
    "license": "BSD-3-Clause (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\pycparser-3.0.dist-info"
+    "detail": "pycparser-3.0.dist-info"
    },
    "files": [
     {
@@ -382,7 +382,7 @@
    "license": "MIT (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\pythonnet-3.1.0.dist-info"
+    "detail": "pythonnet-3.1.0.dist-info"
    },
    "files": [
     {
@@ -404,7 +404,7 @@
    "license": "BSD 3-Clause License (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\pywebview-6.2.1.dist-info"
+    "detail": "pywebview-6.2.1.dist-info"
    },
    "files": [
     {
@@ -421,7 +421,7 @@
    "license": "BSD-3-Clause (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\pywin32_ctypes-0.2.3.dist-info"
+    "detail": "pywin32_ctypes-0.2.3.dist-info"
    },
    "files": [
     {
@@ -438,7 +438,7 @@
    "license": "Apache-2.0 (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\requests-2.34.2.dist-info"
+    "detail": "requests-2.34.2.dist-info"
    },
    "files": [
     {
@@ -460,7 +460,7 @@
    "license": "MIT (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\setuptools-84.0.0.dist-info"
+    "detail": "setuptools-84.0.0.dist-info"
    },
    "files": [
     {
@@ -477,7 +477,7 @@
    "license": "MIT (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\urllib3-2.7.0.dist-info"
+    "detail": "urllib3-2.7.0.dist-info"
    },
    "files": [
     {
@@ -494,7 +494,7 @@
    "license": "Unlicense (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "C:\\Users\\VilmiPcc\\AppData\\Roaming\\Python\\Python314\\site-packages\\yt_dlp-2026.8.19.dist-info"
+    "detail": "yt_dlp-2026.8.19.dist-info"
    },
    "files": [
     {

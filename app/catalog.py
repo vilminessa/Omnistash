@@ -524,7 +524,7 @@ _RSS_THUMB_RE = re.compile(r'<media:thumbnail url="([^"]+)"')
 _RSS_VIEWS_RE = re.compile(r'<media:statistics views="([^"]+)"')
 _RSS_UPDATED_RE = re.compile(r"<updated>([^<]+)")
 
-CHANNELS_MAX = 12         # каналов вMerge одной страницы каталога
+CHANNELS_MAX = 12         # каналов в merge одной страницы каталога
 
 
 def _rss_feed_url(channel: dict) -> str | None:

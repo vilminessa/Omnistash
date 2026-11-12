@@ -43,7 +43,8 @@ from cryptography.x509.oid import NameOID
 
 from ..paths import profile_dir
 
-# Подentreprise-OID проекта: значение - аттестация SPKI (см. модуль).
+# OID проекта в частной дуге private-enterprise (1.3.6.1.4.1):
+# значение - аттестация SPKI (см. модуль).
 ATTEST_OID = x509.ObjectIdentifier("1.3.6.1.4.1.55535.1.1")
 IDENT_LEN = 32                 # сырой Ed25519-pubkey
 ATTEST_LEN = IDENT_LEN + 64    # pubkey || подпись по SPKI

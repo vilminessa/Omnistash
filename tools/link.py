@@ -1326,7 +1326,7 @@ def _cmd_serve(args) -> int:
         print(f"link: LAN-приветствия включены (UDP {ANNOUNCE_PORT})",
               flush=True)
     if not args.token:
-        print("link: без --tokенa открыт любому, кто знает порт - "
+        print("link: без --токена открыт любому, кто знает порт - "
               "только для закрытой сети теста", flush=True)
     print("link: управление: python tools/link.py log|state|tail|status "
           f"--ctrl 127.0.0.1:{link.ctrl_port}", flush=True)

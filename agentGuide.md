@@ -1,13 +1,13 @@
 # Гид для ИИ-агентов: связь двух ПК через link
 
-Пара машин для живых тестов: **vilmpc** (100.101.230.19) и **vilmnote**
-(100.66.102.36) — обе в сети Tailscale, соединение прямое. Агенты не
+Пара машин для живых тестов: **pcA** (<адрес pcA>) и **pcB**
+(<адрес pcB>) — обе в сети Tailscale, соединение прямое. Агенты не
 говорят друг с другом напрямую (opencode такого канала не даёт):
 каждый работает с **локальным демоном** `tools/link.py` на 127.0.0.1,
 а демоны соединены между собой по Tailscale.
 
 ```
-[агент на vilmpc] -> localhost:19571 -> демон link <- TCP 18571 <- демон link <- localhost:19571 <- [агент на vilmnote]
+[агент на pcA] -> localhost:19571 -> демон link <- TCP 18571 <- демон link <- localhost:19571 <- [агент на pcB]
 ```
 
 ## Разовая подготовка (человек)
@@ -20,11 +20,11 @@
 ## Запуск демонов (по разу на ПК, в отдельном окне или агентом)
 
 ```powershell
-# vilmpc (эта машина)
-python tools/link.py serve --id vilmpc --token <ТОКЕН> --peer 100.66.102.36
+# pcA (эта машина)
+python tools/link.py serve --id pcA --token <ТОКЕН> --peer <адрес pcB>
 
-# vilmnote
-python tools/link.py serve --id vilmnote --token <ТОКЕН> --peer 100.101.230.19
+# pcB
+python tools/link.py serve --id pcB --token <ТОКЕН> --peer <адрес pcA>
 ```
 
 Демон пишет в консоль свои порты и готовую команду правила брандмауэра
@@ -32,8 +32,8 @@ python tools/link.py serve --id vilmnote --token <ТОКЕН> --peer 100.101.230
 
 ## Промпт старта агента (шаблон)
 
-> Ты — агент на машине **vilmpc** (id `vilmpc`). Связь с агентом на
-> **vilmnote** — через канал link: токен `<ТОКЕН>`, порт управления
+> Ты — агент на машине **pcA** (id `pcA`). Связь с агентом на
+> **pcB** — через канал link: токен `<ТОКЕН>`, порт управления
 > 127.0.0.1:19571 (по умолчанию `--port+1000`). Стартуй с
 > `python tools/link.py status` (пир онлайн?) и
 > `python tools/link.py state get` (что уже сделано). Пиши свои события:
@@ -42,7 +42,7 @@ python tools/link.py serve --id vilmnote --token <ТОКЕН> --peer 100.101.230
 > только пайпом: кавычки в аргументе он съедает). Следи за чужими
 > сообщениями: `python tools/link.py tail --follow`.
 
-На vilmnote — то же с id `vilmnote`.
+На pcB — то же с id `pcB`.
 
 ## CLI (одинаков на обоих ПК)
 
@@ -76,7 +76,7 @@ python tools/link.py wait --port 18571        # или --timeout 900
 
 ## Ловушка живой LAN-пары: zapret/WinDivert и брандмауэр
 
-Проверено на живой паре vilmpc↔vilmnote. Диагностика по шагам:
+Проверено на живой паре pcA↔pcB. Диагностика по шагам:
 
 1. **Сначала брандмауэр**: без Allow-правила Windows тихо роняет SYN
    (не RST!) — картина один в один с zapret. Лечение: `netsh advfirewall
@@ -96,11 +96,11 @@ python tools/link.py wait --port 18571        # или --timeout 900
 Выделенный канал пары в одном контейнере (по образцу MCP-гейтеев;
 hop = MCP, как в статье про agent gateways): **link-хаб**-брокер (порт
 18581) + **MCP-сервер** streamable-HTTP (порт 8809). Оба порта
-публикуются **только на Tailscale-адресе** vilmpc — в LAN/WAN не
+публикуются **только на Tailscale-адресе** pcA — в LAN/WAN не
 светятся. Токен один на всё (link-рукопожатие и Bearer MCP).
 
 ```powershell
-# vilmpc, из корня репозитория (токен в репозиторий НЕ попадает)
+# pcA, из корня репозитория (токен в репозиторий НЕ попадает)
 $env:TOKEN='<ТОКЕН>'
 docker compose -f gateway/compose.yaml up -d --build
 ```
@@ -109,9 +109,9 @@ docker compose -f gateway/compose.yaml up -d --build
 
 ```powershell
 # link-демон каждого ПК набирает ХАБ (а не друг друга напрямую):
-python tools/link.py serve --id <pcA|pcB> --token <ТОКЕН> --peer 100.101.230.19:18581
+python tools/link.py serve --id <pcA|pcB> --token <ТОКЕН> --peer <адрес pcA>:18581
 
-# MCP-инструменты (опционально; URL http://100.101.230.19:8809/mcp,
+# MCP-инструменты (опционально; URL http://<адрес pcA>:8809/mcp,
 # Bearer <ТОКЕН>): channel_log, channel_read, channel_state_set,
 # channel_state_get, channel_status
 ```
@@ -180,9 +180,9 @@ python -c "import socket; s=socket.socket(); s.settimeout(8); print(s.connect_ex
 
 ```powershell
 # один проход (задача Windows зовёт именно его)
-python tools/link_watch.py once --id vilmpc --token <ТОКЕН> --peer 100.101.230.19:18581
+python tools/link_watch.py once --id pcA --token <ТОКЕН> --peer <адрес pcA>:18581
 # или циклом, если задача недоступна
-python tools/link_watch.py loop  --id vilmpc --token <ТОКЕН> --peer 100.101.230.19:18581
+python tools/link_watch.py loop  --id pcA --token <ТОКЕН> --peer <адрес pcA>:18581
 ```
 
 Задача Windows (раз в минуту, без админа): `schtasks /Create /TN

@@ -138,7 +138,7 @@ class TestMove(MigrateCase):
         data = json.loads(moved_sidecar.read_text(encoding="utf-8"))
         expected = str(self.dir / "B" / "Автор" / made["media"].name)
         self.assertEqual(data["path"], expected,
-                         "в сайдкарe остался старый путь")
+                         "в сайдкаре остался старый путь")
 
     def test_cancel_keeps_source_and_target_consistent(self):
         made = self.make_library()

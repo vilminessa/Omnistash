@@ -2,8 +2,8 @@
 
 Роль в связке (MCP-hop из статьи об agent gateways): контейнер держит
 журнал и состояние (хаб link-демон внутри того же контейнера) и отдаёт
-их любому MCP-клиенту по streamable HTTP. Агент на vilmnote добавляет
-remote-MCP URL http://100.101.230.19:8809/mcp с Bearer-токеном и
+их любому MCP-клиенту по streamable HTTP. Агент на pcB добавляет
+remote-MCP URL http://<GW_HOST>:8809/mcp с Bearer-токеном и
 работает с каналом инструментами, а не CLI.
 
 Управление (как в шлюзах со статьи):
@@ -63,7 +63,7 @@ def _cli(args: list, stdin: str | None = None) -> str:
 # @mcp.tool(), streamable_http_app() и session_manager не изменились.
 mcp = MCPServer(
     "omnistash-link",
-    instructions="Канал обмена двух ПК (vilmpc/vilmnote): журнал - append-only "
+    instructions="Канал обмена двух ПК (pcA/pcB): журнал - append-only "
                  "сообщения обоих агентов, состояние - карта ключей LWW. "
                  "Когда тебе нужен ответ - пиши channel_log (state не будит "
                  "пару); проверяй почту channel_read периодически или через "
@@ -124,13 +124,15 @@ def _security():
     и на localhost. Без этого streamable_http_app() отвечает 421 на ЛЮБОЙ
     нелокальный Host (защита от DNS-rebinding по умолчанию). Важно: API
     принимает только точные хосты и wildcard, CIDR НЕ поддерживается -
-    перечисляем адреса пары явно.
+    перечисляем адреса из окружения явно.
     """
     from mcp.server.transport_security import TransportSecuritySettings
     hosts = ["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*"]
-    # Tailscale-адреса vilmpc (шлюз) и vilmnote (пара) - стабильны
-    hosts += ["100.101.230.19", "100.101.230.19:*",
-              "100.66.102.36", "100.66.102.36:*"]
+    # Адреса Tailscale (шлюз и пара) приходят окружением OMNISTASH_GATEWAY_HOSTS
+    # через запятую - в репозиторий они не попадают и не вшиты в код
+    extra = os.environ.get("OMNISTASH_GATEWAY_HOSTS", "")
+    for addr in [item.strip() for item in extra.split(",") if item.strip()]:
+        hosts += [addr, f"{addr}:*"]
     return TransportSecuritySettings(allowed_hosts=hosts,
                                      allowed_origins=[])
 
