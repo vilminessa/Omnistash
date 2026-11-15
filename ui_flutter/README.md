@@ -631,9 +631,9 @@ Instrument Sans / Bricolage Grotesque / JetBrains Mono - SIL OFL 1.1) -
   вводом.
 
 Мерки шага (факты прогонов 15.11.2026 на дереве после CL3 `a66448b`):
-`flutter analyze` - No issues found (3.8 с); `debug.bat H` - 13 сьютов
+`flutter analyze` - No issues found (3.8 с); `debug.bat H` - 12 сьютов
 All tests passed, rc0 (сьют настроек peak 950 MB под 4096 MB, мелкие сьюты
-460-733 MB, группы экрана 715-758 MB под 6144 MB); `debug.bat G` - rc0
+460-741 MB, группы экрана 715-758 MB под 6144 MB); `debug.bat G` - rc0
 (сводка называет карточку настроек: полей 72, заглушки виджетов 6);
 `debug.bat I` - release exe пересобран со `settings.dart` (снимок `app.so`),
 53.2 с, peak 1078 MB под 4096 MB, rc0; `python tools/run_tests.py` под
