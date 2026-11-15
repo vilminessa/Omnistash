@@ -91,11 +91,15 @@ DB = ROOT / "app" / "db.py"
 # index.html, и он под сверкой стража. Шаг W3b добавил карточку доступа
 # (serve_card.dart): её подписи - значения i18n, право целей - SCOPE_OF,
 # гейт §5/§7 - WINDOW_ONLY с текстом WINDOW_REASON, привязка - тот же
-# POST /pair без ключа, и он под сверкой стража.
+# POST /pair без ключа, и он под сверкой стража. Шаг W3b шаг 3 добавил
+# карточку хранилищ (storages_card.dart): её подписи - i18n и строки app.js,
+# права мутаций и чтения - SCOPE_OF, проводка - формы тел app/gui.py,
+# отвязка - подсчёт потерь до разрушительной цели, и она под сверкой стража.
 PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "video_card.dart", "access.dart", "player.dart",
                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
-                    "tiles.dart", "settings.dart", "serve_card.dart")
+                    "tiles.dart", "settings.dart", "serve_card.dart",
+                    "storages_card.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -1275,7 +1279,10 @@ def dart_text_constant(text: str, name: str, source: str) -> str:
     match = re.search(rf"const String {name} =\s*((?:'[^']*'\s*\+?\s*)+);", text)
     if not match:
         raise AssertionError(f"в {source} нет константы {name} - текст сверки потерян")
-    return "".join(re.findall(r"'([^']*)'", match.group(1)))
+    # Escape-последовательности в исходнике Dart (`\n` - два символа)
+    # расшифровываются: сверка сравнивает значения, а не запись.
+    return "".join(re.findall(r"'([^']*)'", match.group(1))).replace("\\n", "\n") \
+        .replace("\\t", "\t")
 
 
 def dart_string_list(text: str, name: str, source: str) -> list[str]:
@@ -1631,6 +1638,262 @@ def serve_problems(serve_text: str | None = None, client_text: str | None = None
     if "import 'serve_card.dart'" not in settings:
         problems.append("settings.dart не импортирует serve_card.dart - встройка "
                         "карточки доступа потеряна")
+    built = dart_string_list(settings, "kSettingsWidgetsBuilt", "settings.dart")
+    stubs = dart_settings_widgets(settings)
+    overlap = sorted(set(built) & set(stubs))
+    if overlap:
+        problems.append(f"settings.dart: виджеты {overlap} построены и имеют заглушку "
+                        "одновременно - заглушка пряжет построенную карточку")
+    return problems
+
+
+# -- карточка хранилищ (W3b, шаг 3): тексты канона, права и два шага отвязки ---
+
+STORAGES_FILE = LIB / "storages_card.dart"
+
+# Подписи карточки, которые лежат в словаре бэкенка (app/i18n.py).
+STORAGE_TEXT_KEYS = {
+    "kStoragePathLabel": "storage.path.label",
+    "kStoragePathApply": "storage.path.apply",
+    "kStoragePathNone": "storage.path.none",
+    "kStoragePathTip": "storage.path.tip",
+    "kStorageAdd": "storage.add.label",
+    "kStorageCheck": "storage.check.label",
+    "kStorageClientNote": "storage.client.note",
+}
+
+# Строки канона виджета и его обработчиков (ui_src/app.js: storagesHtml,
+# storage_*). Соседние литералы склеиваются: длинная подпись пишется частями.
+STORAGE_JS_TEXTS = {
+    "kStoragesEmpty":
+        "Хранилищ нет. Добавьте папку, в которую будете скачивать и которую "
+        "будем индексировать.",
+    "kStorageEnableOn": "включить",
+    "kStorageEnableOff": "отключить",
+    "kStorageDefault": "по умолчанию",
+    "kStorageDetach": "отвязать",
+    "kStorageRestore": "вернуть",
+    "kStorageForget": "забыть навсегда",
+    "kStateAvailable": "доступно",
+    "kStateUnavailable": "недоступно",
+    "kStateDetached": "отвязано",
+    "kNoMedium": "нет носителя",
+    "kFreeSuffix": " свободно",
+    "kNoSize": "—",
+    "kChecking": "Проверяем…",
+    "kMoved": "Переехало файлов: ",
+    "kMovedPresent": ", найдено на месте: ",
+    "kDetachedToastHead": "Отвязано «",
+    "kDetachedToastRemoved": "»: забыто файлов ",
+    "kKeptTrace": ", след остался",
+    "kRestoredToast":
+        "Возвращено - запустите переиндексацию, чтобы вернуть файлы",
+    "kAlreadyAdded": "Это хранилище уже добавлено",
+    "kAddedToast": "Хранилище добавлено: ",
+    "kRestorePromptHead": "Папка уже была в библиотеке как «",
+    "kRestorePromptTail":
+        "».\n\nВернуть её? Файлы восстановятся при переиндексации, без перекачки.",
+    "kRestoredNamedTail": "» возвращено - запустите переиндексацию",
+    "kMovedPromptHead": "Это хранилище «",
+    "kMovedPromptMiddle": "», но раньше оно лежало по другому пути:\n",
+    "kMovedPromptTail":
+        "\n\nУказать новый путь? Файлы перепривяжу, ничего не перекачивая.",
+    "kForgetPrompt":
+        "Удалить след папки совсем? Восстановить её после этого получится "
+        "только обычной переиндексацией.",
+    "kDetachPromptHead": "Отвязать «",
+    "kDetachPromptFiles": "»?\n\nБудет забыто файлов: ",
+    "kDetachPromptDetached": "\nВидео останется без файла («откреплено»): ",
+    "kDetachPromptLocal":
+        "\nБудут удалены как локальные (без площадочной личности): ",
+    "kDetachPromptKept": "\nКопия в другом хранилище не пострадает: ",
+    "kDetachPromptAsk": "\n\nОтвязать?",
+    "kTracePrompt":
+        "Оставить след папки?\n\nОК - оставить след: при следующем добавлении "
+        "я узнаю папку и предложю вернуть её без перекачки.\nОтмена - забыть "
+        "совсем: не останется ничего, восстановление будет только обычной "
+        "переиндексацией.",
+}
+
+# Подписи кнопок диалога: канон спрашивает native confirm («ОК»/«Отмена»),
+# Flutter читает имя ветки словами из того же текста - сверка ведёт
+# регистронезависимое вхождение, а не равенство.
+STORAGE_JS_LABELS = {
+    "kTraceAccept": "оставить след",
+    "kTraceDecline": "забыть совсем",
+    "kForgetAccept": "удалить след",
+}
+
+# Имена, которые не являются текстом состояния: права и заметка карточки.
+STORAGE_NON_TEXT_NAMES = {"kStorageScope", "kStorageReadScope", "kStoragesPending"}
+
+
+def js_flat(js: str) -> str:
+    """Склейка соседних строковых литералов JS (`'a' + "b"` и переносы) и
+    расшифровка escape-последовательностей (`\n` в исходнике - два символа,
+    а в значении строки - перевод строки): длинная подпись канона читается
+    целиком, а не первой частью."""
+    flat = re.sub(r"(['\"])\s*\+\s*(['\"])", "", js)
+    flat = re.sub(r"(['\"])\s*\n\s*(['\"])", "", flat)
+    return flat.replace("\\n", "\n").replace("\\t", "\t")
+
+
+def storages_problems(card_text: str | None = None,
+                      settings_text: str | None = None) -> list[str]:
+    """Карточка хранилищ (W3b, шаг 3) сверена с каноном: подписи - словарь
+    бэкенка и строки ui_src/app.js, право мутаций - SCOPE_OF storage_*,
+    право чтения - SCOPE_OF storages_list и storage_preview_detach, проводка
+    `{id, enabled}`, `{id, path}`, `{id, keep_trace}` и `{path}`, пустой путь
+    назван до запроса, отвязка спрашивает подсчёт до разрушительной цели,
+    диалоги ведут вход на «Отклонить» (§3.8), проводника папки нет (§2, §4),
+    непрочитанный список назван подписью, а не «Хранилищ нет»."""
+    if card_text is None:
+        if not STORAGES_FILE.is_file():
+            return ["storages_card.dart не построен: карточка хранилищ "
+                    "(W3b, шаг 3) отсутствует - §8: путь, доступность и "
+                    "отвязка не видны у человека с правом sources"]
+        card_text = STORAGES_FILE.read_text(encoding="utf-8")
+    settings = (settings_text if settings_text is not None
+                else SETTINGS_FILE.read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    problems: list[str] = []
+
+    for name, key in STORAGE_TEXT_KEYS.items():
+        if not i18n.has(key):
+            problems.append(f"i18n не имеет ключа {key} (константа {name}) - "
+                            "сверка текста карточки хранилищ потеряла источник")
+            continue
+        if dart_text_constant(card_text, name, "storages_card.dart") != i18n.t(key, "ru"):
+            problems.append(f"storages_card.dart: {name} != i18n {key} - карточка "
+                            "называет состояние словами, которых сервер не выдаёт")
+
+    for name, needle in STORAGE_JS_TEXTS.items():
+        if needle not in flat:
+            problems.append(f"ui_src/app.js не содержит текст {needle!r} - сверка "
+                            "карточки хранилищ потеряла источник канона")
+            continue
+        if dart_text_constant(card_text, name, "storages_card.dart") != needle:
+            problems.append(f"storages_card.dart: {name} != канон app.js "
+                            f"({needle!r}) - два клиента называют одно состояние "
+                            "разными словами")
+
+    for name, needle in STORAGE_JS_LABELS.items():
+        if needle.lower() not in flat.lower():
+            problems.append(f"ui_src/app.js не содержит текст {needle!r} - сверка "
+                            "имени ветки диалога потеряла источник канона")
+            continue
+        if needle.lower() not in dart_text_constant(card_text, name,
+                                                    "storages_card.dart").lower():
+            problems.append(f"storages_card.dart: {name} не называет ветку канона "
+                            f"({needle!r}) - кнопка диалога обещала бы не то решение")
+
+    declared = re.findall(r"const String (\w+) =\s*'[^']*", card_text)
+    known = (set(STORAGE_TEXT_KEYS) | set(STORAGE_JS_TEXTS) | set(STORAGE_JS_LABELS)
+             | STORAGE_NON_TEXT_NAMES)
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"storages_card.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (i18n или строки app.js) - клиент выдумал "
+                        "текст состояния (§8)")
+    pending = dart_text_constant(card_text, "kStoragesPending", "storages_card.dart")
+    if "storages_list" not in pending:
+        problems.append("storages_card.dart: подпись «не прочитано» не называет цель "
+                        "storages_list - пустота выглядела бы «Хранилищ нет» (§8)")
+    if "Хранилищ нет" in pending:
+        problems.append("storages_card.dart: подпись непрочитанного списка обещает "
+                        "«Хранилищ нет» - молчание прочиталось бы пустым списком")
+
+    # Права: мутации и чтение берутся из карты бэкенка, не с головы.
+    write_scope = dart_text_constant(card_text, "kStorageScope", "storages_card.dart")
+    read_scope = dart_text_constant(card_text, "kStorageReadScope",
+                                    "storages_card.dart")
+    for target in dart_string_list(card_text, "kStorageWriteTargets", "storages_card.dart"):
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - карточка "
+                            "хранилищ шлёт цель, которой нет на сервере")
+            continue
+        if required != write_scope:
+            problems.append(f"цель {target}: право карточки {write_scope!r} != "
+                            f"SCOPE_OF {required!r} - запись ушла бы без подписанного права")
+    for target in dart_string_list(card_text, "kStorageReadTargets", "storages_card.dart"):
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - чтение "
+                            "списка хранилищ не имеет источника права")
+            continue
+        if required != read_scope:
+            problems.append(f"цель {target}: право чтения {read_scope!r} != SCOPE_OF "
+                            f"{required!r} - список читался бы без подписанного права")
+    if "access.has(kStorageScope)" not in card_text:
+        problems.append("карточка хранилищ не подписывает право sources до запроса - "
+                        "запись чужой рукой ушла бы на сервер молча (§8)")
+    if "access.has(kStorageReadScope)" not in card_text:
+        problems.append("карточка хранилищ не подписывает право read до чтения "
+                        "списка - отказ сервера не был бы назван до обращения")
+
+    # Проводка канона (app/gui.py): формы тел те же, что у браузера.
+    for needle, reason in (
+        ("{'id': storage['id'], 'enabled': !enabled}",
+         "проводка storage_enable не {id, enabled} - сервер не понял бы переключение"),
+        ("{'id': storage['id'], 'path': path}",
+         "проводка storage_set_path не {id, path} - путь не записался бы"),
+        ("{'id': storage['id'], 'keep_trace': keepTrace}",
+         "проводка storage_detach не {id, keep_trace} - след папки решался бы молча"),
+        ("{'path': path}", "проводка storage_add не {path} - папка не добавлена бы"),
+        ("{'id': storage['id']}",
+         "проводка целей хранилищ не имеет {id} - сервер не понял бы, какую строку править"),
+    ):
+        if needle not in card_text:
+            problems.append(f"storages_card.dart: {reason} (app/gui.py: storage_*)")
+    if "'pick_folder'" in card_text or "путь…" in card_text:
+        problems.append("storages_card.dart зовёт проводник папки - диалог папки "
+                        "удалён с переложением запуска (§2, §4): цель отказана "
+                        "«доступно только на сервере», а путь пишется текстом")
+    if "kStoragePathTip" not in card_text:
+        problems.append("карточка хранилищ не называет, что проводник решает сервер "
+                        "(i18n storage.path.tip) - поле пути выглядело бы диалогом")
+    apply_block = _dart_body(card_text, "_applyPath", "storages_card.dart")
+    none_at = apply_block.find("kStoragePathNone")
+    call_at = apply_block.find("'storage_set_path'")
+    if none_at < 0:
+        problems.append("storages_card.dart: пустой путь не назван вовсе - "
+                        "пустое поле ушло бы на сервер молча (§8, канон 5110)")
+    elif none_at > call_at:
+        problems.append("storages_card.dart: пустой путь назван после запроса - "
+                        "отказ должен звучать до обращения (§8, канон 5110)")
+    detach_body = _dart_body(card_text, "_detach", "storages_card.dart")
+    preview_block = detach_body.find("'storage_preview_detach'")
+    detach_block = detach_body.find("'storage_detach'")
+    if preview_block < 0 or detach_block < 0 or preview_block > detach_block:
+        problems.append("storages_card.dart: отвязка не спросила подсчёт потерь "
+                        "до разрушительной цели - диалог не назвал бы, что забыто (§3.8)")
+
+    # Диалоги §3.8: разрушительные цели ведут вход на «Отклонить».
+    if "exitName: 'decline'" not in card_text:
+        problems.append("карточка хранилищ не ведёт вход диалога на «Отклонить» - "
+                        "отвязка или Forget приняли бы решение по Enter (§3.8)")
+    if "liveRegion: true" not in card_text:
+        problems.append("карточка хранилищ не live-region для подписи состояния - "
+                        "перестроение списка AT не прочитает (канон .notice aria-live)")
+    if "humanSizeOf" not in card_text:
+        problems.append("карточка хранилищ не читает humanSize канона - размер "
+                        "свободного места был бы выдуман числом")
+    if re.search(r"\$kFreeSuffix", card_text) is None:
+        problems.append("карточка хранилищ не называет суффикс канона « свободно» - "
+                        "число без подписи читалось бы как размер файла")
+
+    # Встройка: виджет построен, заглушки его не пряжут, подпись поля названа.
+    if "StoragesCard" not in settings:
+        problems.append("settings.dart не встраивает StoragesCard - карточка "
+                        "хранилищ не видна (§8)")
+    if "import 'storages_card.dart'" not in settings:
+        problems.append("settings.dart не импортирует storages_card.dart - встройка "
+                        "карточки хранилищ потеряна")
+    if "rows.add(_widgetHeading(entry))" not in settings:
+        problems.append("settings.dart не подписывает transient-виджет строкой схемы "
+                        "(label и hint) - виджет рисовался бы без имени поля")
     built = dart_string_list(settings, "kSettingsWidgetsBuilt", "settings.dart")
     stubs = dart_settings_widgets(settings)
     overlap = sorted(set(built) & set(stubs))
@@ -2773,6 +3036,7 @@ def problems() -> list[str]:
     out += route_problems()
     out += canon_texts_problems()
     out += serve_problems()
+    out += storages_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     return out
@@ -2825,7 +3089,17 @@ def main(argv: list[str]) -> int:
           f"окно-только целей {len(scopes.WINDOW_ONLY)} гейтится по человеку у сервера с "
           "текстом WINDOW_REASON (§5, §7), привязка - тот же POST /pair без ключа "
           "телом [{code}], адрес «у этой машины» - тот же LOOPBACK_HOSTS, согласие "
-          "- галка до «Принять» (§3.8), значений токенов на экране нет (§8)")
+          f"- галка до «Принять» (§3.8), значений токенов на экране нет (§8); карточка "
+          f"хранилищ (W3b шаг 3): подписей {len(STORAGE_TEXT_KEYS) + len(STORAGE_JS_TEXTS) + len(STORAGE_JS_LABELS)} "
+          f"сверено со словарём и строками app.js, целей "
+          f"{len(dart_string_list(STORAGES_FILE.read_text(encoding='utf-8'), 'kStorageWriteTargets', 'storages_card.dart'))} "
+          f"под право "
+          f"{dart_text_constant(STORAGES_FILE.read_text(encoding='utf-8'), 'kStorageScope', 'storages_card.dart')} "
+          f"и целей чтения под {dart_text_constant(STORAGES_FILE.read_text(encoding='utf-8'), 'kStorageReadScope', 'storages_card.dart')}, "
+          "проводка {id, enabled} / {id, path} / {id, keep_trace} / {path}, пустой "
+          "путь назван до запроса, отвязка спрашивает подсчёт до разрушительной "
+          "цели, вход диалога - «Отклонить» (§3.8), проводника папки нет (§2, §4), "
+          "непрочитанный список назван подписью, а не «Хранилищ нет» (§8)")
     return 0
 
 

@@ -81,7 +81,11 @@
     часть caption, снятый гейт «только у сервера», /pair с предъявленным ключом
     или с другим телом, сдвинутый список loopback-адресов, напечатанное значение
     токена, «Принять» без галки и построенный виджет под заглушкой дают отказ
-    с текстом, а не молчание.
+    с текстом, а не молчание; на шаге W3b шаг 3 - выдуманный текст карточки
+    хранилищ, сменённое право мутаций, обещание «Хранилищ нет» из молчания,
+    отвязка без подсчёта потерь, пустой путь названный после запроса,
+    вернувшийся проводник папки, диалог с дефолтом «принять» и форма тела
+    `storage_enable` - каждый назван отказом.
 """
 
 import pathlib
@@ -479,10 +483,12 @@ class FlutterMirrorTest(unittest.TestCase):
         # страж назвал бы их отсутствие как расхождение, а не литералы в
         # theme.dart (факт: grid_cells/bulk_bar/dialog_trap добавлены в
         # PRODUCTION_FILES на шаге 4, tiles.dart - на шаге 4б, settings.dart -
-        # на шаге W3а, serve_card.dart - на шаге W3b).
+        # на шаге W3а, serve_card.dart - на шаге W3b шаг 2, storages_card.dart -
+        # на шаге W3b шаг 3).
         for name in ("video_card.dart", "access.dart", "player.dart",
                      "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
-                     "tiles.dart", "settings.dart", "serve_card.dart"):
+                     "tiles.dart", "settings.dart", "serve_card.dart",
+                     "storages_card.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -1496,10 +1502,10 @@ class ServeMirrorTest(unittest.TestCase):
     def test_built_serve_widget_under_stub_is_named(self):
         broken = _patch(self.settings,
                         "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_storages':",
+                        "<String, String>{\n  '_refresh_meta':",
                         "const Map<String, String> kSettingsWidgetsNotBuilt = "
                         "<String, String>{\n  '_serve_access':\n"
-                        "      'Карточка доступа не построена: волна W3b.',\n  '_storages':")
+                        "      'Карточка доступа не построена: волна W3b.',\n  '_refresh_meta':")
         problems = mirror.serve_problems(settings_text=broken)
         self.assertTrue(any("пряжет построенную карточку" in line for line in problems),
                         problems)
@@ -1508,8 +1514,8 @@ class ServeMirrorTest(unittest.TestCase):
 
     def test_built_widget_list_missing_is_named(self):
         broken = _patch(self.settings,
-                        "const Set<String> kSettingsWidgetsBuilt = "
-                        "<String>{'_serve_access'};\n", "")
+                        "const Set<String> kSettingsWidgetsBuilt = <String>{\n"
+                        "  '_serve_access', '_storages',\n};\n", "")
         problems = mirror.settings_problems(broken)
         self.assertTrue(any("kSettingsWidgetsBuilt" in line for line in problems), problems)
 
@@ -1519,6 +1525,143 @@ class ServeMirrorTest(unittest.TestCase):
                         "widget.onReload));",
                         "rows.add(_widgetStub(entry));")
         problems = mirror.serve_problems(settings_text=broken)
+        self.assertTrue(any("не встраивает" in line for line in problems), problems)
+
+
+class StoragesMirrorTest(unittest.TestCase):
+    """Карточка хранилищ (W3b, шаг 3): подписи - словарь бэкенка и строки
+    канона app.js, право мутаций - SCOPE_OF storage_*, право чтения -
+    SCOPE_OF storages_list и storage_preview_detach, проводка - формы тел
+    app/gui.py, пустой путь назван до запроса, отвязка - подсчёт до
+    разрушительной цели, проводника папки нет (§2, §4)."""
+
+    def setUp(self) -> None:
+        self.card = mirror.STORAGES_FILE.read_text(encoding="utf-8")
+        self.settings = mirror.SETTINGS_FILE.read_text(encoding="utf-8")
+
+    def test_storages_card_matches_canonical(self):
+        self.assertEqual(mirror.storages_problems(), [], mirror.storages_problems())
+        flat = mirror.js_flat(mirror.JS.read_text(encoding="utf-8"))
+        for name, key in mirror.STORAGE_TEXT_KEYS.items():
+            self.assertEqual(mirror.dart_text_constant(self.card, name, "storages_card.dart"),
+                             i18n.t(key, "ru"), f"{name} != i18n {key}")
+        for name, needle in mirror.STORAGE_JS_TEXTS.items():
+            self.assertIn(needle, flat, f"канон app.js потерял текст {needle!r}")
+            self.assertEqual(mirror.dart_text_constant(self.card, name, "storages_card.dart"),
+                             needle, f"{name} != канон app.js")
+        for name, needle in mirror.STORAGE_JS_LABELS.items():
+            self.assertIn(needle.lower(), flat.lower(),
+                          f"канон app.js не имеет ветки {needle!r}")
+            self.assertIn(needle.lower(),
+                          mirror.dart_text_constant(self.card, name,
+                                                    "storages_card.dart").lower(),
+                          f"{name} не называет ветку канона")
+        write = mirror.dart_text_constant(self.card, "kStorageScope", "storages_card.dart")
+        read = mirror.dart_text_constant(self.card, "kStorageReadScope",
+                                         "storages_card.dart")
+        self.assertEqual(write, "sources")
+        self.assertEqual(read, "read")
+        for target in mirror.dart_string_list(self.card, "kStorageWriteTargets",
+                                              "storages_card.dart"):
+            self.assertEqual(scopes.scope_for(target), write, target)
+        for target in mirror.dart_string_list(self.card, "kStorageReadTargets",
+                                              "storages_card.dart"):
+            self.assertEqual(scopes.scope_for(target), read, target)
+
+    def test_storages_empty_line_names_server_source(self):
+        """Непрочитанный список не обещает «Хранилищ нет» и называет цель."""
+        pending = mirror.dart_text_constant(self.card, "kStoragesPending",
+                                            "storages_card.dart")
+        self.assertIn("storages_list", pending)
+        self.assertNotIn("Хранилищ нет", pending)
+
+    def test_storages_text_drift_is_named(self):
+        broken = _patch(self.card, "const String kStorageCheck = 'Проверить доступность';",
+                        "const String kStorageCheck = 'Перепроверить носители';")
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("kStorageCheck" in line for line in problems), problems)
+
+    def test_invented_storages_text_is_named(self):
+        broken = self.card + ("\nconst String kStorageBusyNote = "
+                              "'папка занята другим процессом';\n")
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("kStorageBusyNote" in line and "пары" in line
+                            for line in problems),
+                        f"выдуманный текст карточки хранилищ не назван: {problems}")
+
+    def test_storage_scope_drift_is_named(self):
+        broken = _patch(self.card, "const String kStorageScope = 'sources';",
+                        "const String kStorageScope = 'server_config';")
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("storage_enable" in line and "SCOPE_OF" in line
+                            for line in problems), problems)
+
+    def test_pending_line_promising_empty_is_named(self):
+        broken = _patch(self.card, "const String kStoragesPending =\n"
+                                   "    'хранилища не прочитаны - список пуст до ответа сервера (цель '\n"
+                                   "    'storages_list)';",
+                        "const String kStoragesPending = 'Хранилищ нет до ответа сервера';")
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("обещает" in line for line in problems), problems)
+
+    def test_detach_without_preview_is_named(self):
+        broken = _patch(self.card,
+                        "          'storage_preview_detach', <String, Object?>{'id': storage['id']});",
+                        "          'storage_check', null);")
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("не спросила подсчёт" in line for line in problems), problems)
+
+    def test_empty_path_named_after_request_is_named(self):
+        body = mirror._dart_body(self.card, "_applyPath", "storages_card.dart")
+        moved = body.replace("    if (path.isEmpty) {\n"
+                             "      // Тот же канон: пустой путь назван причиной до запроса (§8).\n"
+                             "      _notify(kStoragePathNone);\n"
+                             "      return;\n"
+                             "    }\n", "")
+        broken = self.card.replace(body, moved)
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("пустой путь" in line for line in problems), problems)
+
+    def test_folder_picker_returned_is_named(self):
+        broken = _patch(self.card, "    final String path = _newPath.text.trim();",
+                        "    final String path = (await widget.facade.call('pick_folder'))"
+                        "['path'].toString();")
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("проводник папки" in line for line in problems), problems)
+
+    def test_dialog_default_becomes_accept_is_named(self):
+        """§3.8: разрушительная ветка не принимается по Enter."""
+        broken = _patch(self.card, "exitName: 'decline',", "exitName: 'accept',")
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("«Отклонить»" in line for line in problems), problems)
+
+    def test_enable_body_form_drift_is_named(self):
+        broken = _patch(self.card,
+                        "{'id': storage['id'], 'enabled': !enabled}",
+                        "{'id': storage['id'], 'enabled': enabled}")
+        problems = mirror.storages_problems(broken)
+        self.assertTrue(any("storage_enable" in line and "не {id, enabled}" in line
+                            for line in problems), problems)
+
+    def test_built_storages_widget_under_stub_is_named(self):
+        broken = _patch(self.settings,
+                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                        "<String, String>{\n  '_refresh_meta':",
+                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                        "<String, String>{\n  '_storages':\n"
+                        "      'Карточка хранилищ не построена: волна W3b.',\n  '_refresh_meta':")
+        problems = mirror.storages_problems(settings_text=broken)
+        self.assertTrue(any("пряжет построенную карточку" in line for line in problems),
+                        problems)
+        self.assertTrue(any("одновременно" in line
+                            for line in mirror.settings_problems(broken)), problems)
+
+    def test_storages_wiring_missing_is_named(self):
+        broken = _patch(self.settings,
+                        "rows.add(StoragesCard(facade: widget.facade, onReload: "
+                        "widget.onReload));",
+                        "rows.add(_widgetStub(entry));")
+        problems = mirror.storages_problems(settings_text=broken)
         self.assertTrue(any("не встраивает" in line for line in problems), problems)
 
 

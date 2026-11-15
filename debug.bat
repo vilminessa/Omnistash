@@ -277,6 +277,14 @@ rem не зависает на старом списке ключей и не н
 python ..\tools\run_capped.py --cmd "flutter test test\serve_card_test.dart" --max-mem-mb 4096
 set "rc=%errorlevel%"
 if not "%rc%"=="0" (cd .. & goto after)
+rem W3b шаг 3: карточка хранилищ - 16 проверок (15 widget + 1 pure по подписям
+rem строки). Отвязка требует подсчёт потерь до разрушительной цели (два диалога
+rem по §3.8: вход на «Отклонить»), путь пишется текстом (проводник удалён с
+rem окном, §2 и §4), сводки записей печатаются после перечитывания списка -
+rem карточка не зависает на старом состоянии и не молчит после записи.
+python ..\tools\run_capped.py --cmd "flutter test test\storages_card_test.dart" --max-mem-mb 4096
+set "rc=%errorlevel%"
+if not "%rc%"=="0" (cd .. & goto after)
 rem Экран библиотеки разделён на группы (test/harness.dart + 6 файла): изолятор
 rem живёт на весь файл и копится линейно по тестам - один файл 34 теста дал
 rem 12708 MB commit (факт прогона при потолке 12288), а группа пометок с

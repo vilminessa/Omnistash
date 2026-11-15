@@ -41,7 +41,9 @@ import 'package:flutter/material.dart';
 
 import 'access.dart';
 import 'api_client.dart';
+import 'dialog_trap.dart' show dialogHint;
 import 'serve_card.dart';
+import 'storages_card.dart';
 import 'theme.dart';
 
 /// Право записи настроек (app/http/scopes.py: SCOPE_OF save_setting).
@@ -76,19 +78,16 @@ const Map<String, String> kFlutterAppliedNotes = <String, String>{
 
 /// Построенные виджеты карточки (страж сверяет: transient-ключи схемы =
 /// построенные виджеты + названные заглушки, ничего не пропущено молча).
-/// Доступ по HTTPS построен на шаге W3b (`serve_card.dart`).
-const Set<String> kSettingsWidgetsBuilt = <String>{'_serve_access'};
+/// Доступ по HTTPS построен на шаге W3b шаг 2 (`serve_card.dart`),
+/// хранилища - на шаге W3b шаг 3 (`storages_card.dart`).
+const Set<String> kSettingsWidgetsBuilt = <String>{
+  '_serve_access', '_storages',
+};
 
 /// Заглушки transient-виджетов: каждый называет, что должно войти в
 /// карточку и на какой волне (страж сверяет ключи со схемой и требует
 /// «волна W\d» в тексте - молча «не построено» выглядело бы полным экраном).
 const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{
-  '_storages':
-      'Карточка хранилищ не построена: волна W3b. Должна войти: список '
-      'storages_list (метка, состояние, доступность носителя) с целями '
-      'storage_enable/storage_detach/storage_forget/storage_check/'
-      'storage_set_path под право sources (app/http/scopes.py); поле пути '
-      'вместо диалога папки (диалог удалён с окном, §4).',
   '_refresh_meta':
       'Кнопка «Метаданные с площадки» не построена: волна W3b. Должны войти '
       'refresh_meta_start/refresh_meta_stop под право sources с ходом '
@@ -885,6 +884,10 @@ class _SettingsHomeState extends State<SettingsHome> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         TextField(
+          // Стабильный ключ поля: тесты находят поле по ключу схемы, а не
+          // индексом - карточки виджетов (доступ, хранилища) добавляют свои
+          // поля, и индекс съезжает молча.
+          key: ValueKey<String>('field-$key'),
           controller: controller,
           keyboardType: numeric ? TextInputType.number : TextInputType.text,
           obscureText: secret,
@@ -911,6 +914,24 @@ class _SettingsHomeState extends State<SettingsHome> {
         ...suffix,
       ],
     ));
+  }
+
+  /// Заголовок построенного transient-виджета: подпись поля из зеркала и
+  /// подсказка схемы - тот же канон `renderField` (label + field-hint над
+  /// контролем), молча «без имени поле» не рисуется.
+  Widget _widgetHeading(Map<String, Object?> entry) {
+    final Object? hint = entry['hint'];
+    final List<Widget> parts = <Widget>[
+      Text(entry['label'] as String, style: Theme.of(context).textTheme.titleMedium),
+      SizedBox(height: kMetrics.s2),
+    ];
+    if (hint is String && hint.isNotEmpty) {
+      parts.add(dialogHint(context, hint));
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: kMetrics.s3),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: parts),
+    );
   }
 
   Widget _widgetStub(Map<String, Object?> entry) {
@@ -1000,15 +1021,26 @@ class _SettingsHomeState extends State<SettingsHome> {
         case 'str':
           rows.add(_textField(entry));
         case 'serve':
-          // Карточка доступа по HTTPS построена на шаге W3b (serve_card.dart):
-          // состояние слушателя, согласие, ключи и код привязки (§5, §7).
+          // Карточка доступа по HTTPS построена на шаге W3b шаг 2
+          // (serve_card.dart): состояние слушателя, согласие, ключи и код
+          // привязки (§5, §7).
           if (entry['key'] == '_serve_access') {
+            rows.add(_widgetHeading(entry));
             rows.add(ServeAccessCard(facade: widget.facade, onReload: widget.onReload));
           } else {
             rows.add(_widgetStub(entry));
           }
           break;
         case 'storages':
+          // Карточка хранилищ построена на шаге W3b шаг 3
+          // (storages_card.dart): путь текстом, доступность решает сервер (§8).
+          if (entry['key'] == '_storages') {
+            rows.add(_widgetHeading(entry));
+            rows.add(StoragesCard(facade: widget.facade, onReload: widget.onReload));
+          } else {
+            rows.add(_widgetStub(entry));
+          }
+          break;
         case 'action':
         case 'account':
           rows.add(_widgetStub(entry));

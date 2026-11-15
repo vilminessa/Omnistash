@@ -71,6 +71,12 @@ class FakeFacade implements Facade {
     this.storages = const <Map<String, Object?>>[],
     this.defaultStorage = '',
     this.storagesRefusal,
+    this.previewCounts,
+    this.detachCounts,
+    this.addHint = '',
+    this.addStorage,
+    this.storageWriteRefusal,
+    this.checkBusy = false,
     this.queued = 1,
     this.enqueueRefusal,
     this.bulkQueued,
@@ -105,7 +111,12 @@ class FakeFacade implements Facade {
       'ok': true, 'paired': true, 'token': 'мок-выданный-ключ',
       'scopes': <String>['read', 'watch'],
     },
-  }) : _http = httpMode, _state = serveState;
+  }) : _http = httpMode, _state = serveState,
+       _rows = <Map<String, Object?>>[
+         for (final Map<String, Object?> row in storages)
+           Map<String, Object?>.from(row),
+       ],
+       _default = defaultStorage;
 
   final String theme;
   final double fontSize;
@@ -203,6 +214,27 @@ class FakeFacade implements Facade {
   final int pairStatus;
   final Map<String, Object?> pairBody;
 
+  /// Живые хранилища мока: бэкенд меняет строки и перечитывает список
+  /// (app/gui.py `_touch()`), поэтому мок правит `_rows`, а не возвращает
+  /// один и тот же список навсегда - иначе карточка зависла бы на старом
+  /// состоянии после «отвязать» или «включить».
+  final List<Map<String, Object?>> _rows;
+  String _default;
+  /// Подсчёт отвязки (`storage_preview_detach`) и ответ `storage_detach` -
+  /// числа бэкенка; отказ цели - текст `storageWriteRefusal` внутри 200.
+  final Map<String, Object?>? previewCounts;
+  final Map<String, Object?>? detachCounts;
+  /// hint от `storage_add`: '', 'already', 'detached', 'known_root'.
+  final String addHint;
+  final Map<String, Object?>? addStorage;
+  final String? storageWriteRefusal;
+  final bool checkBusy;
+
+  /// Проводка целей хранилищ: тело каждого вызова `storage_*` (кроме
+  /// чтения списка, которое видно по `calls`) - тест сверяет форму с
+  /// каноном (app/gui.py), а не «по ощущению».
+  final List<Map<String, Object?>> storageRequests = <Map<String, Object?>>[];
+
   /// Живое состояние доступа: бэкенд перечитывает его после согласия и отзыва
   /// (app/gui.py возвращает свежий снимок в `serve`, реестр ключей после
   /// отзыва пустеет), поэтому мок перечитывает `_state`, а не возвращает
@@ -280,6 +312,14 @@ class FakeFacade implements Facade {
     return null;
   }
 
+  /// Строка хранилища по метке: мок живёт в `_rows`, как реестр бэкенка.
+  Map<String, Object?>? _storageById(Object? id) {
+    for (final Map<String, Object?> row in _rows) {
+      if (row['id'] == id) return row;
+    }
+    return null;
+  }
+
   @override
   Future<Map<String, Object?>> call(String name, Object? arg) async {
     calls.add(name);
@@ -338,9 +378,140 @@ class FakeFacade implements Facade {
           return <String, Object?>{'error': storagesRefusal!};
         }
         return <String, Object?>{
-          'storages': storages,
-          'default_storage_id': defaultStorage,
+          'storages': _rows,
+          'default_storage_id': _default,
         };
+      case 'storage_enable': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        storageRequests.add(request);
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        final Map<String, Object?>? row = _storageById(request['id']);
+        if (row == null) return <String, Object?>{'error': 'Хранилище не найдено'};
+        row['enabled'] = request['enabled'] == true ? 1 : 0;
+        return <String, Object?>{'ok': true, 'storage': row};
+      }
+      case 'storage_set_default': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        storageRequests.add(request);
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        final Map<String, Object?>? row = _storageById(request['id']);
+        if (row == null || row['status'] != 'active') {
+          return <String, Object?>{'error': 'Хранилище не найдено или отвязано'};
+        }
+        _default = '${request['id']}';
+        return <String, Object?>{'ok': true, 'default_storage_id': _default};
+      }
+      case 'storage_set_path': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        storageRequests.add(request);
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        final Map<String, Object?>? row = _storageById(request['id']);
+        if (row == null) return <String, Object?>{'error': 'Хранилище не найдено'};
+        final String path = '${request['path'] ?? ''}';
+        final String old = '${row['path'] ?? ''}';
+        row['path'] = path;
+        return <String, Object?>{
+          'ok': true, 'files': 3, 'present': 2, 'old_path': old, 'new_path': path,
+        };
+      }
+      case 'storage_preview_detach': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        storageRequests.add(request);
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        final Map<String, Object?>? row = _storageById(request['id']);
+        if (row == null) return <String, Object?>{'error': 'Хранилище не найдено'};
+        return <String, Object?>{
+          'label': row['label'], 'files': 5, 'detached': 2,
+          'local_deleted': 3, 'kept_elsewhere': 2,
+          ...?previewCounts,
+        };
+      }
+      case 'storage_detach': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        storageRequests.add(request);
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        final Map<String, Object?>? row = _storageById(request['id']);
+        if (row == null) return <String, Object?>{'error': 'Хранилище не найдено'};
+        row['status'] = 'detached';
+        row['available'] = 0;
+        return <String, Object?>{
+          'label': row['label'], 'files_removed': 5, 'local_deleted': 3,
+          'detached': 2, 'kept_trace': request['keep_trace'] == true,
+          ...?detachCounts,
+        };
+      }
+      case 'storage_restore': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        storageRequests.add(request);
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        final Map<String, Object?>? row = _storageById(request['id']);
+        if (row == null) return <String, Object?>{'error': 'Хранилище не найдено'};
+        if (row['status'] != 'detached') {
+          return <String, Object?>{'error': 'Хранилище не отвязано'};
+        }
+        row['status'] = 'active';
+        row['enabled'] = 1;
+        return <String, Object?>{'ok': true, 'storage': row};
+      }
+      case 'storage_forget': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        storageRequests.add(request);
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        final Map<String, Object?>? row = _storageById(request['id']);
+        if (row == null) return <String, Object?>{'error': 'Хранилище не найдено'};
+        if (row['status'] != 'detached') {
+          return <String, Object?>{'error': 'Сначала отвяжите хранилище'};
+        }
+        _rows.removeWhere((Map<String, Object?> item) => item['id'] == request['id']);
+        return <String, Object?>{'ok': true, 'label': row['label']};
+      }
+      case 'storage_add': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        storageRequests.add(request);
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        final String path = '${request['path'] ?? ''}'.trim();
+        if (path.isEmpty) return <String, Object?>{'error': 'Не выбрана папка'};
+        if (addHint.isNotEmpty) {
+          return <String, Object?>{
+            'hint': addHint,
+            'storage': addStorage ??
+                <String, Object?>{'id': 'st_old', 'label': 'Мок старое',
+                  'path': path, 'status': 'detached', 'enabled': 0,
+                  'available': 0, 'free_bytes': null},
+          };
+        }
+        final Map<String, Object?> created = <String, Object?>{
+          'id': 'st_new', 'label': path.split('\\').last, 'path': path,
+          'status': 'active', 'enabled': 1, 'available': 1, 'free_bytes': 200000,
+        };
+        _rows.add(created);
+        if (_default.isEmpty) _default = 'st_new';
+        return <String, Object?>{'ok': true, 'storage': created,
+            'default_storage_id': _default};
+      }
+      case 'storage_check': {
+        storageRequests.add(<String, Object?>{});
+        if (storageWriteRefusal != null) {
+          return <String, Object?>{'error': storageWriteRefusal!};
+        }
+        return <String, Object?>{'ok': true, 'busy': checkBusy};
+      }
       case 'enqueue':
         final request = arg as Map<String, Object?>;
         enqueueRequests.add(request);

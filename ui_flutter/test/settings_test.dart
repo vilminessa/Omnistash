@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/serve_card.dart';
 import 'package:omnistash_ui/settings.dart';
+import 'package:omnistash_ui/storages_card.dart';
 
 import 'fake_facade.dart';
 
@@ -38,6 +39,15 @@ Future<void> _pump(WidgetTester tester) async {
 /// сверка идёт через predicate - тот же приём, что в tiles сьют.
 Finder segments() => find.byWidgetPredicate(
     (Widget widget) => widget is SegmentedButton<String>);
+
+/// Поля зеркала находим по ключу схемы (ValueKey `field-<key>`): карточки
+/// transient-виджетов (доступ, хранилища) добавляют свои TextField, и индекс
+/// съезжал бы молча - сверка по позиции была бы ложью.
+Finder mirrorFields() => find.byWidgetPredicate((Widget widget) =>
+    widget is TextField && widget.key is ValueKey<String> &&
+    (widget.key as ValueKey<String>).value.startsWith('field-'));
+
+Finder field(String key) => find.byKey(ValueKey<String>('field-$key'));
 
 /// Тап и ввод требуют видимости: карточка длиннее тестового окна 600 px,
 /// ensureVisible прокручивает Scrollable к контролу (иначе tap мимо кадра).
@@ -69,7 +79,8 @@ void main() {
     // Simple-поля из схемы: bool-флажки, choice-сегменты, text/int-поля.
     expect(find.byType(Switch), findsNWidgets(20));
     expect(segments(), findsNWidgets(15));
-    expect(find.byType(TextField), findsNWidgets(22));
+    expect(mirrorFields(), findsNWidgets(22),
+        reason: 'Simple-поля зеркала не покрыты: карточка рисует не тот набор');
     // Скрытые поля схемы не рисуются: подпись keep_sidecar не видна.
     expect(find.text('Сохранять post.json рядом с файлом'), findsNothing);
     // Каждый transient-виджет назван заглушкой с волной - молчания нет.
@@ -190,7 +201,9 @@ void main() {
     await tester.tap(colSwitch);
     await _pump(tester);
     expect(facade.calls.contains('save_setting'), false);
-    expect(find.textContaining('привязка не завершена'), findsOneWidget,
+    // Отказ whoami назван в каждой карточке, которая не имеет права:
+    // настроек, доступа и хранилищ - молча «не сохранено» не выглядит.
+    expect(find.textContaining('привязка не завершена'), findsAtLeastNWidgets(1),
         reason: 'отказ whoami показан молча: человек не знает, что ключ не принят');
   });
 
@@ -245,10 +258,7 @@ void main() {
     ));
     await _pump(tester);
 
-    // delay_ms - 2-е текстовое поле зеркала (1-е - шаблон пути, int-порядок
-    // секций); поиск по controller.text сталкивается с mesh_port ('1000'),
-    // поэтому индекс, а не текст.
-    final delayField = find.byType(TextField).at(1);
+    final delayField = field('delay_ms');
     await reveal(tester, delayField);
     await tester.enterText(delayField, '1000');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -277,8 +287,7 @@ void main() {
     ));
     await _pump(tester);
 
-    // mesh_nick - 9-е текстовое поле зеркала (порядок секций схемы).
-    final nick = find.byType(TextField).at(8);
+    final nick = field('mesh_nick');
     await reveal(tester, nick);
     await tester.enterText(nick, 'Сосед');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -308,7 +317,7 @@ void main() {
 
     expect(find.textContaining('значение сейчас установлен'), findsOneWidget,
         reason: 'признак bot_token_set не прочитан вместо значения');
-    final secretField = find.byType(TextField).at(5);
+    final secretField = field('bot_token');
     await reveal(tester, secretField);
     final widget = tester.widget<TextField>(secretField);
     expect(widget.obscureText, true,
@@ -334,12 +343,18 @@ void main() {
     }
     expect(find.byType(ServeAccessCard), findsOneWidget,
         reason: 'карточка доступа не встроена в карточку настроек (§5, §7)');
+    expect(find.byType(StoragesCard), findsOneWidget,
+        reason: 'карточка хранилищ не встроена в карточку настроек (§8)');
     expect(find.textContaining('serve_pair_begin'), findsNothing,
         reason: 'заглушка доступа осталась под построенной карточкой: §5 не виден');
+    expect(find.textContaining('storage_enable'), findsNothing,
+        reason: 'заглушка хранилищ осталась под построенной карточкой: §8 не виден');
     expect(kSettingsWidgetsBuilt.contains('_serve_access'), true,
         reason: 'построенный виджет доступа не назван в списке построенных');
-    expect(kSettingsWidgetsNotBuilt.length, 5,
-        reason: 'заглушек виджетов не 5: построенный виджет имеет заглушку (§5)');
+    expect(kSettingsWidgetsBuilt.contains('_storages'), true,
+        reason: 'построенный виджет хранилищ не назван в списке построенных');
+    expect(kSettingsWidgetsNotBuilt.length, 4,
+        reason: 'заглушек виджетов не 4: построенный виджет имеет заглушку (§5, §8)');
   });
 
   testWidgets('семантика: флажок назван подписью поля', (tester) async {
