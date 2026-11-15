@@ -99,51 +99,6 @@ class TestGetThumbs(GridViewCase):
         self.assertEqual(set(result["thumbs"]), {str(vid)})
 
 
-class TestOpenFileAndFolder(GridViewCase):
-    def _downloaded(self, *, on_disk=True):
-        path = self.dir / "видео [aaaaaaaaaaa].mp4"
-        path.write_bytes("видео".encode())
-        vid = self._video("aaaaaaaaaaa", "скачано", video_file=path)
-        if not on_disk:
-            path.unlink()
-        return vid, path
-
-    def test_open_file_uses_indexed_path(self):
-        vid, path = self._downloaded()
-        with mock.patch.object(gui_mod.os, "startfile") as startfile:
-            result = self.api.open_file({"id": vid})
-        self.assertTrue(result["ok"], result)
-        startfile.assert_called_once_with(str(path))
-        self.assertTrue(any("Открыто:" in line for line in self.api._logs))
-
-    def test_open_file_when_not_downloaded(self):
-        vid = self._video("aaaaaaaaaaa", "не скачано")
-        with mock.patch.object(gui_mod.os, "startfile") as startfile:
-            result = self.api.open_file({"id": vid})
-        self.assertIn("не скачано", result["error"])
-        startfile.assert_not_called()
-
-    def test_open_file_detects_lost_file(self):
-        vid, _ = self._downloaded(on_disk=False)
-        with mock.patch.object(gui_mod.os, "startfile") as startfile:
-            result = self.api.open_file({"id": vid})
-        self.assertIn("пропал", result["error"])
-        startfile.assert_not_called()
-
-    def test_open_folder_selects_the_file(self):
-        vid, path = self._downloaded()
-        with mock.patch.object(gui_mod.subprocess, "Popen") as popen:
-            result = self.api.open_folder({"id": vid})
-        self.assertTrue(result["ok"], result)
-        args = popen.call_args[0][0]
-        self.assertEqual(args[:2], ["explorer", "/select,"])
-        self.assertEqual(args[2], os.path.normpath(str(path)))
-
-    def test_bad_id_is_rejected(self):
-        self.assertIn("error", self.api.open_file({"id": "не-число"}))
-        self.assertIn("error", self.api.open_file({}))
-
-
 class TestViewSettings(unittest.TestCase):
     def test_view_mode_and_tile_size_in_schema(self):
         view = settings_schema.field("view_mode")

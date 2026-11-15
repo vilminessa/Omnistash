@@ -33,10 +33,8 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 каждый файл карты внутри exe и отказывает, если каталога текстов нет.
 Имя лицензии в этом перечне обязано совпадать с текстом файла:
 `tools/build_legal_pack.py --check` сверяет текст, а не молчание по метадате.
-У SQLite текста лицензии нет (Public Domain), условия Microsoft для WebView2
-показываются диалогом на странице загрузки Runtime (отдельного файла Microsoft
-не публикует), а текст Apache-2.0 для `hls.js` лежит рядом с файлом в
-`ui_src/vendor/`.
+У SQLite текста лицензии нет (Public Domain), а текст Apache-2.0 для
+`hls.js` лежит рядом с файлом в `ui_src/vendor/`.
 
 ### Интерпретатор и рантайм
 
@@ -52,7 +50,6 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 |---|---|---|
 | yt-dlp | Unlicense (общественное достояние) | загрузка видео и метаданных с площадок; входит в exe полностью, включая экстракторы |
 | curl_cffi | MIT (в комплекте libcurl — «curl license») | имитация TLS-отпечатка браузера (настройка «Имитация браузера»), борьба с анти-бот 403/410 |
-| pywebview | BSD 3-Clause (Copyright © Roman Sirokov, 2014-2017) | окно интерфейса (webview поверх HTML) |
 | cryptography | Apache-2.0 OR BSD-3-Clause | Ed25519/X25519, ChaCha20-Poly1305, TLS, DPAPI-обвязка |
 | requests | Apache-2.0 | HTTP-клиент |
 | urllib3 | MIT | транспорт для requests |
@@ -60,12 +57,8 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 | charset-normalizer | MIT | определение кодировок |
 | idna | BSD 3-Clause | IDN-имена |
 | PySocks | BSD (Copyright © 2006 Dan-Haim) | SOCKS-прокси (работа через прокси, если задан) |
-| bottle | MIT | локальный HTTP (часть pywebview) |
-| proxy_tools | BSD 2-Clause (Copyright © 2013 Armin Ronacher, 2014 Jonathan Tushman) | локальный HTTP (часть pywebview) |
 | cffi | MIT-0 (MIT No Attribution) | FFI (вызов нативной криптографии) |
 | pycparser | BSD 3-Clause | парсер C-заголовков (часть cffi) |
-| pythonnet | MIT | мост .NET (часть pywebview на Windows) |
-| clr_loader | MIT | загрузчик .NET (часть pythonnet) |
 | pywin32-ctypes | BSD 3-Clause | WinAPI-типы (часть PyInstaller) |
 | packaging | Apache-2.0 OR BSD-2-Clause | версии и метаданные |
 | altgraph | MIT | граф сборки (часть PyInstaller) |
@@ -81,26 +74,16 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 | hls.js v1.7.4 (`ui_src/vendor/hls.js`) | Apache-2.0 | воспроизведение HLS на странице клиента `/watch/<video_id>`; единственный сторонний код в исходниках проекта. Файл закреплён в репозитории по sha256 (`ui_src/vendor/hls.js.meta.json`), npm-провенанс — публикация через GitHub Actions; рантайм грузит только свой адрес (`/vendor/hls.js`), из сети ничего не скачивается |
 | hls.js NOTICE и текст лицензии (`ui_src/vendor/hls.js.LICENSE.txt`) | Apache-2.0 | текст лицензии, который распространяется вместе с файлом (§4 Apache-2.0): copyright Dailymotion (2017) и части, производные от videojs-contrib-hls (copyright 2013-2015 Brightcove), тоже под Apache-2.0. Пин текста — sha256 в той же метадате; файл уезжает в бандл клиента (`tools/build_client.py`) |
 
-### Microsoft WebView2
+### Что выведено из состава exe
 
-Пакет pywebview поставляет с собой `WebView2Loader.dll`,
-`Microsoft.Web.WebView2.Core.dll` и `Microsoft.Web.WebView2.WinForms.dll`
-(компоненты Microsoft) — они распространяются на условиях Microsoft для
-WebView2 (Microsoft Software License Terms для Microsoft Edge WebView2
-Runtime), а не на условиях проекта. Условия Microsoft показываются на
-странице загрузки Runtime — https://developer.microsoft.com/microsoft-edge/webview2
-(кнопки загрузки открывают диалог с текстом условий); отдельного текстового
-файла условий Microsoft не публикует. Сама среда выполнения WebView2
-(Evergreen) — часть Windows 11 / устанавливается Microsoft; проект её не
-поставляет.
+pywebview и его транзитивные пакеты (bottle, proxy_tools, pythonnet,
+clr_loader) выведены с переложением запуска (09.11.2026): окно программы
+работает на Flutter, webview-окон больше нет. Бинари Microsoft WebView2
+(`WebView2Loader.dll`, `Microsoft.Web.WebView2.Core.dll`) в сборку не
+входят; сама среда выполнения WebView2 остаётся частью Windows и проектом
+не поставляется. Тексты лицензий выведенных пакетов удалены из `licenses/`
+и из карты - состав exe описан фактом удаления, а не молчанием.
 
-**Уведомление, которое требует Microsoft:** окно программы работает на WebView2
-с настройками по умолчанию — pywebview не меняет `IsReputationCheckingRequired`,
-то есть Microsoft Defender SmartScreen включён. Пока он включён, условия
-Microsoft требуют сказать каждому получателю программы, что она включает
-SmartScreen и передаёт данные в Microsoft: это названо в разделе «Приватность»
-README и в их документе о данных (https://aka.ms/privacy — Microsoft Privacy
-Statement, и раздел SmartScreen в «User data and privacy in Microsoft Edge»).
 
 ### Проект и его файлы
 

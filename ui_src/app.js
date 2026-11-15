@@ -1,7 +1,7 @@
-/* Omnistash - логика главного окна.
+/* Omnistash - логика клиентской страницы (окно программы - Flutter).
  *
- * Работа с Python идёт через js_api (мост pywebview) и опрос poll(since):
- * окно ничего не считает само, оно только рисует снимок состояния. Таблица
+ * Работа с Python идёт через HTTP-клиент (тот же фасад Api) и опрос poll(since):
+ * страница ничего не считает сама, она только рисует снимок состояния. Таблица
  * библиотеки виртуализирована - страницы по 120 строк подтягиваются по мере
  * прокрутки, поэтому 100 000 записей листаются так же, как 100.
  */
@@ -131,8 +131,8 @@
 
   /* ------------------------------------------------------------------ *
     *  Предпочтения клиента (тема, шрифт, язык) - localStorage (§4, §8).
-    *  Окно (pywebview) их читает из настроек сервера, как раньше; HTTP-клиент
-    *  держит у себя: иначе клиент менял бы вид окна сервера. Значение, которого
+    *  HTTP-клиент держит их у себя: иначе клиент менял бы чужие настройки и
+    *  вид сервера. Значение, которого
     *  клиент ещё не выбирал, берётся из снимка сервера - стартовый вид тот же,
     *  и «пустой клиент» не выглядит как сломанная тема.
     * ------------------------------------------------------------------ */
@@ -298,7 +298,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   *  Мост к Python: окно (pywebview) → HTTP-клиент (сервер) → превью (mock)
+   *  Мост к Python: HTTP-клиент (сервер) → превью (mock)
    * ------------------------------------------------------------------ */
 
   var mock = null;
@@ -341,27 +341,34 @@
     "nick_search", "peer_profile", "trust_op", "trust_sas_begin",
     "trust_sas_confirm", "wormhole_receive", "wormhole_send",
     "wormhole_status",
-    // accounts: аккаунты и OAuth без нативного окна
-    "account_forget", "account_import", "oauth_forget", "oauth_status",
+    // accounts: аккаунты и OAuth: вход идёт на машине сервера через
+    // системный браузер (PKCE + loopback), куки приходят в запросе
+    "account_forget", "account_import", "oauth_forget", "oauth_start",
+    "oauth_status",
     // server_config: настройки программы и установка инструментов
     "adult_tab_hide", "adult_tab_show", "ffmpeg_start", "ffmpeg_stop",
     "rotate_log_file", "save_setting", "wormhole_setup",
     // S6: состояние доступа, ключи и привязка. serve_pair_begin и
-    // serve_consent_accept выполняются только окном сервера (WINDOW_ONLY):
-    // цель названа подписью до запроса, сервер отказывает второй раз.
+    // serve_consent_accept решает только человек у сервера (WINDOW_ONLY):
+    // процесс сервера или HTTP с loopback этой машины и server_config;
+    // чужий адрес называет цель подписью до запроса, сервер отказывает
+    // второй раз той же подписью.
     "serve_state", "serve_pair_status", "serve_token_revoke",
     "serve_pair_begin", "serve_consent_accept"
   ];
 
-  /* Нативные цели окна (диалог папки, проводник, системный браузер, окно
-     площадки, вход OAuth) по HTTP не выполняются: сервер не может открыть
-     диалог на чужой машине. Список держится отдельно, чтобы UI читал честную
-     подпись «доступен только на сервере» вместо молчаливого null. */
-  var HTTP_DESKTOP = [
+  /* Цели нативного окна (диалог папки, проводник, системный браузер, окно
+     площадки, вход в окне, закрытие приложения) удалены из бэка с
+     переложением запуска (09.11.2026): окно программы - Flutter, окно
+     сервера больше не поднимается. Зеркало app/http/scopes.py:NATIVE -
+     список держится ради честного отказа устаревших клиентов: 403
+     «доступно только на сервере» вместо молчаливого null и вместо
+     «не найдено». Вход OAuth переехал на accounts (браузер машины сервера). */
+  var HTTP_NATIVE = [
     "account_capture_now", "account_login_start", "account_login_stop",
     "account_visible", "browser_add_from_address", "browser_address",
     "browser_close", "browser_open", "browser_open_system_browser", "close",
-    "oauth_start", "open_file", "open_folder", "open_log", "open_path",
+    "open_file", "open_folder", "open_log", "open_path",
     "open_url", "pick_folder"
   ];
 
@@ -369,9 +376,10 @@
      уходят на сервер: иначе клиент менял бы вид окна сервера. */
   var HTTP_LOCAL = ["theme_set", "font_set", "language_set"];
 
-  /* Внутренний метод моста окна (нужен для нативных диалогов) - не
-     экспортируется ни окну-клиенту, ни HTTP. */
-  var HTTP_INTERNAL = ["bind_window"];
+  /* Внутренние методы транспорта: bind_window удалён вместе с окном
+     (js_api больше не биндится). Пустой список держит проводку стражей
+     как резервацию - зеркало app/http/scopes.py:INTERNAL. */
+  var HTTP_INTERNAL = [];
 
   /* Скоуп цели: зеркало app/http/scopes.py (§4). Права решает СЕРВЕР -
      зеркало нужно, чтобы клиент подписывал «не выдан скоуп <имя>» до
@@ -423,7 +431,8 @@
     "wormhole_send": "mesh", "wormhole_status": "mesh",
     // accounts
     "account_forget": "accounts", "account_import": "accounts",
-    "oauth_forget": "accounts", "oauth_status": "accounts",
+    "oauth_forget": "accounts", "oauth_start": "accounts",
+    "oauth_status": "accounts",
     // server_config
     "adult_tab_hide": "server_config", "adult_tab_show": "server_config",
     "ffmpeg_start": "server_config", "ffmpeg_stop": "server_config",
@@ -434,16 +443,20 @@
     "serve_consent_accept": "server_config"
   };
 
-  /* Цели, которые выполняет только человек в окне сервера (S6, §5, §7):
-     значение одноразового кода привязки и согласие «что уходит наружу».
-     Зеркало app/http/scopes.py:WINDOW_ONLY и WINDOW_REASON - подпись отказа
-     та же, что выдаёт сервер, поэтому клиент называет причину до запроса, а
-     не отправляет вызов, который ему всё равно откажут. */
+  /* Цели, которые решает только человек у сервера (S6, §5, §7): значение
+     одноразового кода привязки и согласие «что уходит наружу». Зеркало
+     app/http/scopes.py:WINDOW_ONLY и WINDOW_REASON: «у сервера» - процесс
+     сервера или HTTP с адреса loopback этой машины и правом server_config
+     (app/http/context.py); чужий адрес называет причину до запроса той же
+     подписью, что выдаёт сервер, - молчания нет ни там, ни там. */
   var HTTP_WINDOW_ONLY = ["serve_pair_begin", "serve_consent_accept"];
   var HTTP_WINDOW_KEYS = {
     serve_pair_begin: "http.pair_code_local",
     serve_consent_accept: "http.expose_consent"
   };
+  /* Адреса этой машины (loopback). Зеркало app/http/context.py:LOOPBACK;
+     скобки IPv6 - как их отдаёт location.hostname. */
+  var LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"];
 
   /* Права байтовых маршрутов: зеркало app/http/server.py:route_scope.
      Обложка - read (она часть карточки), байты и HLS - watch. */
@@ -541,7 +554,7 @@
     var headers = { "Content-Type": "application/json" };
     var token = httpToken();
     if (token) headers.Authorization = "Bearer " + token;
-    // Как с pywebview: аргумент едет позиционным списком ([arg]) - сервер
+    // Аргумент едет позиционным списком ([arg]) - сервер
     // вызывает тот же фасад Api тем же способом, что окно. Аргумента нет -
     // пустой объект, чтобы метод без параметров не получил лишний null.
     var body = (arg === undefined || arg === null) ? "{}" : JSON.stringify([arg]);
@@ -599,9 +612,10 @@
     HTTP_METHODS.forEach(function (name) {
       api[name] = function (arg) { return httpPost(name, arg); };
     });
-    // Цель есть в интерфейсе, но по HTTP не выполняется: ответ с причиной,
-    // а не молчание - вызывающий код уже показывает res.error как тост.
-    HTTP_DESKTOP.forEach(function (name) {
+    // Цель есть в интерфейсе, но по HTTP не выполняется (окно сервера
+    // удалено): ответ с причиной, а не молчание - вызывающий код уже
+    // показывает res.error как тост.
+    HTTP_NATIVE.forEach(function (name) {
       api[name] = function () {
         return Promise.resolve({
           error: t("http.desktop", "доступно только на сервере"),
@@ -629,23 +643,34 @@
     return t("http.scope_denied", "не выдан скоуп") + " " + scope;
   }
 
+  function serverSideUi() {
+    // Человек у сервера (§5, §7): HTTP с loopback этой машины и правом
+    // server_config - тот же класс доверия, что вызов из процесса сервера
+    // (зеркало app/http/context.py:server_side). Чужий адрес - не он.
+    return httpMode() && !!state.scopes &&
+      state.scopes.indexOf("server_config") >= 0 &&
+      LOOPBACK_HOSTS.indexOf(location.hostname) >= 0;
+  }
+
   function accessReason(name) {
-    // Окно и превью: прав нет - мост прямой. Клиент: решает токен.
+    // Превью: прав нет - мост прямой. Клиент: решает токен.
     // Пока скоупы не прочитаны, отказа не объявляем (не выдумываем).
     if (!httpMode()) return "";
-    if (HTTP_DESKTOP.indexOf(name) >= 0) {
+    if (HTTP_NATIVE.indexOf(name) >= 0) {
       return t("http.desktop", "доступно только на сервере");
     }
     var windowKey = HTTP_WINDOW_KEYS[name];
     if (windowKey) {
-      // Цель выполняется только человеком в окне сервера (§5, §7): подпись
-      // та же, что выдаёт сервер при вызове по HTTP.
+      // Цель решает только человек у сервера (§5, §7): процесс сервера или
+      // loopback с server_config - вызов проходит; чужому адресу — подпись
+      // та же, что выдаёт сервер (app/i18n.py).
+      if (serverSideUi()) return "";
       if (windowKey === "http.pair_code_local") {
         return t("http.pair_code_local",
-                 "код привязки показан в окне сервера: по HTTP его значение не отдаётся");
+                 "значение кода привязки показывает человек у сервера: вызов из процесса сервера или HTTP с loopback этой машины и правом server_config; с чужого адреса по HTTP отказан");
       }
       return t("http.expose_consent",
-               "согласие «что уходит наружу» принимает человек на сервере: по HTTP не принимается");
+               "согласие «что уходит наружу» принимает человек у сервера: вызов из процесса сервера или HTTP с loopback этой машины и правом server_config; с чужого адреса по HTTP не принимается");
     }
     var scope = HTTP_SCOPE_OF[name];
     if (!scope) return "";
@@ -866,16 +891,9 @@
   }
 
   function bridge() {
-    if (window.pywebview && window.pywebview.api) {
-      // Настоящий мост появился после превью (медленный старт) - переключаемся
-      // и прячем предупреждение, чтобы окно не осталось на выдуманных данных.
-      if (mock) {
-        mock = null;
-        var badge = $("preview-badge");
-        if (badge) badge.hidden = true;
-      }
-      return window.pywebview.api;
-    }
+    // Мост к Python: HTTP-клиент или превью-мок. Окно (pywebview js_api)
+    // удалено с переложением запуска (09.11.2026): окно программы -
+    // Flutter omnistash_ui.exe, эта страница больше не биндится к Python.
     return http || mock;
   }
 
@@ -885,16 +903,16 @@
     // тот же, что дал бы сервер, и UI показывает его как тост (§4, §8, §5).
     var blocked = accessReason(name);
     if (blocked) {
-      var kind = HTTP_DESKTOP.indexOf(name) >= 0 ? "desktop"
+      var kind = HTTP_NATIVE.indexOf(name) >= 0 ? "desktop"
         : HTTP_WINDOW_KEYS[name] ? "window" : "scope";
       return Promise.resolve({ error: blocked, code: kind, target: name });
     }
     var api = bridge();
     if (!api || typeof api[name] !== "function") return Promise.resolve(null);
     try {
-      // Важно: аргумент не передаём вовсе, если его нет. pywebview превращает
-      // undefined в None и Python получает лишний позиционный аргумент -
-      // метод вида get_initial() на это отвечает TypeError.
+      // Важно: аргумент не передаём вовсе, если его нет: сервер вызывает
+      // метод без позиционного аргумента. undefined превращается в None, и
+      // метод вида get_initial() на лишний позиционный None отвечает TypeError.
       var out = (arg === undefined) ? api[name]() : api[name](arg);
       return out && typeof out.then === "function" ? out : Promise.resolve(out);
     } catch (err) {
@@ -2196,9 +2214,8 @@
           '<button class="link-btn" data-need="accounts" data-account-forget="' +
             esc(item.id) + '">забыть</button></div>';
       }).join("");
-      if (acc.logging_in) {
-        rows += '<div class="muted">Идёт вход в открытом окне…</div>';
-      }
+      // logging_in/visible убраны из снимка (§2): окна входа нет, фаза
+      // OAuth читается через oauth_status в карточке аккаунтов.
       if (acc.note) {
         rows += '<div class="muted">' + esc(acc.note) + "</div>";
       }
@@ -2210,19 +2227,6 @@
       box.innerHTML = rows || '<div class="muted">Аккаунтов нет: куки ' +
         "применяются только у источников, к которым аккаунт привязан.</div>";
     }
-    Array.prototype.forEach.call(
-      document.querySelectorAll("#settings-body [data-act-account]"),
-      function (btn) {
-        var act = btn.dataset.actAccount;
-        if (act !== "login" && act !== "abort") return;
-        // В момент входа кнопка «Войти» превращается в «Прервать»:
-        // закрыли окно сами или передумали - состояние снимается сразу,
-        // а не через таймаут ожидания. Обе цели нативные (окно сервера).
-        btn.dataset.actAccount = acc.logging_in ? "abort" : "login";
-        btn.textContent = acc.logging_in ? "Прервать вход" : "Войти в окне…";
-        btn.dataset.native = acc.logging_in
-          ? "account_login_stop" : "account_login_start";
-      });
     applyAccess();
   }
 
@@ -2241,91 +2245,108 @@
   function openAccountOverlay() {
     $("account-overlay").hidden = false;
     renderAccountOverlayBody();
+    refreshOAuth();   // фаза входа OAuth: сервер называет её, не молчит (§2)
   }
 
   function renderAccountOverlayBody() {
-    var acc = state.account || {};
+    var oauth = state.oauth || null;
+    var oauthLine = "";
+    if (oauth) {
+      var phase = oauth.phase || "";
+      if (phase === "waiting") {
+        oauthLine = '<div class="notice">Вход ждёт подтверждения: откройте ' +
+          "страницу в браузере на машине сервера" +
+          (oauth.url ? ' - <span class="muted">' + esc(oauth.url) + "</span>" : "") +
+          ".</div>";
+      } else if (phase === "exchanging") {
+        oauthLine = '<div class="notice">Обмен кода на ключ…</div>';
+      } else if (phase === "done") {
+        oauthLine = '<div class="notice">Вход выполнен: refresh-токен ' +
+          "сохранён в профиле сервера.</div>";
+      } else if (oauth.error) {
+        oauthLine = '<div class="notice err">' + esc(oauth.error) + "</div>";
+      } else if (oauth.reason) {
+        oauthLine = '<div class="notice">' + esc(oauth.reason) + "</div>";
+      }
+    }
     $("account-body").innerHTML =
       "<p>Чтобы качать возрастной контент и не получать «подтвердите, что вы " +
       "не бот», качалке нужны куки вашей сессии YouTube.</p>" +
-      '<p class="muted">Как это работает: откроется отдельное окно на ' +
-      "странице входа YouTube - войдите там. Когда площадка выдаст сессию, " +
-      "куки снимутся <b>сами</b>, окно закроется, а копия сохранится " +
-      "<b>зашифрованной</b> (DPAPI - привязка к вашей Windows-учётке, на " +
-      "другой машине файл бесполезен). Мы ничего не отправляем наружу: и " +
-      "запросы, и хранение - только на этом компьютере. Войдя, вы " +
+      '<p class="muted">Как это работает: отдельное окно входа больше не ' +
+      "открывается - вход OAuth поднимает страницу подтверждения в системном " +
+      "браузере на машине сервера (PKCE, client_secret нигде), подтверждённый " +
+      "код возвращается на loopback этой машины и становится аккаунтом. " +
+      "Второй путь: вставьте ниже содержимое cookies.txt (экспорт из Firefox; " +
+      "из свежих Chrome/Edge экспорт сломан - шифрование v127+). Копии кук " +
+      "хранятся <b>зашифрованными</b> (DPAPI - привязка к Windows-учётке " +
+      "сервера, на другой машине файл бесполезен). Мы ничего не отправляем " +
+      "наружу: и запросы, и хранение - только на этом компьютере. Войдя, вы " +
       "соглашаетесь с правилами площадки; аккаунт можно забыть в любой " +
       "момент.</p>" +
-      '<p class="muted">Если Google откажет во входе из окна («This ' +
-      "browser might not be secure») - путь через импорт cookies.txt. " +
-      "Внимание: из свежих Chrome/Edge экспорт кук сломан (шифрование " +
-      "v127+), для экспорта работает Firefox.</p>" +
-      '<div data-account-facts></div>' +
-      (acc.logging_in
-        ? '<div class="notice">Идёт вход: войдите в аккаунте в открытом ' +
-          "окне. Если окно закрыли или передумали - прервите и начните " +
-          "заново.</div>" +
-          '<div class="card-actions">' +
-          '<button class="btn ghost" data-native="account_visible" ' +
-          'data-account-act="facts">' +
-          "Проверить, что видит программа</button>" +
-          '<button class="btn" data-account-act="close">Отмена</button>' +
-          '<button class="btn primary" data-native="account_login_stop" ' +
-          'data-account-act="abort">' +
-          "Прервать вход</button></div>"
-        : '<div class="card-actions">' +
-          '<button class="btn ghost" data-native="account_visible" ' +
-          'data-account-act="facts">' +
-          "Проверить, что видит программа</button>" +
-          '<button class="btn ghost" data-native="account_capture_now" ' +
-          'data-account-act="capture">' +
-          "Я вошёл - забрать куки</button>" +
-          '<button class="btn" data-need="accounts" data-account-act="import">' +
-          "Импортировать cookies.txt…</button>" +
-          '<button class="btn" data-account-act="close">Отмена</button>' +
-          '<button class="btn primary" data-native="account_login_start" ' +
-          'data-account-act="login">' +
-          "Открыть окно входа</button></div>");
-    applyAccess();   // вход в окне - цель сервера; импорт требует accounts
+      oauthLine +
+      '<textarea id="cookies-text" rows="6" ' +
+      'placeholder="содержимое cookies.txt (Netscape-формат)…" ' +
+      'aria-label="Содержимое cookies.txt"></textarea>' +
+      '<div class="card-actions">' +
+      '<button class="btn ghost" data-need="accounts" data-account-act="oauth">' +
+      "Войти через браузер сервера (OAuth)</button>" +
+      '<button class="btn ghost" data-need="accounts" ' +
+      'data-account-act="oauth-status">Состояние входа</button>' +
+      '<button class="btn ghost" data-need="accounts" ' +
+      'data-account-act="oauth-forget">Забыть вход OAuth</button>' +
+      '<button class="btn primary" data-need="accounts" data-account-act="import">' +
+      "Добавить куки из вставленного текста</button>" +
+      '<button class="btn" data-account-act="close">Закрыть</button>' +
+      "</div>";
+    applyAccess();   // вход OAuth и куки - цели accounts (§4); право решает сервер
   }
 
   function importCookies() {
-    call("account_import").then(function (res) {
+    // Куки приходят в запросе (диалога файла больше нет, §2): содержимое
+    // из карточки аккаунтов. Без содержимого бэк отказывает подписью
+    // (app/gui.py account_import) - клиент ничего не выдумывает.
+    var ta = document.querySelector("#cookies-text");
+    var text = ta ? String(ta.value || "") : "";
+    call("account_import", { text: text }).then(function (res) {
       if (!res) return;
       if (res.error) { toast(res.error, true); return; }
-      if (res.cancelled) return;
-      toast("Аккаунт добавлен из файла");
+      toast("Аккаунт добавлен из переданных кук");
     });
   }
 
-  function startAccountLogin() {
-    call("account_login_start").then(function (res) {
-      if (res && res.error) { toast(res.error, true); return; }
-      toast("Окно входа открыто - войдите в аккаунт, окно закроется само");
+  function startOAuth() {
+    // Вход installed-app (PKCE): сервер открывает страницу подтверждения в
+    // системном браузере СВОЕЙ машины; цикл живёт в его потоке, фаза -
+    // в oauth_status (§2). client_secret нигде, значения токенов молчат.
+    call("oauth_start").then(function (res) {
+      if (!res) return;
+      if (res.error) { toast(res.error, true); return; }
+      state.oauth = { phase: "waiting", url: "", error: null,
+                      reason: "Запуск OAuth-цикла" };
+      renderAccountOverlayBody();
+      toast("Вход идёт: подтвердите его в браузере на машине сервера");
     });
   }
 
-  function checkAccountVisible() {
-    // Диагностика поимки: что окно входа видит сейчас (без значений кук).
-    call("account_visible").then(function (res) {
-      var box = document.querySelector("#account-body [data-account-facts]");
-      if (!box) return;
-      if (res && res.error) {
-        box.innerHTML = '<div class="notice err">' + esc(res.error) + "</div>";
-        return;
-      }
-      box.innerHTML = '<div class="notice">Окно видит кук: <b>' +
-        (res.total || 0) + "</b> (Google/YouTube: " + (res.google || 0) +
-        (res.format ? ", формат: " + esc(res.format) : "") +
-        "), аккаунтских (SID и пр.): <b>" + (res.markers || 0) + "</b>.<br>" +
-        '<span class="muted">Домены: ' +
-        esc((res.domains || []).join(", ") || "нет") + "</span></div>" +
-        ((res.markers || 0) === 0 && (res.total || 0) > 0
-          ? '<div class="notice warn">Куки есть, но аккаунтских нет - ' +
-            "скорее всего вы ещё не вошли на этой странице.</div>"
-          : "");
+  function refreshOAuth() {
+    call("oauth_status").then(function (res) {
+      if (!res) return;
+      if (res.code) { toast(res.error || "", true); return; }
+      state.oauth = res;
+      renderAccountOverlayBody();
     });
   }
+
+  function forgetOAuth() {
+    call("oauth_forget").then(function (res) {
+      if (!res) return;
+      if (res.error) { toast(res.error, true); return; }
+      state.oauth = { phase: "idle", url: "", error: null, reason: "Вход забыт" };
+      renderAccountOverlayBody();
+      toast("Вход OAuth забыт: сохранённые токены удалены из профиля");
+    });
+  }
+
 
   /* ------------------------------------------------------------------ *
    *  Перенос между хранилищами
@@ -4225,11 +4246,12 @@
             (value === pair[0] ? " selected" : "") + ">" + esc(pair[1]) + "</option>";
         }).join("") + "</select>";
       if (field.key === "serve_bind" && httpMode()) {
-        // Клиент может выбрать режим наружу (право server_config), но согласие
-        // принимает только человек на сервере: без него сервер остаётся на
-        // этом компьютере и называет причину в состоянии доступа (§7).
+        // Клиент может выбрать режим наружу (право server_config), но
+        // согласие принимает только человек у сервера (§7): с чужого адреса
+        // цель подписана и не отправляется; без согласия сервер остаётся на
+        // этом компьютере и называет причину в состоянии доступа.
         control += '<div class="field-hint">' + esc(t("http.expose_consent",
-          "согласие «что уходит наружу» принимает человек на сервере: по HTTP не принимается")) + "</div>";
+          "согласие «что уходит наружу» принимает человек у сервера: вызов из процесса сервера или HTTP с loopback этой машины и правом server_config; с чужого адреса по HTTP не принимается")) + "</div>";
       }
       if (field.key === "transcode") {
         // Живая пометка: без ffmpeg перекодировки нет вовсе; какие кодеки
@@ -4276,13 +4298,14 @@
         (field.action === "refresh-meta" ? " data-refresh-state"
                                          : " data-ffmpeg-state") + "></span>";
     } else if (field.type === "account") {
-      // Виджет аккаунтов: живой список (метка/дата/удаление) + добавление.
-      // Куки применяются там, где аккаунт привязан к источнику.
-      // Вход в окне - нативная цель сервера (§8); импорт и удаление - accounts.
+      // Виджет аккаунтов: живой список (метка/дата/удаление) + карточка
+      // добавления. Куки применяются там, где аккаунт привязан к источнику.
+      // Окна входа нет (§2): вход - OAuth через браузер машины сервера,
+      // куки - содержимое в запросе; обе цели под правом accounts (§4).
       control = '<div class="account-list" data-account-list></div>' +
-        '<button class="btn ghost" data-native="account_login_start" ' +
+        '<button class="btn ghost" data-need="accounts" ' +
         'data-act-account="login">' +
-        "Войти в окне…</button>" +
+        "Аккаунты: вход и куки…</button>" +
         '<button class="btn ghost" data-need="accounts" data-act-account="import">' +
         "Импортировать cookies.txt…</button>";
     } else if (field.type === "storages") {
@@ -4410,13 +4433,14 @@
    *  Виджет доступа по HTTPS (docs/SERVER-CLIENT.md §5, §7, шаг S6)
    *
    *  Показывает, поднят ли слушатель, куда, принято ли согласие, активен ли
-   *  код привязки и сколько ключей живёт. Ни значений токенов, ни значений
-   *  кодов здесь нет: код отдаёт только окно сервера (serve_pair_begin), а
-   *  согласие принимает только человек на сервере (serve_consent_accept).
+   *  код привязки и сколько ключей живёт. Значение кода отдаёт только человек
+   *  у сервера (serve_pair_begin: процесс сервера или loopback с
+   *  server_config), согласие принимает тоже он (serve_consent_accept);
+   *  для чужого адреса ни значений токенов, ни значений кодов здесь нет.
    * ------------------------------------------------------------------ */
 
   var serveSnap = null;      // последний serve_state (null - не прочитан)
-  var pairShown = null;      // показанный код: только окно сервера (§5)
+  var pairShown = null;      // показанный код: только человек у сервера (§5)
 
   function minutesLeft(epochSeconds) {
     var left = Number(epochSeconds || 0) - Date.now() / 1000;
@@ -4429,13 +4453,22 @@
       'data-need="server_config">' +
       esc(t("serve.refresh", "Прочитать состояние доступа")) + "</button>";
     if (client) {
-      // Клиент не имеет окна сервера: код показывает окно, клиент вводит его
-      // и получает ключ (POST /pair - без ключа, это и есть получение права).
+      // Удалённый клиент не имеет права показывать код (§5): он вводит код,
+      // который показал человек у сервера, и получает ключ (POST /pair - без
+      // ключа, это и есть получение права). Человек у сервера (loopback с
+      // server_config) показывает код и принимает согласие здесь же (§5, §7).
       actions += ' <input type="text" id="pair-code" autocomplete="off" placeholder="' +
-        esc(t("pair.code.ph", "код из окна сервера…")) + '" aria-label="' +
+        esc(t("pair.code.ph", "код от человека у сервера…")) + '" aria-label="' +
         esc(t("pair.code.label", "Код привязки (6 цифр или 4 слова)")) + '">' +
         ' <button class="btn primary" id="pair-btn">' +
         esc(t("pair.submit", "Привязать этот браузер")) + "</button>";
+      if (serverSideUi()) {
+        actions += ' <button class="btn ghost" id="serve-code-btn" ' +
+          'data-window="serve_pair_begin">' +
+          esc(t("pair.begin", "Показать код привязки")) + "</button>";
+        actions += ' <button class="btn ghost" id="serve-consent-btn">' +
+          esc(t("expose.title", "Что уходит наружу")) + "</button>";
+      }
     } else {
       actions += ' <button class="btn ghost" id="serve-code-btn" ' +
         'data-window="serve_pair_begin">' +
@@ -4448,13 +4481,15 @@
       esc(t("serve.pending", "состояние доступа не прочитано - нажмите «Прочитать состояние»")) +
       "</div>" +
       '<div class="field-hint">' + esc(t("pair.note",
-        "Код показывает окно сервера; права выдаёт сервер по пресету в " +
-        "настройках; код одноразовый и истёкший код не примется")) + "</div>" +
+        "Код показывает человек у сервера: локальное окно с правом server_config " +
+        "или консоль этой машины; права выдаёт сервер по пресету в настройках; " +
+        "код одноразовый и истёкший код не примется")) + "</div>" +
       '<div class="card-actions">' + actions + "</div>" +
       '<div class="serve-code" id="serve-code" role="status" aria-live="polite" hidden></div>' +
       '<div class="account-list" id="serve-keys"></div>' +
       "</div>";
   }
+
 
   function serveCaption(state) {
     var parts = [];
@@ -4573,8 +4608,9 @@
                        t("expose.check", "Согласие «что уходит наружу» принято"));
   }
 
-  /* Согласие «что уходит наружу» (§7): принимает его только человек на
-     сервере; по HTTP цель подписана как оконная и не отправляется. */
+   /* Согласие «что уходит наружу» (§7): принимает его только человек у
+      сервера (процесс или loopback с server_config); с чужого адреса цель
+      подписана и не отправляется. */
   function consentDialog() {
     exposeDialog().then(function (accepted) {
       call("serve_consent_accept", { accept: accepted }).then(function (res) {
@@ -4593,9 +4629,10 @@
     });
   }
 
-  /* Одноразовый код привязки показывает окно сервера (§5). Значение кода не
-     уходит по HTTP: удалённые руки с server_config не получают права, которое
-     человек показывает одному клиенту. */
+   /* Одноразовый код привязки показывает человек у сервера (§5): процесс
+      сервера или loopback с server_config. Значение кода с чужого адреса не
+      уходит: удалённые руки с server_config не получают права, которое
+      человек показывает одному клиенту. */
   function showPairCode() {
     call("serve_pair_begin", { format: "digits" }).then(function (res) {
       if (!res) return;
@@ -5022,21 +5059,14 @@
         });
       });
 
-    // Виджет аккаунтов Google: вход/импорт + удаление конкретного аккаунта.
+    // Виджет аккаунтов Google: карточка входа/куков + удаление аккаунта.
+    // Окна входа нет (§2): обе кнопки открывают карточку OAuth и кук.
     Array.prototype.forEach.call(
       document.querySelectorAll("#settings-body [data-act-account]"),
       function (btn) {
         btn.addEventListener("click", function () {
           var act = btn.dataset.actAccount;
-          if (act === "login") openAccountOverlay();
-          else if (act === "import") importCookies();
-          else if (act === "abort") {
-            // Прерывание: закрывает окно (если оно ещё живо) и немедленно
-            // снимает состояние входа - кнопка снова становится «Войти».
-            call("account_login_stop").then(function () {
-              toast("Вход прерван");
-            });
-          }
+          if (act === "login" || act === "import") openAccountOverlay();
         });
       });
     // Удаление аккаунта - делегированием: список перерисовывается целиком
@@ -7614,36 +7644,9 @@
       var action = btn.dataset.accountAct;
       if (action === "close") { $("account-overlay").hidden = true; return; }
       if (action === "import") { importCookies(); return; }
-      if (action === "facts") { checkAccountVisible(); return; }
-      if (action === "abort") {
-        call("account_login_stop").then(function () {
-          toast("Вход прерван");
-          $("account-overlay").hidden = true;
-        });
-        return;
-      }
-      if (action === "capture") {
-        // Ручная поимка: окно могли закрыть, а могли и войти молча.
-        call("account_capture_now").then(function (res) {
-          var box = document.querySelector("#account-body [data-account-facts]");
-          if (res && res.error) {
-            if (box) {
-              box.innerHTML = '<div class="notice err">' + esc(res.error) +
-                "</div>";
-            }
-            toast(res.error, true);
-            return;
-          }
-          toast("Аккаунт добавлен: " +
-            ((res.account && res.account.label) || ""));
-          $("account-overlay").hidden = true;
-        });
-        return;
-      }
-      if (action === "login") {
-        $("account-overlay").hidden = true;
-        startAccountLogin();
-      }
+      if (action === "oauth") { startOAuth(); return; }
+      if (action === "oauth-status") { refreshOAuth(); return; }
+      if (action === "oauth-forget") { forgetOAuth(); return; }
     });
     $("bot-note-btn").addEventListener("click", function () {
       switchTab("settings");
@@ -7784,12 +7787,12 @@
   }
 
   /* ------------------------------------------------------------------ *
-   *  Превью в браузере: если pywebview не подключился - рисуем выдуманными
+   *  Превью в браузере: если сервер не открыл страницу - рисуем выдуманными
    *  данными, чтобы разметку можно было смотреть без запуска приложения.
    * ------------------------------------------------------------------ */
 
   function installPreview() {
-    if (window.pywebview || mock || http) return;
+    if (mock || http) return;
     var fixtures = {
       total: 5, by_status: { known: 3, downloaded: 2, queued: 0 },
       downloaded: 2, queued: 0, playlists: 1, channels: 2, files: 2, bytes: 512000000
@@ -7998,9 +8001,9 @@
       "http.no_server": "the page was not opened by the server - pairing is impossible",
       "http.pair_empty": "pairing code not entered",
       "http.pair_throttle": "too many wrong attempts from this address - wait",
-      "http.pair_code_local": "the pairing code is shown in the server window: its value is not served over HTTP",
+      "http.pair_code_local": "the pairing code value is revealed only to a person at the server: a call in the server process or HTTP from loopback with server_config; remote HTTP is refused",
       "http.pair_listener_down": "the listener is not up - pairing is impossible (turn HTTPS access on)",
-      "http.expose_consent": "consent about what leaves outward is accepted by a person on the server: not accepted over HTTP",
+      "http.expose_consent": "consent about what leaves outward is accepted only by a person at the server: the server process or HTTP from loopback with server_config; remote HTTP is not accepted",
       "http.tokens_revoked": "key revoked",
       "http.tokens_absent": "key not found - nothing to revoke",
       "pair.store_none": "the key store is not open - pairing is impossible",
@@ -8020,12 +8023,13 @@
       "pair.allow_none": "allowlist is empty",
       "pair.title": "Pairing with the server",
       "pair.code.label": "Pairing code (6 digits or 4 words)",
-      "pair.code.ph": "the code from the server window…",
+      "pair.code.ph": "the code shown by a person at the server…",
       "pair.begin": "Show the pairing code",
       "pair.submit": "Pair this browser",
-      "pair.note": "The code is shown by the server window; the server grants " +
-        "rights by the preset in settings; the code is single-use and an " +
-        "expired code will not be accepted",
+      "pair.note": "The code is shown by a person at the server: the local " +
+        "window with server_config or this machine's console; the server grants " +
+        "rights by the preset in settings; the code is single-use and an expired " +
+        "code will not be accepted",
       "pair.pairing": "key accepted - rights:",
       "pair.keys": "Access keys",
       "pair.keys_none": "no keys issued",
@@ -8191,9 +8195,11 @@
       }
       return out;
     }
-    // Симуляция аккаунтов Google: реестр + вход «сам снимает куки».
-    var mockAccount = { accounts: [], labels: {}, logging_in: false,
-                        note: "", visible: null, browser_warning: "" };
+    // Симуляция аккаунтов Google: реестр + вымышленный OAuth-цикл
+    // (браузер машины сервера) + импорт кук из переданного содержимого (§2).
+    var mockAccount = { accounts: [], labels: {}, note: "",
+                        browser_warning: "" };
+    var mockOauth = { phase: "", url: "", error: null, reason: "" };
     // Доступ по HTTPS (S6): в превью слушателя нет, ключей выдано не было,
     // код привязки не показывался - состояние называет причину, а не молчит.
     var mockServe = { tokens: [], code: null, expiresAt: 0, scopes: [],
@@ -9355,11 +9361,11 @@
       open_url: function () { return Promise.resolve(null); },
       save_setting: function (pair) {
         if (pair.key === "serve_expose_consent") {
-          // Тот же отказ, что у бэкенда (§7): согласие принимает диалог на
-          // сервере, прямая запись - «галка, которую никто не подтвердил».
+          // Тот же отказ, что у бэкенда (§7): согласие принимает диалог человек
+          // у сервера, прямая запись - «галка, которую никто не подтвердил».
           return Promise.resolve({
             error: t("http.expose_consent",
-                     "согласие «что уходит наружу» принимает человек на сервере: по HTTP не принимается")
+                     "согласие «что уходит наружу» принимает человек у сервера: вызов из процесса сервера или HTTP с loopback этой машины и правом server_config; с чужого адреса по HTTP не принимается")
           });
         }
         settings[pair.key] = pair.value;
@@ -9439,54 +9445,61 @@
           settings: settings, settings_rev: settingsRev
         });
       },
-      account_login_start: function () {
-        mockAccount.logging_in = true;
-        mockAccount.note = "";
+      oauth_start: function () {
+        // В превью нет браузера и нет Google: вымышленный цикл с честными
+        // фазами и с той же подписью отказа, что у бэка (client_id не задан).
+        if (!settings.oauth_client_id) {
+          return Promise.resolve({ error: "Не задано OAuth client_id: настройка " +
+                                          "«OAuth client_id» (публичный client_id " +
+                                          "desktop-приложения)" });
+        }
+        if (mockOauth.phase === "waiting" || mockOauth.phase === "exchanging") {
+          return Promise.resolve({ error: "Вход уже идёт: дождитесь окончания или " +
+                                          "«Забыть вход»" });
+        }
+        mockOauth = { phase: "waiting", url: "", error: null,
+                      reason: "Запуск OAuth-цикла" };
         setTimeout(function () {
-          // «Авто-поимка»: площадка выдала сессию - аккаунт в реестре.
-          mockAccount.logging_in = false;
+          mockOauth.phase = "exchanging";
+          mockOauth.reason = "Площадка выдала код (вымышленно)";
+        }, 1400);
+        setTimeout(function () {
+          mockOauth = { phase: "done", url: "", error: null,
+                        reason: "Вход выполнен" };
           mockAccount.accounts = mockAccount.accounts.concat([{
-            id: "acc_preview", label: "превью@example.com",
+            id: "acc_oauth", label: "oauth@example.com",
             since: "2026-10-10T12:00:00"
           }]);
-          mockAccount.note = "Аккаунт добавлен: превью@example.com - " +
+          mockAccount.note = "Аккаунт добавлен: oauth@example.com - " +
             "привяжите его к источнику";
-        }, 1800);
+        }, 2600);
         return Promise.resolve({ ok: true });
       },
-      account_capture_now: function () {
-        // Ручная поимка в моке: если «окно входа» не открывали - честная
-        // ошибка, иначе - аккаунт.
-        if (!mockAccount.logging_in) {
-          return Promise.resolve({ error: "Окно входа не открыто" });
+      oauth_status: function () {
+        return Promise.resolve({ phase: mockOauth.phase, url: mockOauth.url,
+                                 reason: mockOauth.reason, error: mockOauth.error,
+                                 configured: !!settings.oauth_client_id,
+                                 signed_in: mockOauth.phase === "done" });
+      },
+      oauth_forget: function () {
+        var signed = mockOauth.phase === "done";
+        mockOauth = { phase: "idle", url: "", error: null, reason: "Вход забыт" };
+        return Promise.resolve({ ok: true, removed: signed });
+      },
+      account_import: function (req) {
+        // Диалога файла нет (§2): куки приходят содержимым в запросе;
+        // без содержимого - подписанный отказ, как у бэка.
+        var text = String((req || {}).text || "");
+        if (!text.trim()) {
+          return Promise.resolve({ error: "Куки не переданы: передайте содержимое " +
+                                          "cookies.txt (text) или путь файла на машине " +
+                                          "сервера (path)" });
         }
-        mockAccount.accounts = mockAccount.accounts.concat([{
-          id: "acc_capture", label: "человек@example.com",
-          since: "2026-10-10T12:00:00"
-        }]);
-        mockAccount.logging_in = false;
-        mockAccount.note = "Аккаунт добавлен: человек@example.com";
-        return Promise.resolve({ ok: true,
-                                 account: { label: "человек@example.com" } });
-      },
-      account_login_stop: function () {
-        mockAccount.logging_in = false;
-        return Promise.resolve({ ok: true });
-      },
-      account_visible: function () {
-        if (!mockAccount.logging_in) {
-          return Promise.resolve({ error: "Окно входа не открыто" });
-        }
-        return Promise.resolve({ total: 4, google: 4, markers: 3,
-                                 domains: ["google.com", "youtube.com"],
-                                 names: ["SID", "HSID", "SAPISID"] });
-      },
-      account_import: function () {
         mockAccount.accounts = mockAccount.accounts.concat([{
           id: "acc_file", label: "импорт cookies.txt",
           since: "2026-10-10T12:00:00"
         }]);
-        mockAccount.note = "Аккаунт добавлен из файла";
+        mockAccount.note = "Аккаунт добавлен из переданных кук";
         return Promise.resolve({ ok: true });
       },
       account_forget: function (req) {
@@ -9963,9 +9976,11 @@
     bootOnce();
   }
 
-  /* Старт: ждём мост pywebview; если его нет через 2 с - сервер (HTTP) или
-     превью. Все пути сходятся в bootOnce, поэтому UI не инициализируется
-     дважды. */
+  /* Старт: страницу отдаёт сервер (--serve) - HTTP-клиент ставим сразу,
+     выдуманные данные не нужны и не появляются; статический файл превью
+     становится моком через 2 с. Все пути сходятся в bootOnce, поэтому UI не
+     инициализируется дважды. Мост окна (pywebviewready, js_api) удалён с
+     переложением запуска (09.11.2026): окно программы - Flutter. */
   var booted = false;
 
   function bootOnce() {
@@ -9974,14 +9989,7 @@
     boot();
   }
 
-  document.addEventListener("pywebviewready", function () {
-    clearTimeout(previewTimer);
-    bootOnce();
-  });
-
-  // Страницу отдаёт сервер (--serve): HTTP-клиент ставим сразу, выдуманные
-  // данные не нужны и не появляются.
-  if (!window.pywebview && httpMode()) {
+  if (httpMode()) {
     http = httpApi();
     if (!httpToken()) {
       httpProblem.unpaired = true;
@@ -9990,16 +9998,15 @@
       clientBadge(httpProblem.shown);
     }
     bootOnce();
+  } else {
+    setTimeout(function () {
+      if (httpMode()) {
+        // Сервер оказался доступен позже старта - превью не ставим.
+        if (!http) http = httpApi();
+        bootOnce();
+        return;
+      }
+      installPreview();   // выставит mock, сам вызовет boot()
+    }, 2000);
   }
-
-  var previewTimer = setTimeout(function () {
-    if (window.pywebview) { bootOnce(); return; }
-    if (httpMode()) {
-      // Сервер оказался доступен позже старта - превью не ставим.
-      if (!http) http = httpApi();
-      bootOnce();
-      return;
-    }
-    installPreview();   // выставит mock, сам вызовет boot()
-  }, 2000);
 })();

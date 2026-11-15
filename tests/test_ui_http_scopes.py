@@ -103,12 +103,12 @@ CLIENT_KEYS = [
     "storage.add.label", "storage.check.label", "storage.client.note",
 ]
 
-# Нативные цели, подписанные в разметке и в разметке JS-виджетов.
+# Удалённые цели окна, подписанные в разметке (кнопки держат честный отказ
+# data-native): проводник, проводок файлов, журнал, панель площадки. Вход
+# OAuth больше не нативная цель (accounts), оконные аккаунт-цели убраны.
 NATIVE_MARKED = ["pick_folder", "open_folder", "open_url", "open_log",
                  "browser_open", "browser_open_system_browser",
-                 "browser_address", "browser_close", "account_login_start",
-                 "account_login_stop", "account_capture_now",
-                 "account_visible"]
+                 "browser_address", "browser_close"]
 
 
 class TestScopeMirror(unittest.TestCase):
@@ -227,8 +227,8 @@ class TestClientAccess(unittest.TestCase):
         call = function_body(self.js, "call")
         self.assertLess(call.index("accessReason"), call.index("bridge()"),
                         "цель без права всё равно уходит по HTTP")
-        self.assertIn('HTTP_DESKTOP.indexOf(name) >= 0 ? "desktop"', call,
-                      "отказ нативной цели теряется в пути отказа")
+        self.assertIn('HTTP_NATIVE.indexOf(name) >= 0 ? "desktop"', call,
+                       "отказ нативной цели теряется в пути отказа")
         self.assertIn('"window"', call,
                       "отказ оконной цели (S6) теряется в пути отказа")
         self.assertIn("scope", call)
@@ -399,7 +399,7 @@ class TestStoragePathAndRetry(unittest.TestCase):
         self.assertIn("data-storage-path-input", widget)
         self.assertIn("data-storage-path-apply", widget)
         self.assertIn('data-native="pick_folder"', widget,
-                      "кнопка проводника в окне не подписана как нативная")
+                      "кнопка проводника не подписана как удалённая нативная цель")
         add = function_body(self.js, "pickAndAddStorage")
         self.assertLess(add.index("httpMode()"), add.index("pickFolder()"),
                         "клиент снова зовёт диалог папки сервера")
@@ -454,10 +454,10 @@ class TestLanguageOverrideOnBackend(GuiCase):
         self.assertEqual(got["language"], "en")
         self.assertEqual(got["texts"]["tab.library"], "Library")
         self.assertEqual(api.ui_texts()["language"], "ru",
-                         "чтение подписей на другом языке сменило язык окна сервера")
+                         "чтение подписей на другом языке сменило язык сервера")
         self.assertEqual(api._ui_language(), "ru",
                          "настройка языка сервера изменилась - клиент менял бы "
-                         "окно сервера")
+                         "язык сервера")
 
     def test_broken_client_language_returns_russian(self):
         api = self.make_api()

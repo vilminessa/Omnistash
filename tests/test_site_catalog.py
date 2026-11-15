@@ -660,7 +660,7 @@ class ApiCatalogCase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.api = Api()
-        self.addCleanup(self.api.close)
+        self.addCleanup(self.api._close)
 
     def load(self, request, method="site_catalog", timeout=15.0) -> dict:
         """Запрос каталога: воркер + опрос статуса (как в интерфейсе).

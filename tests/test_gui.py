@@ -1,4 +1,4 @@
-"""Дымовой тест окна: Api без pywebview + сборка страницы."""
+"""Дымовой тест фасада: Api без окна + сборка страницы."""
 
 import json
 import tempfile
@@ -51,7 +51,7 @@ class GuiCase(unittest.TestCase):
 
     def make_api(self) -> Api:
         api = Api()
-        self.addCleanup(api.close)
+        self.addCleanup(api._close)
         return api
 
     def add_storage(self, api: Api, path, *, recursive: bool = True,
@@ -176,17 +176,6 @@ class TestApi(GuiCase):
         self.assertTrue(snap["scan"]["summary"].startswith("Остановлено"),
                         snap["scan"]["summary"])
 
-    def test_open_url_rejects_non_http(self):
-        # Валидный URL открыл бы настоящий браузер, поэтому проверяем только
-        # защиту: наружу уходят исключительно http/https.
-        api = self.make_api()
-        api.open_url("javascript:alert(1)")
-        api.open_url("file:///C:/Windows/System32/calc.exe")
-        api.open_url("")
-        api.open_url(None)
-        # Системный вызов не долетел - иначе тест бы просто повис.
-        self.assertTrue(True)
-
     def test_start_scan_twice_is_guarded(self):
         import threading
 
@@ -209,63 +198,6 @@ class TestApi(GuiCase):
             gate.set()
             api._scan_thread.join(timeout=30)
         self.assertEqual(second.get("error"), "Переиндексация уже идёт")
-
-
-class TestPickFolder(GuiCase):
-    """Диалог выбора папки: три исхода, и каждый должен быть виден.
-
-    Сам диалог руками в тесте не откроешь, поэтому подменяем окно:
-    проверяется НАША часть - что вызов идёт в метод окна (pywebview 6),
-    а не в модуль (pywebview 5), и что отмена отличается от поломки.
-    """
-
-    class FakeWindow:
-        def __init__(self, result=None, exc=None):
-            self.result = result
-            self.exc = exc
-            self.kinds = []
-
-        def create_file_dialog(self, kind, *args, **kwargs):
-            self.kinds.append(kind)
-            if self.exc is not None:
-                raise self.exc
-            return self.result
-
-    def test_path_from_window(self):
-        api = self.make_api()
-        window = self.FakeWindow(result=("D:\\новая папка",))
-        api.bind_window(window)
-        self.assertEqual(api.pick_folder(), {"path": "D:\\новая папка"})
-        # Диалог обязан зваться у ОКНА, а не у модуля webview.
-        import webview
-        self.assertEqual(window.kinds, [webview.FileDialog.FOLDER])
-
-    def test_tuple_result_takes_first(self):
-        api = self.make_api()
-        api.bind_window(self.FakeWindow(result=("D:\\a", "D:\\b")))
-        self.assertEqual(api.pick_folder(), {"path": "D:\\a"})
-
-    def test_cancel_is_not_an_error(self):
-        api = self.make_api()
-        api.bind_window(self.FakeWindow(result=None))
-        self.assertEqual(api.pick_folder(), {"cancelled": True})
-        # Отмена не должна оставлять след в журнале.
-        self.assertNotIn("Диалог", " ".join(api.poll(0)["logs"]))
-
-    def test_failure_is_reported_not_swallowed(self):
-        # Именно так и выглядел баг: исключение -> null -> «нажал и ничего».
-        api = self.make_api()
-        api.bind_window(self.FakeWindow(exc=RuntimeError("boom")))
-        result = api.pick_folder()
-        self.assertIn("error", result)
-        self.assertIn("boom", result["error"])
-        self.assertTrue(any("Диалог выбора папки" in line
-                            for line in api.poll(0)["logs"]))
-
-    def test_missing_window_reports_error(self):
-        api = self.make_api()
-        result = api.pick_folder()
-        self.assertIn("error", result, "без окна тихий null недопустим")
 
 
 class TestLogFile(GuiCase):
@@ -291,17 +223,8 @@ class TestLogFile(GuiCase):
         api._log("после ротации")
         self.assertIn("после ротации", log.read_text(encoding="utf-8"))
 
-    def test_open_log_creates_and_opens(self):
-        api = self.make_api()
-        with mock.patch("os.startfile") as startfile:
-            result = api.open_log()
-        self.assertTrue(result["ok"], result)
-        startfile.assert_called_once()
-        self.assertTrue((self.dir / "omnistash.log").exists())
-
-
 class TestQueueResume(GuiCase):
-    """Очередь переживает рестарт окна (настройка resume_queue)."""
+    """Очередь переживает рестарт приложения (настройка resume_queue)."""
 
     def _enqueue_one(self, api):
         vid, _ = repo.upsert_video(api.db.conn, {
@@ -333,7 +256,7 @@ class TestQueueResume(GuiCase):
         storage = self.add_storage(api1, self.dir / "out")
         api1.save_setting({"key": "default_storage_id", "value": storage["id"]})
         vid = self._enqueue_one(api1)
-        api1.close()                     # имитируем закрытие окна
+        api1._close()                    # имитируем выход процесса (рестарт)
 
         self._fake_download()
         api2 = self.make_api()           # новый запуск
@@ -351,7 +274,7 @@ class TestQueueResume(GuiCase):
         storage = self.add_storage(api1, self.dir / "out")
         api1.save_setting({"key": "default_storage_id", "value": storage["id"]})
         vid = self._enqueue_one(api1)
-        api1.close()
+        api1._close()
 
         self._fake_download()
         api2 = self.make_api()
@@ -655,7 +578,7 @@ class TestPeerApi(GuiCase):
                         {"addr": "10.0.0.9:38574"}]
 
             def stop_sync(self, *args, **kwargs):
-                # api.close() останавливает узел - заглушка для фейка.
+                # api._close() останавливает узел - заглушка для фейка.
                 return None
 
         api._mesh_dht = FakeNode()

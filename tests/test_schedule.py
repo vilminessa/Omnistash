@@ -140,7 +140,7 @@ class TestHeadlessSync(GuiCase):
             self.wait_phase(api, "confirm")
             api.add_confirm()
             self.wait_phase(api, "done")
-        api.close()
+        api._close()
 
         # ...а дальше запускаем как это сделает планировщик Windows.
         with mock.patch("app.gui.sources.fetch_snapshot",

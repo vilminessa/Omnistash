@@ -76,9 +76,8 @@ def good_entries(root: pathlib.Path) -> list[tuple[str, str, str]]:
         ("libcrypto-3.dll", f"C:{SEP}Python314{SEP}DLLs{SEP}libcrypto-3.dll", "BINARY"),
         ("libssl-3.dll", f"C:{SEP}Python314{SEP}DLLs{SEP}libssl-3.dll", "BINARY"),
         ("_sqlite3.pyd", f"C:{SEP}Python314{SEP}DLLs{SEP}_sqlite3.pyd", "EXTENSION"),
-        ("webview2loader.dll", foreign_path("webview/lib/webview2loader.dll"), "BINARY"),
-        ("Microsoft.Web.WebView2/Core/WebView2.dll",
-         foreign_path("webview/lib/Microsoft.Web.WebView2/Core/WebView2.dll"), "BINARY"),
+        # Бинари WebView2 выведены из состава с переложением запуска
+        # (09.11.2026): окно на Flutter - в карту good_entries они не входят.
         # Наш модуль, а не чужой пакет: имя wormhole не должно читаться как
         # «magic-wormhole внутри exe».
         ("app.wormhole", repo_path(root, "app/wormhole.py"), "PYMODULE"),

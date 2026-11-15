@@ -6,14 +6,16 @@
 выдуманный ответ вместо честной подписи станут красным тестом.
 
 Что проверяет тест:
-  * четыре списка в app.js (HTTP_METHODS / HTTP_DESKTOP / HTTP_LOCAL /
-    HTTP_INTERNAL) ровно покрывают публичные методы Api и не изобретают
-    целей, которых у бэка нет; ни одна цель не стоит в двух списках;
-  * нативные цели (диалог папки, проводник, системный браузер, вход OAuth)
-    не уходят по HTTP; предпочтения клиента (theme/font/language) не
-    передаются серверу; bind_window не экспортируется;
+  * три живых списка в app.js (HTTP_METHODS / HTTP_LOCAL / HTTP_INTERNAL)
+    ровно покрывают публичные методы Api и не изобретают целей, которых у
+    бэка нет; ни одна цель не стоит в двух списках; HTTP_NATIVE - зеркало
+    app/http/scopes.py:NATIVE удалённых целей окна (09.11.2026): честный
+    отказ для устаревших клиентов, в покрытие Api не входит и не уходит по
+    HTTP; вход OAuth переехал на accounts;
+    предпочтения клиента (theme/font/language) не передаются серверу;
+    bind_window удалён вместе с окном и не экспортируется;
   * транспорт: POST /api/<имя>, Bearer из localStorage, тело "{}" когда
-    аргумента нет и `[arg]` когда он есть (позиционный, как pywebview),
+    аргумента нет и `[arg]` когда он есть (позиционный контракт фасада),
     credentials same-origin, адрес только свой (ни одного fetch на чужой хост);
   * коды ответа читаются честно: 401 привязка, 403 скоуп, 404 «не найдено»,
     409 «уже выполняется», 413 и 429 лимиты, 5xx ошибка - каждая подпись
@@ -31,6 +33,7 @@ import unittest
 from pathlib import Path
 
 from app import i18n
+from app.http import scopes as serve_scopes
 
 ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "ui_src"
@@ -40,15 +43,9 @@ HTML = UI / "index.html"
 BACKEND = ROOT / "app" / "gui.py"
 DOC = ROOT / "docs" / "SERVER-CLIENT.md"
 
-# Цели, которые по HTTP не выполняются: нативный диалог, проводник,
-# системный браузер, окно площадки, вход OAuth, закрытие приложения.
-NATIVE = {
-    "pick_folder", "open_folder", "open_url", "open_file", "open_path",
-    "open_log", "close", "browser_open", "browser_open_system_browser",
-    "browser_address", "browser_close", "browser_add_from_address",
-    "account_login_start", "account_login_stop", "account_capture_now",
-    "account_visible", "oauth_start",
-}
+# Цели нативного окна - зеркало app/http/scopes.py:NATIVE: удалённые цели
+# держат честный 403 для устаревших клиентов (вход OAuth переехал на accounts).
+NATIVE = set(serve_scopes.NATIVE)
 
 # Подписи отказа транспорта: как код читается в коде -> ключ словаря.
 CODE_KEYS = {
@@ -111,7 +108,7 @@ class TestTransport(unittest.TestCase):
         self.html = _clean(HTML.read_text(encoding="utf-8"))
         self.doc = DOC.read_text(encoding="utf-8")
         self.methods = js_list(self.js, "HTTP_METHODS")
-        self.desktop = js_list(self.js, "HTTP_DESKTOP")
+        self.native = js_list(self.js, "HTTP_NATIVE")
         self.local = js_list(self.js, "HTTP_LOCAL")
         self.internal = js_list(self.js, "HTTP_INTERNAL")
 
@@ -119,15 +116,14 @@ class TestTransport(unittest.TestCase):
 
     def test_lists_cover_backend_exactly_once(self):
         backend = api_public_names()
-        every = self.methods + self.desktop + self.local + self.internal
+        every = self.methods + self.local + self.internal
         self.assertEqual(sorted(every), sorted(backend),
                          "списки транспорта разошлись с публичными методами Api")
         self.assertEqual(len(set(every)), len(every),
                          "одна цель стоит в двух списках транспорта")
         self.assertEqual(set(self.methods),
-                         backend - set(self.desktop) - set(self.local)
-                         - set(self.internal),
-                         "HTTP-цели не равны «Api минус нативные и локальные»")
+                         backend - set(self.local) - set(self.internal),
+                         "HTTP-цели не равны «Api минус локальные»")
 
     def test_no_invented_targets(self):
         invented = sorted(set(self.methods) - api_public_names())
@@ -135,10 +131,12 @@ class TestTransport(unittest.TestCase):
                          "клиент зовёт цели, которых у бэка нет: " + ", ".join(invented))
 
     def test_native_targets_stay_off_http(self):
-        self.assertEqual(set(self.desktop), NATIVE,
-                         "список нативных целей изменился - сверьте §4 документа")
-        self.assertTrue(set(self.desktop).isdisjoint(self.methods),
+        self.assertEqual(set(self.native), NATIVE,
+                         "список HTTP_NATIVE разошёлся с app/http/scopes.py:NATIVE")
+        self.assertTrue(set(self.native).isdisjoint(self.methods),
                         "нативная цель ушла по HTTP")
+        self.assertTrue(set(self.native).isdisjoint(api_public_names()),
+                        "удалённая цель окна вернулась в публичные методы Api")
 
     def test_client_preferences_not_sent_to_server(self):
         self.assertEqual(set(self.local),
@@ -146,13 +144,15 @@ class TestTransport(unittest.TestCase):
                          "предпочтения клиента должны оставаться локальными (§4)")
 
     def test_internal_bridge_not_exported(self):
-        self.assertEqual(self.internal, ["bind_window"])
+        # bind_window удалён вместе с окном: пустой список держит проводку
+        # стражей как резервацию зеркала INTERNAL.
+        self.assertEqual(self.internal, [])
         self.assertNotIn("bind_window", self.methods)
         self.assertNotIn('call("bind_window"', self.js)
 
     def test_scope_table_in_doc_matches_code(self):
         self.assertEqual(doc_scope_names(self.doc),
-                         set(self.methods) | set(self.desktop) | set(self.local)
+                         set(self.methods) | set(self.native) | set(self.local)
                          | set(self.internal),
                          "таблица скоупов в документе разошлась с ui_src/app.js")
 
@@ -251,7 +251,7 @@ class TestTransport(unittest.TestCase):
         # Молчаливый null вместо подписи - это «кнопка не работает без
         # объяснения»; отказ обязан читаться как текст.
         self.assertRegex(self.js,
-                         r'HTTP_DESKTOP\.forEach[\s\S]*code:\s*"desktop"',
+                         r'HTTP_NATIVE\.forEach[\s\S]*code:\s*"desktop"',
                          "нативная цель отвечает молча")
         self.assertRegex(self.js,
                          r'HTTP_LOCAL\.forEach[\s\S]*code:\s*"local"',
@@ -283,23 +283,24 @@ class TestTransport(unittest.TestCase):
 
     # ------------------------------ выбор моста ------------------------------
 
-    def test_bridge_prefers_window_then_http_then_mock(self):
+    def test_bridge_is_http_then_mock(self):
         bridge = re.search(r"function bridge\(\)[\s\S]*?\n  }\n", self.js)
         self.assertTrue(bridge, "bridge пропал из app.js")
         body = bridge.group(0)
-        self.assertRegex(body, r"window\.pywebview && window\.pywebview\.api")
         self.assertRegex(body, r"return http \|\| mock;",
-                         "порядок мостов изменился: HTTP или превью вперёд")
-        self.assertLess(body.index("pywebview"), body.index("return http"),
-                        "окно не получает мост раньше HTTP-клиента")
+                         "порядок мостов изменился: превью вперёд HTTP")
+        self.assertNotIn("pywebview", body,
+                         "мост окна вернулся: окно программы на Flutter")
 
     def test_http_client_installed_before_preview(self):
         self.assertRegex(self.js,
-                         r"if \(!window\.pywebview && httpMode\(\)\) \{",
+                         r"if \(httpMode\(\)\) \{",
                          "HTTP-клиент больше не ставится до превью")
+        self.assertNotRegex(self.js, r"pywebviewready",
+                            "событие моста окна вернулось: окна больше нет")
         self.assertRegex(self.js,
                          r"function installPreview\(\)[\s\S]*?"
-                         r"window\.pywebview \|\| mock \|\| http",
+                         r"if \(mock \|\| http\) return;",
                          "превью могло встать поверх HTTP-клиента")
         # Превью-баннер показывается только installPreview: серверная страница
         # не получает подпись «данные вымышленные».

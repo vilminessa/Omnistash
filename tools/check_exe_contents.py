@@ -18,8 +18,8 @@ TOC - списки кортежей (имя, путь, тип), которые P
     и оно не читается как «ffmpeg внутри exe»: сверка ищет именно .exe и
     именно чужие пакеты (путь вне репозитория), а не подстроку в тексте;
   * рантайма, который обязан быть: python3xx.dll, libcrypto-3 и libssl-3
-    (OpenSSL для TLS), _sqlite3.pyd (индекс библиотеки), бинари WebView2 -
-    их условия названы в THIRD_PARTY_NOTICES.md;
+    (OpenSSL для TLS), _sqlite3.pyd (индекс библиотеки); бинари WebView2
+    выведены из состава с переложением запуска (окно на Flutter);
   * клиентских файлов, которые раздаёт --serve: ui_src/{index.html,app.css,
     app.js,watch.html,watch.js,vendor/hls.js,vendor/hls.js.meta.json,
     vendor/hls.js.LICENSE.txt} - без них сервер нечем раздавать страницу
@@ -60,8 +60,7 @@ FORBIDDEN_BINARIES = ("ffmpeg.exe", "ffprobe.exe")
 # Чужие пакеты, которых в exe не должно быть (docs/LEGAL-REVIEW.md §2 и §5.2).
 FORBIDDEN_PACKAGES = ("zeroconf", "twisted", "pynacl", "nacl", "wormhole")
 # Рантайм и компоненты, которые обязаны быть внутри exe.
-RUNTIME = ("python3", "libcrypto-3", "libssl-3", "_sqlite3",
-           "webview2loader.dll", "microsoft.web.webview2")
+RUNTIME = ("python3", "libcrypto-3", "libssl-3", "_sqlite3")
 # Файлы раздачи --serve (S4-S7) - те же, что собирает tools/build_client.py.
 CLIENT_DATA = ("ui_src/index.html", "ui_src/app.css", "ui_src/app.js",
                "ui_src/watch.html", "ui_src/watch.js",
@@ -218,7 +217,7 @@ def check(root: pathlib.Path, build: pathlib.Path, exe: pathlib.Path) -> tuple[l
     for token in RUNTIME:
         if token not in all_blob:
             errors.append(f"в exe нет {token} - рантайм или компонент потерян "
-                          "(python3xx.dll, OpenSSL для TLS, SQLite, WebView2)")
+                          "(python3xx.dll, OpenSSL для TLS, SQLite)")
 
     data = {name.lower() for name, _w, k in entries if k == "data"}
     for token in CLIENT_DATA:

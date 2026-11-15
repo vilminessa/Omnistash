@@ -66,9 +66,12 @@ SCOPE_OF: dict[str, str] = {
     "trust_sas_confirm": "mesh", "wormhole_receive": "mesh",
     "wormhole_send": "mesh", "wormhole_status": "mesh",
 
-    # accounts: аккаунты и OAuth без нативного окна (вход - только на сервере)
+    # accounts: аккаунты и OAuth без нативного окна: вход installed-app
+    # (PKCE + loopback этой машины) открывает браузер на сервере и ждёт
+    # возврат в своём потоке; импорт кук принимает содержимое в запросе.
     "account_forget": "accounts", "account_import": "accounts",
-    "oauth_forget": "accounts", "oauth_status": "accounts",
+    "oauth_forget": "accounts", "oauth_start": "accounts",
+    "oauth_status": "accounts",
 
     # server_config: настройки программы и установка инструментов
     "adult_tab_hide": "server_config", "adult_tab_show": "server_config",
@@ -82,25 +85,32 @@ SCOPE_OF: dict[str, str] = {
     "serve_pair_begin": "server_config", "serve_consent_accept": "server_config",
 }
 
-# Цели, которые выполняет только человек в окне сервера (docs/SERVER-CLIENT.md
-# §5, §7): значение одноразового кода привязки и согласие «что уходит наружу»
-# не могут отдать или принять удалённые руки, даже с правом server_config.
-# Клиент подписывает их до запроса, сервер отказывает второй раз (app/gui.py
-# различает окно и HTTP через app/http/context.py) - молчания нет ни там, ни там.
+# Цели, которые решает только человек у сервера (docs/SERVER-CLIENT.md §5, §7):
+# значение одноразового кода привязки и согласие «что уходит наружу» не могут
+# отдать или принять удалённые руки, даже с правом server_config. С
+# переложением запуска (09.11.2026) «у сервера» = процесс сервера или HTTP с
+# адреса loopback этой машины и правом server_config (app/http/context.py):
+# локальное окно решает, чужий адрес отказывает второй раз подписью из
+# WINDOW_REASON - молчания нет ни там, ни там.
 WINDOW_ONLY = frozenset({"serve_pair_begin", "serve_consent_accept"})
 WINDOW_REASON = {
     "serve_pair_begin": "http.pair_code_local",
     "serve_consent_accept": "http.expose_consent",
 }
 
-# Нативные цели окна (диалог папки, проводник, системный браузер, окно
-# площадки, вход OAuth, закрытие приложения): сервер не может открыть диалог
-# на чужой машине, поэтому по HTTP не выполняются вовсе.
+# Цели нативного окна (диалог папки, проводник, системный браузер, окно
+# площадки, вход в окне, закрытие приложения): удалены из фасада Api с
+# переложением запуска (09.11.2026 - окно программы на Flutter, окно сервера
+# больше не поднимается). Список держится как честный отказ для устаревших
+# клиентов: 403 «доступно только на сервере» вместо «не найдено»; скоуп
+# `desktop` зарезервирован - ни одна цель в нём не выполняется и ни один
+# пресет его не выдаёт. Вход OAuth переехал на `accounts` (браузер машины
+# сервера + PKCE loopback), импорт кук принимает содержимое в запросе.
 NATIVE = frozenset({
     "account_capture_now", "account_login_start", "account_login_stop",
     "account_visible", "browser_add_from_address", "browser_address",
     "browser_close", "browser_open", "browser_open_system_browser", "close",
-    "oauth_start", "open_file", "open_folder", "open_log", "open_path",
+    "open_file", "open_folder", "open_log", "open_path",
     "open_url", "pick_folder",
 })
 
@@ -108,8 +118,9 @@ NATIVE = frozenset({
 # передаются - иначе клиент менял бы вид окна сервера.
 LOCAL = frozenset({"theme_set", "font_set", "language_set"})
 
-# Внутренний метод моста окна (нужен для нативных диалогов) - не экспортируется.
-INTERNAL = frozenset({"bind_window"})
+# Внутренний метод моста окна (нужен был для нативных диалогов) удалён вместе
+# с окном (bind_window): пустой список держит проводку стражей как резервация.
+INTERNAL = frozenset()
 
 
 def scope_for(name: str) -> str | None:
@@ -135,12 +146,13 @@ def is_internal(name: str) -> bool:
 
 
 def is_window_only(name: str) -> bool:
-    """Цель выполняется только человеком в окне сервера (§5, §7, S6)."""
+    """Цель решает только человек у сервера (§5, §7, S6): процесс сервера
+    или HTTP с loopback и `server_config` (app/http/context.py)."""
     return name in WINDOW_ONLY
 
 
 def window_reason(name: str) -> str:
-    """Ключ подписи отказа для цели окна ("" - цель не «оконная»)."""
+    """Ключ подписи отказа для цели человека у сервера ("" - цель не «оконная»)."""
     return WINDOW_REASON.get(name, "")
 
 

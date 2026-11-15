@@ -1,6 +1,6 @@
-"""SV-C S1: HTTPS-сервер клиента рядом с окном (docs/SERVER-CLIENT.md §3, §5).
+"""SV-C S1: HTTPS-сервер с тем же фасадом для клиента (docs/SERVER-CLIENT.md §3, §5).
 
-Сервер - тот же процесс, что окно: слушатель вызывает тот же фасад `Api`, а
+Сервер - тот же процесс: слушатель вызывает тот же фасад `Api`, а
 права решает токен со скоупами. Сеть локальная (127.0.0.1, системный порт),
 профиль (токены, журнал аудита, TLS-идентичность) переносим во временную
 папку - тесты не пишут в настоящий %LOCALAPPDATA%\\Omnistash.
@@ -108,7 +108,7 @@ class FakeApi:
         return {"ok": True, "key": (request or {}).get("key", "")}
 
     def start_scan(self):
-        # Тот же отказ процесса, что в окне: Api называет причину сам.
+        # Тот же отказ процесса: Api называет причину сам.
         return {"error": "Переиндексация уже идёт"}
 
     def pick_folder(self):
@@ -116,10 +116,6 @@ class FakeApi:
 
     def theme_set(self, value=None):
         return {"ok": True}
-
-    def bind_window(self, window):
-        return {"ok": True}
-
 
 class ServeCase(unittest.TestCase):
     """Слушатель на loopback с тестовым профилем (токены, аудит, идентичность)."""
@@ -369,11 +365,13 @@ class ServeCase(unittest.TestCase):
         self.assertEqual(payload.get("target"), "pick_folder")
 
     def test_local_and_internal_targets_are_not_executed(self):
-        # Предпочтения клиента живут локально: сервер не применяет их к своему окну.
+        # Предпочтения клиента живут локально: сервер не применяет их к своей настройке.
         status, payload, _, _ = self.request("POST", "/api/theme_set", body="dark",
                                              token=self.full_token.value)
         self.assertEqual(status, 404)
         self.assertEqual(payload.get("code"), "local")
+        # bind_window удалён вместе с окном: цели нет ни в фасаде, ни в
+        # INTERNAL - честный 404 «не найдено».
         status, payload, _, _ = self.request("POST", "/api/bind_window",
                                              token=self.full_token.value)
         self.assertEqual(status, 404)
@@ -484,11 +482,12 @@ class ServeCase(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(payload.get("code"), "bad_json")
 
-    def test_answer_shapes_mirror_the_window(self):
-        """Тело = то, что возвращает pywebview: список списком, None - null.
+    def test_answer_shapes_mirror_the_facade(self):
+        """Тело = то, что возвращает фасад: список списком, None - null.
 
         Обёртка {"rows": [...]}, {"value": ...} или {"ok": true} вместо None
-        - это выдуманный ответ: код клиента читает эти формы иначе, чем в окне.
+        - это выдуманный ответ: код клиента читает эти формы иначе, чем
+        живой фасад.
         """
         status, payload, text, _ = self.request("POST", "/api/tags_popular",
                                                 token=self.full_token.value)
@@ -866,16 +865,18 @@ class TestScopeParity(unittest.TestCase):
 
     def test_scope_module_covers_the_backend_exactly(self):
         backend = api_public_names()
-        covered = set(serve_scopes.SCOPE_OF) | serve_scopes.NATIVE \
-            | serve_scopes.LOCAL | serve_scopes.INTERNAL
+        covered = set(serve_scopes.SCOPE_OF) | serve_scopes.LOCAL \
+            | serve_scopes.INTERNAL
         self.assertEqual(sorted(covered), sorted(backend),
                          "списки скоупов разошлись с публичными методами Api")
         self.assertEqual(len(covered), len(backend),
                          "одна цель стоит в двух списках скоупов")
+        self.assertTrue(serve_scopes.NATIVE.isdisjoint(backend),
+                        "удалённая цель окна вернулась в публичные методы Api")
 
     def test_js_lists_match_the_scope_module(self):
         self.assertEqual(set(js_list("HTTP_METHODS")), set(serve_scopes.SCOPE_OF))
-        self.assertEqual(set(js_list("HTTP_DESKTOP")), serve_scopes.NATIVE)
+        self.assertEqual(set(js_list("HTTP_NATIVE")), serve_scopes.NATIVE)
         self.assertEqual(set(js_list("HTTP_LOCAL")), serve_scopes.LOCAL)
         self.assertEqual(set(js_list("HTTP_INTERNAL")), serve_scopes.INTERNAL)
 
@@ -1060,7 +1061,7 @@ class TestGuiWiring(GuiCase):
         api.save_setting({"key": "serve_enabled", "value": True})
         recorder = self.built[-1]
         self.assertTrue(recorder.running)
-        api.close()
+        api._close()
         self.assertFalse(recorder.running,
                          "слушатель пережил закрытие процесса")
         self.assertEqual(recorder.stopped, 1)

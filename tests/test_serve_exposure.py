@@ -16,12 +16,14 @@
     `retry_in`, реестра кодов нет -> 409 с причиной, адрес вне allowlist ->
     403 до раздачи страницы и байтов, `0.0.0.0` без allowlist -> слушатель
     не поднят (ServeError с причиной);
-  * фасад `Api`: согласие и значение кода принимает/отдаёт только окно
-    (`app/http/context.py`), по HTTP цель отказана второй раз и настройка не
-    меняется; прямая запись `serve_expose_consent` отказана; `serve_state`
+  * фасад `Api`: согласие и значение кода принимает/отдаёт только человек у
+    сервера - процесс или loopback с `server_config` (`app/http/context.py`);
+    с чужого адреса HTTP-вызов отказан второй раз, настройка не меняется;
+    прямая запись `serve_expose_consent` отказана; `serve_state`
     показывает метки и скоупы, но ни токенов, ни кодов; отзыв ключа называет
     «ключа нет» причиной;
-  * клиент (`ui_src/app.js`): зеркало оконных целей совпадает со `scopes`,
+  * клиент (`ui_src/app.js`): зеркало целей человека у сервера совпадает со
+    `scopes`,
     выбор режима наружу спрашивает диалог согласия ДО сохранения, `POST /pair`
     идёт на свой адрес позиционным телом, состояние доступа не выдумывается,
     превью отказывает честно; подписи покрыты словарём на обоих языках;
@@ -498,7 +500,7 @@ class TestServePairing(ServeCase):
         self.assertIn("Экспозиция: loopback", log)
         self.assertIn("якорь доверия", log,
                       "журнал не говорит, что якорь доверия - код привязки")
-        self.assertIn("код показывает окно сервера", log)
+        self.assertIn("код показывает человек у сервера", log)
 
     def test_drop_video_still_works_after_the_rebuild(self):
         """Слушатель с привязкой не теряет зрителей: drop_video тот же."""
@@ -614,7 +616,8 @@ class TestServeExposureInGui(GuiCase):
         self.assertIn("не сохранено", self.journal(api))
 
     def test_pair_code_and_consent_are_refused_over_http(self):
-        """HTTP-вызов той же цели: отказ подписью, действие не выполняется."""
+        """HTTP с чужим адресом (пустой peer): отказ подписью, действие не
+        выполняется - «человек у сервера» решает только процесс или loopback."""
         api = self.make_api()
         self.listener(api)
         with serve_context.http_call():
@@ -628,6 +631,44 @@ class TestServeExposureInGui(GuiCase):
                          "согласие по HTTP принято - настройка изменилась молча")
         self.assertEqual(api.serve_pair_status()["active"], 0,
                          "по HTTP код был создан, хотя его значение не отдано")
+
+    def test_loopback_operator_shows_code_and_accepts_consent(self):
+        """§5, §7: человек у сервера - HTTP с loopback этой машины и
+        server_config решает код и согласие; без права и с чужим адресом - нет."""
+        api = self.make_api()
+        self.listener(api)
+        with serve_context.http_call(peer="127.0.0.1", scopes=("server_config",)):
+            code = api.serve_pair_begin({"format": "digits"})
+            consent = api.serve_consent_accept({"accept": True})
+        self.assertTrue(code.get("ok"), code)
+        self.assertEqual(len(code["code"]), 6)
+        self.assertTrue(consent.get("ok"), consent)
+        self.assertTrue(api._current_settings().get("serve_expose_consent"),
+                        "согласие от человека у сервера должно применяться")
+        self.assertEqual(api.serve_pair_status()["active"], 1,
+                         "код loopback-оператора должен быть активен")
+
+    def test_loopback_without_server_config_is_refused(self):
+        api = self.make_api()
+        self.listener(api)
+        with serve_context.http_call(peer="127.0.0.1", scopes=("read",)):
+            code = api.serve_pair_begin({})
+        self.assertEqual(code.get("code"), "window")
+        self.assertIn(i18n.t("http.pair_code_local", "ru"), code.get("error", ""))
+        self.assertEqual(api.serve_pair_status()["active"], 0,
+                         "без server_config код создан, хотя его значение не отдано")
+
+    def test_remote_peer_with_server_config_is_refused(self):
+        api = self.make_api()
+        self.listener(api)
+        with serve_context.http_call(peer="192.0.2.5", scopes=("server_config",)):
+            code = api.serve_pair_begin({})
+            consent = api.serve_consent_accept({"accept": True})
+        self.assertEqual(code.get("code"), "window")
+        self.assertEqual(consent.get("code"), "window")
+        self.assertFalse(api._current_settings().get("serve_expose_consent"),
+                         "согласие с чужого адреса принято - настройка изменилась молча")
+        self.assertEqual(api.serve_pair_status()["active"], 0)
 
     def test_window_can_show_a_code_and_the_state_names_it_as_active(self):
         api = self.make_api()
@@ -845,7 +886,7 @@ class TestClientExposure(unittest.TestCase):
         self.assertIn('aria-live="polite"', widget)
         self.assertIn('data-need="server_config"', widget)
         self.assertIn('data-window="serve_pair_begin"', widget,
-                      "кнопка кода в окне не подписана как оконная цель")
+                      "кнопка кода не подписана как цель человека у сервера (§5)")
         self.assertIn('id="pair-code"', widget)
         caption = js_function(self.js, "serveCaption")
         for key in ("pair.running", "pair.down", "pair.mode", "pair.consent_on",

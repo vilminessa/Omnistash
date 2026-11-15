@@ -12,9 +12,9 @@ Weak-notice лицензии (MIT, BSD, Apache, MPL) требуют, чтобы 
     называется причиной;
   * имя лицензии обязано совпадать с текстом файла (маркеры текста), а не с
     метадатой пакета: cffi - MIT-0 (MIT No Attribution) по тексту самого
-    пакета, proxy_tools - BSD 2-Clause с правообладателями по тексту upstream;
+    пакета (pywebview и транзитивы выведены из состава exe 09.11.2026);
   * компонент без текста обязан быть назван с причиной (SQLite Public Domain,
-    WebView2 - Microsoft не публикует текст файлом, hls.js - текст рядом с
+    hls.js - текст рядом с
     файлом в исходниках, ffmpeg и zeroconf - не поставляются, magic-wormhole -
     не входит в exe); молчание не право;
   * пакет пишет тексты лицензий и карту, архив несёт их; manifest пакета
@@ -99,7 +99,7 @@ class TestLicenseCard(unittest.TestCase):
                     if entry["source"]["kind"] == "upstream по URL"]
         named = {entry["component"] for entry in upstream}
         for component in ("OpenSSL", "UPX", "curl_cffi", "libcurl",
-                          "curl-impersonate", "proxy_tools"):
+                           "curl-impersonate"):
             self.assertIn(component, named,
                           f"{component}: текст не назван взятый с upstream - источник "
                           "не сверяется")
@@ -117,7 +117,7 @@ class TestLicenseCard(unittest.TestCase):
         self.assertIn("PYTHON SOFTWARE FOUNDATION LICENSE", text)
 
     def test_license_names_match_the_texts_not_the_metadata_guess(self):
-        """cffi и proxy_tools: имена сверены по текстам файлов, а не по гаданию."""
+        """cffi: имя сверено по тексту файла, а не по гаданию."""
         texts, errors, _summary = BUILD.license_texts()
         self.assertEqual(errors, [], errors)
         by_component = {entry["component"]: entry for entry in card()["entries"]}
@@ -125,11 +125,6 @@ class TestLicenseCard(unittest.TestCase):
         self.assertIn("MIT No Attribution",
                       (ROOT / by_component["cffi"]["files"][0]["path"]).read_text(
                           encoding="utf-8"))
-        self.assertIn("BSD", by_component["proxy_tools"]["license"])
-        proxy_text = (ROOT / by_component["proxy_tools"]["files"][0]["path"]).read_text(
-            encoding="utf-8")
-        self.assertIn("Armin Ronacher", proxy_text)
-        self.assertIn("Jonathan Tushman", proxy_text)
         self.assertIn("Dan-Haim",
                       (ROOT / by_component["PySocks"]["files"][0]["path"]).read_text(
                           encoding="utf-8"))
@@ -159,8 +154,6 @@ class TestLicenseCard(unittest.TestCase):
         self.assertTrue(reasons, "карта не называет компоненты без текста")
         self.assertIn("SQLite", reasons)
         self.assertIn("общественное достояние", reasons["SQLite"].lower())
-        self.assertIn("Microsoft WebView2", reasons)
-        self.assertIn("не публикует", reasons["Microsoft WebView2"])
         self.assertIn("hls.js", reasons)
         self.assertIn("ui_src/vendor/hls.js.LICENSE.txt", reasons["hls.js"])
         self.assertIn("ffmpeg", reasons)
@@ -326,9 +319,9 @@ class TestPackShipsLicenseTexts(unittest.TestCase):
         BUILD.build(check_only=False, want_zip=True)
         with zipfile.ZipFile(self.dir / BUILD.ZIP_NAME) as pack:
             names = sorted(pack.namelist())
-        for component in ("yt-dlp", "pywebview", "curl_cffi", "curl", "curl-impersonate",
-                          "certifi", "cffi", "proxy_tools", "PyInstaller", "python",
-                          "openssl", "upx"):
+        for component in ("yt-dlp", "curl_cffi", "curl", "curl-impersonate",
+                           "certifi", "cffi", "PyInstaller", "python",
+                           "openssl", "upx"):
             self.assertTrue(any(name.startswith(f"licenses/{component}/") for name in names),
                             f"licensing: текст {component} не уехал в архив")
         self.assertIn("licenses/manifest.json", names)
@@ -357,7 +350,6 @@ class TestDocsForLicenseTexts(unittest.TestCase):
         self.assertIn("байт-в-байт", text)
         self.assertIn("sha256", text)
         self.assertIn("MIT-0", text, "cffi назван по тексту файла, а не по гаданию")
-        self.assertIn("Armin Ronacher", text, "proxy_tools назван BSD с правообладателями")
         self.assertIn("Dan-Haim", text)
 
     def test_readme_names_the_texts_of_the_pack(self):
@@ -386,7 +378,7 @@ class TestDocsForLicenseTexts(unittest.TestCase):
         glue = re.compile(r"[A-Za-z][а-яё]|[а-яё][A-Za-z]")
         skip = ("manifest", "licenses", "license", "licence", "mit", "bsd", "gpl",
                 "lgpl", "mpl", "apache", "psf", "unlicense", "sha256", "curl",
-                "cffi", "openssl", "upx", "python", "pywebview", "sirokov",
+                "cffi", "openssl", "upx", "python",
                 "dailymotion", "brightcove", "reitz", "dan-haim", "armin",
                 "jonathan", "reinartz", "oberhumer", "molnar", "stenberg",
                 "dist-info", "url", "fetched", "uri", "http", "https", "git",

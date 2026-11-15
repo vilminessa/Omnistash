@@ -559,10 +559,13 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             label = token.label
             self._token_label = label
+            self._token_scopes = tuple(token.scopes)
 
             if scopes.is_native(name):
-                # Сервер не может открыть диалог на чужой машине: подпись,
-                # а не молчание (тост читает res.error как есть).
+                # Цели нативного окна удалены из бэка с переложением запуска
+                # (09.11.2026): список NATIVE держит честный 403 для
+                # устаревших клиентов - «не найдено» был бы молчанием о том,
+                # почему цель не выполняется (тост читает res.error как есть).
                 self._answer(403, {"error": self.text("http.desktop"),
                                    "code": "desktop", "target": name},
                              name=name, scope="desktop", label=label)
@@ -604,7 +607,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _body(self):
         """Аргументы вызова: список позиционных или объект kwargs ({} - пусто).
 
-        Тот же нюанс, что с pywebview: метод без параметров не должен получить
+        Нюанс транспорта: метод без параметров не должен получить
         позиционный None, поэтому пустое тело - ноль аргументов.
         """
         try:
@@ -630,7 +633,7 @@ class _Handler(BaseHTTPRequestHandler):
             return None, None, {"error": self.text("http.bad_body") + f": {exc}",
                                 "code": "bad_json"}
         if isinstance(payload, list):
-            return payload, {}, None          # позиционные аргументы (как pywebview)
+            return payload, {}, None          # позиционные аргументы (контракт фасада)
         if isinstance(payload, dict):
             return [], payload, None          # именованные аргументы
         return None, None, {"error": self.text("http.bad_body") +
@@ -648,11 +651,13 @@ class _Handler(BaseHTTPRequestHandler):
             return (413 if problem.get("code") == "too_large" else 400), problem, ""
 
         try:
-            # Поток помечается как HTTP-вызов на время метода: цели, которые
-            # решают только человек на сервере (согласие «что уходит наружу»,
-            # значение кода привязки), отказывают по HTTP подписью, а не
-            # выполняют действие чужому клиенту (app/http/context.py).
-            with http_call():
+            # Поток помечается как HTTP-вызов с адресом клиента и скоупами
+            # ключа: цели, которые решает только человек у сервера (согласие
+            # «что уходит наружу», значение кода привязки), различают
+            # loopback+server_config и чужий адрес (app/http/context.py);
+            # удалённый вызов отказывает подписью, а не выполняет действие.
+            with http_call(peer=self.addr(),
+                           scopes=getattr(self, "_token_scopes", ())):
                 result = method(*args, **kwargs)
         except TypeError as exc:
             # Аргументы не подходят сигнатуре метода: причину называем,
@@ -663,7 +668,7 @@ class _Handler(BaseHTTPRequestHandler):
             return 500, {"error": f"{type(exc).__name__}: {exc}",
                          "code": "server"}, ""
 
-        # Тело = ровно то, что окну возвращает pywebview: без обёрток и без
+        # Тело = ровно результат метода фасада: без обёрток и без
         # выдуманных {"ok": true}. Массив остаётся массивом, None - null.
         if result is None:
             return 200, None, "пусто"
@@ -694,7 +699,7 @@ class ServeServer:
         self._allow_text = str(allow_text or "")
         self._note = str(note or "")
         # Коды привязки живут вместе с сервером: обработчик выдаёт ключ из
-        # того же реестра кодов, который показывает окно (http.pair).
+        # того же реестра кодов, который показывает человек у сервера (http.pair).
         self._pairing = pairing
         # 0 = системный порт (тесты и «порт не задан»); `port or 1001`
         # превращал 0 в 1001 - тест попадал бы на чужой слушатель этого порта.
@@ -864,7 +869,7 @@ class ServeServer:
         else:
             self._log("Экспозиция: loopback - наружу ничего не уходит")
         if self._pairing is not None:
-            self._log("Привязка: код показывает окно сервера (одноразовый, "
+            self._log("Привязка: код показывает человек у сервера (одноразовый, "
                       "права по пресету); клиент вводит его на странице")
         else:
             self._log("Привязка не настроена: окно не показывало код - "

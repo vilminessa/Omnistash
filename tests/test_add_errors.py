@@ -234,7 +234,7 @@ class ApiFailureCase(GuiCase):
             flow = self.wait_error(api)
         self.assertEqual(flow["error_kind"], "blocked")
         self.assertIn("недоступна из вашей сети", flow["error"])
-        api.close()
+        api._close()
 
     def test_unavailable_error_reaches_ui_with_kind(self):
         api = self.make_api()
@@ -246,7 +246,7 @@ class ApiFailureCase(GuiCase):
             flow = self.wait_error(api)
         self.assertEqual(flow["error_kind"], "unavailable")
         self.assertIn("недоступно на площадке", flow["error"])
-        api.close()
+        api._close()
 
 
 if __name__ == "__main__":

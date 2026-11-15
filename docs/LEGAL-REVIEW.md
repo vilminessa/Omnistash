@@ -89,7 +89,7 @@
 |---|---|---|---|---|
 | **Omnistash (свой код)** | `PolyForm-Noncommercial-1.0.0` (SPDX ID подтверждён: spdx.org/licenses/PolyForm-Noncommercial-1.0.0.html) | да (сам exe) | сам `LICENSE` + строка `Required Notice:` — условие лицензии («Notices») | закрыто разделом 5: `LICENSE` и `THIRD_PARTY_NOTICES.md` уезжают ассетом релиза рядом с exe (`tools/build_legal_pack.py`), тексты лицензий бандла вшиты внутрь exe (`Omnistash.spec`) |
 | **yt-dlp** | `Unlicense` (публичное достояние; текст LICENSE — «The Unlicense») | да, целиком (`collect_all("yt_dlp")`) | формально нет (Unlicense не требует NOTICE), но «The Unlicense» сам содержит AS-IS отказ | в notices написано верно. Внимание: экстракторы yt-dlp называют площадки по имени (в т.ч. взрослую) — это бандл чужого кода, не публичный текст проекта |
-| **pywebview** | `BSD-3-Clause` | да | да: «reproduce the above copyright notice ... in the documentation and/or other materials» | в THIRD_PARTY_NOTICES.md есть только «BSD 3-Clause» без имени правообладателя (Roman Sirokov, 2014-2017) — для BSD-3 нужно «имя + год + дисклеймер» |
+| **pywebview** | `BSD-3-Clause` | **нет** (выведена с переложением запуска 09.11.2026: окно на Flutter, webview-окон не поднимаются) | нет (пакета в exe больше нет) | закрыто удалением: строка notices называет факт вывода; тексты убраны из `licenses/` и карты |
 | **curl_cffi** | `MIT` (PyPI license expression = MIT; форк curl-impersonate — тоже MIT) | да (опционально: без пакета в среде сборки exe собирается без него) | да (MIT требует сохранить copyright+permission notice в каждой копии) | в notices написан как «MIT (в комплекте libcurl — curl license)»; отдельно нужно упоминание libcurl (MIT-style «curl license») и curl-impersonate (MIT), т.к. нативная либа входит в wheel |
 | **cryptography** | `Apache-2.0 OR BSD-3-Clause` | да | да (Apache-2.0 требует NOTICE-файл, BSD-3 — reproduce notice) | в notices есть; проверить, что текст NOTICE лежит рядом с exe или внутри архива релиза |
 | **requests** | `Apache-2.0` | да | да | в notices есть |
@@ -98,12 +98,12 @@
 | **charset-normalizer** | `MIT` (в newer versions — also Apache-2.0 dual) | да | да | в notices есть |
 | **idna** | `BSD-3-Clause` (newer — Apache-2.0 dual) | да | да | в notices есть |
 | **PySocks** | `BSD` (текст лицензии: два условия, Copyright © 2006 Dan-Haim — форма BSD-2) | да | да | в notices есть с правообладателем; текст лежит в `licenses/PySocks/LICENSE` |
-| **bottle** | `MIT` | да | да | в notices есть |
-| **proxy_tools** | `BSD-2-Clause` (текст upstream LICENSE.txt: Armin Ronacher 2013, Jonathan Tushman 2014; метадата PyPI говорит «MIT» и расходится с текстом файла) | да | да | wheel не несёт текста; текст взят с upstream и лежит в `licenses/proxy_tools/LICENSE.txt` |
+| **bottle** | `MIT` | **нет** (транзитив pywebview, выведен 09.11.2026) | нет | закрыто удалением вместе с pywebview |
+| **proxy_tools** | `BSD-2-Clause` (текст upstream LICENSE.txt: Armin Ronacher 2013, Jonathan Tushman 2014; метадата PyPI говорит «MIT» и расходится с текстом файла) | **нет** (транзитив pywebview, выведен 09.11.2026) | нет | закрыто удалением вместе с pywebview |
 | **cffi** | `MIT-0` (MIT No Attribution — так написано в тексте лицензии пакета и в его license expression) | да | да | прежняя правка «MIT» была ошибкой: MIT-0 — отдельный SPDX-лиценз, и он у cffi есть; текст лежит в `licenses/cffi/LICENSE` |
 | **pycparser** | `BSD-3-Clause` | да | да | в notices есть |
-| **pythonnet** | `MIT` | да | да | в notices есть |
-| **clr_loader** | `MIT` | да | да | в notices есть |
+| **pythonnet** | `MIT` | **нет** (транзитив pywebview, выведен 09.11.2026) | нет | закрыто удалением вместе с pywebview |
+| **clr_loader** | `MIT` | **нет** (транзитив pythonnet, выведен 09.11.2026) | нет | закрыто удалением вместе с pywebview |
 | **pywin32-ctypes** | `BSD-3-Clause` | да | да | в notices есть |
 | **packaging** | `Apache-2.0 OR BSD-2-Clause` | да | да | в notices есть |
 | **altgraph** | `MIT` | да | да | в notices есть |
@@ -114,7 +114,7 @@
 | **SQLite (`_sqlite3.pyd`)** | Public Domain | да | нет | в notices есть |
 | **PyInstaller (bootloader+runtime в exe)** | `GPL-2.0-or-later WITH PyInstaller-bootloader-exception` | да | по исключению: **не требуется** класть лицензию PyInstaller в приложение; собранный exe можно распространять под лицензией вашего кода, «as long as it complies with the licenses of your dependencies» | формулировка в notices верна (docs PyInstaller, license.html). Единственный риск — если PyInstaller правится и распространяется (тогда модификация под GPL). Проект не правит |
 | **UPX (стаб сжатия)** | `GPL-2.0-or-later WITH special exception for compressed executables` | косвенно (стаб, сжатый exe) | при распространении UPX-стаба — только с неизменённым официальным стабом и по GPL-условиям исключения | нужно подтвердить в CI, что стаб = официальный UPX без правок |
-| **Microsoft WebView2 DLL (в составе pywebview)** | лицензия Microsoft для WebView2 | да | да (условия Microsoft, не BSD pywebview) | в notices описано текстом, без ссылки на конкретный лиценз Microsoft. Добавить ссылку на License terms WebView2 и класть их лицензионный текст в архив релиза |
+| **Microsoft WebView2 DLL (прежде в составе pywebview)** | лицензия Microsoft для WebView2 | **нет** (выведен вместе с pywebview 09.11.2026) | нет (бинари не в сборке) | закрыто удалением: среда выполнения WebView2 остаётся частью Windows и проектом не поставляется; уведомление Microsoft о SmartScreen убрано из notices и README («Приватность») |
 | **hls.js v1.7.4 (`ui_src/vendor/hls.js`)** | `Apache-2.0` (метадата пакета npm: registry.npmjs.org/hls.js@1.7.4, publish — GitHub Actions с SLSA-провенансом; репозиторий video-dev/hls.js) | да (`ui_src` вшит в exe целиком, включая вендор) | да (Apache-2.0 требует текст лицензии и notices при распространении) | закрыто шагом S7: файл закреплён по sha256 в `ui_src/vendor/hls.js.meta.json`, текст лицензии лежит рядом (`ui_src/vendor/hls.js.LICENSE.txt`, пин поля `licenseSha256` в той же метадате) и уезжает в бандл клиента (`tools/build_client.py`); в notices добавлена строка с copyright (Dailymotion 2017, производные от videojs-contrib-hls — Brightcove 2013-2015) |
 | **ffmpeg** | сборка GPL v2+ (опции LGPL v2.1+ / LGPL v3) | **нет** (не в exe, не в исходниках) | не требуется от проекта — ставит пользователь, лицензию соблюдает он | в notices есть корректная секция; сверить, что ffmpeg_installer берёт только ffmpeg.exe/ffprobe.exe |
 | **zeroconf (python-zeroconf)** | `LGPL-2.1-or-later` (PyPI license expression = LGPL-2.1-or-later; canonical SPDX подтверждён в README проекта) | **нет** (ленивый импорт, ставит пользователь через pip) | от проекта не требуется; если пользователь распространяет zeroconf сам — LGPL-2.1+ его условия | в notices есть корректная секция |
@@ -417,20 +417,18 @@
 - [x] `THIRD_PARTY_NOTICES.md` — все лицензии указаны SPDX-именами, и имя сверяется
       с текстом лицензии, а не только с метадатой: cffi — `MIT-0` (MIT No
       Attribution) по тексту самого пакета (прежняя правка «MIT» была ошибкой и
-      возвращена), proxy_tools — BSD 2-Clause с правообладателями по тексту
-      upstream (метадата PyPI говорит «MIT», что расходится с текстом файла),
-      PySocks — BSD с правообладателем (Dan-Haim, 2006); для BSD-3 есть
-      правообладатель и год (pywebview: Roman Sirokov, 2014-2017 — сверено по
-      тексту лицензии установленного пакета); curl_cffi покрывает libcurl
-      («curl license») и curl-impersonate (MIT); условия Microsoft для WebView2
-      названы вместе со страницей
-      загрузки Runtime (отдельного текстового файла Microsoft не публикует), и
-      добавлено уведомление, которое требует Microsoft: окно работает на
-      WebView2 с настройками по умолчанию (`IsReputationCheckingRequired` не
-      меняется), Microsoft Defender SmartScreen включён — это названо в README
-      («Приватность») со ссылкой https://aka.ms/privacy; стаб UPX = официальный
-      без правок; названы тексты лицензий бандла (`licenses/` с картой
-      `licenses/manifest.json`, пины по sha256, источник каждого текста).
+      возвращена); для BSD-3-компонентов названы правообладатель и год по
+      тексту лицензии (PySocks: Dan-Haim, 2006); curl_cffi покрывает libcurl
+      («curl license») и curl-impersonate (MIT); pywebview и её транзитивы
+      (bottle, proxy_tools, pythonnet, clr_loader) выведены из состава exe с
+      переложением запуска (09.11.2026): окно программы на Flutter, бинари
+      Microsoft WebView2 в сборку не входят; уведомление Microsoft о
+      SmartScreen убрано из notices и README («Приватность») вместе с выводом
+      пакета — выведенный состав назван фактом удаления, а не молчанием;
+      стаб UPX = официальный без правок; названы тексты лицензий бандла
+      (`licenses/` с картой `licenses/manifest.json`, пины по sha256, источник
+      каждого текста).
+
 - [x] `README.md` — «не аффилирован, не одобрен и не спонсируется» на месте;
       секции о mesh, ffmpeg и обходе — в нейтральной лексике (раздел 4);
       ссылки на ACCEPTABLE_USE/LEGAL_FAQ/THIRD_PARTY_NOTICES есть; условия
@@ -487,24 +485,26 @@
       отдавал только exe, и получатель бинарника текстов условий не получал)
       закрыт; бандл и пакет публикуются без провенанса, это сказано в тексте
       релиза.
-- [x] Рядом с exe — тексты лицензий бандла: каталог `licenses/` (34 файла, 27
-      компонентов) уезжает в релизный пакет по карте `licenses/manifest.json`
+- [x] Рядом с exe — тексты лицензий бандла: каталог `licenses/` (28 файлов, 22
+      компонента) уезжает в релизный пакет по карте `licenses/manifest.json`
       и вшивается в exe (`Omnistash.spec`: `datas += [("licenses", "licenses")]`) —
       так текст условий получает и тот, кто получил копию exe мимо релиза.
       Каждый текст кладётся байт-в-байт и закреплён по sha256, источник назван:
-      из `dist-info` установленного пакета (yt-dlp Unlicense, pywebview BSD-3,
+      из `dist-info` установленного пакета (yt-dlp Unlicense,
       curl_cffi MIT, libcurl «curl license», curl-impersonate MIT, certifi MPL,
       cryptography и packaging — оба текста двойной лицензии, requests Apache +
-      NOTICE, urllib3, cffi MIT-0, pycparser, bottle, proxy_tools BSD-2 с
-      правообладателями, pythonnet и clr_loader, pywin32-ctypes, idna,
+      NOTICE, urllib3, cffi MIT-0, pycparser, pywin32-ctypes, idna,
       charset-normalizer, PySocks, altgraph, pefile, setuptools, PyInstaller
       GPL-2.0-or-later) или с upstream по URL и с датой (OpenSSL Apache-2.0, UPX
       GPL + исключение, Python PSF — из того CPython, из которого собирается
       exe). `tools/build_legal_pack.py --check` сверяет пины и то, что имя
       лицензии совпадает с текстом файла; компоненты без текста названы с
-      причиной: SQLite (Public Domain), WebView2 (Microsoft не публикует текст
-      отдельным файлом), hls.js (текст Apache-2.0 рядом с файлом в исходниках),
-      ffmpeg и zeroconf (не поставляются), magic-wormhole (не входит в exe).
+      причиной: SQLite (Public Domain), hls.js (текст Apache-2.0 рядом с
+      файлом в исходниках), ffmpeg и zeroconf (не поставляются),
+      magic-wormhole (не входит в exe). pywebview, bottle, proxy_tools,
+      pythonnet и clr_loader выведены с переложением запуска (09.11.2026):
+      их тексты удалены из `licenses/` и из карты — вывод назван фактом.
+
       Состав exe сверяется автоматически: `tools/check_exe_contents.py` по
       `EXE-00.toc`, `PKG-00.toc` и `PYZ-00.toc` требует каждый файл карты внутри
       exe и отказывает, если каталога `licenses/` нет.
@@ -683,16 +683,17 @@
    собранный `preview.html` сверяется стражем `tests/test_public_texts.py`;
    `app/platforms.py` остаётся внутренним реестром (контракт из
    docs/REVIEW-WAVE1.md, п.4 закрыт).
-7. Выполнено: THIRD_PARTY_NOTICES - имена лицензий сверены с текстами
-   файлов: cffi назван «MIT-0 (MIT No Attribution)» по тексту самого пакета
-   (прежняя правка «MIT» была ошибкой и возвращена), proxy_tools -
-   «BSD 2-Clause» с правообладателями по тексту upstream (метадата PyPI
-   говорит «MIT» и расходится с текстом), PySocks - «BSD» с правообладателем
-   (Dan-Haim, 2006), правообладатель и год для pywebview (BSD-3: Roman
-   Sirokov, 2014-2017), libcurl и curl-impersonate для curl_cffi, условия
-   Microsoft для WebView2 вместе со страницей загрузки Runtime и уведомление
-   о Microsoft Defender SmartScreen (требование Microsoft для WebView2 с
-   настройками по умолчанию).
+ 7. Выполнено: THIRD_PARTY_NOTICES - имена лицензий сверены с текстами
+    файлов: cffi назван «MIT-0 (MIT No Attribution)» по тексту самого пакета
+    (прежняя правка «MIT» была ошибкой и возвращена), PySocks - «BSD» с
+    правообладателем (Dan-Haim, 2006), libcurl и curl-impersonate для
+    curl_cffi, BSD-компоненты названы с правообладателями и годом по текстам;
+    pywebview, bottle, proxy_tools, pythonnet, clr_loader и Microsoft WebView2
+    выведены из состава exe с переложением запуска (09.11.2026): окно на
+    Flutter, webview-бинари не в сборке, уведомление о Microsoft Defender
+    SmartScreen убрано из notices и README («Приватность») — выведенный состав
+    назван фактом удаления.
+
 8. Выполнено: лексика про отказ площадки в режиме «совместимость» (README
    «Совместимость с zapret/DPI и VPN», «не поставляет и не конфигурирует»,
    дороги bypass названы своими именами: «зеркало площадки», «токен

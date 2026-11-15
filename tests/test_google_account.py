@@ -1,7 +1,8 @@
 """Аккаунты Google: реестр копий кук, привязка к источникам, диагностика.
 
-Ни один тест не ходит в сеть: окно входа - фикстура, куки - объекты
-http.cookiejar. Проверяем и то, что секреты не утекают в журнал.
+Ни один тест не ходит в сеть: куки - объекты http.cookiejar и текст
+Netscape; OAuth-цикл в тесте не поднимается. Проверяем и то, что секреты
+не утекают в журнал.
 """
 
 import atexit
@@ -98,16 +99,6 @@ class TestCryptoAndStorage(ProfileCase):
             google_auth.parse_netscape("просто текст")
         with self.assertRaises(RuntimeError):
             google_auth.parse_netscape("# Netscape HTTP Cookie File\n")
-
-    def test_cookies_facts_hide_values(self):
-        facts = google_auth.cookies_facts(session_cookies()
-                                          + [make_cookie("x", "example.org")])
-        self.assertEqual(facts["total"], 5)
-        self.assertEqual(facts["google"], 4)
-        self.assertIn("google.com", facts["domains"])
-        self.assertNotIn("example.org", facts["domains"])
-        self.assertNotIn("secret-", str(facts))
-
 
 class TestMigrateLegacy(ProfileCase):
     def _settings(self, label="старый аккаунт", since="2026-01-02T03:04:05"):
@@ -220,36 +211,6 @@ class TestBotHint(GuiCase):
                         "ошибка входа должна подсказать про аккаунт")
 
 
-class FakeLoginWindow:
-    """Фикстура окна входа: сессия появляется не мгновенно.
-
-    warmup - сколько первых опросов вернут «до входа» куки (без
-    маркеров): имитирует реальный вход, иначе воркер успевает закрыть
-    окно раньше, чем тест успеет его потрогать.
-    """
-
-    def __init__(self, cookies, email="человек@example.com", warmup=0):
-        self._cookies = cookies
-        self._email = email
-        self._warmup = warmup
-        self.destroyed = False
-        self.polls = 0
-
-    def get_cookies(self):
-        if self.destroyed:
-            raise RuntimeError("окно закрыто")
-        self.polls += 1
-        if self.polls <= self._warmup:
-            return [make_cookie("NID", ".google.com")]
-        return list(self._cookies)
-
-    def evaluate_js(self, script):
-        return self._email
-
-    def destroy(self):
-        self.destroyed = True
-
-
 class TestAccountApi(GuiCase):
     def setUp(self):
         super().setUp()
@@ -263,7 +224,7 @@ class TestAccountApi(GuiCase):
 
     def test_poll_reports_accounts_without_secrets(self):
         account = self.api.poll(0)["account"]
-        for key in ("accounts", "labels", "logging_in", "note", "visible"):
+        for key in ("accounts", "labels", "note", "browser_warning"):
             self.assertIn(key, account)
         google_auth.create_account(session_cookies(), label="мой")
         account = self.api.poll(0)["account"]
@@ -271,72 +232,29 @@ class TestAccountApi(GuiCase):
         blob = str(account) + "\n".join(self.api._logs)
         self.assertNotIn("secret-", blob)
 
-    def test_login_creates_account_and_closes_window(self):
-        window = FakeLoginWindow(session_cookies())
-        with mock.patch("webview.create_window", return_value=window):
-            self.assertTrue(self.api.account_login_start()["ok"])
-        # Ждём полного завершения воркера: окно закрывается раньше, чем
-        # создаётся запись реестра.
-        self.api._login_thread.join(10)
-        self.assertIsNone(self.api._login_window, "окно должно закрыться само")
-        self.assertTrue(window.destroyed)
-        registry = google_auth.load_registry()
-        self.assertEqual(len(registry), 1)
-        self.assertEqual(registry[0]["label"], "человек@example.com")
-        self.assertTrue(google_auth.has_account_cookies(registry[0]["id"]))
-        self.assertIn("Аккаунт добавлен", self.api.poll(0)["account"]["note"])
-
-    def test_login_without_session_reports_diagnosis(self):
-        # Визитёрская кука - не сессия: аккаунт не создаётся, но в статусе
-        # остаётся диагностика «что видела поимка».
-        window = FakeLoginWindow([make_cookie("NID", ".google.com")])
-        with mock.patch("webview.create_window", return_value=window), \
-                mock.patch.object(type(self.api), "LOGIN_TIMEOUT", 0.3):
-            self.assertTrue(self.api.account_login_start()["ok"])
-            self.api._login_thread.join(10)
-        self.assertEqual(google_auth.load_registry(), [])
-        account = self.api.poll(0)["account"]
-        self.assertIn("куки не получены", account["note"])
-        self.assertIn("увидено кук", account["note"],
-                      "диагностика должна попасть в статус")
-        facts = account["visible"]
-        self.assertEqual(facts["total"], 1)
-        self.assertEqual(facts["markers"], 0)
-
-    def test_visible_reports_what_window_sees(self):
-        # warmup держит окно «до входа» - воркер спит между опросами.
-        window = FakeLoginWindow(session_cookies(), warmup=10)
-        with mock.patch("webview.create_window", return_value=window):
-            self.assertTrue(self.api.account_login_start()["ok"])
-        result = self.api.account_visible()
-        self.assertNotIn("error", result, result)
-        self.assertEqual(result["total"], 1, "пока до входа - визитёрская")
-        self.assertEqual(result["markers"], 0)
-        self.assertNotIn("secret-", str(result))
-        # Закрыли окно - диагностика говорит, что окна нет.
-        self.api.account_login_stop()
-        self.api._login_thread.join(10)
-        self.assertIn("error", self.api.account_visible())
-
-    def test_import_dialog_creates_account(self):
-        fixture = Path(tempfile.mkdtemp(prefix="ga_")) / "cookies.txt"
-        fixture.write_text(netscape_fixture(), encoding="utf-8")
-        fake_win = mock.Mock()
-        fake_win.create_file_dialog.return_value = [str(fixture)]
-        with mock.patch("webview.windows", [fake_win]):
-            result = self.api.account_import()
+    def test_import_text_creates_account(self):
+        result = self.api.account_import({"text": netscape_fixture()})
         self.assertTrue(result["ok"], result)
         self.assertEqual(len(google_auth.load_registry()), 1)
 
+    def test_import_path_on_server_machine_creates_account(self):
+        fixture = Path(tempfile.mkdtemp(prefix="ga_")) / "cookies.txt"
+        fixture.write_text(netscape_fixture(), encoding="utf-8")
+        result = self.api.account_import({"path": str(fixture)})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(google_auth.load_registry()), 1)
+
+    def test_import_without_payload_names_reason(self):
+        result = self.api.account_import({})
+        self.assertIn("Куки не переданы", result.get("error", ""),
+                      "пустой импорт обязан называть причину, а не молчать")
+        self.assertEqual(google_auth.load_registry(), [])
+
     def test_import_garbage_rejected(self):
-        fixture = Path(tempfile.mkdtemp(prefix="ga_")) / "bad.txt"
-        fixture.write_text("просто текст", encoding="utf-8")
-        fake_win = mock.Mock()
-        fake_win.create_file_dialog.return_value = [str(fixture)]
-        with mock.patch("webview.windows", [fake_win]):
-            result = self.api.account_import()
+        result = self.api.account_import({"text": "просто текст"})
         self.assertIn("error", result)
         self.assertEqual(google_auth.load_registry(), [])
+
 
     def test_forget_removes_account(self):
         account = google_auth.create_account(session_cookies())

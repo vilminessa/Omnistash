@@ -8,7 +8,7 @@
 </head>
 <body data-theme="dark">
 
-<div id="preview-badge" hidden>PREVIEW · данные вымышленные, pywebview не подключён</div>
+<div id="preview-badge" hidden>PREVIEW · данные вымышленные, сервер не открыл страницу</div>
 <!-- Состояние HTTP-клиента (docs/SERVER-CLIENT.md S0): подпись ставит JS по
     ответу сервера. Пока привязка не завершена - баннер говорит причину. -->
 <div id="client-badge" role="status" aria-live="polite" hidden></div>
@@ -65,7 +65,7 @@
     виден, пока привязка не завершена (ключа нет, ключ отозван, ответ не
     принят); после удачной привязки прячется - повторная привязка в виджете
     «Доступ по HTTPS» в настройках. POST /pair не требует права: это и есть
-    получение права, поэтому значение кода показывает окно сервера (§5). -->
+     получение права, поэтому значение кода показывает человек у сервера (§5). -->
 <div id="pair-box" class="pair-box" hidden>
   <span class="pair-title" data-l="pair.title">Привязка к серверу</span>
   <span class="pair-caption" id="pair-caption" role="status" aria-live="polite"></span>
@@ -637,7 +637,7 @@
     </div>
     <!-- Вход в Google открывается окном сервера: клиенту цель недоступна,
         путь без окна - импорт cookies (§8). -->
-    <div class="card-body" id="account-body" data-native="account_login_start"></div>
+    <div class="card-body" id="account-body"></div>
   </div>
 </div>
 

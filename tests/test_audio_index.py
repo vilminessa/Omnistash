@@ -505,7 +505,7 @@ class GuiAudioCase(unittest.TestCase):
 
     def make_api(self) -> Api:
         api = Api()
-        self.addCleanup(api.close)
+        self.addCleanup(api._close)
         return api
 
     def add_audio_row(self, api, remote_id, title="Трек", status="known"):
@@ -556,26 +556,6 @@ class TestSettingsShowAudio(GuiAudioCase):
 
 
 class TestGuiOpenAndQueue(GuiAudioCase):
-    def test_open_audio_file_in_player(self):
-        api = self.make_api()
-        path = self.dir / "Трек.mp3"
-        path.write_bytes(b"ID3fake")
-        vid = repo.insert_local_video(api.db.conn, title="Трек", path=str(path),
-                                     size=8, mtime=1.0, digest=None,
-                                     media_kind="audio")
-        with mock.patch("os.startfile") as startfile:
-            result = api.open_file({"id": vid})
-        self.assertTrue(result.get("ok"), result)
-        startfile.assert_called_once_with(str(path))
-
-    def test_open_missing_audio_honest_hint(self):
-        api = self.make_api()
-        vid = self.add_audio_row(api, "sc0000000003")
-        result = api.open_file({"id": vid})
-        # Честная подсказка по типу строки: «аудио», а не «видео».
-        self.assertIn("аудио", result["error"])
-        self.assertIn("не скачано", result["error"])
-
     def test_gui_enqueue_is_explicit_human_action(self):
         api = self.make_api()
         out = self.dir / "out"

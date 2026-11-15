@@ -1,6 +1,6 @@
-"""Главное окно: мост pywebview <-> индекс библиотеки.
+"""Фасад Api: HTTPS-сервер (docs/SERVER-CLIENT.md) и headless-запуск.
 
-Паттерн унаследован от Synfronia: окно не считает ничего само, оно раз в
+Паттерн унаследован от Synfronia: клиент не считает ничего сам, он раз в
 полсекунды спрашивает poll(since) и рисует снимок. Здесь живут:
 
   * состояние воркера скана (полоса прогресса, кнопка «Отмена»);
@@ -9,11 +9,11 @@
   * «тяжёлые» агрегаты (stats/tree/sources) - не чаще раза в секунду,
     чтобы GROUP BY по большой библиотеке не жрал половину ядра на опросе.
 
-С 09.11.2026 главное окно больше не поднимается: окно программы - Flutter
-(omnistash_ui.exe, docs/FLUTTER-TRANSITION.md), а этот модуль - фасад `Api`
-для HTTPS-сервера и headless-запуск. Диалоги pywebview живут только в
-вспомогательных окнах (вход Google, watch-страница); путь главного окна
-убирается отдельным шагом (scope чистки согласуется с человеком).
+С 09.11.2026 окно программы - Flutter (omnistash_ui.exe,
+docs/FLUTTER-TRANSITION.md); pywebview-окна не поднимаются вовсе, нативные
+диалоговые цели удалены из Api (app/http/scopes.py:NATIVE - честный отказ
+для устаревших клиентов), вход OAuth идёт через системный браузер машины
+сервера, куки - содержимое в запросе (§2).
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import __version__, indexer, migrate as migrate_mod, repo, settings
-from . import browser as browser_mod
 from . import downloader as downloader_mod
 from . import ffmpeg_installer as ffmpeg_mod
 from . import google_auth
@@ -181,7 +180,6 @@ class Api:
         self._settings_rev = 1
         self._heavy: dict | None = None
         self._heavy_at = 0.0
-        self._window = None
         # Добавление источника (фазы A-D): публичное состояние в self._add,
         # снапшот и план - отдельно, они большие и в JSON не должны.
         self._add: dict = {"phase": "idle", "mode": "partial", "url": "",
@@ -325,12 +323,10 @@ class Api:
             limits=self._serve_limits, mode=self._serve_mode,
             allow_text=self._serve_allow, note=self._serve_note)
         self._serve_dpi_hinted = False   # подсказка про зону перехвата: раз
-        # Аккаунт Google: окно входа живёт отдельно от главного.
-        self._login_window = None
-        self._login_cancel = threading.Event()
-        self._login_thread: threading.Thread | None = None
+        # Аккаунт Google: заметка последнего входа/импорта; окно входа
+        # убрано с переложением запуска (09.11.2026): вход - OAuth через
+        # браузер машины сервера, куки - импорт содержимого в запросе.
         self._account_note = ""
-        self._login_facts: dict = {}   # диагностика поимки (без значений)
         # Качалка: очередь живёт в таблице videos, воркер - фоновый поток.
         self.dl = DownloadWorker(self.db, self._current_settings, log=self._log)
         settings.reload_if_changed(self._settings_cache)
@@ -343,16 +339,6 @@ class Api:
         # Версия сборки: в журнале всегда видно, что за exe работает
         # (значение одно на весь проект - app.__version__).
         self._log(f"Omnistash {__version__}")
-        # Версия pywebview в журнале: API между мажорными версиями
-        # меняется (диалог папки уже переезжал). Главное окно на Flutter
-        # (09.11.2026), но диалоги входа Google и watch-страницы живут на
-        # pywebview - пусть видно, с чем работаем.
-        try:
-            from importlib.metadata import version as _package_version
-            self._log(f"pywebview {_package_version('pywebview')} "
-                      "(диалоги; главное окно - Flutter)")
-        except Exception:  # noqa: BLE001 - версия не обязательна для работы
-            pass
         if self._boot.get("created"):
             self._log("Хранилища перенесены из настроек: "
                       f"{self._boot['created']}, без хранилища осталось "
@@ -393,10 +379,6 @@ class Api:
     # ------------------------------------------------------------------ #
     #  Служебное
     # ------------------------------------------------------------------ #
-
-    def bind_window(self, window) -> None:
-        """Окно нужно для системных диалогов (выбор папки)."""
-        self._window = window
 
     def _log(self, text: str) -> None:
         """Строка в памяти (фасад) и в файл (переживает закрытие процесса).
@@ -449,18 +431,6 @@ class Api:
                 b"--- rotated (log too big) ---\n" + tail)
         except OSError:
             pass
-
-    def open_log(self) -> dict:
-        """Открыть файл журнала в ассоциированной программе."""
-        path = log_path()
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if not path.exists():
-                path.write_text("", encoding="utf-8")
-        except OSError as exc:
-            return {"error": f"Не удалось создать журнал: {exc}"}
-        self.open_path(str(path))
-        return {"ok": True, "path": str(path)}
 
     def _set_status(self, text: str) -> None:
         with self._lock:
@@ -566,17 +536,12 @@ class Api:
         account_state = {
             "accounts": google_auth.load_registry(),
             "labels": google_auth.account_labels(),
-            "logging_in": False,
             "note": "",
-            "visible": None,        # диагностика поимки (счётчики, домены)
             "browser_warning": google_auth.browser_warning(
                 self._current_settings()),
         }
         with self._lock:
-            account_state["logging_in"] = self._login_window is not None
             account_state["note"] = self._account_note
-            if self._login_facts:
-                account_state["visible"] = dict(self._login_facts)
         config = settings.as_public(self._current_settings())
         heavy = self._heavy_snapshot(labels=account_state["labels"])
         return {
@@ -1723,14 +1688,18 @@ class Api:
         return state
 
     def serve_pair_begin(self, request=None) -> dict:
-        """Одноразовый код привязки показывает только окно сервера (§5).
+        """Одноразовый код привязки показывает только человек у сервера (§5).
 
         Значение кода - право, которое человек показывает ОДНОму клиенту,
-        поэтому по HTTP оно не отдаётся: клиент с `server_config`, читающий
-        код, привязал бы себе ключ сам. Причина отказа названа подписью, а не
-        молчанием или пустым кодом.
+        поэтому с чужого адреса по HTTP оно не отдаётся: клиент с
+        `server_config`, читающий код, привязал бы себе ключ сам. «У сервера»
+        с переложением запуска 09.11.2026: процесс сервера (dev-запуск окна,
+        headless вызов) или HTTP с loopback этой машины и правом
+        `server_config` - карточка «Доступ по HTTPS» локального Flutter-окна
+        строится на волне W3. Причина отказа названа подписью, а не молчанием
+        или пустым кодом.
         """
-        if serve_context.is_http():
+        if not serve_context.server_side():
             return {"error": i18n_mod.t("http.pair_code_local", "ru"),
                     "code": "window"}
         if not self._serve_server.running:
@@ -1791,14 +1760,16 @@ class Api:
                 "count": store.count()}
 
     def serve_consent_accept(self, request=None) -> dict:
-        """Согласие «что уходит наружу» принимает человек на сервере (§7).
+        """Согласие «что уходит наружу» принимает человек у сервера (§7).
 
-        По HTTP отказано с причиной: удалённый клиент с `server_config` не
-        должен решать, что отдаётся наружу с этого компьютера. Диалог называет
-        список передаваемого; при отказе настройка возвращается в «не принято»
-        и слушатель остаётся на loopback.
+        С чужого адреса по HTTP отказано с причиной: удалённый клиент с
+        `server_config` не должен решать, что отдаётся наружу с этого
+        компьютера. «У сервера» - процесс сервера или loopback с
+        `server_config` (карточка доступа локального окна - волна W3).
+        Диалог называет список передаваемого; при отказе настройка
+        возвращается в «не принято» и слушатель остаётся на loopback.
         """
-        if serve_context.is_http():
+        if not serve_context.server_side():
             return {"error": i18n_mod.t("http.expose_consent", "ru"),
                     "code": "window"}
         accept = bool((request or {}).get("accept"))
@@ -2088,68 +2059,6 @@ class Api:
                                     ("sync", "автосинк"))))
         return {"settings": settings.as_public(self._current_settings()),
                 "settings_rev": self._settings_rev}
-
-    def pick_folder(self):
-        """Системный диалог выбора папки.
-
-        Возвращает словарь, а не строку: «папка выбрана» ({path}),
-        «пользователь отменил» ({cancelled}) и «диалог не открылся»
-        ({error}) - три разных исхода. Раньше все три превращались в
-        null, и баг выглядел как «нажал и ничего».
-
-        pywebview 6: диалог живёт на ОКНЕ (Window.create_file_dialog),
-        модульной функции в нём больше нет - как раз её отсутствие и
-        ломало добавление папки.
-        """
-        try:
-            import webview
-        except Exception as exc:  # noqa: BLE001
-            return {"error": f"pywebview недоступен: {exc}"}
-
-        win = self._window
-        if win is None:
-            # Страховка (как в Synfronia): окно могло ещё не привязаться.
-            win = webview.windows[0] if webview.windows else None
-        if win is None:
-            return {"error": "Окно ещё не готово - повторите через секунду"}
-
-        # В 6.x константа FileDialog.FOLDER, FOLDER_DIALOG оставлен как
-        # откат для 5.x (и там, и там значение 20).
-        folder_type = getattr(webview, "FileDialog", None)
-        kind = folder_type.FOLDER if folder_type is not None \
-            else webview.FOLDER_DIALOG
-        try:
-            result = win.create_file_dialog(kind)
-        except Exception as exc:  # noqa: BLE001
-            self._log(f"Диалог выбора папки не открылся: {exc}")
-            return {"error": f"Не удалось открыть выбор папки: {exc}"}
-
-        if not result:
-            return {"cancelled": True}          # закрыли, ничего не выбрали
-        picked = result[0] if isinstance(result, (list, tuple)) else result
-        path = str(picked or "").strip()
-        return {"path": path} if path else {"cancelled": True}
-
-    def open_path(self, path) -> None:
-        """Открыть папку в проводнике (кнопка в карточке, M3)."""
-        if not path:
-            return
-        try:
-            import os
-            os.startfile(str(path))  # noqa: S606 - намеренный вызов проводника
-        except OSError as exc:
-            self._log(f"Не открылось {path}: {exc}")
-
-    def open_url(self, url) -> None:
-        """Открыть страницу площадки в браузере по умолчанию."""
-        text = str(url or "").strip()
-        if not text.startswith(("http://", "https://")):
-            return
-        try:
-            import webbrowser
-            webbrowser.open(text)
-        except Exception as exc:  # noqa: BLE001 - браузер может быть не настроен
-            self._log(f"Не открылось {text}: {exc}")
 
     # ------------------------------------------------------------------ #
     #  Переиндексация
@@ -3297,155 +3206,6 @@ class Api:
         if not os.path.exists(row["path"]):
             return None, "файл пропал с диска - переиндексируйте"
         return row["path"], None
-
-    def open_file(self, request=None) -> dict:
-        """Открыть видео или аудио в системном плеере (двойной клик по строке)."""
-        try:
-            video_id = int((request or {}).get("id") or 0)
-        except (TypeError, ValueError):
-            return {"error": "нет видео"}
-        path, error = self._video_file(video_id)
-        if error:
-            return {"error": error}
-        try:
-            # Windows: открыть ассоциированным приложением (плеер по умолчанию)
-            os.startfile(path)
-        except OSError as exc:
-            return {"error": f"не удалось открыть: {exc}"}
-        self._log(f"Открыто: {path}")
-        return {"ok": True, "path": path}
-
-    def open_folder(self, request=None) -> dict:
-        """Открыть проводник с выделенным файлом видео."""
-        try:
-            video_id = int((request or {}).get("id") or 0)
-        except (TypeError, ValueError):
-            return {"error": "нет видео"}
-        path, error = self._video_file(video_id)
-        if error:
-            return {"error": error}
-        try:
-            subprocess.Popen(["explorer", "/select,",
-                              os.path.normpath(path)])
-        except OSError as exc:
-            return {"error": f"не удалось открыть папку: {exc}"}
-        return {"ok": True, "path": path}
-
-    # ------------------------------------------------------------------ #
-    #  Браузер площадки (D): отдельное нативное окно вместо встроенного iframe
-    #
-    #  Честная рамка: страницы площадок отдают X-Frame-Options/CSP, поэтому
-    #  их страницу встроенный <iframe> не загрузит - вместо него второе
-    #  нативное webview-окно рядом с главным (app.browser), а панель вкладки
-    #  площадки показывает захваченный адрес и даёт кнопки «Скачать / Как
-    #  источник». Бкенд не поднялся - фоллбэк в системный браузер.
-    # ------------------------------------------------------------------ #
-
-    def _browser_target(self, request=None) -> dict:
-        """Что открывать: ссылка человека или адрес площадки из реестра.
-
-        Возрастная площадка под гейтом 18+ (P1/PH5): без явного «мне18+»
-        окно не открывается - та же рамка, что в add_start, и имя площадки
-        в тексте не звучит.
-        """
-        request = request or {}
-        platform_id = str(request.get("platform") or "").strip()
-        url = str(request.get("url") or "").strip()
-        if not url:
-            url = browser_mod.home_url(platform_id) or ""
-        text = browser_mod.clean_url(url)
-        if not text:
-            return {"error": "Площадка не названа: выберите вкладку площадки "
-                             "или вставьте ссылку"}
-        item = (platforms_mod.by_host(urlparse(text).netloc)
-                or platforms_mod.by_id(platform_id))
-        if item and item.get("adult") and not legal_mod.state().get("adult_ok"):
-            return {"adult_confirm": True,
-                    "error": "Возрастная площадка: подтвердите, что вам есть "
-                             "18 лет и вы несёте ответственность за "
-                             "скачиваемое"}
-        return {"ok": True, "url": text, "label": (item or {}).get("label") or ""}
-
-    def browser_open(self, request=None) -> dict:
-        """Открыть площадку в отдельном нативном окне рядом с главным."""
-        target = self._browser_target(request)
-        if target.get("error"):
-            self._log("Окно площадки не открыто: " + target["error"])
-            return target
-        result = browser_mod.open_window(target["url"], label=target["label"])
-        if result.get("error"):
-            self._log(f"Окно площадки не открылось: {result['error']}")
-            return result
-        if result.get("mode") == "system":
-            self._log(f"Площадка открыта в системном браузере: "
-                     f"{result.get('reason') or ''}")
-        else:
-            self._log(f"Окно площадки открыто: {target['url']}")
-        return result
-
-    def browser_open_system_browser(self, request=None) -> dict:
-        """Явный фоллбэк: открыть ссылку в системном браузере (без окна)."""
-        target = self._browser_target(request)
-        if target.get("error"):
-            self._log("Системный браузер не открыт: " + target["error"])
-            return target
-        result = browser_mod.open_system_browser(target["url"],
-                                                 label=target["label"])
-        if result.get("error"):
-            self._log(f"Системный браузер не открылся: {result['error']}")
-            return result
-        self._log(f"Ссылка открыта в системном браузере: {target['url']}")
-        return result
-
-    def browser_address(self, request=None) -> dict:
-        """«Забрать адрес»: текущий адрес страницы окна площадки.
-
-        Адрес берется у самой страницы (evaluate_js): бкенд, который не
-        ответил, - это «адрес не получен», а не выдуманный адрес.
-        """
-        window_id = str((request or {}).get("id") or "").strip() or None
-        result = browser_mod.address(window_id)
-        if result.get("error"):
-            self._log("Адрес не получен: " + result["error"])
-            return result
-        if result.get("address"):
-            self._log(f"Адрес площадки взят: {result['address']}")
-        else:
-            self._log("Адрес не получен: "
-                      + (result.get("note") or "окно не ответило"))
-        return result
-
-    def browser_close(self, request=None) -> dict:
-        """Закрыть окно площадки (последний захваченный адрес остаётся)."""
-        window_id = str((request or {}).get("id") or "").strip() or None
-        result = browser_mod.close(window_id)
-        if result.get("error"):
-            self._log("Окно площадки не закрылось: " + result["error"])
-            return result
-        self._log("Окно площадки закрыто")
-        return result
-
-    def browser_add_from_address(self, request=None) -> dict:
-        """Кнопки панели: «Скачать это видео» и «Как источник» по адресу из окна.
-
-        Воронка добавления одна - add_start: одиночное видео (auto) пишется
-        сразу, плейлист/канал показывают диалог плана, гейт 18+ проверяется
-        там же (add_start возвращает adult_confirm).
-        """
-        request = dict(request or {})
-        url = str(request.get("url") or "").strip()
-        if not url:
-            return {"error": "Адрес не взят: «Забрать адрес» или вставьте его "
-                             "из браузера"}
-        if not browser_mod.clean_url(url):
-            return {"error": "Адрес не http/https: скачивать нечего"}
-        request["url"] = url
-        result = self.add_start(request)
-        if result.get("error"):
-            self._log(f"Добавление по адресу не вышло: {result['error']}")
-        elif result.get("ok"):
-            self._log(f"Добавление по адресу из окна площадки: {url}")
-        return result
 
     # ------------------------------------------------------------------ #
     #  Проверка целостности (сверка файлов с хешем в индексе)
@@ -4784,292 +4544,28 @@ class Api:
     #  Аккаунты Google: копии кук, привязанные к источникам (google_auth)
     # ------------------------------------------------------------------ #
 
-    LOGIN_TIMEOUT = 15 * 60     # секунд жизни окна входа
-
-    # Опознаватели сессии Google: без них снимок «вошли» не считаем -
-    # страница выдаёт куки и до входа (рекламные, визитёрские).
-    _LOGIN_MARKERS = ("SID", "HSID", "SSID", "SAPISID", "LOGIN_INFO",
-                      "__Secure-1PSID", "__Secure-3PSID")
-
-    def account_login_start(self, request=None) -> dict:
-        """Открыть окно входа; после входа куки становятся НОВЫМ аккаунтом.
-
-        Окно живёт само: как только площадка выдаст сессию (аккаунтские
-        куки на google/youtube), создаётся аккаунт, окно закрывается.
-        """
-        with self._lock:
-            if self._login_window is not None:
-                return {"error": "Окно входа уже открыто"}
-        try:
-            import webview
-        except Exception as exc:  # noqa: BLE001
-            return {"error": f"pywebview недоступен: {exc}"}
-        try:
-            window = webview.create_window(
-                "Войдите в Google - Omnistash",
-                "https://www.youtube.com/signin",
-                width=540, height=780, min_size=(480, 620))
-        except Exception as exc:  # noqa: BLE001
-            return {"error": f"Не удалось открыть окно: {exc}"}
-        if window is None:
-            return {"error": "Окно не создалось - повторите"}
-        self._login_cancel.clear()
-        with self._lock:
-            self._login_window = window
-            self._login_facts = {}
-            self._account_note = ("Идёт вход: войдите в аккаунт в открытом "
-                                  "окне")
-        thread = threading.Thread(target=self._login_worker, args=(window,),
-                                  daemon=True, name="omnistash-glogin")
-        self._login_thread = thread
-        thread.start()
-        self._log("Окно входа открыто: куки снимутся автоматически, "
-                  "окно закроется само")
-        return {"ok": True}
-
-    def account_capture_now(self, request=None) -> dict:
-        """«Я вошёл — забрать куки»: разовая поимка по кнопке.
-
-        Авто-поимка сама закрывает окно, но если окно закрыли руками или
-        воркер пропустил момент - куки снимаются здесь, с понятным итогом:
-        либо аккаунт, либо «увидел кук N, аккаунтских M».
-        """
-        with self._lock:
-            window = self._login_window
-        if not window:
-            return {"error": "Окно входа не открыто"}
-        try:
-            cookies, kind = self._window_cookies(window)
-        except Exception as exc:  # noqa: BLE001
-            return {"error": f"Окно не отдало куки: {exc}"}
-        facts = google_auth.cookies_facts(cookies)
-        markers = sum(1 for c in cookies
-                      if c.name in self._LOGIN_MARKERS)
-        facts["markers"] = markers
-        facts["format"] = kind
-        with self._lock:
-            self._login_facts = dict(facts)
-        self._log("Ручная поимка: увидено кук {} (google {}, формат {}), "
-                  "аккаунтских {}, домены: {}".format(
-                      facts["total"], facts["google"], kind, facts["markers"],
-                      ", ".join(facts["domains"]) or "нет"))
-        google = [c for c in cookies if google_auth.is_google_cookie(c)]
-        if len(google) < 3 or not markers:
-            return {"error":
-                    f"Сессии нет: увидено кук {facts['total']} "
-                    f"(Google/YouTube: {facts['google']}), аккаунтских "
-                    f"{facts['markers']}. Дождитесь полного входа на "
-                    "странице YouTube и повторите."}
-        try:
-            account = google_auth.create_account(
-                google, label=self._guess_account_label(window)
-                or "вход выполнен (окно)")
-        except (OSError, RuntimeError) as exc:
-            return {"error": f"Не удалось сохранить аккаунт: {exc}"}
-        with self._lock:
-            self._account_note = (f"Аккаунт добавлен: {account['label']} - "
-                                  "привяжите его к источнику")
-        self._log(f"Аккаунт Google добавлен (ручная поимка): "
-                  f"{account['label']} (id {account['id']})")
-        return {"ok": True, "account": account}
-
-    def account_login_stop(self) -> dict:
-        """Закрыть окно входа вручную (аккаунт не создаётся)."""
-        with self._lock:
-            window = self._login_window
-        if not window:
-            return {"ok": False}
-        self._login_cancel.set()
-        try:
-            window.destroy()
-        except Exception:  # noqa: BLE001 - окно могло закрыться само
-            pass
-        return {"ok": True}
-
-    def account_visible(self, request=None) -> dict:
-        """Диагностика поимки: что окно входа ВИДИТ сейчас (без значений).
-
-        Если поимка не срабатывает, эта кнопка сразу говорит почему: кук
-        нет вовсе (окно/страница не отдаёт) или они есть, но не аккаунтские.
-        """
-        with self._lock:
-            window = self._login_window
-        if not window:
-            return {"error": "Окно входа не открыто"}
-        try:
-            cookies, kind = self._window_cookies(window)
-        except Exception as exc:  # noqa: BLE001
-            return {"error": f"Окно не отдало куки: {exc}"}
-        facts = google_auth.cookies_facts(cookies)
-        markers = sum(1 for c in cookies
-                      if c.name in self._LOGIN_MARKERS)
-        facts["markers"] = markers
-        facts["format"] = kind
-        with self._lock:
-            self._login_facts = dict(facts)
-        return facts
-
-    def _guess_account_label(self, window) -> str:
-        """Email со страницы входа - если страница его показывает."""
-        try:
-            found = window.evaluate_js(
-                "(() => { const m = document.body.innerText.match("
-                "/[\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,}/); "
-                "return m ? m[0] : ''; })()")
-            return str(found or "").strip()[:120]
-        except Exception:  # noqa: BLE001 - без email тоже проживём
-            return ""
-
-    def _window_host(self, window) -> str:
-        """Хост текущей страницы окна - домен по умолчанию для morsel-кук."""
-        try:
-            from urllib.parse import urlparse
-            return (urlparse(window.get_current_url() or "").hostname or "")
-        except Exception:  # noqa: BLE001 - окно могло закрыться
-            return ""
-
-    def _window_cookies(self, window) -> tuple:
-        """Куки окна в нормализованном виде: (список Cookie, формат).
-
-        pywebview отдаёт и Cookie, и list[SimpleCookie] - формат пишем в
-        журнал, чтобы смена поведения библиотеки была видна сразу.
-        """
-        raw = window.get_cookies() or []
-        if isinstance(raw, (list, tuple)) and raw:
-            kind = type(raw[0]).__name__
-        else:
-            kind = type(raw).__name__
-        return (google_auth.as_cookie_list(
-            raw, default_domain=self._window_host(window)), kind)
-
-    def _login_worker(self, window) -> None:
-        """Опрос окна до поимки сессии -> новый аккаунт в реестре."""
-        deadline = time.time() + self.LOGIN_TIMEOUT
-        picked: list = []
-        label = ""
-        last_facts: dict = {}
-        closed_by_user = threading.Event()
-
-        def on_closed(*_args):
-            # Пользователь закрыл окно сам: воркер обязан заметить сразу,
-            # а не ждать таймаута - иначе «Войти» заблокирован минутами.
-            closed_by_user.set()
-
-        try:
-            window.events.closed += on_closed
-        except Exception:  # noqa: BLE001 - подписка возможна не везде
-            on_closed = None
-        try:
-            while time.time() < deadline:
-                if self._login_cancel.is_set() or closed_by_user.is_set():
-                    break
-                try:
-                    cookies, kind = self._window_cookies(window)
-                except Exception:  # noqa: BLE001 - окно могли закрыть
-                    if closed_by_user.is_set():
-                        break       # окно мертво - не крутим до таймаута
-                    cookies, kind = [], "?"
-                facts = google_auth.cookies_facts(cookies)
-                facts["markers"] = sum(1 for c in cookies
-                                       if c.name in self._LOGIN_MARKERS)
-                with self._lock:
-                    self._login_facts = dict(facts)
-                # Диагностика в журнал - при КАЖДОМ изменении картины, без
-                # значений кук: если поимка не работает, причина читается
-                # по журналу сразу, а не через полчаса.
-                if facts != last_facts:
-                    last_facts = dict(facts)
-                    self._log("Вход в Google: увидено кук {} (google {}, "
-                              "формат {}), аккаунтских {}, домены: {}".format(
-                                  facts["total"], facts["google"], kind,
-                                  facts["markers"],
-                                  ", ".join(facts["domains"]) or "нет"))
-                google = [c for c in cookies
-                          if google_auth.is_google_cookie(c)]
-                if (len(google) >= 3 and
-                        any(c.name in self._LOGIN_MARKERS for c in google)):
-                    picked = google
-                    label = self._guess_account_label(window)
-                    break
-                time.sleep(2)
-        finally:
-            if on_closed is not None:
-                try:
-                    # Отписка ДО destroy: иначе наш же destroy выставил бы
-                    # флаг и статус соврал бы «закрыл пользователь».
-                    window.events.closed -= on_closed
-                except Exception:  # noqa: BLE001
-                    pass
-            try:
-                window.destroy()
-            except Exception:  # noqa: BLE001
-                pass
-        with self._lock:
-            self._login_window = None
-        if not picked:
-            facts = dict(self._login_facts)
-            with self._lock:
-                if self._login_cancel.is_set():
-                    # Прерывание нашей кнопкой (destroy тоже шлёт closed,
-                    # поэтому приоритет у флага остановки).
-                    self._account_note = ("Вход прерван по кнопке - можно "
-                                          "открыть заново")
-                elif closed_by_user.is_set():
-                    self._account_note = ("Вход прерван: окно закрыли до "
-                                          "поимки куки - можно открыть заново")
-                else:
-                    self._account_note = (
-                        "Вход не завершён: куки не получены (площадка не "
-                        "пустила). Диагностика: увидено кук "
-                        f"{facts.get('total', 0)}, аккаунтских "
-                        f"{facts.get('markers', 0)}")
-            self._log("Вход в Google: куки не получены" + (
-                " (прервано по кнопке)" if self._login_cancel.is_set()
-                else " (окно закрыли до поимки)" if closed_by_user.is_set()
-                else ""))
-            return
-        try:
-            account = google_auth.create_account(
-                picked, label=label or "вход выполнен (окно)")
-        except (OSError, RuntimeError) as exc:
-            with self._lock:
-                self._account_note = f"Не удалось сохранить аккаунт: {exc}"
-            self._log(f"Вход в Google: аккаунт не сохранён - {exc}")
-            return
-        settings.set_value("google_account_label", "")   # легаси-ключи чистим
-        settings.set_value("google_account_since", "")
-        with self._lock:
-            self._account_note = (f"Аккаунт добавлен: {account['label']} - "
-                                  "привяжите его к источнику")
-            self._heavy_at = 0.0
-        self._log(f"Аккаунт Google добавлен: {account['label']} "
-                  f"(id {account['id']})")
-
     def account_import(self, request=None) -> dict:
-        """Импорт cookies.txt (Netscape) -> новый аккаунт."""
+        """Импорт cookies.txt (Netscape) -> новый аккаунт.
+
+        Окна диалога больше нет (переложение запуска 09.11.2026): куки
+        приходят в запросе - содержимое файла (`text`) или путь на машине
+        сервера (`path` - локальный вызов человека у сервера). Отсутствие
+        содержимого названо причиной: молчания и выдуманного аккаунта нет.
+        """
+        req = request or {}
+        text = str(req.get("text") or "")
+        if not text.strip():
+            path = str(req.get("path") or "").strip()
+            if not path:
+                return {"error": "Куки не переданы: передайте содержимое "
+                                 "cookies.txt (text) или путь файла на машине "
+                                 "сервера (path)"}
+            try:
+                text = Path(path).read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                self._log(f"Импорт cookies.txt: файл не прочитан - {exc}")
+                return {"error": f"Файл кук не прочитан: {exc}"}
         try:
-            import webview
-        except Exception as exc:  # noqa: BLE001
-            return {"error": f"pywebview недоступен: {exc}"}
-        win = self._window
-        if win is None:
-            win = webview.windows[0] if webview.windows else None
-        if win is None:
-            return {"error": "Окно ещё не готово - повторите через секунду"}
-        try:
-            dialog_type = getattr(webview, "FileDialog", None)
-            kind = (dialog_type.OPEN if dialog_type is not None
-                    else getattr(webview, "OPEN_DIALOG", 0))
-            chosen = win.create_file_dialog(
-                kind, allow_multiple=False,
-                file_types=("Файлы кук (*.txt)", "*.txt"))
-        except Exception as exc:  # noqa: BLE001
-            return {"error": f"Диалог не открылся: {exc}"}
-        if not chosen:
-            return {"cancelled": True}
-        path = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
-        try:
-            text = Path(path).read_text(encoding="utf-8", errors="replace")
             account = google_auth.create_account_from_text(text)
         except (OSError, RuntimeError, ValueError) as exc:
             with self._lock:
@@ -5464,8 +4960,12 @@ class Api:
         with self._lock:
             self._sync["fetch"] = {"got": got, "total": total}
 
-    def close(self) -> None:
-        """Остановить фон и закрыть соединения (включая воркеров)."""
+    def _close(self) -> None:
+        """Остановить фон и закрыть соединения (включая воркеров).
+
+        Метод приватный: публичной цели «закрыть приложение» больше нет
+        (окно - Flutter, окно сервера не поднимается), имя держится в
+        NATIVE-списке scopes.py как честный отказ для устаревших клиентов."""
         self._stop_scan.set()
         self._add_stop.set()
         self._add_cancel.set()
@@ -5475,17 +4975,6 @@ class Api:
         self._verify_stop.set()
         self._ffmpeg_stop.set()
         self._mesh_stop.set()
-        self._login_cancel.set()
-        with self._lock:
-            login_window = self._login_window
-        if login_window is not None:
-            try:
-                login_window.destroy()
-            except Exception:  # noqa: BLE001 - окно могло закрыться само
-                pass
-        # Окна площадки закрываем вместе с приложением: иначе нативное окно
-        # осталось бы живым после выхода (и журнал не дописался бы).
-        browser_mod.close_all()
         self.dl.stop()
         self.sched.stop()
         for thread in (self._scan_thread, self._add_thread, self._sync_thread,
@@ -5552,7 +5041,7 @@ def headless_sync() -> int:
             print(f"  ! {row.get('title')}: {row.get('error')}")
         return 2 if errors else 0
     finally:
-        api.close()
+        api._close()
 
 
 def run(serve: bool = False, dev_window: bool = False) -> int:
@@ -5630,7 +5119,7 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
             if not state["running"]:
                 print("Flutter-окно не запущено: слушатель не поднят "
                       "(причина - строка выше)", file=sys.stderr)
-                api.close()
+                api._close()
                 return 1
             tokens = api._serve_server.tokens_store
             pairing = api._serve_server.pairing
@@ -5638,20 +5127,20 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
                 print("Flutter-окно не запущено: реестр ключей или коды "
                       "привязки не открыты (причина - строка выше)",
                       file=sys.stderr)
-                api.close()
+                api._close()
                 return 1
             result = devlaunch.issue_key(tokens, pairing)
             if not result.get("ok"):
                 print(f"Ключ окна не выдан: {result['error']}", file=sys.stderr)
                 api._log(f"Dev-запуск: ключ не выдан: {result['error']}")
-                api.close()
+                api._close()
                 return 1
             pin = api._serve_server.cert_der_sha256
             if not pin:
                 print("Ключ окна не выдан: сертификат слушателя не разобран "
                       "- пин неизвестен", file=sys.stderr)
                 api._log("Dev-запуск: сертификат слушателя не разобран - пин пуст")
-                api.close()
+                api._close()
                 return 1
             devlaunch.write_env(devlaunch.env_path(), state["url"],
                                 result["token"], pin)
@@ -5667,7 +5156,7 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
             if not spawn["ok"]:
                 print(spawn["error"], file=sys.stderr)
                 api._log(f"Dev-запуск: {spawn['error']}")
-                api.close()
+                api._close()
                 return 1
         else:
             print("Сервер без окна: окно программы - Flutter "
@@ -5675,17 +5164,17 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
                   "чтобы запустить окно вместе с сервером")
 
         # Сервер живёт до остановки человеком: воркеры (очередь, синк, mesh)
-        # в фоновых потоках, процесс закрывается через api.close().
+        # в фоновых потоках, процесс закрывается через api._close().
         while True:
             time.sleep(0.5)
     except KeyboardInterrupt:
         print("Сервер остановлен (Ctrl+C)")
         if api:
-            api.close()
+            api._close()
         return 0
     except Exception as exc:  # noqa: BLE001 - сервер не поднялся, но причина видна
         print(f"Сервер не поднялся: {exc}", file=sys.stderr)
         traceback.print_exc()
         if api:
-            api.close()
+            api._close()
         return 1

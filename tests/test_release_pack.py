@@ -216,29 +216,28 @@ class TestNoticesGuard(unittest.TestCase):
 
     def test_bsd_notice_without_holder_is_named(self):
         def transform(text):
-            return text.replace("BSD 3-Clause (Copyright © Roman Sirokov, 2014-2017)",
-                                "BSD 3-Clause")
+            return text.replace("BSD (Copyright © 2006 Dan-Haim)", "BSD")
 
         with tamper("THIRD_PARTY_NOTICES.md", transform):
             code, errors = BUILD.build(check_only=True, want_zip=False)
         self.assertEqual(code, 1)
-        self.assertTrue(any("pywebview" in line and "Roman Sirokov" in line
+        self.assertTrue(any("PySocks" in line and "Dan-Haim" in line
                             for line in errors),
-                        "BSD-3 notice без правообладателя и года неполный")
+                        "BSD notice без правообладателя и года неполный")
 
-    def test_smartscreen_notice_is_required(self):
-        """WebView2 по умолчанию включён со SmartScreen - Microsoft требует notice."""
+    def test_removed_webview_cluster_is_named_not_silent(self):
+        """pywebview и бинари WebView2 выведены с переложением запуска
+        (09.11.2026): notices называет факт удаления, а прежние утверждения
+        окна на WebView2 и уведомления Microsoft сняты."""
         text = NOTICES.read_text(encoding="utf-8")
-        self.assertIn("SmartScreen", text)
-        self.assertIn("https://aka.ms/privacy", text)
-        self.assertIn("IsReputationCheckingRequired", text)
-
-        with tamper("THIRD_PARTY_NOTICES.md",
-                    lambda text: drop_lines(text, "SmartScreen")):
-            code, errors = BUILD.build(check_only=True, want_zip=False)
-        self.assertEqual(code, 1)
-        self.assertTrue(any("SmartScreen" in line for line in errors),
-                        "уведомление Microsoft для SmartScreen потерян молча")
+        flat = " ".join(text.split())
+        self.assertIn("pywebview", text)
+        self.assertIn("WebView2", text)
+        self.assertIn("не входят", flat)
+        self.assertNotIn("IsReputationCheckingRequired", text)
+        self.assertNotIn("Roman Sirokov", text)
+        self.assertNotIn("pywebview", BUILD.LICENSES_OF,
+                         "выведенный пакет остался в карте текстов - состав врёт")
 
     def test_release_pack_is_named_in_notices(self):
         text = NOTICES.read_text(encoding="utf-8")
@@ -466,7 +465,9 @@ class TestPipelineAndDocs(unittest.TestCase):
                       "тексты лицензий бандла в README не названы")
         self.assertIn("не аффилирован, не одобрен и не спонсируется", readme)
         self.assertIn("SmartScreen", readme,
-                      "README не передаёт уведомление, которое требует Microsoft")
+                      "README называет репутационную проверку Windows (SmartScreen) честно")
+        self.assertIn("WebView2", readme,
+                      "README не называет вывод WebView2 с переложением запуска")
 
         notices = NOTICES.read_text(encoding="utf-8")
         self.assertIn("tools/build_legal_pack.py", notices)
@@ -474,7 +475,8 @@ class TestPipelineAndDocs(unittest.TestCase):
         self.assertIn("MIT-0", notices,
                       "cffi распространяется под MIT-0 (MIT No Attribution) - "
                       "имя обязано стоять по тексту файла")
-        self.assertIn("Roman Sirokov", notices)
+        self.assertIn("выведены", notices,
+                      "выведенный состав (pywebview и транзитивы) не назван фактом")
         self.assertIn("licenses/manifest.json", notices,
                       "тексты лицензий бандла в перечне не названы")
 

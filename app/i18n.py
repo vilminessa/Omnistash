@@ -419,8 +419,8 @@ _TEXTS: dict = {
                            "en": "too many wrong attempts from this address - wait"},
     "http.pair_post_only": {"ru": "привязка - только POST",
                             "en": "pairing must use POST"},
-    "http.pair_code_local": {"ru": "код привязки показан в окне сервера: по HTTP его значение не отдаётся",
-                             "en": "the pairing code is shown in the server window: its value is not served over HTTP"},
+    "http.pair_code_local": {"ru": "значение кода привязки показывает человек у сервера: вызов из процесса сервера или HTTP с loopback этой машины и правом server_config; с чужого адреса по HTTP отказан",
+                             "en": "the pairing code value is revealed only to a person at the server: a call in the server process or HTTP from loopback with server_config; remote HTTP is refused"},
     "http.pair_listener_down": {
         "ru": "слушатель не поднят - привязка невозможна (включите доступ по HTTPS)",
         "en": "the listener is not up - pairing is impossible (turn HTTPS access on)"},
@@ -431,8 +431,8 @@ _TEXTS: dict = {
               "слушатель не поднимается",
         "en": "a plain port (0.0.0.0) needs an allowlist: without a list of "
               "addresses the listener is not started"},
-    "http.expose_consent": {"ru": "согласие «что уходит наружу» принимает человек на сервере: по HTTP не принимается",
-                            "en": "consent about what leaves outward is accepted by a person on the server: not accepted over HTTP"},
+    "http.expose_consent": {"ru": "согласие «что уходит наружу» принимает человек у сервера: вызов из процесса сервера или HTTP с loopback этой машины и правом server_config; с чужого адреса по HTTP не принимается",
+                            "en": "consent about what leaves outward is accepted only by a person at the server: the server process or HTTP from loopback with server_config; remote HTTP is not accepted"},
     "http.tokens_revoked": {"ru": "ключ отозван", "en": "key revoked"},
     "http.tokens_absent": {"ru": "ключ не найден - отзывать нечего",
                            "en": "key not found - nothing to revoke"},
@@ -460,15 +460,17 @@ _TEXTS: dict = {
     "pair.title": {"ru": "Привязка к серверу", "en": "Pairing with the server"},
     "pair.code.label": {"ru": "Код привязки (6 цифр или 4 слова)",
                         "en": "Pairing code (6 digits or 4 words)"},
-    "pair.code.ph": {"ru": "код из окна сервера…", "en": "the code from the server window…"},
+    "pair.code.ph": {"ru": "код от человека у сервера…",
+                     "en": "the code shown by a person at the server…"},
     "pair.begin": {"ru": "Показать код привязки", "en": "Show the pairing code"},
     "pair.submit": {"ru": "Привязать этот браузер", "en": "Pair this browser"},
-    "pair.note": {"ru": "Код показывает окно сервера; права выдаёт сервер по "
-                       "пресету в настройках; код одноразовый и истёкший код "
-                       "не примется",
-                  "en": "The code is shown by the server window; the server "
-                       "grants rights by the preset in settings; the code is "
-                       "single-use and an expired code will not be accepted"},
+    "pair.note": {"ru": "Код показывает человек у сервера: локальное окно с правом server_config "
+                       "или консоль этой машины; права выдаёт сервер по пресету в настройках; "
+                       "код одноразовый и истёкший код не примется",
+                  "en": "The code is shown by a person at the server: the local "
+                       "window with server_config or this machine's console; the "
+                       "server grants rights by the preset in settings; the code "
+                       "is single-use and an expired code will not be accepted"},
     "pair.pairing": {"ru": "ключ принят - права:", "en": "key accepted - rights:"},
     "pair.keys": {"ru": "Ключи доступа", "en": "Access keys"},
     "pair.keys_none": {"ru": "ключей не выдано", "en": "no keys issued"},

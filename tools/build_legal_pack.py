@@ -73,7 +73,6 @@ LICENSES_OF = {
     "SQLite": ("Public Domain",),
     "yt-dlp": ("Unlicense",),
     "curl_cffi": ("MIT", "curl"),          # плюс notice от libcurl
-    "pywebview": ("BSD", "Roman Sirokov", "2014-2017"),
     "cryptography": ("Apache-2.0", "BSD-3"),
     "requests": ("Apache-2.0",),
     "urllib3": ("MIT",),
@@ -81,12 +80,8 @@ LICENSES_OF = {
     "charset-normalizer": ("MIT",),
     "idna": ("BSD",),
     "PySocks": ("BSD", "Dan-Haim"),
-    "bottle": ("MIT",),
-    "proxy_tools": ("BSD", "Armin Ronacher", "Jonathan Tushman"),
     "cffi": ("MIT-0", "No Attribution"),   # upstream текст: MIT No Attribution
     "pycparser": ("BSD",),
-    "pythonnet": ("MIT",),
-    "clr_loader": ("MIT",),
     "pywin32-ctypes": ("BSD",),
     "packaging": ("Apache-2.0", "BSD"),
     "altgraph": ("MIT",),
@@ -113,11 +108,6 @@ NOTICES_ASSERTIONS = (
     "Условия для тех, кто распространяет Omnistash",
     "Dailymotion",
     "Brightcove",
-    "WebView2Loader.dll",
-    "WebView2",
-    "Microsoft",
-    "SmartScreen",                       # WebView2 по умолчанию включает SmartScreen
-    "https://aka.ms/privacy",
     "POLYFORM-NONCOMMERCIAL-1.0.0.txt",  # канонический якорь сверки лицензии
     "tools/build_legal_pack.py",         # пакет, который уезжает рядом с exe
     "omnistash-notices.zip",
@@ -233,7 +223,6 @@ TEXT_TOKENS = {
     "curl_cffi": MIT_MARKER,
     "libcurl": ("Daniel Stenberg",),
     "curl-impersonate": MIT_MARKER,
-    "pywebview": BSD_MARKER + ("Roman Sirokov", "2014-2017"),
     "cryptography": APACHE_MARKER + BSD_MARKER,
     "requests": APACHE_MARKER + ("Kenneth Reitz",),
     "urllib3": MIT_MARKER,
@@ -241,12 +230,8 @@ TEXT_TOKENS = {
     "charset-normalizer": MIT_MARKER,
     "idna": BSD_MARKER,
     "PySocks": BSD_MARKER + ("Dan-Haim",),
-    "bottle": MIT_MARKER,
     "cffi": ("MIT No Attribution",),
-    "proxy_tools": BSD_MARKER + ("Armin Ronacher", "Jonathan Tushman"),
     "pycparser": BSD_MARKER,
-    "pythonnet": MIT_MARKER,
-    "clr_loader": MIT_MARKER,
     "pywin32-ctypes": BSD_MARKER,
     "packaging": APACHE_MARKER + BSD_MARKER,
     "altgraph": MIT_MARKER,
@@ -258,7 +243,7 @@ TEXT_TOKENS = {
 
 # Компоненты, у которых текста лицензии нет или он лежит не в licenses/: причина
 # обязана быть названа в карте (молчание = «покрыто» было бы враньём).
-NO_TEXT_COMPONENTS = ("SQLite", "hls.js", "Microsoft WebView2")
+NO_TEXT_COMPONENTS = ("SQLite", "hls.js")
 
 LINK_MARKDOWN = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 BACKTICK = chr(96)

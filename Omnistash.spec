@@ -53,12 +53,13 @@ with open(_version_file, "w", encoding="utf-8") as _fh:
 datas = []
 binaries = []
 hiddenimports = []
-# yt_dlp собирает обновления по сети (extractor'ы подгружаются сами), webview
-# тянет свои DLL и бэкенды - collect_all берёт их целиком, хуки не гадят.
+# yt_dlp собирает обновления по сети (extractor'ы подгружаются сами) -
+# collect_all берёт их целиком, хуки не гадят. webview выведен из состава
+# с переложением запуска (09.11.2026): окно программы на Flutter.
 # curl_cffi (имитация отпечатка браузера, настройка «Имитация браузера»)
 # необязательна: нет в среде сборки - exe собирается без неё, программа
 # деградирует мягко (без имитации, о чём пишет журнал).
-for pkg in ("yt_dlp", "webview", "curl_cffi"):
+for pkg in ("yt_dlp", "curl_cffi"):
     try:
         tmp_ret = collect_all(pkg)
     except Exception:
