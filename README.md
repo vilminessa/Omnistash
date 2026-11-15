@@ -336,6 +336,7 @@ debug.bat H          # flutter analyze + test (нужен локальный SDK
 debug.bat I          # flutter build windows --release (продуктовый exe, Skia)
 debug.bat J          # ассеты: .ico из темы «Бренд», SVG-иконки, бренд-тема, токены
 debug.bat K          # бандл клиента и юр-пак (--check) и сверка воркфлоу
+debug.bat L          # link: супервизор канала (поднимает демон/будильник; параметры в LINK_ARGS)
 ```
 
 **Превью интерфейса** (`tools/build_preview.py` → `preview.html`, в git не
@@ -386,6 +387,13 @@ IP неизвестны — `--announce` (широковещание, одна �
 `--port+1000` (`--ctrl` задаёт его явно). Широковещание проверяется
 только вживую; остальное покрыто `tests/test_link.py` — 10 проверок на
 localhost, включая догон после перезапуска и пачки replay.
+
+`tools/link_watch.py` — супервизор канала: поднимает демон (`link.py wait`)
+и будильник, если они упали; `once` проверяет один раз (для таймера
+планировщика Windows), `loop` проверяет постоянно; результат пишется в
+`link_data/watch.log`. В консоли проекта — пункт [L]: параметры
+`--id/--token/--peer` задаются переменной `LINK_ARGS`, без них отказ назван
+причиной, молчания нет.
 
 ## Как пользоваться
 
@@ -1051,7 +1059,7 @@ Register-ScheduledTask -TaskName "Omnistash Sync" `
 Тесты:
 
 ```powershell
-python tools/run_tests.py                          # офлайн, 1801 проверок (прогон 12.11.2026, skipped=17),
+python tools/run_tests.py                          # офлайн, 1801 проверок (прогон 15.11.2026, skipped=17),
 #   параллельно по ядрам (модули независимы: свой профиль во временной папке);
 #   --jobs 1 - последовательно, --only test_i18n - выборка модулей
 $env:OMNISTASH_LIVE='1'; python -m unittest tests.test_live   # на живом YouTube

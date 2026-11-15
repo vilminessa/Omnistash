@@ -532,10 +532,18 @@ dialog: заголовок «Подтверждение возраста»
   (`app/settings_schema.py:194` — `tabs_hidden`, `app/legal.py:24-71`).
 - Никаких выдуманных обещаний: отказ бэкенда передаётся как есть (§7).
 
-### 3.9 Панель адреса webview (этап D)
+### 3.9 Панель адреса webview (этап D — построен, закрыт удалением окна)
 
-Нативный webview живёт рядом с окном (`docs/PLAN-15H.md:15-19`), поэтому
-внутренняя панель вкладки — не `<iframe>`, а «захваченный адрес + действия».
+Прежде нативный webview жил рядом с окном (`docs/PLAN-15H.md:15-19`),
+поэтому внутренняя панель вкладки была не `<iframe>`, а
+«захваченный адрес + действия».
+
+С переложением запуска (09.11.2026) webview-окна не поднимаются вовсе;
+панель адреса удалена 12.11.2026 вместе с мостом окна: `app/browser.py`
+убран, цели `browser_*` держатся списком `app/http/scopes.py:NATIVE` как
+зарезервированный честный 403 «доступно только на сервере» для
+устаревших клиентов. Описание ниже — факт построенного этапа, а не
+обещание: захвата адреса в программе больше нет.
 
 ```
 panel: address (readonly input, --fs-sm, mono для URL) · статус захвата
@@ -929,7 +937,7 @@ Escape, hover/keyboard, узкий экран.
 | 3 | **Карточки каталога и плитки**: состояния через подпись + границу `--ok-line`/`--info-line`/`--err-line` (без `opacity` для текста, гасится только отказная обложка — замена №18); hover карточки и плитки через `--line-strong` + `--shadow-1`; play-кнопка плитки всегда видима 44×44 (замена №4); `role="radiogroup"` + `aria-checked` + underline на сегменте Библиотека/Каталог; `role="progressbar"` + `aria-valuenow/min/max` + `aria-valuetext` на полосе каталога (indet — без `valuenow`); карточка фокусируема (`tabindex="0"`, Enter — страница видео, Space — добавить); placeholder поиска без литерала имени площадки (замена №20); токены `--ctl-h`/`--tile-min` и контролы каталога на общей высоте | `ui_src/app.css`, `ui_src/app.js`, `ui_src/index.html` | `build_preview.py --first` (каталог): фокус карточки, Enter/Space, полоса с `aria-valuenow`, сегмент с `aria-checked`; `test_ui_catalog.py`, `test_ui_hidden.py`, `python -m unittest discover -s tests` |
 | 4 | **Панель выделения**: `sel-bar` вне скроллера тела (sticky внутри flex-панели без scroll-root не работает — источник №34), фон `--surface`, граница `--line-strong` + `--shadow-2`; `role="toolbar"` + `aria-label`, счётчик `aria-live="polite"` без `aria-hidden`; порядок целей зафиксирован: групповые → «Пометить…» → «Перенести…» → «Операции…» → primary «Скачать» → «Снять выбор» → разрушительное «Удалить папку» (`.danger`) последней; кнопки на `--target` + `min-width`, соседние цели на `--gap-cta`, select на `min-width` вместо `max-width: 280px` (замена №21); разрушительные операции («Удалить папку», «Убрать все связи папки») идут через диалог приложения, который называет N и имеет дефолт-отказ, вместо native `confirm()` | `ui_src/app.css`, `ui_src/app.js`, `ui_src/index.html` | `build_preview.py`: мультивыбор (Space на строках) и папка-коллекция — полоса видима, порядок и `.danger` читаются, диалог называет N и accept `disabled` до галки; `test_ui_selbar.py`, `test_bulk_ops.py`, `test_ui_hidden.py`, `python -m unittest discover -s tests` |
 | 5 | **Карточка видео/аудио + диалог details/legal**: `aria-labelledby`, ловушка фокуса, Escape, возврат фокуса; action-ряд с `--ctl-h`; meta grid tabular; §3.8 дефолт отказа | `ui_src/app.css`, `ui_src/app.js`, `ui_src/index.html` | `build_preview.py`: открытие карточки с клавиатуры, Escape, Tab по кругу; `test_gui.py` |
-| 6 | **Настройки**: секции-карточки, `minmax()` вместо 260 px, хинты `--fs-sm` на `--surface`, `role="switch"`, числовые поля с `aria-describedby`, progressive disclosure для «Дополнительно», нейтральный текст хинтов колонок | `ui_src/app.css`, `ui_src/app.js` (+ правка текста хинта в `app/settings_schema.py` — только текст, не ключи) | `build_preview.py`: обе темы, RU/EN расширение; `test_settings_schema.py` |
+| 6 | **Настройки**: секции-карточки, `minmax()` вместо 260 px, хинты `--fs-sm` на `--surface`, `role="switch"`, числовые поля с `aria-describedby`, progressive disclosure для «Дополнительно», нейтральный текст хинтов колонок | `ui_src/app.css`, `ui_src/app.js` (+ правка текста хинта в `app/settings_schema.py` — только текст, не ключи) | `build_preview.py`: обе темы, RU/EN расширение; `tests/test_settings.py` (значения и коэрция схемы), ключи карточки сверяет `tests/test_flutter_mirror.py` |
 | 7 | **Веяния**: переходы из токенов §2.7, асимметричные вход/уход, глобальный `prefers-reduced-motion`, live-регионы тоста/статуса, `--focus-ring` на всех контролах и строках | `ui_src/app.css`, `ui_src/app.js` | `build_preview.py` + `prefers-reduced-motion` эмуляция; `python -m unittest discover -s tests`; diff «анимации только CSS» (`@keyframes` новые отсутствуют кроме уже имеющегося `cat-sweep`) |
 
 Порядок выбран так, чтобы токены были фундаментом (шаг 1), плотность данных —

@@ -55,6 +55,7 @@ echo    [H] Flutter: анализ и тесты экрана (нужен SDK н�
 echo    [I] Flutter: собрать release exe окна (нужен SDK; RAM под лимитом)
 echo    [J] Ассеты: иконки .ico, SVG, тема Бренд, токены Flutter
 echo    [K] Бандл клиента и юр-пак: сверка и воркфлоу
+echo    [L] link: супервизор канала (поднимает демон и будильник; параметры в LINK_ARGS)
 echo    [F] Собрать exe и сверить состав по TOC
 echo  ---------------------------------------------------------------
 echo    [T] git: статус и последние коммиты
@@ -94,6 +95,8 @@ if "%sel%"=="J" goto op_assets
 if "%sel%"=="j" goto op_assets
 if "%sel%"=="K" goto op_packs
 if "%sel%"=="k" goto op_packs
+if "%sel%"=="L" goto op_link_watch
+if "%sel%"=="l" goto op_link_watch
 if "%sel%"=="F" goto op_build_exe
 if "%sel%"=="f" goto op_build_exe
 if "%sel%"=="T" goto op_git_status
@@ -337,6 +340,18 @@ python tools\build_legal_pack.py --check
 set "rc=%errorlevel%"
 if not "%rc%"=="0" goto after
 python tools\check_workflows.py
+set "rc=%errorlevel%"
+goto after
+
+:op_link_watch
+echo link: супервизор канала — поднимает демон и будильник, если они упали...
+if not defined LINK_ARGS (
+  echo Не задан LINK_ARGS — пример: --id pcA --token SECRET --peer 100.64.0.9:18571
+  echo Супервизор пишет результат в link_data\watch.log; отказ назван причиной.
+  set "rc=2"
+  goto after
+)
+python tools\link_watch.py once %LINK_ARGS%
 set "rc=%errorlevel%"
 goto after
 
