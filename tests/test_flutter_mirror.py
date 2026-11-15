@@ -28,7 +28,8 @@
     список сервера `ORDER_COLS` в app/repo.py; гейты колонок (`col_*`) и
     ключи сохранения порядка (`sort_col`, `sort_dir`) существуют в схеме
     настроек; колонка `check` без sortable исключена из сверки - названо;
-  * табы Flutter (`kTabLabels`, `kTabStubs`) - тот же порядок подписей, что
+     * табы Flutter (`kTabLabels`, `kTabStubs`, `kTabsBuilt`) - тот же порядок
+       подписей, что
     `TAB_RU` в ui_src/app.js (динамические вкладки площадок `platform`
     исключены - названо); каждая не построенная вкладка называет волну, а
     построенная Библиотека (W2) заглушки не имеет;
@@ -290,10 +291,16 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertEqual(mirror.tabs_problems(), [], mirror.tabs_problems())
         stubs = mirror.dart_tab_stubs(tabs_text)
         labels = mirror.dart_tab_labels(tabs_text)
-        self.assertEqual(sorted(stubs), sorted(labels[1:]),
+        built = mirror.dart_tab_built(tabs_text)
+        self.assertEqual(built, ["Библиотека", "Настройки"],
+                         "построенные вкладки не названы: Библиотека (W2) и "
+                         "Настройки (W3 шаг 1)")
+        self.assertEqual(sorted(stubs), sorted(set(labels) - set(built)),
                          "заглушки не покрывают все не построенные вкладки")
         self.assertNotIn(labels[0], stubs,
                          "построенная Библиотека (W2) имеет заглушку - она прячет экран")
+        self.assertNotIn("Настройки", stubs,
+                         "построенные настройки (W3 шаг 1) имеют заглушку")
         for label, text in stubs.items():
             self.assertRegex(text, r"волна W\d",
                              f"заглушка {label} не называет волну")
@@ -350,6 +357,61 @@ class FlutterMirrorTest(unittest.TestCase):
                             for line in problems),
                         f"заглушка на построенной вкладке не названа: {problems}")
 
+    def test_settings_mirror_matches_the_schema(self):
+        """Dart-зеркало карточки (W3 шаг 1) - та же структура поля, что
+        app/settings_schema.py: ключ, тип, секция, подпись, choices, min/max,
+        default; порядок тот же; виджет-заглушки названы с волной."""
+        self.assertEqual(mirror.settings_problems(), [], mirror.settings_problems())
+        text = (mirror.LIB / "settings.dart").read_text(encoding="utf-8")
+        fields = mirror.dart_settings_fields(text)
+        self.assertEqual([f["key"] for f in fields],
+                         [f["key"] for f in settings_schema.FIELDS],
+                         "порядок или набор полей зеркала разошлись со схемой")
+        self.assertEqual(len(fields), len(settings_schema.FIELDS))
+        widgets = mirror.dart_settings_widgets(text)
+        self.assertEqual(set(widgets),
+                         {f["key"] for f in settings_schema.FIELDS
+                          if f.get("transient")},
+                         "заглушки виджетов не совпадают с transient-полями")
+        for key, stub in widgets.items():
+            self.assertRegex(stub, r"волна W\d",
+                             f"виджет {key} не называет волну")
+
+    def test_settings_default_drift_is_named(self):
+        text = (mirror.LIB / "settings.dart").read_text(encoding="utf-8")
+        broken = text.replace("'default': 500", "'default': 600")
+        problems = mirror.settings_problems(broken)
+        self.assertTrue(any("delay_ms" in line and "дефолт" in line
+                            for line in problems),
+                         f"сменённый дефолт delay_ms не назван: {problems}")
+
+    def test_settings_choice_drift_is_named(self):
+        text = (mirror.LIB / "settings.dart").read_text(encoding="utf-8")
+        broken = text.replace("['fast', 'Быстрая (только список)']",
+                               "['fast', 'Быстрая']")
+        problems = mirror.settings_problems(broken)
+        self.assertTrue(any("sync_depth" in line and "значений" in line
+                            for line in problems),
+                         f"сменённая подпись choice не названа: {problems}")
+
+    def test_settings_secret_flag_drift_is_named(self):
+        text = (mirror.LIB / "settings.dart").read_text(encoding="utf-8")
+        broken = text.replace("'secret': true, 'default': '',", "'default': '',")
+        problems = mirror.settings_problems(broken)
+        self.assertTrue(any("bot_token" in line and "secret" in line
+                            for line in problems),
+                         f"секретный ключ без флага не назван: {problems}")
+
+    def test_settings_hidden_flag_drift_is_named(self):
+        text = (mirror.LIB / "settings.dart").read_text(encoding="utf-8")
+        broken = text.replace("'label': 'Сохранять post.json рядом с файлом', "
+                               "'hidden': true,",
+                               "'label': 'Сохранять post.json рядом с файлом',")
+        problems = mirror.settings_problems(broken)
+        self.assertTrue(any("keep_sidecar" in line and "hidden" in line
+                            for line in problems),
+                         f"hidden-флаг, снятый с поля, не назван: {problems}")
+
     def test_facade_contract_matches_the_canonical_body(self):
         """Dart шлет тело той же формы, что браузерный клиент и сервер."""
         self.assertEqual(mirror.contract_problems(), [], mirror.contract_problems())
@@ -403,10 +465,11 @@ class FlutterMirrorTest(unittest.TestCase):
         # Файлы шагов W2-3 и W2-4 под тем же guard-ом: пустые стабы, иначе
         # страж назвал бы их отсутствие как расхождение, а не литералы в
         # theme.dart (факт: grid_cells/bulk_bar/dialog_trap добавлены в
-        # PRODUCTION_FILES на шаге 4, tiles.dart - на шаге 4б).
+        # PRODUCTION_FILES на шаге 4, tiles.dart - на шаге 4б, settings.dart -
+        # на шаге W3а).
         for name in ("video_card.dart", "access.dart", "player.dart",
                      "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
-                     "tiles.dart"):
+                     "tiles.dart", "settings.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")

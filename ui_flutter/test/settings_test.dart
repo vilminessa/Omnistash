@@ -1,0 +1,351 @@
+/// Карточка настроек (W3 шаг 1): значения из снимка, проводка save_setting
+/// только при изменении, право подписано до запроса, отказ назван текстом
+/// сервера, hidden не рисуются, виджет-заглушки называют волну, секретные
+/// ключи читают признак «установлен» вместо значения.
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:omnistash_ui/access.dart';
+import 'package:omnistash_ui/settings.dart';
+
+import 'fake_facade.dart';
+
+/// Снимок: значения карточки из настроек бэкенда (as_public форма).
+Map<String, Object?> snapshot({
+  String theme = 'dark',
+  Object? colViews = true,
+  Map<String, Object?> extra = const <String, Object?>{},
+}) =>
+    <String, Object?>{
+      'theme': theme,
+      'font_size': 13,
+      'col_views': colViews,
+      ...extra,
+    };
+
+Future<void> _pump(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 120));
+}
+
+/// `SegmentedButton<String>` - generic-виджет: `find.byType(SegmentedButton)`
+/// сравнивает runtimeType ровно (`SegmentedButton<dynamic>`) и не находит его;
+/// сверка идёт через predicate - тот же приём, что в tiles сьют.
+Finder segments() => find.byWidgetPredicate(
+    (Widget widget) => widget is SegmentedButton<String>);
+
+/// Тап и ввод требуют видимости: карточка длиннее тестового окна 600 px,
+/// ensureVisible прокручивает Scrollable к контролу (иначе tap мимо кадра).
+Future<void> reveal(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('карточка: секции, контролы и заглушки виджетов',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+
+    expect(find.textContaining(kSettingsIntro), findsOneWidget);
+    // Порядок секций по зеркалу: «Загрузка» и «Внешний вид» встречаются
+    // дважды (схема не непрерывна), «Аккаунт Google» - поле куков и OAuth.
+    expect(find.text('Библиотека'), findsOneWidget);
+    expect(find.text('Загрузка'), findsNWidgets(2));
+    expect(find.text('Аккаунт Google'), findsNWidgets(2));
+    expect(find.text('Mesh'), findsOneWidget);
+    expect(find.text('Доступ по HTTPS'), findsOneWidget);
+    expect(find.text('Расписание'), findsOneWidget);
+    expect(find.text('Внешний вид'), findsNWidgets(2));
+    expect(find.text('Метаданные API'), findsOneWidget);
+    // Simple-поля из схемы: bool-флажки, choice-сегменты, text/int-поля.
+    expect(find.byType(Switch), findsNWidgets(20));
+    expect(segments(), findsNWidgets(15));
+    expect(find.byType(TextField), findsNWidgets(22));
+    // Скрытые поля схемы не рисуются: подпись keep_sidecar не видна.
+    expect(find.text('Сохранять post.json рядом с файлом'), findsNothing);
+    // Каждый transient-виджет назван заглушкой с волной - молчания нет.
+    for (final key in kSettingsWidgetsNotBuilt.keys) {
+      expect(find.text(kSettingsWidgetsNotBuilt[key]!), findsOneWidget,
+          reason: 'заглушка виджета $key не показана: карточка выглядела бы полной');
+    }
+    expect(find.text(kFlutterAppliedNotes['language']!), findsOneWidget,
+        reason: 'язык: расхождение Dart-текстов не названо');
+  });
+
+  testWidgets('флажок пишет только изменённое значение и перечитывает снимок',
+      (tester) async {
+    final facade = FakeFacade(scopes: const <String>[
+      'read', 'watch', 'queue', 'server_config',
+    ]);
+    var reloads = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(
+        facade: facade,
+        settings: snapshot(colViews: false),
+        onReload: () => reloads++,
+      )),
+    ));
+    await _pump(tester);
+
+    // col_views - третий видимый bool-флажок зеркала (save_thumb,
+    // compute_hash, col_views).
+    final colSwitch = find.byType(Switch).at(2);
+    await reveal(tester, colSwitch);
+    await tester.tap(colSwitch);
+    await _pump(tester);
+    expect(facade.savedSettings, <Map<String, Object?>>[
+      <String, Object?>{'key': 'col_views', 'value': true},
+    ], reason: 'проводка save_setting не та, что канон {key, value}');
+    expect(reloads, 1, reason: 'успешная запись не перечитала снимок');
+    expect(facade.savedSettings.length, 1);
+  });
+
+  testWidgets('отказ save_setting назван текстом сервера, снимок не изменён',
+      (tester) async {
+    final facade = FakeFacade(
+      scopes: const <String>['read', 'watch', 'queue', 'server_config'],
+      persistError: 'не выдан скоуп server_config',
+    );
+    var reloads = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(
+        facade: facade,
+        settings: snapshot(colViews: false),
+        onReload: () => reloads++,
+      )),
+    ));
+    await _pump(tester);
+
+    final colSwitch = find.byType(Switch).at(2);
+    await reveal(tester, colSwitch);
+    await tester.tap(colSwitch);
+    await _pump(tester);
+    expect(find.textContaining('не выдан скоуп server_config'), findsOneWidget,
+        reason: 'отказ внутри 200 показан молча: человек не знает причину');
+    expect(reloads, 0);
+    // Значение остаётся прежним (отказ не «применён»).
+    final switchWidget = tester.widget<Switch>(find.byType(Switch).at(2));
+    expect(switchWidget.value, false,
+        reason: 'отказанный флажок остался включённым - отказ не показан');
+  });
+
+  testWidgets('транспортный отказ (403) назван, запись не применяется',
+      (tester) async {
+    final facade = FakeFacade(
+      scopes: const <String>['read', 'watch', 'queue', 'server_config'],
+      persistThrow: true,
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
+    ));
+    await _pump(tester);
+
+    final colSwitch = find.byType(Switch).at(2);
+    await reveal(tester, colSwitch);
+    await tester.tap(colSwitch);
+    await _pump(tester);
+    expect(find.textContaining('запись не прошла'), findsOneWidget,
+        reason: 'транспортный отказ показан молча');
+    expect(find.textContaining('403'), findsOneWidget,
+        reason: 'код отказа не назван в тексте');
+  });
+
+  testWidgets('право server_config подписывается до запроса', (tester) async {
+    final facade = FakeFacade(scopes: const <String>['read', 'watch']);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
+    ));
+    await _pump(tester);
+
+    final colSwitch = find.byType(Switch).at(2);
+    await reveal(tester, colSwitch);
+    await tester.tap(colSwitch);
+    await _pump(tester);
+    expect(facade.calls.contains('save_setting'), false,
+        reason: 'вызов без права ушёл на сервер: подпись до запроса потеряна');
+    expect(find.textContaining(kScopeDeniedText), findsOneWidget,
+        reason: 'отказ права не назван текстом i18n http.scope');
+  });
+
+  testWidgets('права не прочитаны: запись не отправляется, причина названа',
+      (tester) async {
+    final facade = FakeFacade(
+      accessRefusal: 'ключ доступа не принят - привязка не завершена');
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
+    ));
+    await _pump(tester);
+
+    final colSwitch = find.byType(Switch).at(2);
+    await reveal(tester, colSwitch);
+    await tester.tap(colSwitch);
+    await _pump(tester);
+    expect(facade.calls.contains('save_setting'), false);
+    expect(find.textContaining('привязка не завершена'), findsOneWidget,
+        reason: 'отказ whoami показан молча: человек не знает, что ключ не принят');
+  });
+
+  testWidgets('choice: сегмент выбран по снимку, повтор не пишет, выбор пишет',
+      (tester) async {
+    final facade = FakeFacade(scopes: const <String>[
+      'read', 'watch', 'queue', 'server_config',
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+
+    // quality по умолчанию high - сегмент «Высокое» уже выбран.
+    expect(find.text('Высокое'), findsOneWidget);
+    await reveal(tester, find.text('Высокое'));
+    await tester.tap(find.text('Высокое'));
+    await _pump(tester);
+    expect(facade.savedSettings, isEmpty,
+        reason: 'повторный выбор того же значения пишет настройку молча');
+
+    await reveal(tester, find.text('Светлая'));
+    await tester.tap(find.text('Светлая'));
+    await _pump(tester);
+    expect(facade.savedSettings, <Map<String, Object?>>[
+      <String, Object?>{'key': 'theme', 'value': 'light'},
+    ], reason: 'выбор темы не проведён проводкой {key, value}');
+    final themeButton = tester.widget<SegmentedButton<String>>(segments().at(12));
+    expect(themeButton.selected.contains('light'), true,
+        reason: 'выбранная тема не отражена в сегменте после записи');
+  });
+
+  testWidgets('битое значение choice возвращается дефолтом (не серый экран)',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot(theme: 'klingon'))),
+    ));
+    await _pump(tester);
+    final themeButton = tester.widget<SegmentedButton<String>>(segments().at(12));
+    expect(themeButton.selected, <String>{'dark'},
+        reason: 'битая тема selected не нормализована дефолтом');
+  });
+
+  testWidgets('int: Enter пишет значение, пустое поле названо причиной',
+      (tester) async {
+    final facade = FakeFacade(scopes: const <String>[
+      'read', 'watch', 'queue', 'server_config',
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+
+    // delay_ms - 2-е текстовое поле зеркала (1-е - шаблон пути, int-порядок
+    // секций); поиск по controller.text сталкивается с mesh_port ('1000'),
+    // поэтому индекс, а не текст.
+    final delayField = find.byType(TextField).at(1);
+    await reveal(tester, delayField);
+    await tester.enterText(delayField, '1000');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pump(tester);
+    expect(facade.savedSettings, <Map<String, Object?>>[
+      <String, Object?>{'key': 'delay_ms', 'value': 1000},
+    ], reason: 'int-проводка не та, что канон {key, value}');
+
+    await reveal(tester, delayField);
+    await tester.enterText(delayField, 'не число');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pump(tester);
+    expect(find.textContaining('запись не отправляется'), findsOneWidget,
+        reason: 'битый int показан молча: запись ушла бы выдуманным значением');
+    expect(facade.savedSettings.length, 1,
+        reason: 'битый текст записался сверх честной причины отказа');
+  });
+
+  testWidgets('str: одинаковое значение не пишется, изменённое - да',
+      (tester) async {
+    final facade = FakeFacade(scopes: const <String>[
+      'read', 'watch', 'queue', 'server_config',
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+
+    // mesh_nick - 9-е текстовое поле зеркала (порядок секций схемы).
+    final nick = find.byType(TextField).at(8);
+    await reveal(tester, nick);
+    await tester.enterText(nick, 'Сосед');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pump(tester);
+    expect(facade.savedSettings, <Map<String, Object?>>[
+      <String, Object?>{'key': 'mesh_nick', 'value': 'Сосед'},
+    ]);
+    await tester.enterText(nick, 'Сосед');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pump(tester);
+    expect(facade.savedSettings.length, 1,
+        reason: 'повтор того же текста пишет настройку молча');
+  });
+
+  testWidgets('секретный ключ: признак «установлен» вместо значения',
+      (tester) async {
+    final facade = FakeFacade(scopes: const <String>[
+      'read', 'watch', 'queue', 'server_config',
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(
+        facade: facade,
+        settings: snapshot(extra: <String, Object?>{'bot_token_set': true}),
+      )),
+    ));
+    await _pump(tester);
+
+    expect(find.textContaining('значение сейчас установлен'), findsOneWidget,
+        reason: 'признак bot_token_set не прочитан вместо значения');
+    final secretField = find.byType(TextField).at(5);
+    await reveal(tester, secretField);
+    final widget = tester.widget<TextField>(secretField);
+    expect(widget.obscureText, true,
+        reason: 'вписанный секрет виден текстом - его не надо светить');
+    await tester.enterText(secretField, 'web.gvs+token');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pump(tester);
+    expect(facade.savedSettings, <Map<String, Object?>>[
+      <String, Object?>{'key': 'bot_token', 'value': 'web.gvs+token'},
+    ], reason: 'вписанный секрет не проведён save_setting');
+  });
+
+  testWidgets('заглушки виджетов называют волну и цели, а не пустоту',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    for (final text in kSettingsWidgetsNotBuilt.values) {
+      expect(RegExp('волна W\\d').hasMatch(text), true,
+          reason: 'заглушка виджета не называет волну: когда карточка появится');
+    }
+    expect(find.textContaining('serve_pair_begin'), findsOneWidget,
+        reason: 'карточка доступа не называет цель кода привязки (§5)');
+  });
+
+  testWidgets('семантика: флажок назван подписью поля', (tester) async {
+    final handle = tester.ensureSemantics();
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade,
+          settings: snapshot(colViews: false))),
+    ));
+    await _pump(tester);
+    await reveal(tester, find.byType(Switch).at(2));
+    final flags = tester.getSemantics(find.byType(Switch).at(2)).flagsCollection;
+    expect(flags.isToggled.toBoolOrNull(), false,
+        reason: 'флажок col_views=false не назван toggled=false - Narrator '
+            'прочитал бы галку включённой');
+    handle.dispose();
+  });
+}

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/settings.dart';
 import 'package:omnistash_ui/tabs.dart';
 
 import 'fake_facade.dart';
@@ -72,13 +73,18 @@ void main() {
 
     await tester.tap(find.text('Настройки'));
     await _pump(tester);
-    expect(find.textContaining('не построен: волна W3'), findsOneWidget,
-        reason: 'настройки не названы волной W3 (зеркало схемы в Dart)');
-    expect(find.textContaining('не построен'), findsNWidgets(2),
-        reason: 'панель настроек называет причину меньше одного раза');
+    // Вкладка построена на W3 шаг 1: карточка настроек вместо заглушки,
+    // заглушки transient-виджетов называют волну (6 шт.), а не молчат.
+    expect(find.byType(SettingsHome), findsOneWidget,
+        reason: 'вкладка настроек не построена: заглушка вместо карточки');
+    expect(find.textContaining('не построен'), findsNWidgets(6),
+        reason: 'заглушки виджетов карточки не названы: карточка выглядела бы полной');
 
     // Возврат на построенную вкладку: библиотека снова читает фасад.
-    await tester.tap(find.text('Библиотека'));
+    // Тап по подписи валидирован через TabBar: карточка настроек на активной
+    // вкладке держит свой заголовок «Библиотека» (секция зеркала).
+    await tester.tap(find.descendant(of: find.byType(TabBar),
+        matching: find.text('Библиотека')));
     await _pump(tester);
     expect(find.text('Клип 0'), findsOneWidget,
         reason: 'возврат на вкладку библиотеки не показал список');

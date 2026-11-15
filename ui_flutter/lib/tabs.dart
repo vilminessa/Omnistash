@@ -1,4 +1,5 @@
-/// Табы окна (W2, шаг 2): Библиотека + честные заглушки остальных экранов.
+/// Табы окна (W2, шаг 2; W3, шаг 1): Библиотека, Настройки + честные
+/// заглушки остальных экранов.
 ///
 /// Порядок и подписи - тот же `TAB_RU` в ui_src/app.js:5739 (library, sync,
 /// queue, settings). `platform` из того словаря - динамические вкладки
@@ -23,6 +24,7 @@ import 'package:flutter/material.dart';
 import 'api_client.dart';
 import 'library_view.dart';
 import 'player.dart';
+import 'settings.dart';
 import 'theme.dart';
 
 /// Порядок подписей табов - тот же, что значения `TAB_RU` в ui_src/app.js
@@ -33,42 +35,52 @@ const List<String> kTabLabels = <String>[
 ];
 
 /// Честные заглушки: каждая называет, какой экран не построен, на какой
-/// волне ложится и что должно в него войти. Первая вкладка (Библиотека)
-/// построена на W2 - для неё заглушки нет.
+/// волне ложится и что должно в него войти, а не показывает пустой контент:
+/// «журнал пуст» или «очередь пуста» без сервера было бы ложью, и здесь их
+/// нет. Библиотека построена на шаге W2, настройки - на шаге W3 (вкладка
+/// «Настройки» рисует карточку `settings.dart` поверх фасада), поэтому для
+/// них заглушки нет; каждая из них названа в `kTabsBuilt`.
 const Map<String, String> kTabStubs = <String, String>{
   'Синхронизация':
-      'Экран синхронизации не построен: волна W3 (участники, mesh, SAS и '
-      'юр-гейты AUP/adult/first_send). Журнал запусков здесь не показан - '
-      'это не построенный экран, а не пустой журнал.',
+      'Экран синхронизации не построен: волна W3 (источники, расписание, '
+      'участники, mesh, SAS и юр-гейты AUP/adult/first_send). Журнал '
+      'запусков здесь не показан - это не построенный экран, а не пустой '
+      'журнал.',
   'Очередь':
       'Экран очереди не построен: волна W2 (очередь загрузки и журнал как '
       'панели). Строк очереди здесь нет - это не построенный экран, а не '
       'пустая очередь.',
-  'Настройки':
-      'Экран настроек не построен: волна W3 (зеркало схемы настроек в Dart '
-      'и страж по образцу tests/test_ui_settings_mirror.py). Тема и размер '
-      'текста уже применяются из get_initial, остальное - не построено.',
 };
 
+/// Вкладки, экраны которых построены: заглушки для них были бы ложью.
+const List<String> kTabsBuilt = <String>['Библиотека', 'Настройки'];
+
 /// Таб-панель окна поверх фасада: первая вкладка - библиотека (W2 шаг 1),
-/// остальные - заглушки, называющие волну.
+/// «Настройки» - карточка зеркала схемы (W3 шаг 1), остальные - заглушки,
+/// называющие волну.
 class OmnistashTabs extends StatefulWidget {
   const OmnistashTabs({
     super.key,
     required this.facade,
     this.settings = const <String, Object?>{},
     this.opener,
+    this.onReload,
   });
 
   final Facade facade;
 
   /// Снимок настроек из `get_initial`: состав колонок (гейты `col_*`) и
-  /// порядок сортировки (`sort_col`, `sort_dir`) читаются из него.
+  /// порядок сортировки (`sort_col`, `sort_dir`) читаются из него; карточка
+  /// настроек рисует значения из этого же снимка.
   final Map<String, Object?> settings;
 
   /// Открытие адресов (страница плеера, площадка) - системный браузер по
   /// умолчанию; тест подменяет его и сверяет URL.
   final UrlOpener? opener;
+
+  /// Перечитать `get_initial` после успешной записи настройки: тема, размер
+  /// текста и значения карточки обновляются из снимка сервера.
+  final VoidCallback? onReload;
 
   @override
   State<OmnistashTabs> createState() => _OmnistashTabsState();
@@ -95,13 +107,19 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     final theme = Theme.of(context);
     final panels = <Widget>[
       for (final label in kTabLabels)
-        label == kTabLabels.first
-            ? LibraryHome(
-                facade: widget.facade,
-                settings: widget.settings,
-                opener: widget.opener,
-              )
-            : StubPanel(label: label, text: kTabStubs[label]!),
+        switch (label) {
+          'Библиотека' => LibraryHome(
+            facade: widget.facade,
+            settings: widget.settings,
+            opener: widget.opener,
+          ),
+          'Настройки' => SettingsHome(
+            facade: widget.facade,
+            settings: widget.settings,
+            onReload: widget.onReload,
+          ),
+          _ => StubPanel(label: label, text: kTabStubs[label]!),
+        },
     ];
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,

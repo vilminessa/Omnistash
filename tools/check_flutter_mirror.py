@@ -62,7 +62,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import i18n, settings_schema, themes  # noqa: E402 - путь добавлен выше
+from app import i18n, settings as settings_module, settings_schema, themes
+  # noqa: E402 - путь добавлен выше
 from app.http import scopes  # noqa: E402 - путь добавлен выше
 import build_flutter_theme as gen  # noqa: E402 - путь добавлен выше
 
@@ -91,7 +92,7 @@ DB = ROOT / "app" / "db.py"
 PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "video_card.dart", "access.dart", "player.dart",
                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
-                    "tiles.dart")
+                    "tiles.dart", "settings.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -473,6 +474,15 @@ def dart_tab_labels(tabs_text: str) -> list[str]:
     return re.findall(r"'([^']*)'", match.group(1))
 
 
+def dart_tab_built(tabs_text: str) -> list[str]:
+    """Вкладки, экраны которых построены (заглушек для них быть не должно)."""
+    match = re.search(r"const List<String> kTabsBuilt = <String>\[(.*?)\];",
+                      tabs_text, flags=re.S)
+    if not match:
+        raise AssertionError("в tabs.dart нет kTabsBuilt - построенные "
+                             "вкладки не названы, сверка потеряла источник")
+    return re.findall("'([^']*)'", match.group(1))
+
 def dart_tab_stubs(tabs_text: str) -> dict[str, str]:
     """Заглушки unbuilt вкладок: подпись -> первый фрагмент текста панели."""
     match = re.search(
@@ -503,21 +513,286 @@ def tabs_problems(tabs_text: str | None = None) -> list[str]:
         problems.append(f"порядок табов Flutter {labels} != TAB_RU из "
                         f"ui_src/app.js {expected} (без динамических вкладок "
                         "площадок): два клиента показывают вкладки в разном порядке")
+    built = dart_tab_built(tabs_text)
     stubs = dart_tab_stubs(tabs_text)
-    if labels and labels[0] in stubs:
-        problems.append(f"вкладка {labels[0]} имеет заглушку, но её экран "
-                        "построен на W2: заглушка прячет построенную панель")
-    missing = [label for label in labels[1:] if label not in stubs]
+    if labels and labels[0] not in built:
+        problems.append("первая вкладка (Библиотека) построена на W2 и "
+                        "обязана быть названа в kTabsBuilt: без списка "
+                        "страж не различает построенные и unbuilt панели")
+    outside = sorted(set(built) - set(labels))
+    if outside:
+        problems.append(f"kTabsBuilt держит подписи вне табов: {outside}")
+    hidden_built = sorted(set(built) & set(stubs))
+    if hidden_built:
+        problems.append(f"вкладки {hidden_built} имеют заглушку, но их экран "
+                        "построен: заглушка прячет построенную панель")
+    missing = [label for label in labels
+               if label not in built and label not in stubs]
     if missing:
         problems.append(f"вкладки {missing} не имеют заглушки: не построенный "
                         "экран показан молча - это выглядит пустым экраном")
-    extra = sorted(set(stubs) - set(labels[1:]))
+    extra = sorted(set(stubs) - (set(labels) - set(built)))
     if extra:
-        problems.append(f"kTabStubs держит подписи вне табов: {extra}")
+        problems.append(f"kTabStubs держит подписи вне не построенных "
+                        "табов: {extra}")
     for label, text in stubs.items():
         if not re.search(r"волна W\d", text):
             problems.append(f"заглушка {label} не называет волну: человек не "
                             "знает, когда экран будет построен")
+    return problems
+
+
+
+
+# -- зеркало настроек (W3, шаг 1): Dart-список сверен со схемой ---------------------
+
+SETTINGS_FILE = LIB / "settings.dart"
+WIDGET_TYPES = {"account", "action", "storages", "serve"}
+_DART_FIELD = re.compile(
+    r"'(key|type|section|label|hidden|transient|secret)':\s*('[^']*'|true|false)")
+_DART_ENTRY = re.compile(r"\{[^{}]*\}", re.S)
+_DART_PAIR = re.compile(r"\[\s*'([^']*)'\s*,\s*'([^']*)'\s*\]")
+
+
+def _dart_value(raw: str):
+    if raw.startswith("'"):
+        return raw[1:-1]
+    return raw == "true"
+
+
+def dart_settings_region(text: str) -> str:
+    """Текст зеркала: от объявления kSettingsFields до закрывающего `]`."""
+    marker = "const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>["
+    try:
+        start = text.index(marker)
+    except ValueError:
+        raise AssertionError("в settings.dart нет kSettingsFields - зеркало "
+                             "настроек потеряно, сверка не имеет источника")
+    depth = 0
+    for index in range(start + len(marker) - 1, len(text)):
+        if text[index] == "[":
+            depth += 1
+        elif text[index] == "]":
+            depth -= 1
+            if depth == 0:
+                return text[start:index]
+    raise AssertionError("в settings.dart зеркало kSettingsFields не завершено")
+
+
+def _dart_settings_choices(chunk: str, start: int):
+    """Список choices (пары ['id','подпись']); разбор по скобкам."""
+    try:
+        index = chunk.index("[", start)
+    except ValueError:
+        return None
+    depth = 0
+    position = index
+    while position < len(chunk):
+        if chunk[position] == "[":
+            depth += 1
+        elif chunk[position] == "]":
+            depth -= 1
+            if depth == 0:
+                break
+        position += 1
+    else:
+        return None
+    return [list(pair) for pair in _DART_PAIR.findall(chunk[index:position + 1])]
+
+
+def _dart_settings_default(chunk: str, start: int):
+    match = re.match(r"\s*('[^']*'|true|false|-?\d+)", chunk[start:])
+    if not match:
+        return None            # у виджетов default не пишется - сверка не требует
+    raw = match.group(1)
+    if raw.startswith("'"):
+        return raw[1:-1]
+    if raw in ("true", "false"):
+        return raw == "true"
+    return int(raw)
+
+
+def dart_settings_fields(text: str) -> list[dict]:
+    """Поля зеркала по порядку: key/type/section/label/hidden/transient/
+    secret/choices/min/max/default."""
+    region = dart_settings_region(text)
+    out: list[dict] = []
+    for chunk in _DART_ENTRY.findall(region):
+        entry: dict = {}
+        for name, raw in _DART_FIELD.findall(chunk):
+            entry[name] = _dart_value(raw)
+        choice = re.search(r"'choices':", chunk)
+        if choice:
+            entry["choices"] = _dart_settings_choices(chunk, choice.end())
+        default = re.search(r"'default':", chunk)
+        if default:
+            entry["default"] = _dart_settings_default(chunk, default.end())
+        for bound in ("min", "max"):
+            match = re.search(rf"'{bound}':\s*(-?\d+)", chunk)
+            if match:
+                entry[bound] = int(match.group(1))
+        out.append(entry)
+    if not out:
+        raise AssertionError("kSettingsFields разобрался без полей - источник "
+                             "сверки пуст")
+    return out
+
+
+def dart_settings_widgets(settings_text: str) -> dict[str, str]:
+    """Заглушки transient-виджетов: key -> первый фрагмент текста (в нём
+    обязана быть названа волна)."""
+    match = re.search(
+        r"const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>\{(.*?)\};",
+        settings_text, flags=re.S)
+    if not match:
+        raise AssertionError("в settings.dart нет kSettingsWidgetsNotBuilt - "
+                             "виджет-заглушки карточки настроек потеряны")
+    return dict(re.findall(r"'([^']+)':\s*\n?\s*'([^']*)'", match.group(1)))
+
+
+def settings_problems(settings_text: str | None = None) -> list[str]:
+    """Dart-зеркало карточки настроек сверено с app/settings_schema.py: ключ,
+    тип, секция, подпись, список значений, границы и дефолты; виджет-заглушки
+    названы с волной; hidden-поля не рисуются; секретные ключи под флагом
+    (as_public не отдаёт значение); право записи подписывается до запроса.
+    Молча пропавшее из зеркала поле - поле, которого человек не увидит в
+    Flutter-окне (тот же договор, что tests/test_ui_settings_mirror.py для
+    превью); подсказки (hint) не сверяются - сокращены намеренно."""
+    if settings_text is None:
+        if not SETTINGS_FILE.is_file():
+            return ["settings.dart не построен: карточка настроек (W3, шаг 1) "
+                    "отсутствует - Dart-зеркало схемы не имеет источника"]
+        settings_text = SETTINGS_FILE.read_text(encoding="utf-8")
+    fields = dart_settings_fields(settings_text)
+    schema = list(settings_schema.FIELDS)
+    by_key = {f["key"]: f for f in schema}
+    problems: list[str] = []
+    order = [f["key"] for f in fields]
+    if len(order) != len(set(order)):
+        problems.append("зеркало держит один ключ дважды - карточка рисовала бы "
+                        "одно поле дважды")
+    missing = sorted(set(by_key) - set(order))
+    if missing:
+        problems.append(f"зеркало не покрывает поля схемы {missing}: человек в "
+                        "Flutter-окне не увидит их молча")
+    extra = sorted(set(order) - set(by_key))
+    if extra:
+        problems.append(f"зеркало изобретает поля {extra}, которых нет в "
+                        "app/settings_schema.py - карточка обещала бы запись "
+                        "ключа, который сервер отбрасывает")
+    if order != [f["key"] for f in schema]:
+        problems.append("порядок зеркала расходится со схемой: секции карточки "
+                        "переставлены относительно канона")
+    widgets = dart_settings_widgets(settings_text)
+    transient_keys = [f["key"] for f in schema if f.get("transient")]
+    if set(widgets) != set(transient_keys):
+        problems.append(f"заглушки виджетов {sorted(set(widgets) ^ set(transient_keys))} "
+                        "не совпадают с transient-полями схемы: виджет построен "
+                        "молча или назван для поля, которого нет")
+    secret_keys = set(settings_module.SECRET_KEYS)
+    if "entry['hidden'] == true" not in settings_text:
+        problems.append("карточка не пропускает hidden-поля схемы текстом - "
+                        "скрытые поля рисовались бы как настройки")
+    if "access.has(kSettingsScope)" not in settings_text:
+        problems.append("карточка не подписывает право записи (server_config) до "
+                        "запроса - вызов без права ушёл бы на сервер молча")
+    for entry in fields:
+        key = entry.get("key", "")
+        src = by_key.get(key)
+        if src is None:
+            continue
+        if entry.get("type") != src["type"]:
+            problems.append(f"поле {key}: тип зеркала {entry.get('type')!r} != "
+                            f"схема {src['type']!r} - карточка рисует не тот контрол")
+        if entry.get("section", "") != src["section"]:
+            problems.append(f"поле {key}: секция зеркала {entry.get('section')!r} "
+                            f"!= схема {src['section']!r}")
+        if entry.get("label", "") != src["label"]:
+            problems.append(f"поле {key}: подпись зеркала {entry.get('label')!r} "
+                            f"!= схема {src['label']!r}")
+        if bool(entry.get("hidden")) != bool(src.get("hidden")):
+            problems.append(f"поле {key}: флаг hidden разошёлся со схемой - "
+                            "скрытое поле видно или видимое скрыто молча")
+        if bool(entry.get("transient")) != bool(src.get("transient")):
+            problems.append(f"поле {key}: флаг transient разошёлся со схемой - "
+                            "виджет рисовался бы как настройка (пишется в файл)")
+        if entry.get("secret") and key not in secret_keys:
+            problems.append(f"поле {key}: зеркало называет его секретом, которого "
+                            "нет в settings.SECRET_KEYS - признак «установлен» "
+                            "выдуман")
+        if key in secret_keys and not entry.get("secret"):
+            problems.append(f"поле {key}: секретный ключ без флага secret - "
+                            "карточка показала бы значение, которое бэкенд "
+                            "скрывает (settings.as_public)")
+        if src.get("transient"):
+            if src["type"] not in WIDGET_TYPES:
+                problems.append(f"поле {key}: transient-тип {src['type']} карточка "
+                                "не умеет рисовать")
+            if not re.search(r"волна W\d", widgets.get(key, "")):
+                problems.append(f"виджет {key} не называет волну: человек не "
+                                "знает, когда карточка появится")
+            continue
+        if src.get("hidden"):
+            continue
+        if src["type"] == "choice":
+            expected = [list(pair) for pair in src["choices"]]
+            if entry.get("choices") != expected:
+                problems.append(f"поле {key}: список значений зеркала "
+                                f"{entry.get('choices')} != схема {expected}")
+            if entry.get("default") != src["default"]:
+                problems.append(f"поле {key}: дефолт зеркала "
+                                f"{entry.get('default')!r} != схема "
+                                f"{src['default']!r}")
+        elif src["type"] == "bool":
+            if entry.get("default") is not src["default"]:
+                problems.append(f"поле {key}: bool-умолчание зеркала "
+                                f"{entry.get('default')!r} != схема "
+                                f"{src['default']!r} - флажок стартовал бы не тем "
+                                "значением")
+        elif src["type"] == "int":
+            if entry.get("default") != src["default"]:
+                problems.append(f"поле {key}: дефолт зеркала "
+                                f"{entry.get('default')!r} != схема "
+                                f"{src['default']!r}")
+            for bound in ("min", "max"):
+                if entry.get(bound) != src.get(bound):
+                    problems.append(f"поле {key}: граница {bound} зеркала "
+                                    f"{entry.get(bound)!r} != схема "
+                                    f"{src.get(bound)!r} - запись вне границы "
+                                    "прошла бы без подписи")
+        elif src["type"] == "str":
+            if entry.get("default") != src["default"]:
+                problems.append(f"поле {key}: дефолт зеркала "
+                                f"{entry.get('default')!r} != схема "
+                                f"{src['default']!r}")
+    def find_field(name):
+        return next((f for f in fields if f.get("key") == name), None)
+
+    strict = find_field("mesh_strict")
+    if strict is not None and strict.get("default") is not False:
+        problems.append("mesh_strict в зеркале не выключен (схема: False) - снимок "
+                        "окна включал бы strict молча")
+    theme_entry = find_field("theme")
+    if theme_entry is not None:
+        if theme_entry.get("choices") != [list(pair) for pair in themes.labels()]:
+            problems.append("поле theme: список тем зеркала разошёлся с "
+                            "themes.labels() - один источник тем нарушен")
+        if theme_entry.get("default") != themes.DEFAULT_THEME:
+            problems.append("поле theme: дефолт зеркала не themes.DEFAULT_THEME")
+    font_entry = find_field("font_family")
+    if font_entry is not None:
+        if font_entry.get("choices") != [list(pair) for pair in themes.font_labels()]:
+            problems.append("поле font_family: список семейств зеркала разошёлся с "
+                            "themes.font_labels()")
+        if font_entry.get("default") != themes.FONT_DEFAULT:
+            problems.append("поле font_family: дефолт зеркала не themes.FONT_DEFAULT")
+    lang_entry = find_field("language")
+    if lang_entry is not None:
+        if lang_entry.get("choices") != [list(pair) for pair in i18n.languages()]:
+            problems.append("поле language: список языков зеркала разошёлся с "
+                            "i18n.languages()")
+        if lang_entry.get("default") != i18n.DEFAULT_LANGUAGE:
+            problems.append("поле language: дефолт зеркала не i18n.DEFAULT_LANGUAGE")
     return problems
 
 
@@ -2107,6 +2382,7 @@ def problems() -> list[str]:
     out += contract_source_problems()
     out += sortable_columns_problems()
     out += tabs_problems()
+    out += settings_problems()
     out += contract_problems()
     out += card_problems()
     out += grid_problems()
@@ -2156,7 +2432,12 @@ def main(argv: list[str]) -> int:
           "tileHtml и index.html, ключи и choices view_mode/tile_size - со схемы "
           "настроек, проводка get_thumbs (ids/thumbs, has_thumb, LRU, право read) - "
           "с app.js, repo.py, gui.py и scopes, тексты отказов бэка в клиенте не "
-          "дублируются")
+          "дублируются; карточка настроек (W3 шаг 1): полей "
+          f"{len(settings_schema.FIELDS)} зеркало сверено со схемой (ключ, тип, "
+          "секция, подпись, список значений, границы, дефолты), виджетов "
+          f"{len(dart_settings_widgets(SETTINGS_FILE.read_text(encoding='utf-8')))} "
+          "заглушки названы с волной, hidden не рисуются, секреты под флагом "
+          "и право записи подписано до запроса")
     return 0
 
 

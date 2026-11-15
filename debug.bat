@@ -262,6 +262,12 @@ if not "%rc%"=="0" (cd .. & goto after)
 python ..\tools\run_capped.py --cmd "flutter test test\video_card_test.dart" --max-mem-mb 4096
 set "rc=%errorlevel%"
 if not "%rc%"=="0" (cd .. & goto after)
+rem W3 шаг 1: карточка настроек - зеркало 72 поля; choice на SegmentedButton
+rem (DropdownButton дорог статикой - факт W0, здесь его нет), 15 сегментов и
+rem 22 поля ввода под 4096 MB (пик прогона назван в ui_flutter/README).
+python ..\tools\run_capped.py --cmd "flutter test test\settings_test.dart" --max-mem-mb 4096
+set "rc=%errorlevel%"
+if not "%rc%"=="0" (cd .. & goto after)
 rem Экран библиотеки разделён на группы (test/harness.dart + 6 файла): изолятор
 rem живёт на весь файл и копится линейно по тестам - один файл 34 теста дал
 rem 12708 MB commit (факт прогона при потолке 12288), а группа пометок с

@@ -102,6 +102,9 @@ class _OmnistashAppState extends State<OmnistashApp> {
               // Карточка строки (W2, шаг 3) открывает адрес: системный
               // браузер поверх того же `--serve`, новых зависимостей нет.
               opener: widget.opener ?? const BrowserOpener(),
+              // Карточка настроек (W3, шаг 1) после успешной записи
+              // перечитывает снимок: тема и размер текста обновляются.
+              onReload: _loadSettings,
             ),
     );
   }
