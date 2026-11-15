@@ -41,6 +41,7 @@ import 'package:flutter/material.dart';
 
 import 'access.dart';
 import 'api_client.dart';
+import 'serve_card.dart';
 import 'theme.dart';
 
 /// Право записи настроек (app/http/scopes.py: SCOPE_OF save_setting).
@@ -72,6 +73,11 @@ const Map<String, String> kFlutterAppliedNotes = <String, String>{
       'тексты Flutter-окна сейчас русские - Dart-словарь ложится позже на '
       'волне W3',
 };
+
+/// Построенные виджеты карточки (страж сверяет: transient-ключи схемы =
+/// построенные виджеты + названные заглушки, ничего не пропущено молча).
+/// Доступ по HTTPS построен на шаге W3b (`serve_card.dart`).
+const Set<String> kSettingsWidgetsBuilt = <String>{'_serve_access'};
 
 /// Заглушки transient-виджетов: каждый называет, что должно войти в
 /// карточку и на какой волне (страж сверяет ключи со схемой и требует
@@ -105,13 +111,6 @@ const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{
       'trust_op, catalog_*), статусы TOFU/verified/revoked, отпечаток и '
       'SAS-форматы (слова, эмодзи, иконки, цифры) - тот же источник, что '
       'app/mesh/sas.py.',
-  '_serve_access':
-      'Карточка доступа по HTTPS не построена: волна W3b. Должны войти '
-      'serve_state (слушатель, адрес, согласие, ключи без значений), '
-      'serve_pair_begin и serve_consent_accept под право server_config - их '
-      'решает человек у сервера: процесс сервера или loopback этой машины '
-      '(app/http/context.py server_side, §5 и §7), и serve_token_revoke по '
-      'метке ключа.',
 };
 
 /// Зеркало схемы - порядок, ключи и формы те же, что FIELDS в
@@ -1000,10 +999,18 @@ class _SettingsHomeState extends State<SettingsHome> {
           rows.add(_textField(entry, numeric: true));
         case 'str':
           rows.add(_textField(entry));
+        case 'serve':
+          // Карточка доступа по HTTPS построена на шаге W3b (serve_card.dart):
+          // состояние слушателя, согласие, ключи и код привязки (§5, §7).
+          if (entry['key'] == '_serve_access') {
+            rows.add(ServeAccessCard(facade: widget.facade, onReload: widget.onReload));
+          } else {
+            rows.add(_widgetStub(entry));
+          }
+          break;
         case 'storages':
         case 'action':
         case 'account':
-        case 'serve':
           rows.add(_widgetStub(entry));
         default:
           // Тип, которого карточка не понимает, не рисуется молча: он

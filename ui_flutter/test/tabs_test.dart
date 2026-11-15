@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/library_view.dart';
 import 'package:omnistash_ui/settings.dart';
+import 'package:omnistash_ui/serve_card.dart';
 import 'package:omnistash_ui/tabs.dart';
 
 import 'fake_facade.dart';
@@ -73,11 +74,14 @@ void main() {
 
     await tester.tap(find.text('Настройки'));
     await _pump(tester);
-    // Вкладка построена на W3 шаг 1: карточка настроек вместо заглушки,
-    // заглушки transient-виджетов называют волну (6 шт.), а не молчат.
+    // Вкладка построена на W3 шаг 1: карточка настроек вместо заглушки;
+    // карточка доступа по HTTPS построена на W3b (шаг 2) - заглушек виджетов
+    // осталось 5 (хранилища, метаданные, ffmpeg, аккаунты, участники).
     expect(find.byType(SettingsHome), findsOneWidget,
         reason: 'вкладка настроек не построена: заглушка вместо карточки');
-    expect(find.textContaining('не построен'), findsNWidgets(6),
+    expect(find.byType(ServeAccessCard), findsOneWidget,
+        reason: 'карточка доступа по HTTPS не встроена: §5 и §7 не видны у сервера');
+    expect(find.textContaining('не построен'), findsNWidgets(5),
         reason: 'заглушки виджетов карточки не названы: карточка выглядела бы полной');
 
     // Возврат на построенную вкладку: библиотека снова читает фасад.

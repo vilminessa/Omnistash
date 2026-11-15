@@ -1,13 +1,16 @@
 /// Карточка настроек (W3 шаг 1): значения из снимка, проводка save_setting
 /// только при изменении, право подписано до запроса, отказ назван текстом
 /// сервера, hidden не рисуются, виджет-заглушки называют волну, секретные
-/// ключи читают признак «установлен» вместо значения.
+/// ключи читают признак «установлен» вместо значения. На шаге W3b карточка
+/// доступа по HTTPS построена (`serve_card.dart`) и заглушки не имеет -
+/// построенный виджет под заглушкой выглядел бы отсутствием.
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/access.dart';
+import 'package:omnistash_ui/serve_card.dart';
 import 'package:omnistash_ui/settings.dart';
 
 import 'fake_facade.dart';
@@ -329,8 +332,14 @@ void main() {
       expect(RegExp('волна W\\d').hasMatch(text), true,
           reason: 'заглушка виджета не называет волну: когда карточка появится');
     }
-    expect(find.textContaining('serve_pair_begin'), findsOneWidget,
-        reason: 'карточка доступа не называет цель кода привязки (§5)');
+    expect(find.byType(ServeAccessCard), findsOneWidget,
+        reason: 'карточка доступа не встроена в карточку настроек (§5, §7)');
+    expect(find.textContaining('serve_pair_begin'), findsNothing,
+        reason: 'заглушка доступа осталась под построенной карточкой: §5 не виден');
+    expect(kSettingsWidgetsBuilt.contains('_serve_access'), true,
+        reason: 'построенный виджет доступа не назван в списке построенных');
+    expect(kSettingsWidgetsNotBuilt.length, 5,
+        reason: 'заглушек виджетов не 5: построенный виджет имеет заглушку (§5)');
   });
 
   testWidgets('семантика: флажок назван подписью поля', (tester) async {

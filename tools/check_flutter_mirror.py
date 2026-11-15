@@ -88,11 +88,14 @@ DB = ROOT / "app" / "db.py"
 # головы; тексты - канонные строки app.js/index.html, не выдуманные). Шаг 4б
 # добавил плитки и ряд вида (tiles.dart): его числа - канонный TILE и
 # лимиты обложек из app.js/app.css/gui.py, подписи - строки tileHtml и
-# index.html, и он под сверкой стража.
+# index.html, и он под сверкой стража. Шаг W3b добавил карточку доступа
+# (serve_card.dart): её подписи - значения i18n, право целей - SCOPE_OF,
+# гейт §5/§7 - WINDOW_ONLY с текстом WINDOW_REASON, привязка - тот же
+# POST /pair без ключа, и он под сверкой стража.
 PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "video_card.dart", "access.dart", "player.dart",
                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
-                    "tiles.dart", "settings.dart")
+                    "tiles.dart", "settings.dart", "serve_card.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -650,6 +653,15 @@ def dart_settings_widgets(settings_text: str) -> dict[str, str]:
     return dict(re.findall(r"'([^']+)':\s*\n?\s*'([^']*)'", match.group(1)))
 
 
+def dart_settings_widgets_built(settings_text: str) -> list[str] | None:
+    """Построенные transient-виджеты карточки (kSettingsWidgetsBuilt). None -
+    списка нет: страж не различает построенное и названную заглушку."""
+    try:
+        return dart_string_list(settings_text, "kSettingsWidgetsBuilt", "settings.dart")
+    except AssertionError:
+        return None
+
+
 def settings_problems(settings_text: str | None = None) -> list[str]:
     """Dart-зеркало карточки настроек сверено с app/settings_schema.py: ключ,
     тип, секция, подпись, список значений, границы и дефолты; виджет-заглушки
@@ -684,11 +696,28 @@ def settings_problems(settings_text: str | None = None) -> list[str]:
         problems.append("порядок зеркала расходится со схемой: секции карточки "
                         "переставлены относительно канона")
     widgets = dart_settings_widgets(settings_text)
+    built = dart_settings_widgets_built(settings_text)
     transient_keys = [f["key"] for f in schema if f.get("transient")]
-    if set(widgets) != set(transient_keys):
-        problems.append(f"заглушки виджетов {sorted(set(widgets) ^ set(transient_keys))} "
-                        "не совпадают с transient-полями схемы: виджет построен "
-                        "молча или назван для поля, которого нет")
+    if built is None:
+        problems.append("settings.dart не имеет kSettingsWidgetsBuilt - страж не знает, "
+                        "какие transient-виджеты построены: построенный виджет потерял "
+                        "бы сверку, а карточка выглядела бы полной")
+        covered = set(widgets)
+    else:
+        covered = set(widgets) | set(built)
+    if covered != set(transient_keys):
+        problems.append(f"transient-виджеты {sorted(covered ^ set(transient_keys))} не "
+                        "покрыты: поле схемы без виджета и без заглушки человек не "
+                        "увидит молча")
+    if built is not None:
+        overlap = sorted(set(widgets) & set(built))
+        if overlap:
+            problems.append(f"виджеты {overlap} названы построенными и заглушками "
+                            "одновременно - заглушка пряжет реальную карточку")
+        for key in built:
+            if f"entry['key'] == '{key}'" not in settings_text:
+                problems.append(f"виджет {key} назван построенным, но карточка не "
+                                "встраивает его ветку - поле схемы не видно молча")
     secret_keys = set(settings_module.SECRET_KEYS)
     if "entry['hidden'] == true" not in settings_text:
         problems.append("карточка не пропускает hidden-поля схемы текстом - "
@@ -728,6 +757,10 @@ def settings_problems(settings_text: str | None = None) -> list[str]:
             if src["type"] not in WIDGET_TYPES:
                 problems.append(f"поле {key}: transient-тип {src['type']} карточка "
                                 "не умеет рисовать")
+            if built is not None and key in built:
+                # Построенный виджет: волну называть не должен - его встройка
+                # и тексты сверяются отдельно (serve_problems для доступа).
+                continue
             if not re.search(r"волна W\d", widgets.get(key, "")):
                 problems.append(f"виджет {key} не называет волну: человек не "
                                 "знает, когда карточка появится")
@@ -1236,10 +1269,61 @@ def route_problems(client_text: str | None = None) -> list[str]:
 
 
 def dart_text_constant(text: str, name: str, source: str) -> str:
-    match = re.search(rf"const String {name} = '([^']*)';", text)
+    """Значение строковой константы Dart. Соседние литералы через перенос
+    строки (и через `+`) склеиваются так же, как их склеивает Dart: подпись
+    канона длиной в две строки сверяется целиком, а не первой частью."""
+    match = re.search(rf"const String {name} =\s*((?:'[^']*'\s*\+?\s*)+);", text)
     if not match:
         raise AssertionError(f"в {source} нет константы {name} - текст сверки потерян")
-    return match.group(1)
+    return "".join(re.findall(r"'([^']*)'", match.group(1)))
+
+
+def dart_string_list(text: str, name: str, source: str) -> list[str]:
+    """Список или набор строковых констант Dart (`List<String>` / `Set<String>`)."""
+    match = re.search(rf"(?:const )?(?:List|Set)<String> {name} =\s*<String>\[(.*?)\];",
+                      text, flags=re.S)
+    if match is None:
+        match = re.search(rf"(?:const )?(?:List|Set)<String> {name} =\s*<String>\{{(.*?)\}};",
+                          text, flags=re.S)
+    if match is None:
+        raise AssertionError(f"в {source} нет списка {name} - сверка потеряла источник")
+    return re.findall(r"'([^']*)'", match.group(1))
+
+
+def _js_body(js: str, name: str) -> str:
+    """Тело функции JS по имени (для сверки порядка подписей)."""
+    match = re.search(rf"function {name}\s*\([^)]*\)\s*\{{", js)
+    if not match:
+        raise AssertionError(f"в ui_src/app.js нет функции {name} - канон потерял источник")
+    depth = 0
+    start = match.end() - 1
+    for index in range(start, len(js)):
+        if js[index] == "{":
+            depth += 1
+        elif js[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return js[start:index + 1]
+    raise AssertionError(f"в ui_src/app.js тело {name} не закрыто")
+
+
+def _dart_body(text: str, name: str, source: str) -> str:
+    """Тело функции/метода Dart по имени (для сверки порядка подписей и
+    проводки одного маршрута). Возвращаемый тип и `async` не обязательны."""
+    match = re.search(rf"(?:^|\s)(?:[\w<>,?\s]+\s+)?{name}\s*\([^)]*\)\s*(?:async\s*)?\{{",
+                      text)
+    if not match:
+        raise AssertionError(f"в {source} нет функции {name} - зеркало потеряло подпись")
+    depth = 0
+    start = match.end() - 1
+    for index in range(start, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    raise AssertionError(f"в {source} тело {name} не закрыто")
 
 
 def canon_texts_problems(card_text: str | None = None) -> list[str]:
@@ -1262,7 +1346,302 @@ def canon_texts_problems(card_text: str | None = None) -> list[str]:
     return problems
 
 
+# -- карточка доступа по HTTPS (W3b, шаг 2): тексты, право, гейт §5/§7 и /pair ----
+
+SERVE_FILE = LIB / "serve_card.dart"
+
+# Каждая подпись карточки - значение из словаря бэкенда (app/i18n.py): клиент
+# называет состояние словами сервера, а не своими (константа без пары в
+# словаре - выдуманный текст, и страж её называет).
+SERVE_TEXT_KEYS = {
+    "kServeRefresh": "serve.refresh",
+    "kServePending": "serve.pending",
+    "kPairBegin": "pair.begin",
+    "kPairSubmit": "pair.submit",
+    "kPairCodePh": "pair.code.ph",
+    "kPairCodeLabel": "pair.code.label",
+    "kPairNote": "pair.note",
+    "kPairRunning": "pair.running",
+    "kPairDown": "pair.down",
+    "kPairAddress": "pair.address",
+    "kPairMode": "pair.mode",
+    "kPairConsentOn": "pair.consent_on",
+    "kPairConsentOff": "pair.consent_off",
+    "kPairAllowNone": "pair.allow_none",
+    "kPairKeys": "pair.keys",
+    "kPairKeysNone": "pair.keys_none",
+    "kPairRevoke": "pair.revoke",
+    "kPairCodeActive": "pair.code.active",
+    "kPairCodeNone": "pair.code.none",
+    "kPairCodeExpires": "pair.code.expires",
+    "kPairCodeDigits": "pair.code.digits",
+    "kPairCodeWords": "pair.code.words",
+    "kPairAttempts": "pair.attempts",
+    "kAccessGranted": "access.granted",
+    "kPairPairing": "pair.pairing",
+    "kPairEmpty": "http.pair_empty",
+    "kTokensRevoked": "http.tokens_revoked",
+    "kExposeTitle": "expose.title",
+    "kExposeText": "expose.text",
+    "kExposeDpi": "expose.dpi",
+    "kExposeCheck": "expose.check",
+    "kExposeDenied": "expose.denied",
+    "kPairCodeLocal": "http.pair_code_local",
+    "kExposeConsentRemote": "http.expose_consent",
+    "kRightsPending": "access.unknown",
+}
+
+# Тексты, которые держит транспорт (api_client.dart), а не карточка.
+SERVE_CLIENT_TEXT_KEYS = {"kBadJsonText": "http.bad_json"}
+
+# Не тексты состояния: имя права сверяется со SCOPE_OF, а не со словарём.
+SERVE_NON_TEXT_NAMES = {"kServeScope"}
+
+# Порядок подписей caption - ровно тот же, что serveCaption в ui_src/app.js:
+# части через « · ». Порядок разошёлся бы на экране сервера между двумя
+# клиентами: человек читал бы разные сводки одного состояния.
+SERVE_CAPTION_NAMES = ("kPairRunning", "kPairDown", "kPairAddress", "kPairMode",
+                       "kPairConsentOn", "kPairConsentOff", "kPairAllowNone",
+                       "kPairKeys", "kPairCodeActive", "kPairCodeExpires",
+                       "kPairCodeNone", "kPairAttempts")
+
+# Цели, которые карточка отправляет, и текст отказа окна-только (§5, §7).
+SERVE_TARGETS = ("serve_state", "serve_pair_begin", "serve_consent_accept",
+                 "serve_token_revoke")
+
+
+def serve_problems(serve_text: str | None = None, client_text: str | None = None,
+                   settings_text: str | None = None) -> list[str]:
+    """Карточка «Доступ по HTTPS» (W3b, шаг 2) сверена с каноном: подписи -
+    значения i18n, порядок caption - serveCaption из app.js, право целей -
+    SCOPE_OF, цели окна-только - WINDOW_ONLY с гейтом loopback и текстом
+    WINDOW_REASON, проводка привязки - POST /pair без ключа телом `[{code}]`,
+    адрес «у этой машины» - LOOPBACK_HOSTS, согласие - галка до «Принять»
+    (§3.8), значений токенов на экране нет (§8)."""
+    if serve_text is None:
+        if not SERVE_FILE.is_file():
+            return ["serve_card.dart не построен: карточка доступа по HTTPS "
+                    "(W3b, шаг 2) отсутствует - §5 и §7 у человека у сервера "
+                    "не видны"]
+        serve_text = SERVE_FILE.read_text(encoding="utf-8")
+    client = (client_text if client_text is not None
+              else (LIB / "api_client.dart").read_text(encoding="utf-8"))
+    settings = (settings_text if settings_text is not None
+                else SETTINGS_FILE.read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    server_src = SERVER.read_text(encoding="utf-8")
+    ctx_src = (ROOT / "app" / "http" / "context.py").read_text(encoding="utf-8")
+    problems: list[str] = []
+
+    # Тексты: каждая константа карточки названа ключом словаря и равна его ru.
+    for name, key in SERVE_TEXT_KEYS.items():
+        if not i18n.has(key):
+            problems.append(f"i18n не имеет ключа {key} (константа {name}) - "
+                            "сверка текста карточки потеряла источник бэкенда")
+            continue
+        if dart_text_constant(serve_text, name, "serve_card.dart") != i18n.t(key, "ru"):
+            problems.append(f"serve_card.dart: {name} != i18n {key} - карточка "
+                            "называет состояние словами, которых сервер не выдаёт")
+
+    # Ни одна строковая константа карточки не стоит без пары в словаре:
+    # выдуманный текст на клиенте = состояние, которого бэкенд не называет.
+    declared = re.findall(r"const String (\w+) =\s*'[^']*", serve_text)
+    orphan = sorted(set(declared) - set(SERVE_TEXT_KEYS) - SERVE_NON_TEXT_NAMES)
+    if orphan:
+        problems.append(f"serve_card.dart: константы {orphan} не имеют пары в таблице "
+                        "сверки с i18n - клиент выдумал текст отказа или подписи (§8)")
+    for name, key in SERVE_CLIENT_TEXT_KEYS.items():
+        if not i18n.has(key):
+            problems.append(f"i18n не имеет ключа {key} (константа {name}) - сверка "
+                            "текста транспорта потеряла источник бэкенда")
+            continue
+        if dart_text_constant(client, name, "api_client.dart") != i18n.t(key, "ru"):
+            problems.append(f"api_client.dart: {name} != i18n {key} - транспорт "
+                            "называет битый ответ словами, которых сервер не выдаёт")
+
+    # Право целей: та же карта, что отдаёт сервер.
+    scope = dart_text_constant(serve_text, "kServeScope", "serve_card.dart")
+    for target in SERVE_TARGETS:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP (SCOPE_OF её "
+                            "нет) - карточка шлёт цель, которой нет на сервере")
+            continue
+        if required != scope:
+            problems.append(f"цель {target}: право карточки {scope!r} != SCOPE_OF "
+                            f"{required!r} - вызов ушёл бы без подписанного права")
+    if "kServeScope" not in serve_text or "access.has(kServeScope)" not in serve_text:
+        problems.append("карточка доступа не подписывает право целей до запроса - "
+                        "serve_* ушёл бы на сервер молча без проверки права")
+
+    # Каждая цель карточки вызывается на клиенте: отсутствие вызова - молча
+    # недоступный контрол (состояние, код, согласие или отзыв ключа).
+    for target in SERVE_TARGETS:
+        if f"'{target}'" not in serve_text:
+            problems.append(f"serve_card.dart не вызывает цель {target} - человек у "
+                            "сервера не имеет этого контрола (§5, §7, §8)")
+
+    # Гейт «только у сервера» (§5, §7): цели из WINDOW_ONLY не отправляются с
+    # чужого адреса и отказ назван текстом WINDOW_REASON из словаря.
+    for target in sorted(scopes.WINDOW_ONLY):
+        if target not in SERVE_TARGETS:
+            problems.append(f"цель {target} окна-только не покрыта карточкой доступа "
+                            "- человек у сервера не имеет её контрола")
+            continue
+        reason_key = scopes.WINDOW_REASON.get(target)
+        if reason_key is None:
+            problems.append(f"app/http/scopes.py не имеет WINDOW_REASON для {target} "
+                            "- отказ окна-только не имеет текста источника")
+            continue
+        constant = next((name for name, key in SERVE_TEXT_KEYS.items() if key == reason_key),
+                        None)
+        if constant is None:
+            problems.append(f"карточка доступа не держит константы с текстом {reason_key} "
+                            f"(цель {target}) - отказ с чужого адреса назван молча")
+            continue
+        if not i18n.has(reason_key):
+            problems.append(f"i18n не имеет ключа {reason_key} - отказ §5/§7 потерял источник")
+            continue
+        if dart_text_constant(serve_text, constant, "serve_card.dart") != i18n.t(reason_key, "ru"):
+            problems.append(f"serve_card.dart: {constant} != i18n {reason_key} - отказ "
+                            "окна-только назван выдуманным текстом")
+    if serve_text.count("serverSideUi(access)") < 2:
+        problems.append("карточка доступа не гейтит цели окна-только по человеку у "
+                        "сервера (менее двух проверок serverSideUi) - значение кода "
+                        "или согласие получил бы чужой адрес (§5, §7)")
+    if "widget.facade.serverSideUi(access)" not in serve_text:
+        problems.append("serve_card.dart не спрашивает фасад «у сервера» - гейт §5/§7 "
+                        "реализован на клиенте без источника (app/http/context.py)")
+    # Отказ окна-только назван в ветке цели: снятый гейт не должен выглядеть
+    # как «кнопка работает» (молчания нет ни на чужом адресе, ни на отказе).
+    for target, reason_key in sorted(scopes.WINDOW_REASON.items()):
+        constant = next((name for name, key in SERVE_TEXT_KEYS.items() if key == reason_key),
+                        None)
+        if constant is not None and f"_notify({constant})" not in serve_text:
+            problems.append(f"serve_card.dart: цель {target} не называет отказ "
+                            f"{constant} - с чужого адреса контрол молчал бы (§5, §7)")
+    if "!widget.facade.httpMode || serverSide" not in serve_text:
+        problems.append("serve_card.dart не прячет окна-только контролы у чужого адреса "
+                        "(нет ветки !httpMode || serverSide) - кнопка кода и согласие "
+                        "показались бы удалённому клиенту (канон serveWidget)")
+
+    # Адрес «у этой машины»: тот же список, что у браузерного клиента и бэка.
+    loopback = dart_string_list(client, "kLoopbackHosts", "api_client.dart")
+    js_loopback_match = re.search(r"var LOOPBACK_HOSTS = \[(.*?)\];", js_text, flags=re.S)
+    if js_loopback_match is None:
+        problems.append("ui_src/app.js не имеет LOOPBACK_HOSTS - сверка адреса "
+                        "«у сервера» потеряла источник (§5, §7)")
+        js_loopback = []
+    else:
+        js_loopback = re.findall(r'"([^"]+)"', js_loopback_match.group(1))
+    if loopback != js_loopback:
+        problems.append(f"api_client.dart: kLoopbackHosts {loopback} != LOOPBACK_HOSTS "
+                        f"ui_src/app.js {js_loopback} - два клиента решают «у сервера» "
+                        "разными адресами (§5, §7)")
+    ctx_loopback_match = re.search(r"LOOPBACK = \((.*?)\)", ctx_src, flags=re.S)
+    if ctx_loopback_match is None:
+        problems.append("app/http/context.py не имеет LOOPBACK - сверка адреса "
+                        "серверной машины потеряла источник (§5)")
+        ctx_loopback = []
+    else:
+        ctx_loopback = re.findall(r'"([^"]+)"', ctx_loopback_match.group(1))
+    missing = sorted(set(ctx_loopback) - set(loopback))
+    if missing:
+        problems.append(f"api_client.dart: адреса бэка {missing} не в kLoopbackHosts - "
+                        "окно этой машины отказало бы себе (§5)")
+    if "access.has('server_config')" not in client:
+        problems.append("api_client.dart: serverSideUi не проверяет право server_config "
+                        "- loopback-адрес без права назван «у сервера» (§7)")
+    if "httpMode" not in serve_text:
+        problems.append("serve_card.dart не различает http-клиент и mock-окно - поле "
+                        "кода показано там, где его некому вводить (канон serveWidget)")
+
+    # Привязка: тот же маршрут, тело и отсутствие ключа, что у канона.
+    try:
+        pair_body = _dart_body(client, "pair", "api_client.dart")
+    except AssertionError:
+        pair_body = ""
+        problems.append("api_client.dart: pair не построен - клиент не может принять "
+                        "код, который показал человек у сервера (§5)")
+    if pair_body:
+        if "/pair" not in pair_body:
+            problems.append("api_client.dart: pair не ходит на /pair - маршрут потерян")
+        if "openUrl('POST'" not in pair_body:
+            problems.append("api_client.dart: pair не POST - сервер отказывает привязку "
+                            "подписью http.pair_post_only")
+        if re.search(r"authorization", pair_body, flags=re.I):
+            problems.append("api_client.dart: pair предъявляет ключ - привязка с "
+                            "чужим ключом принялась бы вместо кода (§5)")
+        if "{'code': code}" not in pair_body:
+            problems.append("api_client.dart: форма тела pair не [{code}] - сервер "
+                            "не разберёт код (app/http/server.py: _body)")
+        if "adoptToken" not in pair_body and "adoptToken" not in serve_text:
+            problems.append("выданный ключ не принимается после /pair - дальнейшие "
+                            "вызовы идут со старым ключом, права не перечитаны (§8)")
+    if 'base + "/pair"' not in js_text:
+        problems.append("ui_src/app.js не ходит на /pair - сверка привязки потеряла источник")
+    if "JSON.stringify([{ code: code }])" not in js_text:
+        problems.append("ui_src/app.js не имеет канонного тела [{code}] - сверка формы "
+                        "привязки потеряла источник")
+    if 'path == "/pair"' not in server_src:
+        problems.append("app/http/server.py не обслуживает /pair - Flutter открыл бы "
+                        "маршрут, которого сервер не имеет")
+
+    # Порядок подписей caption - тот же, что serveCaption канона.
+    js_caption = _js_body(js_text, "serveCaption")
+    js_keys = re.findall(r't\("([^"]+)"', js_caption)
+    dart_caption = _dart_body(serve_text, "serveCaption", "serve_card.dart")
+    dart_keys = []
+    for name in re.findall(r"\b(k[A-Za-z]+)\b", dart_caption):
+        if name in SERVE_TEXT_KEYS:
+            dart_keys.append(SERVE_TEXT_KEYS[name])
+    if dart_keys != js_keys:
+        problems.append(f"serveCaption: порядок подписей Flutter {dart_keys} != канона "
+                        f"app.js {js_keys} - человек у сервера читал бы другую сводку "
+                        "того же состояния")
+
+    # Диалог согласия: галка до «Принять» (§3.8, тот же legalDialog) и отказ
+    # отправляет accept:false - согласие «не принято» записывается на сервере.
+    if "CheckboxListTile" not in serve_text:
+        problems.append("serve_card.dart: диалог §7 не имеет галки человека - согласие "
+                        "принялось бы молча (§3.8)")
+    if not re.search(r"onPressed:\s*checked\s*\?", serve_text):
+        problems.append("serve_card.dart: «Принять» не держится disabled до галки - "
+                        "тот же канон legal-accept disabled (index.html:624)")
+    if "'accept': accept" not in serve_text:
+        problems.append("serve_card.dart: проводка согласия не {accept} - сервер не "
+                        "прочитал бы решение человека (app/gui.py: serve_consent_accept)")
+    if "exitName: 'decline'" not in serve_text:
+        problems.append("serve_card.dart: диалог согласия не ведёт вход на «Отклонить» "
+                        "- дефолт §3.8 стал бы принятием")
+    if "liveRegion: true" not in serve_text:
+        problems.append("serve_card.dart: подпись состояния не live-region - AT не "
+                        "прочитает изменение (канон serve-state aria-live=polite)")
+    if re.search(r"\$token\b", serve_text) or "${token}" in serve_text:
+        problems.append("serve_card.dart печатает значение выданного токена - §8: "
+                        "на экране сервера видны метки и скоупы, не значения")
+    if "adoptToken(token)" not in serve_text:
+        problems.append("serve_card.dart не принимает ключ после привязки через фасад - "
+                        "права перечитаны, но вызовы идут со старым значением")
+
+    # Встройка в карточку настроек: виджет построен, заглушки его не пряжут.
+    if "ServeAccessCard" not in settings:
+        problems.append("settings.dart не встраивает ServeAccessCard - карточка "
+                        "доступа не видна у человека у сервера (§5, §7)")
+    if "import 'serve_card.dart'" not in settings:
+        problems.append("settings.dart не импортирует serve_card.dart - встройка "
+                        "карточки доступа потеряна")
+    built = dart_string_list(settings, "kSettingsWidgetsBuilt", "settings.dart")
+    stubs = dart_settings_widgets(settings)
+    overlap = sorted(set(built) & set(stubs))
+    if overlap:
+        problems.append(f"settings.dart: виджеты {overlap} построены и имеют заглушку "
+                        "одновременно - заглушка пряжет построенную карточку")
+    return problems
+
+
 # -- ячейки грида, панель выделения и bulk-цели (W2, шаг 4) -------------------------
+
 
 BULK_TARGETS = ("bulk_download", "bulk_tags", "bulk_rating",
                 "bulk_collection", "bulk_remove_rows", "save_fields")
@@ -2393,6 +2772,7 @@ def problems() -> list[str]:
     out += dialog_mechanism_problems()
     out += route_problems()
     out += canon_texts_problems()
+    out += serve_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     return out
@@ -2437,7 +2817,15 @@ def main(argv: list[str]) -> int:
           "секция, подпись, список значений, границы, дефолты), виджетов "
           f"{len(dart_settings_widgets(SETTINGS_FILE.read_text(encoding='utf-8')))} "
           "заглушки названы с волной, hidden не рисуются, секреты под флагом "
-          "и право записи подписано до запроса")
+          "и право записи подписано до запроса; карточка доступа (W3b шаг 2): "
+          f"подписей {len(SERVE_TEXT_KEYS)} сверено с i18n (выдуманных строк нет), "
+          "caption по порядку serveCaption канона, целей "
+          f"{len(SERVE_TARGETS)} под право "
+          f"{dart_text_constant(SERVE_FILE.read_text(encoding='utf-8'), 'kServeScope', 'serve_card.dart')}, "
+          f"окно-только целей {len(scopes.WINDOW_ONLY)} гейтится по человеку у сервера с "
+          "текстом WINDOW_REASON (§5, §7), привязка - тот же POST /pair без ключа "
+          "телом [{code}], адрес «у этой машины» - тот же LOOPBACK_HOSTS, согласие "
+          "- галка до «Принять» (§3.8), значений токенов на экране нет (§8)")
     return 0
 
 

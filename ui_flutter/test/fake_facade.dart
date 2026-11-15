@@ -90,7 +90,22 @@ class FakeFacade implements Facade {
     this.thumbsRefusal,
     this.thumbReason,
     this.thumbPending = false,
-  });
+    bool httpMode = false,
+    this.serverSide = true,
+    this.serveState,
+    this.serveStateRefusal,
+    this.pairBegin,
+    this.pairBeginRefusal,
+    this.consentResult,
+    this.consentRefusal,
+    this.revokeResult,
+    this.revokeRefusal,
+    this.pairStatus = 200,
+    this.pairBody = const <String, Object?>{
+      'ok': true, 'paired': true, 'token': 'мок-выданный-ключ',
+      'scopes': <String>['read', 'watch'],
+    },
+  }) : _http = httpMode, _state = serveState;
 
   final String theme;
   final double fontSize;
@@ -166,6 +181,42 @@ class FakeFacade implements Facade {
   /// подписи, как канон `img` без src (app.js:3003-3010, 3053-3060).
   final bool thumbPending;
 
+  /// Карточка доступа по HTTPS (W3b): режим фасада (`_http` - http-клиент
+  /// или mock-окно), человек у сервера (§5, §7) и ответы целей `serve_*` /
+  /// `/pair` в тех же формах, что app/gui.py и app/http/server.py
+  /// (serve_state: running/url/mode/consent/allowlist/note/problem/count/
+  /// tokens/pairing; pair_begin: ok/code/format/scopes/preset_label/
+  /// expires_at/minutes; consent: ok/consent/serve/problem/settings_rev;
+  /// revoke: ok/revoked/tokens/count; /pair: 200 token+scopes, 401/409/429
+  /// с текстом и retry_in). Отказ любой цели - текст внутри 200 в поле
+  /// `error` - тот же канон фасада.
+  final bool _http;
+  final bool serverSide;
+  final Map<String, Object?>? serveState;
+  final String? serveStateRefusal;
+  final Map<String, Object?>? pairBegin;
+  final String? pairBeginRefusal;
+  final Map<String, Object?>? consentResult;
+  final String? consentRefusal;
+  final Map<String, Object?>? revokeResult;
+  final String? revokeRefusal;
+  final int pairStatus;
+  final Map<String, Object?> pairBody;
+
+  /// Живое состояние доступа: бэкенд перечитывает его после согласия и отзыва
+  /// (app/gui.py возвращает свежий снимок в `serve`, реестр ключей после
+  /// отзыва пустеет), поэтому мок перечитывает `_state`, а не возвращает
+  /// один и тот же снимок навсегда - иначе «ключей не выдано» после отзыва
+  /// не появлялось бы, и тест проверял бы не перестроение списка.
+  Map<String, Object?>? _state;
+
+  /// Проводка целей доступа и привязки: тело каждого вызова `serve_*`,
+  /// каждый код `/pair` и каждый принятый ключ - тест сверяет проводку с
+  /// канонной формой, а не «по ощущению».
+  final List<Map<String, Object?>> serveRequests = <Map<String, Object?>>[];
+  final List<String> pairRequests = <String>[];
+  final List<String> adoptedTokens = <String>[];
+
   /// Проводка батчей обложек: список id каждого вызова `get_thumbs` - тест
   /// сверяет размер батча и дробление очереди, а не «по ощущению».
   final List<List<int>> thumbRequests = <List<int>>[];
@@ -192,6 +243,28 @@ class FakeFacade implements Facade {
   /// который клиент отправил открывателю.
   @override
   String watchUrl(int videoId) => 'https://fake.test/watch/$videoId';
+
+  /// Человек у сервера (§5, §7): подмена называет значение прямо - тест
+  /// меряет обе ветки гейта (окно у сервера и чужий адрес).
+  @override
+  bool serverSideUi(Access access) => serverSide;
+
+  /// Http-режим подмены: mock-окно - не http-клиент (канон else-ветки
+  /// `serveWidget` app.js:4450), тестовый http-мок показывает поле кода.
+  @override
+  bool get httpMode => _http;
+
+  @override
+  void adoptToken(String value) => adoptedTokens.add(value);
+
+  /// POST /pair: ответ лежит как `{status, body}` - тот же канон
+  /// `pairThisBrowser` (app.js:4657); тест подменяет код и payload сервера.
+  @override
+  Future<Map<String, Object?>> pair(String code) async {
+    calls.add('pair');
+    pairRequests.add(code);
+    return <String, Object?>{'status': pairStatus, 'body': pairBody};
+  }
 
   /// Сколько ids в проводке группы (сервер считает total именно так -
   /// app/gui.py: len(ids)).
@@ -278,6 +351,52 @@ class FakeFacade implements Facade {
           'queued': queued,
           'storage_id': request['storage_id'],
         };
+      case 'serve_state':
+        serveRequests.add(<String, Object?>{});
+        if (serveStateRefusal != null) {
+          return <String, Object?>{'error': serveStateRefusal!};
+        }
+        final Map<String, Object?>? snapshot = _state;
+        return snapshot ??
+            <String, Object?>{'error': 'мок: serve_state не подменён в тесте'};
+      case 'serve_pair_begin':
+        serveRequests.add(arg as Map<String, Object?>);
+        if (pairBeginRefusal != null) {
+          return <String, Object?>{'error': pairBeginRefusal!};
+        }
+        return pairBegin ??
+            <String, Object?>{'error': 'мок: serve_pair_begin не подменён в тесте'};
+      case 'serve_consent_accept':
+        serveRequests.add(arg as Map<String, Object?>);
+        if (consentRefusal != null) {
+          return <String, Object?>{'error': consentRefusal!};
+        }
+        final Map<String, Object?> consent = consentResult ??
+            <String, Object?>{'error': 'мок: serve_consent_accept не подменён в тесте'};
+        // app/gui.py возвращает свежий снимок в `serve`: он и есть состояние
+        // после записи, и следующий serve_state читает те же поля.
+        final Object? served = consent['serve'];
+        if (served is Map<String, Object?>) _state = served;
+        return consent;
+      case 'serve_token_revoke':
+        serveRequests.add(arg as Map<String, Object?>);
+        if (revokeRefusal != null) {
+          return <String, Object?>{'error': revokeRefusal!};
+        }
+        final Map<String, Object?> revoked = revokeResult ??
+            <String, Object?>{'error': 'мок: serve_token_revoke не подменён в тесте'};
+        // Реестр после отзыва пустеет (app/gui.py: {revoked, tokens, count});
+        // перечитывание состояния обязано увидеть этот список, иначе карточка
+        // зависла бы на отозванном ключе.
+        final Object? tokens = revoked['tokens'];
+        if (tokens is List) {
+          _state = <String, Object?>{
+            ...?_state,
+            'tokens': tokens,
+            'count': revoked['count'] ?? tokens.length,
+          };
+        }
+        return revoked;
       case 'collections_list':
         if (collectionsRefusal != null) {
           return <String, Object?>{'error': collectionsRefusal!};

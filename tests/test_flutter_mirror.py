@@ -76,10 +76,16 @@
     цель панели, изменённый скоуп цели, изменённый текст сводки или подсказки,
     потерянный `confirm`, выдуманный ключ проводки, поле вне whitelist,
     выдуманный текст серверного отказа, потерянный `adult_confirm` и повтор
-    цели после него, потерянная ловушка Escape и выход диалога.
+    цели после него, потерянная ловушка Escape и выход диалога; на шаге W3b -
+    выдуманный текст карточки доступа, константа без ключа словаря, переставленная
+    часть caption, снятый гейт «только у сервера», /pair с предъявленным ключом
+    или с другим телом, сдвинутый список loopback-адресов, напечатанное значение
+    токена, «Принять» без галки и построенный виджет под заглушкой дают отказ
+    с текстом, а не молчание.
 """
 
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -369,13 +375,20 @@ class FlutterMirrorTest(unittest.TestCase):
                          "порядок или набор полей зеркала разошлись со схемой")
         self.assertEqual(len(fields), len(settings_schema.FIELDS))
         widgets = mirror.dart_settings_widgets(text)
-        self.assertEqual(set(widgets),
-                         {f["key"] for f in settings_schema.FIELDS
-                          if f.get("transient")},
-                         "заглушки виджетов не совпадают с transient-полями")
+        built = mirror.dart_settings_widgets_built(text)
+        self.assertIsNotNone(built, "список построенных виджетов потерян: страж не "
+                                    "различает построенное и названную заглушку")
+        transient = {f["key"] for f in settings_schema.FIELDS if f.get("transient")}
+        self.assertEqual(set(widgets) | set(built), transient,
+                         "построенные виджеты и заглушки не покрывают transient-поля")
+        self.assertEqual(set(widgets) & set(built), set(),
+                         "построенный виджет имеет заглушку: она пряжет карточку")
         for key, stub in widgets.items():
             self.assertRegex(stub, r"волна W\d",
                              f"виджет {key} не называет волну")
+        for key in built:
+            self.assertIn(f"entry['key'] == '{key}'", text,
+                          f"виджет {key} назван построенным, но не встроен")
 
     def test_settings_default_drift_is_named(self):
         text = (mirror.LIB / "settings.dart").read_text(encoding="utf-8")
@@ -466,10 +479,10 @@ class FlutterMirrorTest(unittest.TestCase):
         # страж назвал бы их отсутствие как расхождение, а не литералы в
         # theme.dart (факт: grid_cells/bulk_bar/dialog_trap добавлены в
         # PRODUCTION_FILES на шаге 4, tiles.dart - на шаге 4б, settings.dart -
-        # на шаге W3а).
+        # на шаге W3а, serve_card.dart - на шаге W3b).
         for name in ("video_card.dart", "access.dart", "player.dart",
                      "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
-                     "tiles.dart", "settings.dart"):
+                     "tiles.dart", "settings.dart", "serve_card.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -1323,6 +1336,190 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertGreaterEqual(total, 4,
                                 f"veilColor прочитан {total} раз: затемнение диалогов "
                                 "писалось бы литералом")
+
+
+class ServeMirrorTest(unittest.TestCase):
+    """Карточка «Доступ по HTTPS» (W3b, шаг 2): подписи карточки - значения
+    словаря бэкенда, порядок caption - тот же, что serveCaption канона, право
+    целей - SCOPE_OF, окна-только цели - WINDOW_ONLY с гейтом по человеку у
+    сервера и текстом WINDOW_REASON, привязка - тот же POST /pair без ключа
+    телом [{code}], адрес «у этой машины» - тот же LOOPBACK_HOSTS, согласие -
+    галка до «Принять», значений токенов на экране нет."""
+
+    def setUp(self) -> None:
+        self.serve = (mirror.SERVE_FILE).read_text(encoding="utf-8")
+        self.client = (mirror.LIB / "api_client.dart").read_text(encoding="utf-8")
+        self.settings = (mirror.SETTINGS_FILE).read_text(encoding="utf-8")
+        self.js = (mirror.ROOT / "ui_src" / "app.js").read_text(encoding="utf-8")
+
+    def test_serve_card_matches_canonical(self):
+        self.assertEqual(mirror.serve_problems(), [], mirror.serve_problems())
+        for name, key in mirror.SERVE_TEXT_KEYS.items():
+            self.assertEqual(mirror.dart_text_constant(self.serve, name, "serve_card.dart"),
+                             i18n.t(key, "ru"), f"{name} != i18n {key}")
+        for name, key in mirror.SERVE_CLIENT_TEXT_KEYS.items():
+            self.assertEqual(mirror.dart_text_constant(self.client, name, "api_client.dart"),
+                             i18n.t(key, "ru"), f"{name} != i18n {key}")
+        scope = mirror.dart_text_constant(self.serve, "kServeScope", "serve_card.dart")
+        for target in mirror.SERVE_TARGETS:
+            self.assertEqual(scopes.scope_for(target), scope,
+                             f"цель {target} имеет другое право, чем карточка")
+        self.assertEqual(sorted(scopes.WINDOW_ONLY), ["serve_consent_accept",
+                                                      "serve_pair_begin"],
+                         "список окон-только целей разошёлся с ожиданием карточки")
+        self.assertEqual(mirror.dart_string_list(self.client, "kLoopbackHosts",
+                                                 "api_client.dart"),
+                         re.findall(r'"([^"]+)"',
+                                    re.search(r"var LOOPBACK_HOSTS = \[(.*?)\];",
+                                              self.js, flags=re.S).group(1)),
+                         "адреса «у сервера» расходятся с браузерным клиентом")
+        js_keys = re.findall(r't\("([^"]+)"', mirror._js_body(self.js, "serveCaption"))
+        dart_keys = [mirror.SERVE_TEXT_KEYS[name] for name in
+                     re.findall(r"\b(k[A-Za-z]+)\b",
+                                mirror._dart_body(self.serve, "serveCaption",
+                                                  "serve_card.dart"))
+                     if name in mirror.SERVE_TEXT_KEYS]
+        self.assertEqual(dart_keys, js_keys,
+                         "порядок подписей caption расходится с канонным")
+
+    def test_serve_caption_names_are_dictionary_values(self):
+        """Части caption - подписи словаря в том же порядке, что канон."""
+        values = [mirror.dart_text_constant(self.serve, name, "serve_card.dart")
+                  for name in mirror.SERVE_CAPTION_NAMES]
+        self.assertEqual(values, [i18n.t(mirror.SERVE_TEXT_KEYS[name], "ru")
+                                  for name in mirror.SERVE_CAPTION_NAMES])
+        self.assertEqual(len(values), len(mirror.SERVE_CAPTION_NAMES))
+
+    def test_serve_text_drift_is_named(self):
+        broken = _patch(self.serve,
+                        "const String kServeRefresh = 'Прочитать состояние доступа';",
+                        "const String kServeRefresh = 'Обновить доступ';")
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("kServeRefresh" in line for line in problems), problems)
+
+    def test_invented_serve_text_is_named(self):
+        broken = self.serve + ("\nconst String kPairBusyNote = "
+                               "'на сервере уже выполняется другая операция';\n")
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("kPairBusyNote" in line and "пары" in line
+                            for line in problems),
+                        f"выдуманный текст карточки не назван: {problems}")
+
+    def test_missing_serve_target_is_named(self):
+        broken = _patch(self.serve, "'serve_token_revoke'", "'serve_token_list'")
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("serve_token_revoke" in line for line in problems),
+                        f"потерянная цель доступа не названа: {problems}")
+
+    def test_window_gate_removed_is_named(self):
+        """§5 и §7: без гейта по человеку у сервера значение кода и согласие
+        получил бы чужой адрес с правом server_config."""
+        broken = _patch(self.serve,
+                        "    if (!widget.facade.serverSideUi(access)) {\n"
+                        "      _notify(kExposeConsentRemote);\n"
+                        "      return;\n    }\n", "")
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("serve_consent_accept" in line and "отказ" in line
+                            for line in problems),
+                        f"снятый гейт §7 не назван: {problems}")
+
+    def test_window_button_gate_lost_is_named(self):
+        """Кнопки окна-только должны исчезать у чужого адреса, а не молчать."""
+        broken = _patch(self.serve, "if (!widget.facade.httpMode || serverSide)",
+                        "if (true)")
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("не прячет окна-только контролы" in line
+                            for line in problems), problems)
+
+    def test_window_reason_text_drift_is_named(self):
+        broken = _patch(self.serve,
+                        "const String kPairCodeLocal =\n"
+                        "    'значение кода привязки показывает человек у сервера: вызов из процесса '\n"
+                        "    'сервера или HTTP с loopback этой машины и правом server_config; с '\n"
+                        "    'чужого адреса по HTTP отказан';",
+                        "const String kPairCodeLocal = 'код показан только локально';")
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("http.pair_code_local" in line for line in problems), problems)
+
+    def test_consent_accept_without_check_is_named(self):
+        """§3.8: «Принять» включается галкой - без неё согласие принялось бы молча."""
+        broken = _patch(self.serve,
+                        "                onPressed: checked\n"
+                        "                    ? () => Navigator.pop(context, true)\n"
+                        "                    : null,",
+                        "                onPressed: () => Navigator.pop(context, true),")
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("не держится disabled" in line for line in problems), problems)
+
+    def test_pair_with_token_is_named(self):
+        """§5: /pair не предъявляет ключ - код и есть получение права."""
+        anchor = ("      request.headers.contentType = ContentType.json;\n"
+                  "      final bodyBytes = utf8.encode(jsonEncode(<Map<String, Object?>>[")
+        injected = ("      request.headers.set(HttpHeaders.authorizationHeader, "
+                    "'Bearer $token');\n" + anchor)
+        broken = _patch(self.client, anchor, injected)
+        problems = mirror.serve_problems(serve_text=self.serve, client_text=broken)
+        self.assertTrue(any("предъявляет ключ" in line for line in problems), problems)
+
+    def test_pair_body_form_drift_is_named(self):
+        broken = _patch(self.client, "<String, Object?>{'code': code},",
+                        "<String, Object?>{'token': code},")
+        problems = mirror.serve_problems(serve_text=self.serve, client_text=broken)
+        self.assertTrue(any("форма тела pair" in line for line in problems), problems)
+
+    def test_loopback_drift_is_named(self):
+        broken = _patch(self.client,
+                        "const List<String> kLoopbackHosts = <String>['127.0.0.1', "
+                        "'localhost', '::1', '[::1]'];",
+                        "const List<String> kLoopbackHosts = <String>['127.0.0.1', "
+                        "'::1', '[::1]'];")
+        problems = mirror.serve_problems(serve_text=self.serve, client_text=broken)
+        self.assertTrue(any("kLoopbackHosts" in line for line in problems), problems)
+
+    def test_caption_order_drift_is_named(self):
+        mode = "  parts.add('$kPairMode ${state['mode'] ?? 'loopback'}');"
+        consent = "  parts.add(state['consent'] == true ? kPairConsentOn : kPairConsentOff);"
+        broken = self.serve.replace(mode, "@@").replace(consent, mode).replace("@@", consent)
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("порядок подписей" in line for line in problems), problems)
+
+    def test_token_value_printed_is_named(self):
+        """§8: сводка привязки называет права, не значение выданного ключа."""
+        broken = _patch(self.serve,
+                        "            '${(scopes as List? ?? const <Object?>[]).join(' · ')}';",
+                        "            '${(scopes as List? ?? const <Object?>[]).join(' · ')} "
+                        "· $token';")
+        problems = mirror.serve_problems(broken)
+        self.assertTrue(any("печатает значение выданного токена" in line
+                            for line in problems), problems)
+
+    def test_built_serve_widget_under_stub_is_named(self):
+        broken = _patch(self.settings,
+                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                        "<String, String>{\n  '_storages':",
+                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                        "<String, String>{\n  '_serve_access':\n"
+                        "      'Карточка доступа не построена: волна W3b.',\n  '_storages':")
+        problems = mirror.serve_problems(settings_text=broken)
+        self.assertTrue(any("пряжет построенную карточку" in line for line in problems),
+                        problems)
+        self.assertTrue(any("одновременно" in line
+                            for line in mirror.settings_problems(broken)), problems)
+
+    def test_built_widget_list_missing_is_named(self):
+        broken = _patch(self.settings,
+                        "const Set<String> kSettingsWidgetsBuilt = "
+                        "<String>{'_serve_access'};\n", "")
+        problems = mirror.settings_problems(broken)
+        self.assertTrue(any("kSettingsWidgetsBuilt" in line for line in problems), problems)
+
+    def test_serve_wiring_missing_is_named(self):
+        broken = _patch(self.settings,
+                        "rows.add(ServeAccessCard(facade: widget.facade, onReload: "
+                        "widget.onReload));",
+                        "rows.add(_widgetStub(entry));")
+        problems = mirror.serve_problems(settings_text=broken)
+        self.assertTrue(any("не встраивает" in line for line in problems), problems)
 
 
 if __name__ == "__main__":

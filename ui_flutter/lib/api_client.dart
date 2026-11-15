@@ -16,6 +16,18 @@ import 'access.dart';
 /// разбор тела (app/http/server.py: _body): `{}` когда аргумента нет,
 /// `[аргумент]` когда есть. Скоупы решает сервер, клиент только называет
 /// цель; отказ скоупа приходит текстом ответа и показывается как причина.
+/// Адреса «у этой машины» - зеркало `LOOPBACK_HOSTS` из ui_src/app.js:459 и
+/// `server_side()` из app/http/context.py: человек у сервера (§5, §7) -
+/// процесс сервера или HTTP с loopback этой машины с правом server_config.
+/// Чужий адрес - не он: цели кода привязки и согласия с ним не отправляются,
+/// отказ называется текстом бэкенда (i18n http.pair_code_local,
+/// http.expose_consent), молчания нет.
+const List<String> kLoopbackHosts = <String>['127.0.0.1', 'localhost', '::1', '[::1]'];
+
+/// Ответ, который клиент не разобрал как JSON - тот же текст бэкенда
+/// (i18n http.bad_json), что подставляет браузерный клиент (app.js:699).
+const String kBadJsonText = 'сервер ответил не JSON';
+
 abstract class Facade {
   /// Вызвать цель фасада. `arg == null` - цель без аргумента (тело `{}`).
   Future<Map<String, Object?>> call(String name, Object? arg);
@@ -30,6 +42,28 @@ abstract class Facade {
   /// `playVideo` в ui_src/app.js в HTTP-режиме). Подмена фасада в тесте
   /// обязан называть тот же путь - сверка ведёт mirror-страж.
   String watchUrl(int videoId);
+
+  /// Человек у сервера (§5, §7) - зеркало `serverSideUi()` из
+  /// ui_src/app.js:646: HTTP этой машины с loopback-адресом и правом
+  /// `server_config`. Подмена фасада обязан называть то же значение -
+  /// сверку ведёт mirror-страж.
+  bool serverSideUi(Access access);
+
+  /// HTTP-режим клиента (зеркало `httpMode()` app.js:489): поле кода
+  /// привязки показано только у http-клиента; mock-окно - не он.
+  bool get httpMode;
+
+  /// Принять выданный ключ после `/pair` (тот же приём, что localStorage у
+  /// браузерного клиента app.js:711); mock-подмена записывает принятое.
+  void adoptToken(String value);
+
+  /// Привязка по одноразовому коду: `POST /pair` без ключа (тот же канон
+  /// `pairThisBrowser` app.js:4657 - тело `[{code}]`, Bearer не ставится:
+  /// код и есть получение права). Ответ лежит как `{status, body}`: код
+  /// ответа и payload сервера - причина называется текстом сервера
+  /// (истёкший, битый, использованный код и тормоз перебора с `retry_in`),
+  /// клиент не выдумывает форму (§5).
+  Future<Map<String, Object?>> pair(String code);
 }
 
 class ApiClient implements Facade {
@@ -42,7 +76,14 @@ class ApiClient implements Facade {
 
   final String host;
   final int port;
-  final String token;
+
+  /// Текущий ключ: после успешной привязки `/pair` клиент принимает
+  /// выданный токен (тот же приём, что `localStorage.setItem("omnistash.token")`
+  /// app.js:711), дальнейшие вызовы идут с ним; значение не печатается.
+  String token;
+
+  @override
+  void adoptToken(String value) => token = value;
 
   /// sha256 DER-сертификата слушателя. Для W0 это пин конкретного
   /// mock-сервера; в W3 пин меняется на отпечаток SPKI (эфемерный
@@ -139,6 +180,55 @@ class ApiClient implements Facade {
   /// сервер по ключу; здесь клиент называет отсутствие `watch` до перехода.
   @override
   String watchUrl(int videoId) => 'https://$host:$port/watch/$videoId';
+
+  /// Человек у сервера (§5, §7): адрес этой машины и право `server_config` -
+  /// тот же класс доверия, что `server_side()` в app/http/context.py. У окна
+  /// dev-запуска адрес loopback по построению: слушатель поднят на 127.0.0.1
+  /// (app/gui.py run/--dev-window пишет serve_bind=loopback до старта).
+  @override
+  bool serverSideUi(Access access) =>
+      kLoopbackHosts.contains(host) && access.has('server_config');
+
+  /// Окно ходит к живому слушателю - http-режим всегда (мост окна удалён с
+  /// переложением запуска; страница клиента и Flutter-окно работают по HTTP).
+  @override
+  bool get httpMode => true;
+
+  /// POST /pair без Bearer - проводка та же, что pairThisBrowser (app.js:4657):
+  /// тело `[{code}]`; код ответа и payload сервера лежат как есть - причину
+  /// отказа называет текст сервера (§5), здесь ничего не выдумывается.
+  @override
+  Future<Map<String, Object?>> pair(String code) async {
+    final client = HttpClient()..badCertificateCallback = _trust;
+    try {
+      final uri = Uri.parse('https://$host:$port/pair');
+      final request = await client.openUrl('POST', uri);
+      request.headers.contentType = ContentType.json;
+      final bodyBytes = utf8.encode(jsonEncode(<Map<String, Object?>>[
+        <String, Object?>{'code': code},
+      ]));
+      request.headers.contentLength = bodyBytes.length;
+      request.add(bodyBytes);
+      final response = await request.close();
+      final text = await utf8.decoder.bind(response).join();
+      final decoded = text.isEmpty ? null : jsonDecode(text);
+      if (decoded is Map<String, Object?>) {
+        return <String, Object?>{'status': response.statusCode, 'body': decoded};
+      }
+      // Ответ не разобран: причина названа текстом бэкенда (http.bad_json),
+      // а не молчанием и не выдуманным «привязка не прошла».
+      return <String, Object?>{
+        'status': response.statusCode,
+        'body': <String, Object?>{
+          'error': '$kBadJsonText: ${_clip(text)}', 'code': 'bad_json',
+        },
+      };
+    } on Object catch (error) {
+      throw ApiFailure('pair', 'канал не открыт: $error');
+    } finally {
+      client.close();
+    }
+  }
 
   /// Доверие по пину: сертификат принимается только если его DER совпал
   /// с закрепленным sha256. Иначе отказ называется причиной, а не молчит.
