@@ -81,18 +81,19 @@ const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{
       'Карточка хранилищ не построена: волна W3b. Должна войти: список '
       'storages_list (метка, состояние, доступность носителя) с целями '
       'storage_enable/storage_detach/storage_forget/storage_check/'
-      'storage_set_path под server_config; поле пути вместо диалога папки '
-      '(диалог удалён с окном, §4).',
+      'storage_set_path под право sources (app/http/scopes.py); поле пути '
+      'вместо диалога папки (диалог удалён с окном, §4).',
   '_refresh_meta':
-      'Кнопка «Обновить метаданные…» не построена: волна W3b. Должны войти '
-      'refresh_meta_start/refresh_meta_stop под queue с ходом прогона в '
-      'poll - тот же канон, что «Целостность» в списке.',
+      'Кнопка «Метаданные с площадки» не построена: волна W3b. Должны войти '
+      'refresh_meta_start/refresh_meta_stop под право sources с ходом '
+      'прогона в poll (поле refresh) - тот же канон, что «Целостность» в '
+      'списке.',
   '_ffmpeg':
       'Установка ffmpeg кнопкой не построена: волна W3b. Должны войти '
-      'ffmpeg_start/ffmpeg_status под server_config: качает человек по '
-      'согласию (GPL проект не поставляет), прогресс - в poll, путь - в '
-      'журнал. Без ffmpeg перекодировки нет - поле «Перекодировка» называет '
-      'это честно.',
+      'ffmpeg_start/ffmpeg_stop под право server_config: качает человек по '
+      'согласию (GPL проект не поставляет), прогресс - в poll (поле ffmpeg), '
+      'путь - в журнал. Без ffmpeg перекодировки нет - поле «Перекодировка» '
+      'называет это честно.',
   '_google_account':
       'Карточка аккаунтов Google и OAuth не построена: волна W3b. Должны '
       'войти цели accounts: account_import (содержимое куков в запросе), '
@@ -107,9 +108,10 @@ const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{
   '_serve_access':
       'Карточка доступа по HTTPS не построена: волна W3b. Должны войти '
       'serve_state (слушатель, адрес, согласие, ключи без значений), '
-      'serve_pair_begin и serve_consent_accept - их решает человек у '
-      'сервера: этот экран на loopback с server_config (app/http/context.py), '
-      'и serve_token_revoke по метке ключа.',
+      'serve_pair_begin и serve_consent_accept под право server_config - их '
+      'решает человек у сервера: процесс сервера или loopback этой машины '
+      '(app/http/context.py server_side, §5 и §7), и serve_token_revoke по '
+      'метке ключа.',
 };
 
 /// Зеркало схемы - порядок, ключи и формы те же, что FIELDS в
