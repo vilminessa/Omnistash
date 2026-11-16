@@ -293,6 +293,15 @@ rem отдельная цель, ошибка и успех названы те�
 python ..\tools\run_capped.py --cmd "flutter test test\ffmpeg_card_test.dart" --max-mem-mb 4096
 set "rc=%errorlevel%"
 if not "%rc%"=="0" (cd .. & goto after)
+rem W3b шаг 5: карточка аккаунтов Google и OAuth - 15 проверок (14 widget + 1 pure).
+rem OAuth начинается только по явном нажатии в оверлея (не при открытии), ход
+rem цикла читается oauth_status текстом сервера; куки приходят содержимым в
+rem запросе (§2: окон входа нет), пустое содержимое и busy отказывают текстом
+rem бэкенка; непрочитанный список назван с источником poll, сводки названы;
+rem вход оверлея - «Закрыть» (§3.8).
+python ..\tools\run_capped.py --cmd "flutter test test\account_card_test.dart" --max-mem-mb 4096
+set "rc=%errorlevel%"
+if not "%rc%"=="0" (cd .. & goto after)
 rem Экран библиотеки разделён на группы (test/harness.dart + 6 файла): изолятор
 rem живёт на весь файл и копится линейно по тестам - один файл 34 теста дал
 rem 12708 MB commit (факт прогона при потолке 12288), а группа пометок с

@@ -98,11 +98,15 @@ DB = ROOT / "app" / "db.py"
 # Шаг W3b шаг 4 добавил карточку ffmpeg (ffmpeg_card.dart): её подписи и фазы -
 # строки app.js и index.html, право целей - SCOPE_OF, ход - поле ffmpeg из poll
 # по канонному интервалу, скачивание - только по явному нажатию (§3.7).
+# Шаг W3b шаг 5 добавил карточку аккаунтов (account_card.dart): её подписи -
+# строки app.js и index.html, право пяти целей - SCOPE_OF (accounts), куки -
+# содержимым в запросе и OAuth - браузером машины сервера (§2: окон входа нет).
 PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "video_card.dart", "access.dart", "player.dart",
                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                     "tiles.dart", "settings.dart", "serve_card.dart",
-                    "storages_card.dart", "ffmpeg_card.dart")
+                    "storages_card.dart", "ffmpeg_card.dart",
+                    "account_card.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -2120,6 +2124,280 @@ def ffmpeg_problems(card_text: str | None = None,
     return problems
 
 
+# -- карточка аккаунтов Google и OAuth (W3b, шаг 5): канон, право и окна §2 ---------
+
+ACCOUNT_FILE = LIB / "account_card.dart"
+
+# Строки канона аккаунтов (ui_src/app.js: renderAccountState,
+# renderAccountOverlayBody, startOAuth/refreshOAuth/forgetOAuth,
+# importCookies; заголовок оверлея - index.html:635). Сканонных текстов в
+# i18n нет (есть только sec.account), поэтому сверка идёт по строкам app.js.
+ACCOUNT_JS_TEXTS = {
+    "kAccountsOpenButton": "Аккаунты: вход и куки…",
+    "kAccountsImportButton": "Импортировать cookies.txt…",
+    "kAccountForgetButton": "забыть",
+    "kAccountDot": "· ",
+    "kAccountEmptyNote":
+        "Аккаунтов нет: куки применяются только у источников, к которым "
+        "аккаунт привязан.",
+    "kAccountOverlayTitle": "Вход в Google",
+    "kAccountHead":
+        "Чтобы качать возрастной контент и не получать «подтвердите, что вы "
+        "не бот», качалке нужны куки вашей сессии YouTube.",
+    "kAccountWaitingLine":
+        "Вход ждёт подтверждения: откройте страницу в браузере на машине "
+        "сервера",
+    "kAccountUrlDash": " - ",
+    "kAccountExchanging": "Обмен кода на ключ…",
+    "kAccountDone":
+        "Вход выполнен: refresh-токен сохранён в профиле сервера.",
+    "kCookiesPlaceholder": "содержимое cookies.txt (Netscape-формат)…",
+    "kCookiesAriaLabel": "Содержимое cookies.txt",
+    "kOAuthStartButton": "Войти через браузер сервера (OAuth)",
+    "kOAuthStatusButton": "Состояние входа",
+    "kOAuthForgetButton": "Забыть вход OAuth",
+    "kCookiesApplyButton": "Добавить куки из вставленного текста",
+    "kAccountClose": "Закрыть",
+    "kOAuthStartToast":
+        "Вход идёт: подтвердите его в браузере на машине сервера",
+    "kOAuthForgetToast":
+        "Вход OAuth забыт: сохранённые токены удалены из профиля",
+    "kImportToast": "Аккаунт добавлен из переданных кук",
+    "kOAuthStartReason": "Запуск OAuth-цикла",
+    "kOAuthForgetReason": "Вход забыт",
+}
+
+# Фрагменты канонного текста «как это работает» (части, разделённые разметкой
+# <b>): страж сверяет каждый фрагмент со склеенным источником app.js.
+ACCOUNT_CANON_FRAGMENTS = {
+    "kAccountHowNote": [
+        "Как это работает: отдельное окно входа больше не открывается - вход "
+        "OAuth поднимает страницу подтверждения в системном браузере на машине "
+        "сервера (PKCE, client_secret нигде), подтверждённый код возвращается "
+        "на loopback этой машины и становится аккаунтом. Второй путь: вставьте "
+        "ниже содержимое cookies.txt (экспорт из Firefox; из свежих Chrome/Edge "
+        "экспорт сломан - шифрование v127+). Копии кук хранятся ",
+        "зашифрованными",
+        " (DPAPI - привязка к Windows-учётке сервера, на другой машине файл "
+        "бесполезен). Мы ничего не отправляем наружу: и запросы, и хранение - "
+        "только на этом компьютере. Войдя, вы соглашаетесь с правилами "
+        "площадки; аккаунт можно забыть в любой момент.",
+    ],
+}
+
+# Не тексты канона: имя права сверяется со SCOPE_OF; заглушка непрочитанного
+# списка - факт карточки (страж сверяет её отдельно: источник и запрет
+# «Аккаунтов нет» из молчания).
+ACCOUNT_NON_TEXT_NAMES = {"kAccountScope", "kAccountsPending"}
+
+# Цели карточки (app/http/scopes.py: account_* и oauth_* под accounts).
+ACCOUNT_TARGETS = ("account_forget", "account_import", "oauth_forget",
+                   "oauth_start", "oauth_status")
+
+# Окна входа убраны с переложением запуска (§2): эти цели - NATIVE reserved
+# (app/http/scopes.py), карточка не имеет права их возвращать.
+ACCOUNT_NATIVE_TARGETS = ("account_login_start", "account_login_stop",
+                          "account_capture_now", "account_visible",
+                          "browser_address", "browser_add_from_address",
+                          "browser_open", "browser_close",
+                          "browser_open_system_browser")
+
+
+def account_problems(card_text: str | None = None,
+                     settings_text: str | None = None) -> list[str]:
+    """Карточка аккаунтов (W3b, шаг 5) сверена с каноном: подписи строки,
+    фаз OAuth и кнопок оверлея - строки ui_src/app.js и index.html, право
+    всех пяти целей - SCOPE_OF (accounts), право подписано до запроса (§4),
+    список читается из poll (поле account), OAuth начинается только по
+    явном нажатии (не при открытии оверлея), куки приходят содержимым в
+    запросе (§2: окон входа нет и целей NATIVE в карточке быть не может),
+    отказ бэкенка назван текстом, значения токенов не печатаются (§8),
+    вход оверлея ведётся на «Закрыть» (§3.8)."""
+    if card_text is None:
+        if not ACCOUNT_FILE.is_file():
+            return ["account_card.dart не построен: карточка аккаунтов "
+                    "(W3b, шаг 5) отсутствует - §2: OAuth в браузере машины "
+                    "сервера и куки содержимым в запросе не видны у сервера"]
+        card_text = ACCOUNT_FILE.read_text(encoding="utf-8")
+    settings = (settings_text if settings_text is not None
+                else SETTINGS_FILE.read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    html = HTML.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    problems: list[str] = []
+
+    for name, needle in ACCOUNT_JS_TEXTS.items():
+        if needle not in flat and needle not in html:
+            problems.append(f"ui_src/app.js или ui_src/index.html не содержит "
+                            f"текст {needle!r} - сверка карточки аккаунтов "
+                            "потеряла источник канона")
+            continue
+        if dart_text_constant(card_text, name, "account_card.dart") != needle:
+            problems.append(f"account_card.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют один вход разными словами")
+
+    for name, fragments in ACCOUNT_CANON_FRAGMENTS.items():
+        joined = "".join(fragments)
+        if dart_text_constant(card_text, name, "account_card.dart") != joined:
+            problems.append(f"account_card.dart: {name} != склейка канонных "
+                            "фрагментов - карточка выдумала текст про куки "
+                            "и DPAPI (§2)")
+        for fragment in fragments:
+            if fragment not in flat:
+                problems.append(f"ui_src/app.js не содержит фрагмент {fragment!r} "
+                                f"(текст {name}) - сверка потеряла источник канона")
+
+    # Фазы OAuth: тот же порядок веток канона (waiting/exchanging/done по
+    # фазе, затем отказ сервера, затем reason) - молчания нет (§8).
+    line_body = _dart_body(card_text, "accountOAuthLine", "account_card.dart")
+    for branch in ("kAccountWaitingLine", "kAccountExchanging", "kAccountDone"):
+        if branch not in line_body:
+            problems.append(f"account_card.dart: фаза {branch} не названа веткой - "
+                            "ход цикла канона (app.js:2256-2264) потерян")
+    if "return error" not in line_body or "return reason" not in line_body:
+        problems.append("account_card.dart: отказ или неизвестная фаза не "
+                        "называются текстом сервера - фаза вне канона молчала бы")
+    for secret in ("['hint']", "['signed_in']", "['scope']"):
+        if secret in card_text:
+            problems.append(f"account_card.dart печатает {secret} из oauth_status - "
+                            "значения и подсказки секретов на экране нет (§8: "
+                            "oauth_status их не возвращает)")
+
+    # Право всех пяти целей из карты бэкенка, не с головы клиента (§4).
+    scope = dart_text_constant(card_text, "kAccountScope", "account_card.dart")
+    if tuple(dart_string_list(card_text, "kAccountTargets", "account_card.dart")) \
+            != ACCOUNT_TARGETS:
+        problems.append("account_card.dart: список целей карточки != канон "
+                        f"{ACCOUNT_TARGETS} - карточка вызвала бы не то (app/gui.py)")
+    for target in ACCOUNT_TARGETS:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - карточка "
+                            "аккаунтов шлёт цель, которой нет на сервере")
+            continue
+        if required != scope:
+            problems.append(f"цель {target}: право карточки {scope!r} != SCOPE_OF "
+                            f"{required!r} - вход ушёл бы без подписанного права")
+    if "access.has(kAccountScope)" not in card_text:
+        problems.append("карточка аккаунтов не подписывает право accounts до "
+                        "запроса - вход правила бы сервер чужой рукой (§4)")
+    for method in ("_forget", "_openOverlay", "_startOAuth", "_refreshOAuth",
+                   "_forgetOAuth", "_importCookies"):
+        body = _dart_body(card_text, method, "account_card.dart")
+        if "_gate()" not in body:
+            problems.append(f"карточка аккаунтов: {method} не подписывает право "
+                            "через _gate - цель ушла бы до согласия человека (§4)")
+
+    # Проводка целей - форма тела канона (app/gui.py), не выдуманная.
+    if "'account_forget'" not in _dart_body(card_text, "_forget",
+                                            "account_card.dart"):
+        problems.append("карточка аккаунтов не проводит account_forget - «забыть» "
+                        "не удалил бы аккаунт (app/gui.py: account_forget)")
+    if "'id'" not in _dart_body(card_text, "_forget", "account_card.dart"):
+        problems.append("карточка аккаунтов не проводит {id} для account_forget - "
+                        "форма тела канона потеряна")
+    import_body = _dart_body(card_text, "_importCookies", "account_card.dart")
+    if "'account_import'" not in import_body:
+        problems.append("карточка аккаунтов не проводит account_import - куки из "
+                        "вставленного текста не добавились бы (§2: диалога файла нет)")
+    if "'text'" not in import_body:
+        problems.append("карточка аккаунтов не проводит {text} для account_import - "
+                        "содержимое куков не ушло бы в запрос (app.js:2310)")
+    if "'oauth_start'" not in _dart_body(card_text, "_startOAuth",
+                                         "account_card.dart"):
+        problems.append("карточка аккаунтов не проводит oauth_start - кнопка "
+                        "входа не начала бы цикл (app/gui.py: oauth_start)")
+    if "'oauth_status'" not in _dart_body(card_text, "_refreshOAuth",
+                                          "account_card.dart"):
+        problems.append("карточка аккаунтов не перечитывает oauth_status - «Состояние "
+                        "входа» оставила бы фазу на старом снимке (§8)")
+    if "'oauth_status'" not in _dart_body(card_text, "_openOverlay",
+                                          "account_card.dart"):
+        problems.append("карточка аккаунтов не читает фазу при открытии оверлея - "
+                        "refreshOAuth канона (app.js:2248) потерян")
+    if "'oauth_forget'" not in _dart_body(card_text, "_forgetOAuth",
+                                          "account_card.dart"):
+        problems.append("карточка аккаунтов не проводит oauth_forget - токены "
+                        "остались бы в профиле (app/gui.py: oauth_forget)")
+
+    # Вход OAuth начинается только по явном нажатии: оверлей не запускает
+    # цель сам (тот же §3.7-принцип согласия, что качает человек).
+    overlay_body = _dart_body(card_text, "_openOverlay", "account_card.dart")
+    start_at = overlay_body.find("_startOAuth")
+    dialog_at = overlay_body.find("showDialog")
+    if "'oauth_start'" in overlay_body or (start_at >= 0 and dialog_at >= 0
+                                           and start_at < dialog_at):
+        problems.append("карточка аккаунтов запускает вход при открытии оверлея - "
+                        "человек не нажимал «Войти» (вход по явном нажатии)")
+
+    # Окна входа не возвращаются (§2): цели NATIVE в карточке не проводятся.
+    for native in ACCOUNT_NATIVE_TARGETS:
+        if native in card_text:
+            problems.append(f"account_card.dart проводит {native} - окно входа "
+                            "вернулось бы как цель (§2: OAuth переехал на accounts, "
+                            "цель reserved в app/http/scopes.py)")
+
+    # Список читается из poll полем account; непрочитанный назван с источником.
+    state_body = _dart_body(card_text, "_readState", "account_card.dart")
+    if "'poll'" not in state_body:
+        problems.append("карточка аккаунтов не читает poll - список был бы выдуманным (§8)")
+    if "res['account']" not in state_body:
+        problems.append("карточка аккаунтов не читает поле account из poll - "
+                        "реестр меток потерял источник (app/gui.py:536-544)")
+    pending = dart_text_constant(card_text, "kAccountsPending", "account_card.dart")
+    if "account" not in pending:
+        problems.append("account_card.dart: подпись «не прочитано» не называет "
+                        "источник account из poll - пустота выглядела бы списком (§8)")
+    if "Аккаунтов нет" in pending:
+        problems.append("account_card.dart: подпись непрочитанного обещает "
+                        "«Аккаунтов нет» - молчание прочиталось бы пустым реестром")
+    if "kAccountEmptyNote" not in card_text:
+        problems.append("account_card.dart: прочитанный пустой список не назван "
+                        "подписью канона (app.js:2227) - «нет аккаунтов» выдумано")
+    if "res['error']" not in card_text:
+        problems.append("карточка аккаунтов не читает отказ цели - busy и пустые "
+                        "куки выглядели бы успехом (§8)")
+    if "exitName: 'close'" not in card_text:
+        problems.append("карточка аккаунтов не ведёт вход оверлея на «Закрыть» - "
+                        "Enter принялся бы качать куки (§3.8: дефолт "
+                        "не-разрушительного диалога - выход)")
+    if "liveRegion: true" not in card_text:
+        problems.append("карточка аккаунтов не live-region - фаза входа AT не "
+                        "прочитает (канон notice и account-list)")
+    if "label: kCookiesAriaLabel" not in card_text:
+        problems.append("карточка аккаунтов не подписывает поле куков для AT "
+                        "(канон aria-label app.js:2289) - поле нечитаемо")
+
+    # Встройка и заглушки: виджет построен, заглушки не пряжет его.
+    if "AccountCard" not in settings:
+        problems.append("settings.dart не встраивает AccountCard - карточка "
+                        "аккаунтов не видна (§2)")
+    if "import 'account_card.dart'" not in settings:
+        problems.append("settings.dart не импортирует account_card.dart - встройка "
+                        "карточки аккаунтов потеряна")
+    if "'_google_account'" not in settings:
+        problems.append("settings.dart не ветвит виджет _google_account - "
+                        "построенная карточка не подключена к ключу схемы")
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", card_text)
+    known = (set(ACCOUNT_JS_TEXTS) | set(ACCOUNT_CANON_FRAGMENTS.keys())
+             | ACCOUNT_NON_TEXT_NAMES)
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"account_card.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (строки app.js и index.html или фрагменты "
+                        "канона) - клиент выдумал текст входа (§8)")
+    built = dart_string_list(settings, "kSettingsWidgetsBuilt", "settings.dart")
+    stubs = dart_settings_widgets(settings)
+    overlap = sorted(set(built) & set(stubs))
+    if overlap:
+        problems.append(f"settings.dart: виджеты {overlap} построены и имеют заглушку "
+                        "одновременно - заглушка пряжет построенную карточку")
+    if "_google_account" in stubs:
+        problems.append("settings.dart: заглушка аккаунтов осталась под "
+                        "построенной карточкой - §2 не виден, а заглушка лжёт")
+    return problems
+
+
 # -- ячейки грида, панель выделения и bulk-цели (W2, шаг 4) -------------------------
 
 
@@ -3257,6 +3535,7 @@ def problems() -> list[str]:
     out += serve_problems()
     out += storages_problems()
     out += ffmpeg_problems()
+    out += account_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     return out
@@ -3327,7 +3606,17 @@ def main(argv: list[str]) -> int:
           f"{dart_text_constant(FFMPEG_FILE.read_text(encoding='utf-8'), 'kFfmpegScope', 'ffmpeg_card.dart')} "
           "и ход читается из poll (поле ffmpeg) по канонному интервалу; установка "
           "идёт только по явному нажатию, остановка - отдельная цель, отказ и успех "
-          "названы текстом, вход оверлея - «Закрыть» (§3.8)")
+          "названы текстом, вход оверлея - «Закрыть» (§3.8); карточка аккаунтов "
+          f"(W3b шаг 5): подписей {len(ACCOUNT_JS_TEXTS)} сверено со строками app.js "
+          f"и index.html, фрагментов канона "
+          f"{sum(len(v) for v in ACCOUNT_CANON_FRAGMENTS.values())} (окна входа нет, "
+          "§2), целей "
+          f"{len(dart_string_list(ACCOUNT_FILE.read_text(encoding='utf-8'), 'kAccountTargets', 'account_card.dart'))} "
+          f"под право "
+          f"{dart_text_constant(ACCOUNT_FILE.read_text(encoding='utf-8'), 'kAccountScope', 'account_card.dart')}, "
+          "список читается из poll полем account, вход начинается только по явном "
+          "нажатии и не возвращается окнами NATIVE, куки - содержимым в запросе, "
+          "значения токенов не печатаются (§8), вход оверлея - «Закрыть» (§3.8)")
     return 0
 
 

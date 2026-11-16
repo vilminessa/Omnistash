@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/access.dart';
+import 'package:omnistash_ui/account_card.dart';
 import 'package:omnistash_ui/ffmpeg_card.dart';
 import 'package:omnistash_ui/serve_card.dart';
 import 'package:omnistash_ui/settings.dart';
@@ -348,20 +349,26 @@ void main() {
         reason: 'карточка хранилищ не встроена в карточку настроек (§8)');
     expect(find.byType(FfmpegCard), findsOneWidget,
         reason: 'карточка ffmpeg не встроена в карточку настроек (§3.7)');
+    expect(find.byType(AccountCard), findsOneWidget,
+        reason: 'карточка аккаунтов не встроена в карточку настроек (§2)');
     expect(find.textContaining('serve_pair_begin'), findsNothing,
         reason: 'заглушка доступа осталась под построенной карточкой: §5 не виден');
     expect(find.textContaining('storage_enable'), findsNothing,
         reason: 'заглушка хранилищ осталась под построенной карточкой: §8 не виден');
     expect(find.textContaining('ffmpeg_start'), findsNothing,
         reason: 'заглушка ffmpeg осталась под построенной карточкой: §3.7 не виден');
+    expect(find.textContaining('account_import'), findsNothing,
+        reason: 'заглушка аккаунтов осталась под построенной карточкой: §2 не виден');
     expect(kSettingsWidgetsBuilt.contains('_serve_access'), true,
         reason: 'построенный виджет доступа не назван в списке построенных');
     expect(kSettingsWidgetsBuilt.contains('_storages'), true,
         reason: 'построенный виджет хранилищ не назван в списке построенных');
     expect(kSettingsWidgetsBuilt.contains('_ffmpeg'), true,
         reason: 'построенный виджет ffmpeg не назван в списке построенных');
-    expect(kSettingsWidgetsNotBuilt.length, 3,
-        reason: 'заглушек виджетов не 3: построенный виджет имеет заглушку');
+    expect(kSettingsWidgetsBuilt.contains('_google_account'), true,
+        reason: 'построенный виджет аккаунтов не назван в списке построенных');
+    expect(kSettingsWidgetsNotBuilt.length, 2,
+        reason: 'заглушек виджетов не 2: построенный виджет имеет заглушку');
   });
 
   testWidgets('семантика: флажок назван подписью поля', (tester) async {

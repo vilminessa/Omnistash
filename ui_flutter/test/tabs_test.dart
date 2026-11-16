@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/app.dart';
+import 'package:omnistash_ui/account_card.dart';
 import 'package:omnistash_ui/ffmpeg_card.dart';
 import 'package:omnistash_ui/library_view.dart';
 import 'package:omnistash_ui/settings.dart';
@@ -78,8 +79,8 @@ void main() {
     await _pump(tester);
     // Вкладка построена на W3 шаг 1: карточка настроек вместо заглушки;
     // карточка доступа по HTTPS построена на W3b шаг 2, карточка хранилищ -
-    // на W3b шаг 3, установка ffmpeg - на W3b шаг 4: заглушек виджетов
-    // осталось 3 (метаданные, аккаунты, участники).
+    // на W3b шаг 3, установка ffmpeg - на W3b шаг 4, аккаунты Google и OAuth -
+    // на W3b шаг 5: заглушек виджетов осталось 2 (метаданные, участники).
     expect(find.byType(SettingsHome), findsOneWidget,
         reason: 'вкладка настроек не построена: заглушка вместо карточки');
     expect(find.byType(ServeAccessCard), findsOneWidget,
@@ -88,7 +89,9 @@ void main() {
         reason: 'карточка хранилищ не встроена: §8 (путь, доступность, отвязка) не видны');
     expect(find.byType(FfmpegCard), findsOneWidget,
         reason: 'карточка ffmpeg не встроена: §3.7 (качает человек по кнопке) не видна');
-    expect(find.textContaining('не построен'), findsNWidgets(3),
+    expect(find.byType(AccountCard), findsOneWidget,
+        reason: 'карточка аккаунтов не встроена: §2 (OAuth в браузере сервера, куки в запросе) не видны');
+    expect(find.textContaining('не построен'), findsNWidgets(2),
         reason: 'заглушки виджетов карточки не названы: карточка выглядела бы полной');
 
     // Возврат на построенную вкладку: библиотека снова читает фасад.

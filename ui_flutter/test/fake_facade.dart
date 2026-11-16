@@ -102,6 +102,13 @@ class FakeFacade implements Facade {
     this.ffmpegNext,
     this.ffmpegBusy = false,
     this.ffmpegRefusal,
+    this.accountState,
+    this.accountRefusal,
+    this.oauthConfigured = true,
+    this.oauthBusy = false,
+    this.oauthRefusal,
+    this.oauthNext,
+    this.oauthDone,
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -123,7 +130,16 @@ class FakeFacade implements Facade {
          for (final Map<String, Object?> row in storages)
            Map<String, Object?>.from(row),
        ],
-       _default = defaultStorage;
+       _default = defaultStorage,
+       _accounts = <Map<String, Object?>>[
+         for (final Object? item in
+             (accountState?['accounts'] as List? ?? const <Object?>[]))
+           if (item is Map) Map<String, Object?>.from(item),
+       ],
+       _accountNote = '${accountState?['note'] ?? ''}',
+       _accountWarning = '${accountState?['browser_warning'] ?? ''}',
+       _oauth = <String, Object?>{'phase': 'idle', 'url': '',
+         'error': null, 'reason': ''};
 
   final String theme;
   final double fontSize;
@@ -224,6 +240,45 @@ class FakeFacade implements Facade {
   /// Проводка целей установки: тело каждого вызова `ffmpeg_*` (у канона
   /// аргумента нет - `{}`) и каждый снимок poll.
   final List<String> ffmpegCalls = <String>[];
+
+  /// Карточка аккаунтов Google и OAuth (W3b шаг 5). Снимок `account` из poll
+  /// (accounts/note/browser_warning - реестр меток без секретов, app/gui.py:
+  /// 536-544) правится живым `_accounts`: import и forget меняют список, как
+  /// бэкенк (google_auth.create_account_from_text / remove_account), иначе
+  /// карточка зависла бы на старом реестре после «забыть» или «добавить».
+  /// OAuth-цикл живёт в `_oauth` с фазой (idle/waiting/exchanging/done) -
+  /// `oauth_start` ставит waiting, `oauth_next` перечитывает фазу через
+  /// `oauth_status` (тот же путь app/gui.py: _oauth_worker → oauth.run_flow).
+  /// Отказ любой цели - текст внутри 200 в поле `error` (client_id не задан,
+  /// «вход уже идёт», куки не переданы) - тот же канон фасада.
+  final Map<String, Object?>? accountState;
+  final String? accountRefusal;
+  /// Задан ли OAuth client_id (app/gui.py:4613-4619): пусто - oauth_start
+  /// отказывает текстом бэкенка, карточка не выдумывает причину.
+  final bool oauthConfigured;
+  /// Вход уже идёт (waiting/exchanging): oauth_start отказывает текстом
+  /// «Вход уже идёт» (app/gui.py:4621-4623), вторая цель не начинается.
+  final bool oauthBusy;
+  final String? oauthRefusal;
+  /// Фаза OAuth, которую перечитывание `oauth_status` называет со второго
+  /// чтения после `oauth_start` (имитация хода цикла в потоке сервера:
+  /// app/gui.py: _oauth_worker → oauth.run_flow правит тот же state).
+  final Map<String, Object?>? oauthNext;
+  /// Фаза, которую называет третье и дальше перечитывание (done: refresh
+  /// сохранён - тот же конец цикла, что у канона).
+  final Map<String, Object?>? oauthDone;
+  List<Map<String, Object?>> _accounts;
+  String _accountNote;
+  final String _accountWarning;
+  Map<String, Object?> _oauth;
+  /// Счётчик перечитываний `oauth_status`: первое чтение (при открытии
+  /// оверлея) называет idle, второе и дальше - фазы хода цикла.
+  int _oauthStatus = 0;
+  /// Проводка целей аккаунтов: имя цели + тело запроса (account_import:
+  /// text; account_forget: id; oauth_*: без тела) и каждое чтение poll -
+  /// тест сверяет проводку с канонной формой app/gui.py, а не «по ощущению».
+  final List<Map<String, Object?>> accountRequests = <Map<String, Object?>>[];
+
   final Map<String, Object?>? serveState;
   final String? serveStateRefusal;
   final Map<String, Object?>? pairBegin;
@@ -341,6 +396,18 @@ class FakeFacade implements Facade {
     return null;
   }
 
+  /// Снимок `account` из poll (app/gui.py:536-544: реестр меток без
+  /// секретов). Если `accountState` не подменён в тесте - поле null:
+  /// карточка называет список не прочитанным, а не «Аккаунтов нет» (§8).
+  Map<String, Object?>? _accountSnapshot() {
+    if (accountState == null) return null;
+    return <String, Object?>{
+      'accounts': _accounts,
+      'note': _accountNote,
+      'browser_warning': _accountWarning,
+    };
+  }
+
   @override
   Future<Map<String, Object?>> call(String name, Object? arg) async {
     calls.add(name);
@@ -385,6 +452,7 @@ class FakeFacade implements Facade {
         return <String, Object?>{
           'logs': logs, 'rev': logs.length,
           'ffmpeg': ff,
+          'account': _accountSnapshot(),
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
@@ -407,6 +475,98 @@ class FakeFacade implements Facade {
         _ffmpeg = <String, Object?>{'running': 0, 'phase': 'cancelled', 'pct': 0,
             'found': 0, 'error': '', 'encoders': <Object?>[], 'degraded': 0};
         return <String, Object?>{'ok': true};
+      }
+      case 'account_import': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        accountRequests.add(<String, Object?>{
+          'name': 'account_import', 'request': request,
+        });
+        if (accountRefusal != null) {
+          return <String, Object?>{'error': accountRefusal!};
+        }
+        final String text = '${request['text'] ?? ''}';
+        if (text.trim().isEmpty) {
+          // Тот же отказ бэкенка без содержимого (app/gui.py:4557-4562):
+          // пустой текст назван причиной, выдуманного аккаунта нет.
+          return <String, Object?>{'error': 'Куки не переданы: передайте '
+              'содержимое cookies.txt (text) или путь файла на машине '
+              'сервера (path)'};
+        }
+        final Map<String, Object?> created = <String, Object?>{
+          'id': 'acc_cookies', 'label': 'куки@example.com',
+          'since': '2026-11-16T12:00:00',
+        };
+        _accounts = <Map<String, Object?>>[..._accounts, created];
+        _accountNote = 'Аккаунт добавлен: куки@example.com - '
+            'привяжите его к источнику';
+        return <String, Object?>{'ok': true, 'account': created};
+      }
+      case 'account_forget': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        accountRequests.add(<String, Object?>{
+          'name': 'account_forget', 'request': request,
+        });
+        if (accountRefusal != null) {
+          return <String, Object?>{'error': accountRefusal!};
+        }
+        final String id = '${request['id'] ?? ''}';
+        if (id.isEmpty) {
+          // Текст бэкенка (app/gui.py:4586-4588): «не указан» назван, не молчит.
+          return <String, Object?>{'error': 'Не указан аккаунт'};
+        }
+        final int before = _accounts.length;
+        _accounts.removeWhere((Map<String, Object?> item) => item['id'] == id);
+        _accountNote = _accounts.length < before
+            ? 'Аккаунт забыт' : 'Аккаунт забыт (копии и так не было)';
+        return <String, Object?>{'ok': true,
+          'removed': _accounts.length < before};
+      }
+      case 'oauth_start': {
+        accountRequests.add(<String, Object?>{'name': 'oauth_start'});
+        if (oauthRefusal != null) {
+          return <String, Object?>{'error': oauthRefusal!};
+        }
+        if (!oauthConfigured) {
+          // Тот же отказ бэкенка без client_id (app/gui.py:4616-4619).
+          return <String, Object?>{'error': 'Не задано OAuth client_id: '
+              'настройка «OAuth client_id» (публичный client_id '
+              'desktop-приложения)'};
+        }
+        if (oauthBusy) {
+          // Вход уже идёт (app/gui.py:4621-4623): вторая цель не начинается.
+          return <String, Object?>{'error': 'Вход уже идёт: дождитесь '
+              'окончания или «Забыть вход»'};
+        }
+        _oauth = <String, Object?>{'phase': 'waiting', 'url': '',
+          'error': null, 'reason': 'Запуск OAuth-цикла'};
+        return <String, Object?>{'ok': true};
+      }
+      case 'oauth_status': {
+        accountRequests.add(<String, Object?>{'name': 'oauth_status'});
+        _oauthStatus += 1;
+        Map<String, Object?> state = _oauth;
+        // Ход цикла в потоке сервера: первое чтение (открытие оверлея)
+        // называет текущую фазу (idle до входа), второе - oauthNext
+        // (exchanging), третье и дальше - oauthDone (refresh сохранён).
+        if (_oauthStatus == 2 && oauthNext != null) {
+          state = <String, Object?>{...state, ...oauthNext!};
+        } else if (_oauthStatus >= 3 && oauthDone != null) {
+          state = <String, Object?>{...state, ...oauthDone!};
+        }
+        return <String, Object?>{
+          'phase': state['phase'], 'url': state['url'] ?? '',
+          'reason': state['reason'] ?? '', 'error': state['error'],
+          'configured': oauthConfigured, 'signed_in': state['phase'] == 'done',
+        };
+      }
+      case 'oauth_forget': {
+        accountRequests.add(<String, Object?>{'name': 'oauth_forget'});
+        if (oauthRefusal != null) {
+          return <String, Object?>{'error': oauthRefusal!};
+        }
+        _oauth = <String, Object?>{'phase': 'idle', 'url': '',
+          'error': null, 'reason': 'Вход забыт'};
+        return <String, Object?>{'ok': true, 'removed': true};
       }
       case 'get_video':
         videoRequests.add(arg);
@@ -850,6 +1010,15 @@ Map<String, Object?> storage(String id, {
       'enabled': enabled,
       'available': available,
     };
+
+/// Запись реестра аккаунтов из poll-поля `account.accounts`
+/// (app/gui.py:536-538 - google_auth.load_registry: id, label, since;
+/// значений куков в снимке нет, метки не секреты).
+Map<String, Object?> account(String id, {
+  String label = 'куки@example.com',
+  String since = '2026-11-16T12:00:00',
+}) =>
+    <String, Object?>{'id': id, 'label': label, 'since': since};
 
 /// Карточка видео - форма `app/repo.py: video_detail`: колонки строки,
 /// `files[]` (kind, path, missing, format_json строкой) и `playlists[]`.

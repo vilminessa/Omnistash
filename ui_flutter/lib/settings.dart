@@ -40,6 +40,7 @@ library;
 import 'package:flutter/material.dart';
 
 import 'access.dart';
+import 'account_card.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart' show dialogHint;
 import 'ffmpeg_card.dart';
@@ -81,25 +82,22 @@ const Map<String, String> kFlutterAppliedNotes = <String, String>{
 /// построенные виджеты + названные заглушки, ничего не пропущено молча).
 /// Доступ по HTTPS построен на шаге W3b шаг 2 (`serve_card.dart`),
 /// хранилища - на шаге W3b шаг 3 (`storages_card.dart`), установка ffmpeg -
-/// на шаге W3b шаг 4 (`ffmpeg_card.dart`).
+/// на шаге W3b шаг 4 (`ffmpeg_card.dart`), аккаунты Google и OAuth - на
+/// шаге W3b шаг 5 (`account_card.dart`).
 const Set<String> kSettingsWidgetsBuilt = <String>{
-  '_serve_access', '_storages', '_ffmpeg',
+  '_serve_access', '_storages', '_ffmpeg', '_google_account',
 };
 
 /// Заглушки transient-виджетов: каждый называет, что должно войти в
 /// карточку и на какой волне (страж сверяет ключи со схемой и требует
 /// «волна W\d» в тексте - молча «не построено» выглядело бы полным экраном).
+/// Аккаунты Google и OAuth построены на шаге W3b шаг 5 (`account_card.dart`).
 const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{
   '_refresh_meta':
       'Кнопка «Метаданные с площадки» не построена: волна W3b. Должны войти '
       'refresh_meta_start/refresh_meta_stop под право sources с ходом '
       'прогона в poll (поле refresh) - тот же канон, что «Целостность» в '
       'списке.',
-  '_google_account':
-      'Карточка аккаунтов Google и OAuth не построена: волна W3b. Должны '
-      'войти цели accounts: account_import (содержимое куков в запросе), '
-      'account_forget, oauth_start (браузер машины сервера, PKCE + loopback), '
-      'oauth_status, oauth_forget - окон входа больше нет (§2).',
   '_peers':
       'Диалог «Участники» не построен: волна W3c. Должны войти mesh-цели '
       '(peer_profile, nick_search/nick_probe, trust_sas_begin/confirm, '
@@ -1052,7 +1050,16 @@ class _SettingsHomeState extends State<SettingsHome> {
           }
           break;
         case 'account':
-          rows.add(_widgetStub(entry));
+          // Карточка аккаунтов Google и OAuth построена на шаге W3b шаг 5
+          // (account_card.dart): список из poll, OAuth в браузере машины
+          // сервера, куки содержимым в запросе - окон входа нет (§2).
+          if (entry['key'] == '_google_account') {
+            rows.add(_widgetHeading(entry));
+            rows.add(AccountCard(facade: widget.facade));
+          } else {
+            rows.add(_widgetStub(entry));
+          }
+          break;
         default:
           // Тип, которого карточка не понимает, не рисуется молча: он
           // назван, и страж зеркала не пропустит расхождение со схемой.

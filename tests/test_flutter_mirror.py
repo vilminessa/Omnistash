@@ -89,7 +89,15 @@
     подпись состояния ffmpeg, выдуманный текст оверлея, сменённое право цели,
     скачивание при открытии диалога без нажатия человека (§3.7), потерянная
     фаза хода, лишняя цель остановки, ход из не того поля poll, интервал
-    опроса числом и диалог с дефолтом «качать» - каждый назван отказом.
+    опроса числом и диалог с дефолтом «качать» - каждый назван отказом; на шаге
+    W3b шаг 5 - сменённая подпись «забыть», выдуманный текст входа, сменённое
+    право целей, вход при открытии оверлея, вернувшееся окно входа как цель
+    NATIVE (§2), тело account_import не с {text}, потерянная цель
+    account_forget, печать подсказки секретов из oauth_status (§8), заглушка
+    «Аккаунтов нет» до ответа сервера и подпись без источника poll, диалог с
+    дефолтом «Добавить куки», поле куков без канонной подписи, цель без
+    _gate, потерянная встройка и вернувшаяся заглушка аккаунтов - каждый
+    назван отказом.
 """
 
 import pathlib
@@ -488,11 +496,13 @@ class FlutterMirrorTest(unittest.TestCase):
         # theme.dart (факт: grid_cells/bulk_bar/dialog_trap добавлены в
         # PRODUCTION_FILES на шаге 4, tiles.dart - на шаге 4б, settings.dart -
         # на шаге W3а, serve_card.dart - на шаге W3b шаг 2, storages_card.dart -
-        # на шаге W3b шаг 3, ffmpeg_card.dart - на шаге W3b шаг 4).
+        # на шаге W3b шаг 3, ffmpeg_card.dart - на шаге W3b шаг 4,
+        # account_card.dart - на шаге W3b шаг 5).
         for name in ("video_card.dart", "access.dart", "player.dart",
                      "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                      "tiles.dart", "settings.dart", "serve_card.dart",
-                     "storages_card.dart", "ffmpeg_card.dart"):
+                     "storages_card.dart", "ffmpeg_card.dart",
+                     "account_card.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -1519,7 +1529,8 @@ class ServeMirrorTest(unittest.TestCase):
     def test_built_widget_list_missing_is_named(self):
         broken = _patch(self.settings,
                         "const Set<String> kSettingsWidgetsBuilt = <String>{\n"
-                        "  '_serve_access', '_storages', '_ffmpeg',\n};\n", "")
+                        "  '_serve_access', '_storages', '_ffmpeg', "
+                        "'_google_account',\n};\n", "")
         problems = mirror.settings_problems(broken)
         self.assertTrue(any("kSettingsWidgetsBuilt" in line for line in problems), problems)
 
@@ -1787,6 +1798,177 @@ class FfmpegMirrorTest(unittest.TestCase):
         problems = mirror.settings_problems(broken)
         self.assertTrue(any("_ffmpeg" in line and "подпись кнопки" in line
                             for line in problems), problems)
+
+
+class AccountMirrorTest(unittest.TestCase):
+    """Карточка аккаунтов (W3b, шаг 5): подписи строки, фаз OAuth и кнопок
+    оверлея - строки канона app.js и index.html, право пяти целей - SCOPE_OF
+    (accounts), вход начинается только по явном нажатии, куки - содержимым в
+    запросе (§2: окон входа нет, цели NATIVE в карточке не проводятся),
+    непрочитанный список назван с источником poll (§8)."""
+
+    def setUp(self) -> None:
+        self.card = mirror.ACCOUNT_FILE.read_text(encoding="utf-8")
+        self.settings = mirror.SETTINGS_FILE.read_text(encoding="utf-8")
+
+    def test_account_card_matches_canonical(self):
+        self.assertEqual(mirror.account_problems(), [], mirror.account_problems())
+        flat = mirror.js_flat(mirror.JS.read_text(encoding="utf-8"))
+        html = mirror.HTML.read_text(encoding="utf-8")
+        for name, needle in mirror.ACCOUNT_JS_TEXTS.items():
+            self.assertTrue(needle in flat or needle in html,
+                            f"источник канона потерял текст {needle!r}")
+            self.assertEqual(mirror.dart_text_constant(self.card, name,
+                                                       "account_card.dart"),
+                             needle, f"{name} != канон")
+        for name, fragments in mirror.ACCOUNT_CANON_FRAGMENTS.items():
+            self.assertEqual(mirror.dart_text_constant(self.card, name,
+                                                       "account_card.dart"),
+                             "".join(fragments), f"{name} != склейка канонных фрагментов")
+            for fragment in fragments:
+                self.assertIn(fragment, flat, f"канон потерял фрагмент {fragment!r}")
+        scope = mirror.dart_text_constant(self.card, "kAccountScope",
+                                          "account_card.dart")
+        for target in mirror.ACCOUNT_TARGETS:
+            self.assertEqual(scopes.scope_for(target), scope, target)
+        self.assertEqual(mirror.dart_string_list(self.card, "kAccountTargets",
+                                                 "account_card.dart"),
+                         list(mirror.ACCOUNT_TARGETS),
+                         "список целей карточки разошёлся с каноном app/gui.py")
+        line_body = mirror._dart_body(self.card, "accountOAuthLine",
+                                      "account_card.dart")
+        for branch in ("kAccountWaitingLine", "kAccountExchanging", "kAccountDone"):
+            self.assertIn(branch, line_body, f"фаза {branch} не названа веткой")
+        self.assertIn("return error", line_body)
+        self.assertIn("return reason", line_body)
+        state_body = mirror._dart_body(self.card, "_readState", "account_card.dart")
+        self.assertIn("'poll'", state_body)
+        self.assertIn("res['account']", state_body)
+        for native in mirror.ACCOUNT_NATIVE_TARGETS:
+            self.assertNotIn(native, self.card,
+                             f"цель NATIVE {native} вернулась в карточку (§2)")
+
+    def test_account_text_drift_is_named(self):
+        broken = _patch(self.card, "const String kAccountForgetButton = 'забыть';",
+                        "const String kAccountForgetButton = 'удалить';")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("kAccountForgetButton" in line for line in problems),
+                        problems)
+
+    def test_invented_account_text_is_named(self):
+        broken = self.card + ("\nconst String kAccountSignedInNote = "
+                              "'вход подтверждён, куки активны';\n")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("kAccountSignedInNote" in line and "пары" in line
+                            for line in problems),
+                        f"выдуманный текст карточки аккаунтов не назван: {problems}")
+
+    def test_account_scope_drift_is_named(self):
+        broken = _patch(self.card, "const String kAccountScope = 'accounts';",
+                        "const String kAccountScope = 'server_config';")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("oauth_status" in line and "SCOPE_OF" in line
+                            for line in problems), problems)
+
+    def test_login_on_overlay_open_is_named(self):
+        """Вход начинается по явном нажатии: оверлей не запускает oauth_start сам."""
+        broken = _patch(self.card,
+                        "    final TextEditingController cookies = TextEditingController();",
+                        "    final TextEditingController cookies = TextEditingController();\n"
+                        "    await widget.facade.call('oauth_start', null);")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("запускает вход при открытии" in line for line in problems),
+                        problems)
+
+    def test_native_login_window_is_named(self):
+        """§2: окно входа переложено на OAuth в браузере машины сервера - цель
+        NATIVE в карточке названа, а не молча возвращена."""
+        broken = _patch(self.card, "'oauth_forget', null);",
+                        "'account_login_start', null);")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("account_login_start" in line and "окно входа" in line
+                            for line in problems), problems)
+
+    def test_cookie_body_shape_drift_is_named(self):
+        broken = _patch(self.card, "'account_import', <String, Object?>{'text': text});",
+                        "'account_import', <String, Object?>{'path': text});")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("{text}" in line for line in problems), problems)
+
+    def test_forget_target_missing_is_named(self):
+        broken = _patch(self.card, "'account_forget', <String, Object?>{'id': id});",
+                        "'account_import', <String, Object?>{'id': id});")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("account_forget" in line for line in problems), problems)
+
+    def test_secret_hint_printed_is_named(self):
+        broken = _patch(self.card, "  final Object? error = oauth['error'];",
+                        "  if (oauth['hint'] is String) return oauth['hint'];\n"
+                        "  final Object? error = oauth['error'];")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("подсказки секретов" in line for line in problems), problems)
+
+    def test_pending_caption_promises_empty_is_named(self):
+        broken = _patch(self.card,
+                        "const String kAccountsPending =\n"
+                        "    'аккаунты не прочитаны - список пуст до ответа сервера (poll поле '\n"
+                        "    'account)';",
+                        "const String kAccountsPending =\n"
+                        "    'Аккаунтов нет: сервер ещё не ответил';")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("молчание прочиталось бы пустым реестром" in line
+                            for line in problems), problems)
+
+    def test_pending_caption_without_source_is_named(self):
+        broken = _patch(self.card,
+                        "'аккаунты не прочитаны - список пуст до ответа сервера (poll поле '\n"
+                        "    'account)'",
+                        "'аккаунты не прочитаны - список пуст до ответа сервера'")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("не называет источник account" in line for line in problems),
+                        problems)
+
+    def test_overlay_default_becomes_apply_is_named(self):
+        broken = _patch(self.card, "exitName: 'close',", "exitName: 'apply',")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("«Закрыть»" in line for line in problems), problems)
+
+    def test_cookies_field_without_label_is_named(self):
+        broken = _patch(self.card, "label: kCookiesAriaLabel,", "label: 'куки',")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("не подписывает поле куков" in line for line in problems),
+                        problems)
+
+    def test_gate_missing_before_target_is_named(self):
+        broken = _patch(self.card,
+                        "  Future<void> _forget(String id) async {\n"
+                        "    if (!await _gate()) return;",
+                        "  Future<void> _forget(String id) async {")
+        problems = mirror.account_problems(broken)
+        self.assertTrue(any("_forget" in line and "_gate" in line for line in problems),
+                        problems)
+
+    def test_account_wiring_missing_is_named(self):
+        broken = _patch(self.settings,
+                        "rows.add(AccountCard(facade: widget.facade));",
+                        "rows.add(_widgetStub(entry));")
+        problems = mirror.account_problems(settings_text=broken)
+        self.assertTrue(any("не встраивает AccountCard" in line for line in problems),
+                        problems)
+
+    def test_account_stub_under_built_card_is_named(self):
+        broken = _patch(self.settings,
+                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                        "<String, String>{\n  '_refresh_meta':",
+                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                        "<String, String>{\n  '_google_account':\n"
+                        "      'Карточка аккаунтов не построена: волна W3b.',\n"
+                        "  '_refresh_meta':")
+        problems = mirror.account_problems(settings_text=broken)
+        self.assertTrue(any("заглушка аккаунтов осталась" in line for line in problems),
+                        problems)
+        self.assertTrue(any("одновременно" in line
+                            for line in mirror.settings_problems(broken)), problems)
 
 
 if __name__ == "__main__":
