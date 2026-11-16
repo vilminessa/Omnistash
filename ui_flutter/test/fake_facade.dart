@@ -98,6 +98,10 @@ class FakeFacade implements Facade {
     this.thumbPending = false,
     bool httpMode = false,
     this.serverSide = true,
+    this.ffmpegState,
+    this.ffmpegNext,
+    this.ffmpegBusy = false,
+    this.ffmpegRefusal,
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -112,6 +116,9 @@ class FakeFacade implements Facade {
       'scopes': <String>['read', 'watch'],
     },
   }) : _http = httpMode, _state = serveState,
+       _ffmpeg = ffmpegState == null
+           ? null
+           : Map<String, Object?>.from(ffmpegState),
        _rows = <Map<String, Object?>>[
          for (final Map<String, Object?> row in storages)
            Map<String, Object?>.from(row),
@@ -203,6 +210,20 @@ class FakeFacade implements Facade {
   /// `error` - тот же канон фасада.
   final bool _http;
   final bool serverSide;
+  /// Снимок ffmpeg из poll (found, path, running, phase, pct, error,
+  /// encoders, degraded) - тот же источник, что у канона (app.js:1117).
+  /// start и stop правят живое `_ffmpeg`, как app/gui.py: `_ffmpeg_worker`.
+  final Map<String, Object?>? ffmpegState;
+  /// Состояние, которое poll возвращает со второго снимка (имитация хода
+  /// установки: карточка перечитывает poll по тому же интервалу, что канон).
+  final Map<String, Object?>? ffmpegNext;
+  final bool ffmpegBusy;
+  final String? ffmpegRefusal;
+  Map<String, Object?>? _ffmpeg;
+  int _pollCount = 0;
+  /// Проводка целей установки: тело каждого вызова `ffmpeg_*` (у канона
+  /// аргумента нет - `{}`) и каждый снимок poll.
+  final List<String> ffmpegCalls = <String>[];
   final Map<String, Object?>? serveState;
   final String? serveStateRefusal;
   final Map<String, Object?>? pairBegin;
@@ -358,7 +379,35 @@ class FakeFacade implements Facade {
         savedSettings.add(arg as Map<String, Object?>);
         return <String, Object?>{'ok': true};
       case 'poll':
-        return <String, Object?>{'logs': logs, 'rev': logs.length};
+        _pollCount += 1;
+        final Map<String, Object?> ff =
+            (_pollCount > 1 && ffmpegNext != null) ? ffmpegNext! : (_ffmpeg ?? <String, Object?>{});
+        return <String, Object?>{
+          'logs': logs, 'rev': logs.length,
+          'ffmpeg': ff,
+        };
+      case 'ffmpeg_start': {
+        ffmpegCalls.add('ffmpeg_start');
+        if (ffmpegRefusal != null) {
+          return <String, Object?>{'error': ffmpegRefusal!};
+        }
+        if (ffmpegBusy) {
+          // Текст бэкенка (app/gui.py: ffmpeg_start уже идущую установку).
+          return <String, Object?>{'error': 'Установка ffmpeg уже идёт'};
+        }
+        _ffmpeg = <String, Object?>{'running': 1, 'phase': 'start', 'pct': 0,
+            'found': 0, 'error': '', 'encoders': <Object?>[], 'degraded': 0};
+        return <String, Object?>{'ok': true};
+      }
+      case 'ffmpeg_stop': {
+        ffmpegCalls.add('ffmpeg_stop');
+        if (ffmpegRefusal != null) {
+          return <String, Object?>{'error': ffmpegRefusal!};
+        }
+        _ffmpeg = <String, Object?>{'running': 0, 'phase': 'cancelled', 'pct': 0,
+            'found': 0, 'error': '', 'encoders': <Object?>[], 'degraded': 0};
+        return <String, Object?>{'ok': true};
+      }
       case 'get_video':
         videoRequests.add(arg);
         if (videoAbsent) {

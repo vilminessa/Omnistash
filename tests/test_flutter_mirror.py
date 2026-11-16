@@ -85,7 +85,11 @@
     хранилищ, сменённое право мутаций, обещание «Хранилищ нет» из молчания,
     отвязка без подсчёта потерь, пустой путь названный после запроса,
     вернувшийся проводник папки, диалог с дефолтом «принять» и форма тела
-    `storage_enable` - каждый назван отказом.
+    `storage_enable` - каждый назван отказом; на шаге W3b шаг 4 - сменённая
+    подпись состояния ffmpeg, выдуманный текст оверлея, сменённое право цели,
+    скачивание при открытии диалога без нажатия человека (§3.7), потерянная
+    фаза хода, лишняя цель остановки, ход из не того поля poll, интервал
+    опроса числом и диалог с дефолтом «качать» - каждый назван отказом.
 """
 
 import pathlib
@@ -484,11 +488,11 @@ class FlutterMirrorTest(unittest.TestCase):
         # theme.dart (факт: grid_cells/bulk_bar/dialog_trap добавлены в
         # PRODUCTION_FILES на шаге 4, tiles.dart - на шаге 4б, settings.dart -
         # на шаге W3а, serve_card.dart - на шаге W3b шаг 2, storages_card.dart -
-        # на шаге W3b шаг 3).
+        # на шаге W3b шаг 3, ffmpeg_card.dart - на шаге W3b шаг 4).
         for name in ("video_card.dart", "access.dart", "player.dart",
                      "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                      "tiles.dart", "settings.dart", "serve_card.dart",
-                     "storages_card.dart"):
+                     "storages_card.dart", "ffmpeg_card.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -1515,7 +1519,7 @@ class ServeMirrorTest(unittest.TestCase):
     def test_built_widget_list_missing_is_named(self):
         broken = _patch(self.settings,
                         "const Set<String> kSettingsWidgetsBuilt = <String>{\n"
-                        "  '_serve_access', '_storages',\n};\n", "")
+                        "  '_serve_access', '_storages', '_ffmpeg',\n};\n", "")
         problems = mirror.settings_problems(broken)
         self.assertTrue(any("kSettingsWidgetsBuilt" in line for line in problems), problems)
 
@@ -1663,6 +1667,126 @@ class StoragesMirrorTest(unittest.TestCase):
                         "rows.add(_widgetStub(entry));")
         problems = mirror.storages_problems(settings_text=broken)
         self.assertTrue(any("не встраивает" in line for line in problems), problems)
+
+
+class FfmpegMirrorTest(unittest.TestCase):
+    """Карточка ffmpeg (W3b, шаг 4): подписи состояния и фаз - строки канона,
+    шапка оверлея - те же слова без HTML, право целей - SCOPE_OF, ход - поле
+    ffmpeg из poll по канонному интервалу, скачивание - только по явному
+    нажатию (§3.7: GPL-инструмент качает человек), остановка - отдельная цель."""
+
+    def setUp(self) -> None:
+        self.card = mirror.FFMPEG_FILE.read_text(encoding="utf-8")
+        self.settings = mirror.SETTINGS_FILE.read_text(encoding="utf-8")
+
+    def test_ffmpeg_card_matches_canonical(self):
+        self.assertEqual(mirror.ffmpeg_problems(), [], mirror.ffmpeg_problems())
+        flat = mirror.js_flat(mirror.JS.read_text(encoding="utf-8"))
+        html = mirror.HTML.read_text(encoding="utf-8")
+        for name, needle in mirror.FFMPEG_JS_TEXTS.items():
+            self.assertTrue(needle in flat or needle in html,
+                            f"источник канона потерял текст {needle!r}")
+            self.assertEqual(mirror.dart_text_constant(self.card, name, "ffmpeg_card.dart"),
+                             needle, f"{name} != канон")
+        phases = mirror._dart_map(self.card, "kFfmpegPhases", "ffmpeg_card.dart")
+        self.assertEqual(phases, mirror.FFMPEG_PHASE_LABELS,
+                         "фазы установки разошлись со словарём канона")
+        for name, fragments in mirror.FFMPEG_CANON_FRAGMENTS.items():
+            self.assertEqual(mirror.dart_text_constant(self.card, name, "ffmpeg_card.dart"),
+                             "".join(fragments), f"{name} != склейка канонных фрагментов")
+            for fragment in fragments:
+                self.assertIn(fragment, flat, f"канон потерял фрагмент {fragment!r}")
+        scope = mirror.dart_text_constant(self.card, "kFfmpegScope", "ffmpeg_card.dart")
+        for target in ("ffmpeg_start", "ffmpeg_stop"):
+            self.assertEqual(scopes.scope_for(target), scope, target)
+        state_body = mirror._dart_body(self.card, "_readState", "ffmpeg_card.dart")
+        self.assertIn("'poll'", state_body)
+        self.assertIn("res['ffmpeg']", state_body)
+        self.assertIn("kPollIntervalMs", self.card)
+
+    def test_ffmpeg_action_label_matches_the_schema(self):
+        """Подпись кнопки поля берётся из схемы, а не с головы клиента."""
+        entry = next(f for f in mirror.dart_settings_fields(self.settings)
+                     if f.get("key") == "_ffmpeg")
+        src = next(f for f in settings_schema.FIELDS if f["key"] == "_ffmpeg")
+        self.assertEqual(entry["action"], src["action"])
+        self.assertEqual(entry["actionLabel"], src["action_label"])
+
+    def test_ffmpeg_text_drift_is_named(self):
+        broken = _patch(self.card, "const String kFfmpegAbsent = 'не установлен';",
+                        "const String kFfmpegAbsent = 'не найдено';")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("kFfmpegAbsent" in line for line in problems), problems)
+
+    def test_invented_ffmpeg_text_is_named(self):
+        broken = self.card + ("\nconst String kFfmpegBusyNote = "
+                              "'качаем повторно, подождите';\n")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("kFfmpegBusyNote" in line and "пары" in line
+                            for line in problems),
+                        f"выдуманный текст карточки ffmpeg не назван: {problems}")
+
+    def test_ffmpeg_scope_drift_is_named(self):
+        broken = _patch(self.card, "const String kFfmpegScope = 'server_config';",
+                        "const String kFfmpegScope = 'sources';")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("ffmpeg_start" in line and "SCOPE_OF" in line
+                            for line in problems), problems)
+
+    def test_download_without_press_is_named(self):
+        """§3.7: оверлей не запускает скачивание сам - согласен человек кнопкой."""
+        broken = _patch(self.card,
+                        "    final Map<String, Object?> ff = _ff ?? <String, Object?>{};",
+                        "    final Map<String, Object?> ff = _ff ?? <String, Object?>{};\n"
+                        "    await _start();")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("запускает скачивание при открытии" in line
+                            for line in problems), problems)
+
+    def test_unknown_phase_silently_dropped_is_named(self):
+        broken = _patch(self.card, "  return phase is String ? phase : '';",
+                        "  return '';")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("неизвестная фаза" in line for line in problems), problems)
+
+    def test_stop_target_missing_is_named(self):
+        broken = _patch(self.card, "'ffmpeg_stop', null);", "'ffmpeg_start', null);")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("ffmpeg_stop" in line for line in problems), problems)
+
+    def test_progress_from_wrong_poll_field_is_named(self):
+        broken = _patch(self.card, "      final Object? ff = res['ffmpeg'];",
+                        "      final Object? ff = res['logs'];")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("поле ffmpeg" in line for line in problems), problems)
+
+    def test_overlay_default_becomes_accept_is_named(self):
+        broken = _patch(self.card, "exitName: 'close',", "exitName: 'install',")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("«Закрыть»" in line for line in problems), problems)
+
+    def test_poll_interval_written_as_number_is_named(self):
+        broken = _patch(self.card, "Duration(milliseconds: kPollIntervalMs)",
+                        "Duration(milliseconds: 500)")
+        problems = mirror.ffmpeg_problems(broken)
+        self.assertTrue(any("канонному интервалу" in line for line in problems), problems)
+
+    def test_ffmpeg_wiring_missing_is_named(self):
+        broken = _patch(self.settings,
+                        "rows.add(FfmpegCard(facade: widget.facade,\n"
+                        "                actionLabel: entry['actionLabel'] as String));",
+                        "rows.add(_widgetStub(entry));")
+        problems = mirror.ffmpeg_problems(settings_text=broken)
+        self.assertTrue(any("не встраивает FfmpegCard" in line for line in problems),
+                        problems)
+
+    def test_action_label_drift_is_named(self):
+        broken = _patch(self.settings, "'action': 'ffmpeg-install', "
+                                       "'actionLabel': 'Скачать ffmpeg',",
+                        "'action': 'ffmpeg-install', 'actionLabel': 'Установить',")
+        problems = mirror.settings_problems(broken)
+        self.assertTrue(any("_ffmpeg" in line and "подпись кнопки" in line
+                            for line in problems), problems)
 
 
 if __name__ == "__main__":

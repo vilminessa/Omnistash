@@ -95,11 +95,14 @@ DB = ROOT / "app" / "db.py"
 # карточку хранилищ (storages_card.dart): её подписи - i18n и строки app.js,
 # права мутаций и чтения - SCOPE_OF, проводка - формы тел app/gui.py,
 # отвязка - подсчёт потерь до разрушительной цели, и она под сверкой стража.
+# Шаг W3b шаг 4 добавил карточку ffmpeg (ffmpeg_card.dart): её подписи и фазы -
+# строки app.js и index.html, право целей - SCOPE_OF, ход - поле ffmpeg из poll
+# по канонному интервалу, скачивание - только по явному нажатию (§3.7).
 PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "video_card.dart", "access.dart", "player.dart",
                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                     "tiles.dart", "settings.dart", "serve_card.dart",
-                    "storages_card.dart")
+                    "storages_card.dart", "ffmpeg_card.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -556,7 +559,8 @@ def tabs_problems(tabs_text: str | None = None) -> list[str]:
 SETTINGS_FILE = LIB / "settings.dart"
 WIDGET_TYPES = {"account", "action", "storages", "serve"}
 _DART_FIELD = re.compile(
-    r"'(key|type|section|label|hidden|transient|secret)':\s*('[^']*'|true|false)")
+    r"'(key|type|section|label|hidden|transient|secret|action|actionLabel)':\s*"
+    r"('[^']*'|true|false)")
 _DART_ENTRY = re.compile(r"\{[^{}]*\}", re.S)
 _DART_PAIR = re.compile(r"\[\s*'([^']*)'\s*,\s*'([^']*)'\s*\]")
 
@@ -761,6 +765,17 @@ def settings_problems(settings_text: str | None = None) -> list[str]:
             if src["type"] not in WIDGET_TYPES:
                 problems.append(f"поле {key}: transient-тип {src['type']} карточка "
                                 "не умеет рисовать")
+            if src["type"] == "action":
+                if entry.get("action") != src.get("action"):
+                    problems.append(f"виджет {key}: действие зеркала "
+                                    f"{entry.get('action')!r} != схема "
+                                    f"{src.get('action')!r} - карточка вызвала бы "
+                                    "не то действие (app/settings_schema.py)")
+                if entry.get("actionLabel") != src.get("action_label"):
+                    problems.append(f"виджет {key}: подпись кнопки зеркала "
+                                    f"{entry.get('actionLabel')!r} != схема "
+                                    f"{src.get('action_label')!r} - человек читал бы "
+                                    "не то действие")
             if built is not None and key in built:
                 # Построенный виджет: волну называть не должен - его встройка
                 # и тексты сверяются отдельно (serve_problems для доступа).
@@ -1276,13 +1291,15 @@ def dart_text_constant(text: str, name: str, source: str) -> str:
     """Значение строковой константы Dart. Соседние литералы через перенос
     строки (и через `+`) склеиваются так же, как их склеивает Dart: подпись
     канона длиной в две строки сверяется целиком, а не первой частью."""
-    match = re.search(rf"const String {name} =\s*((?:'[^']*'\s*\+?\s*)+);", text)
+    match = re.search(rf"const String {name} =\s*((?:r?'[^']*'\s*\+?\s*)+);", text)
     if not match:
         raise AssertionError(f"в {source} нет константы {name} - текст сверки потерян")
-    # Escape-последовательности в исходнике Dart (`\n` - два символа)
-    # расшифровываются: сверка сравнивает значения, а не запись.
-    return "".join(re.findall(r"'([^']*)'", match.group(1))).replace("\\n", "\n") \
-        .replace("\\t", "\t")
+    value = "".join(re.findall(r"r?'([^']*)'", match.group(1)))
+    # Raw-литералы (`r'...'`) лежат в значении как есть; обычные литералы
+    # расшифровываются: сверка сравнивает значения, а не запись в исходнике.
+    if "r'" not in match.group(1):
+        value = re.sub(r"\\([\\nrt'])", lambda m: _JS_ESCAPES[m.group(1)], value)
+    return value
 
 
 def dart_string_list(text: str, name: str, source: str) -> list[str]:
@@ -1728,14 +1745,19 @@ STORAGE_JS_LABELS = {
 STORAGE_NON_TEXT_NAMES = {"kStorageScope", "kStorageReadScope", "kStoragesPending"}
 
 
+_JS_ESCAPES = {"\\": "\\", "n": "\n", "r": "\r", "t": "\t",
+               chr(39): chr(39), chr(34): chr(34)}
+
+
 def js_flat(js: str) -> str:
     """Склейка соседних строковых литералов JS (`'a' + "b"` и переносы) и
     расшифровка escape-последовательностей (`\n` в исходнике - два символа,
-    а в значении строки - перевод строки): длинная подпись канона читается
-    целиком, а не первой частью."""
+    а в значении строки - перевод строки; `\\` - один символ). Длинная
+    подпись канона читается целиком, а не первой частью."""
     flat = re.sub(r"(['\"])\s*\+\s*(['\"])", "", js)
     flat = re.sub(r"(['\"])\s*\n\s*(['\"])", "", flat)
-    return flat.replace("\\n", "\n").replace("\\t", "\t")
+    return re.sub(r"\\([\\nrt'\"])",
+                  lambda m: _JS_ESCAPES[m.group(1)], flat)
 
 
 def storages_problems(card_text: str | None = None,
@@ -1788,7 +1810,7 @@ def storages_problems(card_text: str | None = None,
             problems.append(f"storages_card.dart: {name} не называет ветку канона "
                             f"({needle!r}) - кнопка диалога обещала бы не то решение")
 
-    declared = re.findall(r"const String (\w+) =\s*'[^']*", card_text)
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", card_text)
     known = (set(STORAGE_TEXT_KEYS) | set(STORAGE_JS_TEXTS) | set(STORAGE_JS_LABELS)
              | STORAGE_NON_TEXT_NAMES)
     orphan = sorted(set(declared) - known)
@@ -1903,7 +1925,204 @@ def storages_problems(card_text: str | None = None,
     return problems
 
 
+# -- карточка ffmpeg (W3b, шаг 4): канонные тексты оверлея, право и ход из poll ---
+
+FFMPEG_FILE = LIB / "ffmpeg_card.dart"
+
+# Строки канона установки ffmpeg (ui_src/app.js: renderFfmpegState,
+# renderFfmpegBody, пометка поля перекодировки; заголовок - index.html).
+FFMPEG_JS_TEXTS = {
+    "kFfmpegFound": "найден: ",
+    "kFfmpegDownloading": "скачивается ",
+    "kFfmpegPercent": "%",
+    "kFfmpegAbsent": "не установлен",
+    "kTranscodeAbsentNote": "ffmpeg не найден - перекодировка недоступна. ",
+    "kInstallFromNote": "Установить ffmpeg",
+    "kFfmpegTitle": "Установка FFmpeg",
+    "kFfmpegStop": "Остановить",
+    "kFfmpegRetry": "Повторить",
+    "kFfmpegClose": "Закрыть",
+    "kFfmpegCancel": "Отмена",
+    "kFfmpegInstall": "Скачать FFmpeg",
+    "kFfmpegInstalled": "FFmpeg установлен",
+    "kFfmpegFailed": "Не удалось: ",
+}
+
+# Фазы установки: пары «ключ снимка -> подпись» из словаря канона (app.js:2175).
+FFMPEG_PHASE_LABELS = {
+    "start": "начинаем",
+    "download": "скачиваем",
+    "extract": "распаковываем",
+    "verify": "проверяем",
+    "done": "готово",
+}
+
+# Фрагменты канонных текстов оверлея (части, разделённые HTML-разметкой):
+# страж сверяет каждый фрагмент со склеенным источником app.js.
+FFMPEG_CANON_FRAGMENTS = {
+    "kFfmpegHead": [
+        "Склейка видео и аудио, метаданные, субтитры ",
+        "внутрь файла",
+        " и перекодировка требуют ",
+        "ffmpeg",
+        " - внешнего инструмента под GPL.",
+    ],
+    "kFfmpegGplNote": [
+        "Omnistash его не содержит и не распространяет: вы скачиваете его сами "
+        "с gyan.dev (при недоступности - зеркало BtbN на GitHub). Файлы "
+        "встают в ",
+        r"%LOCALAPPDATA%\Omnistash\bin",
+        " (порядка 100 МБ на диске), удаляются простым удалением этой папки. "
+        "Без ffmpeg всё остальное работает: качаются готовые потоки, просто "
+        "без склейки.",
+    ],
+}
+
+# Не тексты состояния: имя права сверяется со SCOPE_OF, разделитель — с
+# канонным « · ».
+FFMPEG_NON_TEXT_NAMES = {"kFfmpegScope", "kFfmpegDot"}
+
+
+def ffmpeg_problems(card_text: str | None = None,
+                    settings_text: str | None = None) -> list[str]:
+    """Карточка ffmpeg (W3b, шаг 4) сверена с каноном: подписи состояния и
+    фаз - строки ui_src/app.js, шапка оверлея - те же слова без HTML, право
+    целей - SCOPE_OF (ffmpeg_start и ffmpeg_stop = server_config), ход
+    читается из poll (поле ffmpeg), установка идёт только по явному нажатию
+    (§3.7: GPL-инструмент качает человек), остановка - отдельная цель,
+    ошибка и успех названы текстом, диалог ведёт вход на «Закрыть» (§3.8)."""
+    if card_text is None:
+        if not FFMPEG_FILE.is_file():
+            return ["ffmpeg_card.dart не построен: карточка ffmpeg "
+                    "(W3b, шаг 4) отсутствует - §3.7: качает человек по "
+                    "кнопке, ход из poll не виден"]
+        card_text = FFMPEG_FILE.read_text(encoding="utf-8")
+    settings = (settings_text if settings_text is not None
+                else SETTINGS_FILE.read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    html = HTML.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    problems: list[str] = []
+
+    for name, needle in FFMPEG_JS_TEXTS.items():
+        if needle not in flat and needle not in html:
+            problems.append(f"ui_src/app.js или ui_src/index.html не содержит "
+                            f"текст {needle!r} - сверка карточки ffmpeg потеряла "
+                            "источник канона")
+            continue
+        if dart_text_constant(card_text, name, "ffmpeg_card.dart") != needle:
+            problems.append(f"ffmpeg_card.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют одно состояние разными словами")
+
+    # Фазы: тот же словарь канона, порядок пар не важен; неизвестная фаза
+    # называется как есть (канон печатает phase без словаря).
+    dart_phases = _dart_map(card_text, "kFfmpegPhases", "ffmpeg_card.dart")
+    if dart_phases != FFMPEG_PHASE_LABELS:
+        problems.append(f"ffmpeg_card.dart: фазы установки {dart_phases} != канон "
+                        f"{FFMPEG_PHASE_LABELS} - ход установки читался бы "
+                        "выдуманными словами")
+    phase_body = _dart_body(card_text, "ffmpegPhaseText", "ffmpeg_card.dart")
+    if "kFfmpegPhases" not in phase_body or "return phase" not in phase_body:
+        problems.append("ffmpeg_card.dart: неизвестная фаза не называется как есть - "
+                        "фаза вне канона молчала бы (app.js:2180 печатает phase)")
+
+    # Шапка оверлея: фрагменты канонного текста без разметки.
+    for name, fragments in FFMPEG_CANON_FRAGMENTS.items():
+        joined = "".join(fragments)
+        if dart_text_constant(card_text, name, "ffmpeg_card.dart") != joined:
+            problems.append(f"ffmpeg_card.dart: {name} != склейка канонных "
+                            "фрагментов - карточка выдумала текст про GPL (§3.7)")
+        for fragment in fragments:
+            if fragment not in flat:
+                problems.append(f"ui_src/app.js не содержит фрагмент {fragment!r} "
+                                f"(текст {name}) - сверка потеряла источник канона")
+
+    # Право целей из карты бэкенка, не с головы клиента.
+    scope = dart_text_constant(card_text, "kFfmpegScope", "ffmpeg_card.dart")
+    for target in ("ffmpeg_start", "ffmpeg_stop"):
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - карточка "
+                            "ffmpeg шлёт цель, которой нет на сервере")
+            continue
+        if required != scope:
+            problems.append(f"цель {target}: право карточки {scope!r} != SCOPE_OF "
+                            f"{required!r} - установка ушла бы без подписанного права")
+    if "access.has(kFfmpegScope)" not in card_text:
+        problems.append("карточка ffmpeg не подписывает право server_config до "
+                        "запроса - установка правила бы сервер чужой рукой (§4)")
+
+    # Ход установки читается тем же снимком, что у канона (app.js:1117).
+    state_body = _dart_body(card_text, "_readState", "ffmpeg_card.dart")
+    if "'poll'" not in state_body:
+        problems.append("карточка ffmpeg не читает poll - ход установки был бы "
+                        "выдуманным числом (§8)")
+    if "res['ffmpeg']" not in state_body:
+        problems.append("карточка ffmpeg не читает поле ffmpeg из poll - состояние "
+                        "«найден/скачивается/не установлен» потеряло источник")
+    if "Duration(milliseconds: kPollIntervalMs)" not in card_text:
+        problems.append("карточка ffmpeg не перечитывает ход по канонному интервалу "
+                        "опроса (kPollIntervalMs) - процент зависал бы на старом или "
+                        "интервал был бы написан числом из головы")
+
+    # Установка - только по явному нажатию (§3.7): оверлей не запускает цель сам.
+    overlay_body = _dart_body(card_text, "_openOverlay", "ffmpeg_card.dart")
+    start_at = overlay_body.find("_start()")
+    dialog_at = overlay_body.find("showDialog")
+    if "'ffmpeg_start'" in overlay_body or (start_at >= 0 and dialog_at >= 0
+                                            and start_at < dialog_at):
+        problems.append("карточка ffmpeg запускает скачивание при открытии оверлея - "
+                        "человек не согласился качать (§3.7: GPL-инструмент)")
+    if "'ffmpeg_start'" not in _dart_body(card_text, "_start", "ffmpeg_card.dart"):
+        problems.append("карточка ffmpeg не проводит ffmpeg_start - кнопка оверлея "
+                        "не сделала бы ничего (app/gui.py: ffmpeg_start)")
+    if "'ffmpeg_stop'" not in _dart_body(card_text, "_stop", "ffmpeg_card.dart"):
+        problems.append("карточка ffmpeg не проводит ffmpeg_stop - установку нельзя "
+                        "остановить (app/gui.py: ffmpeg_stop)")
+    if "res['error']" not in card_text:
+        problems.append("карточка ffmpeg не читает отказ цели - busy и ошибка "
+                        "выглядели бы успехом (§8)")
+    if "exitName: 'close'" not in card_text:
+        problems.append("карточка ffmpeg не ведёт вход оверлея на «Закрыть» - "
+                        "Enter принялся бы качать (§3.8: дефолт не-разрушительного "
+                        "диалога - выход)")
+    if "liveRegion: true" not in card_text:
+        problems.append("карточка ffmpeg не live-region - изменение хода AT не "
+                        "прочитает (канон notice и scan-text)")
+    if "'if (found)'" not in card_text and "if (found)" not in card_text:
+        problems.append("карточка ffmpeg не скрывает кнопку скачивания при найденном "
+                        "ffmpeg - началась бы лишняя загрузка (§3.7)")
+
+    # Встройка: подпись кнопки берётся из схемы, заглушки не пряжут виджет.
+    if "FfmpegCard" not in settings:
+        problems.append("settings.dart не встраивает FfmpegCard - карточка ffmpeg "
+                        "не видна (§3.7)")
+    if "import 'ffmpeg_card.dart'" not in settings:
+        problems.append("settings.dart не импортирует ffmpeg_card.dart - встройка "
+                        "карточки ffmpeg потеряна")
+    if "actionLabel: entry['actionLabel'] as String" not in settings:
+        problems.append("settings.dart не печатает action_label схемы на кнопке - "
+                        "действие названо бы текстом клиента (§4)")
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", card_text)
+    known = (set(FFMPEG_JS_TEXTS) | set(FFMPEG_CANON_FRAGMENTS.keys())
+             | FFMPEG_NON_TEXT_NAMES)
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"ffmpeg_card.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (строки app.js или фрагменты канона) - "
+                        "клиент выдумал текст состояния (§8)")
+    built = dart_string_list(settings, "kSettingsWidgetsBuilt", "settings.dart")
+    stubs = dart_settings_widgets(settings)
+    overlap = sorted(set(built) & set(stubs))
+    if overlap:
+        problems.append(f"settings.dart: виджеты {overlap} построены и имеют заглушку "
+                        "одновременно - заглушка пряжет построенную карточку")
+    return problems
+
+
 # -- ячейки грида, панель выделения и bulk-цели (W2, шаг 4) -------------------------
+
+
 
 
 BULK_TARGETS = ("bulk_download", "bulk_tags", "bulk_rating",
@@ -3037,6 +3256,7 @@ def problems() -> list[str]:
     out += canon_texts_problems()
     out += serve_problems()
     out += storages_problems()
+    out += ffmpeg_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     return out
@@ -3099,7 +3319,15 @@ def main(argv: list[str]) -> int:
           "проводка {id, enabled} / {id, path} / {id, keep_trace} / {path}, пустой "
           "путь назван до запроса, отвязка спрашивает подсчёт до разрушительной "
           "цели, вход диалога - «Отклонить» (§3.8), проводника папки нет (§2, §4), "
-          "непрочитанный список назван подписью, а не «Хранилищ нет» (§8)")
+          "непрочитанный список назван подписью, а не «Хранилищ нет» (§8); карточка "
+          f"ffmpeg (W3b шаг 4): подписей {len(FFMPEG_JS_TEXTS)} сверено со строками "
+          f"app.js и index.html, фаз {len(FFMPEG_PHASE_LABELS)} по канонному "
+          "словарю, шапка оверлея по фрагментам канона (GPL не вшиваем, §3.7), "
+          f"целей 2 под право "
+          f"{dart_text_constant(FFMPEG_FILE.read_text(encoding='utf-8'), 'kFfmpegScope', 'ffmpeg_card.dart')} "
+          "и ход читается из poll (поле ffmpeg) по канонному интервалу; установка "
+          "идёт только по явному нажатию, остановка - отдельная цель, отказ и успех "
+          "названы текстом, вход оверлея - «Закрыть» (§3.8)")
     return 0
 
 

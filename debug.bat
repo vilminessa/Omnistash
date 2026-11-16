@@ -285,6 +285,14 @@ rem карточка не зависает на старом состоянии 
 python ..\tools\run_capped.py --cmd "flutter test test\storages_card_test.dart" --max-mem-mb 4096
 set "rc=%errorlevel%"
 if not "%rc%"=="0" (cd .. & goto after)
+rem W3b шаг 4: карточка ffmpeg - 11 проверок (10 widget + 1 pure по подписям).
+rem Скачивание идёт только по явному нажатию в оверлее (§3.7: GPL-инструмент
+rem Omnistash не вшивает), ход читается из poll по канонному интервалу и
+rem перечитывается таймером; вход оверлея - «Закрыть» (§3.8), остановка -
+rem отдельная цель, ошибка и успех названы текстом бэкенка.
+python ..\tools\run_capped.py --cmd "flutter test test\ffmpeg_card_test.dart" --max-mem-mb 4096
+set "rc=%errorlevel%"
+if not "%rc%"=="0" (cd .. & goto after)
 rem Экран библиотеки разделён на группы (test/harness.dart + 6 файла): изолятор
 rem живёт на весь файл и копится линейно по тестам - один файл 34 теста дал
 rem 12708 MB commit (факт прогона при потолке 12288), а группа пометок с

@@ -42,6 +42,7 @@ import 'package:flutter/material.dart';
 import 'access.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart' show dialogHint;
+import 'ffmpeg_card.dart';
 import 'serve_card.dart';
 import 'storages_card.dart';
 import 'theme.dart';
@@ -79,9 +80,10 @@ const Map<String, String> kFlutterAppliedNotes = <String, String>{
 /// Построенные виджеты карточки (страж сверяет: transient-ключи схемы =
 /// построенные виджеты + названные заглушки, ничего не пропущено молча).
 /// Доступ по HTTPS построен на шаге W3b шаг 2 (`serve_card.dart`),
-/// хранилища - на шаге W3b шаг 3 (`storages_card.dart`).
+/// хранилища - на шаге W3b шаг 3 (`storages_card.dart`), установка ffmpeg -
+/// на шаге W3b шаг 4 (`ffmpeg_card.dart`).
 const Set<String> kSettingsWidgetsBuilt = <String>{
-  '_serve_access', '_storages',
+  '_serve_access', '_storages', '_ffmpeg',
 };
 
 /// Заглушки transient-виджетов: каждый называет, что должно войти в
@@ -93,12 +95,6 @@ const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{
       'refresh_meta_start/refresh_meta_stop под право sources с ходом '
       'прогона в poll (поле refresh) - тот же канон, что «Целостность» в '
       'списке.',
-  '_ffmpeg':
-      'Установка ffmpeg кнопкой не построена: волна W3b. Должны войти '
-      'ffmpeg_start/ffmpeg_stop под право server_config: качает человек по '
-      'согласию (GPL проект не поставляет), прогресс - в poll (поле ffmpeg), '
-      'путь - в журнал. Без ffmpeg перекодировки нет - поле «Перекодировка» '
-      'называет это честно.',
   '_google_account':
       'Карточка аккаунтов Google и OAuth не построена: волна W3b. Должны '
       'войти цели accounts: account_import (содержимое куков в запросе), '
@@ -246,6 +242,7 @@ const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>[
   <String, Object?>{
     'key': '_refresh_meta', 'type': 'action', 'section': 'Библиотека',
     'label': 'Метаданные с площадки', 'transient': true,
+    'action': 'refresh-meta', 'actionLabel': 'Обновить метаданные…',
     'hint': 'Подтянуть лайки, комменты, даты и обложки по известным видео '
         'без перекачки файлов.',
   },
@@ -301,6 +298,7 @@ const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>[
   <String, Object?>{
     'key': '_ffmpeg', 'type': 'action', 'section': 'Загрузка',
     'label': 'FFmpeg', 'transient': true,
+    'action': 'ffmpeg-install', 'actionLabel': 'Скачать ffmpeg',
     'hint': 'Склейка, метаданные, субтитры в файл и перекодировка требуют '
         'ffmpeg. Мы его НЕ вшиваем (GPL): ставите сами кнопкой — сборка '
         'gyan.dev, встаёт в %LOCALAPPDATA%\\Omnistash\\bin.',
@@ -482,6 +480,7 @@ const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>[
   <String, Object?>{
     'key': '_peers', 'type': 'action', 'section': 'Mesh',
     'label': 'Участники', 'transient': true,
+    'action': 'peer-dialog', 'actionLabel': 'Профиль и поиск участников…',
     'hint': 'Мой никнейм и отпечаток ключа, поиск участников по нику и '
         'проверка адреса.',
   },
@@ -1042,6 +1041,16 @@ class _SettingsHomeState extends State<SettingsHome> {
           }
           break;
         case 'action':
+          // Установка ffmpeg построена на шаге W3b шаг 4 (ffmpeg_card.dart):
+          // состояние из poll, качает человек по кнопке (GPL не вшиваем).
+          if (entry['key'] == '_ffmpeg') {
+            rows.add(_widgetHeading(entry));
+            rows.add(FfmpegCard(facade: widget.facade,
+                actionLabel: entry['actionLabel'] as String));
+          } else {
+            rows.add(_widgetStub(entry));
+          }
+          break;
         case 'account':
           rows.add(_widgetStub(entry));
         default:

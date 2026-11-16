@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/access.dart';
+import 'package:omnistash_ui/ffmpeg_card.dart';
 import 'package:omnistash_ui/serve_card.dart';
 import 'package:omnistash_ui/settings.dart';
 import 'package:omnistash_ui/storages_card.dart';
@@ -345,16 +346,22 @@ void main() {
         reason: 'карточка доступа не встроена в карточку настроек (§5, §7)');
     expect(find.byType(StoragesCard), findsOneWidget,
         reason: 'карточка хранилищ не встроена в карточку настроек (§8)');
+    expect(find.byType(FfmpegCard), findsOneWidget,
+        reason: 'карточка ffmpeg не встроена в карточку настроек (§3.7)');
     expect(find.textContaining('serve_pair_begin'), findsNothing,
         reason: 'заглушка доступа осталась под построенной карточкой: §5 не виден');
     expect(find.textContaining('storage_enable'), findsNothing,
         reason: 'заглушка хранилищ осталась под построенной карточкой: §8 не виден');
+    expect(find.textContaining('ffmpeg_start'), findsNothing,
+        reason: 'заглушка ffmpeg осталась под построенной карточкой: §3.7 не виден');
     expect(kSettingsWidgetsBuilt.contains('_serve_access'), true,
         reason: 'построенный виджет доступа не назван в списке построенных');
     expect(kSettingsWidgetsBuilt.contains('_storages'), true,
         reason: 'построенный виджет хранилищ не назван в списке построенных');
-    expect(kSettingsWidgetsNotBuilt.length, 4,
-        reason: 'заглушек виджетов не 4: построенный виджет имеет заглушку (§5, §8)');
+    expect(kSettingsWidgetsBuilt.contains('_ffmpeg'), true,
+        reason: 'построенный виджет ffmpeg не назван в списке построенных');
+    expect(kSettingsWidgetsNotBuilt.length, 3,
+        reason: 'заглушек виджетов не 3: построенный виджет имеет заглушку');
   });
 
   testWidgets('семантика: флажок назван подписью поля', (tester) async {
