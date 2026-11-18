@@ -1,0 +1,450 @@
+/// Карточка «Участники» (W3c, шаг 1): профиль читается `peer_profile` под
+/// правом `mesh` (§4), до ответа назван канон «Читаю профиль…» (§8),
+/// статусная строка и подписи устройства - строки канона; подтверждение
+/// сверки, отзыва и забытия ведётся диалогом с канонным телом и входом на
+/// «Отклонить» (§3.8); поиск и проверка адреса называют обе разные болезни
+/// отдельно (канон app.js:2097-2112); остаточки SAS/каталогов/wormhole
+/// названы с волной и их цели не проводятся (§8).
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:omnistash_ui/peers_card.dart';
+import 'package:omnistash_ui/settings.dart';
+
+import 'fake_facade.dart';
+
+const List<String> kMeshScopes = <String>['read', 'watch', 'queue', 'sources',
+  'mesh', 'server_config'];
+const List<String> kMeshOnlyScopes = <String>['read', 'mesh'];
+
+final Map<String, Object?> kProfileTofu = peerFixture(devices: <Map<String, Object?>>[
+  peerDevice('ab12cd34e567890a', lastAddr: '192.168.1.5:38574',
+    path: 'LAN', health: 'alive'),
+]);
+
+final Map<String, Object?> kProfileVerified = peerFixture(devices: <Map<String, Object?>>[
+  peerDevice('ab12cd34e567890a', label: 'ноут друга', status: 'verified',
+    verifiedAt: '2026-11-18T10:00:00', health: 'dead'),
+]);
+
+final Map<String, Object?> kProfileRevoked = peerFixture(devices: <Map<String, Object?>>[
+  peerDevice('ab12cd34e567890a', label: 'ноут друга', status: 'revoked'),
+]);
+
+final List<Map<String, Object?>> kSearchResults = <Map<String, Object?>>[
+  <String, Object?>{'nick': 'Мок Ник', 'pubkey': 'ab12cd34e567890a',
+    'fingerprint': 'ab12 cd34 e567 890a', 'addr': '203.0.113.7:38574',
+    'pinned': false},
+];
+
+Future<void> _pump(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 120));
+}
+
+Finder segmentsText(String text) => find.byWidgetPredicate(
+    (Widget widget) => widget is Text && widget.data == text);
+
+Future<void> pumpCard(WidgetTester tester, FakeFacade facade) async {
+  await tester.pumpWidget(MaterialApp(
+    home: Scaffold(body: SingleChildScrollView(
+      child: PeersCard(facade: facade,
+          actionLabel: 'Профиль и поиск участников…'),
+    )),
+  ));
+  await _pump(tester);
+}
+
+Future<void> openOverlay(WidgetTester tester) async {
+  await tester.ensureVisible(segmentsText('Профиль и поиск участников…'));
+  await tester.tap(segmentsText('Профиль и поиск участников…'));
+  await _pump(tester);
+}
+
+/// Тап по кнопке диалога (любой открытый route: оверлей участников или
+/// вложенный вопрос) - предикат по кнопке с канонной подписью, чтобы
+/// заголовок вложенного диалога не путался с кнопкой того же имени.
+Future<void> tapInDialog(WidgetTester tester, String text) async {
+  final Finder button = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byWidgetPredicate((Widget widget) {
+        final Object? child = switch (widget) {
+          OutlinedButton() => widget.child,
+          FilledButton() => widget.child,
+          TextButton() => widget.child,
+          _ => null,
+        };
+        return child is Text && child.data == text;
+      }));
+  await tester.ensureVisible(button);
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  test('отпечаток, статус и подпись устройства - канон, выдуманных слов нет', () {
+    expect(peerFpOf('AB12CD34E567890A'), 'ab12 cd34 e567 890a');
+    expect(peerFpOf('abc'), kPeerDash,
+        reason: 'короткий ключ назван «—» (канон meshFp), а не молча');
+    expect(peerDeviceBadge(peerDevice('k', status: 'verified',
+        verifiedAt: '2026-11-18T10:00:00', health: 'alive', path: 'LAN')),
+        'подтверждено 2026-11-18 · жив · LAN');
+    expect(peerDeviceBadge(peerDevice('k', status: 'revoked')),
+        kPeerBadgeRevoked);
+    expect(peerDeviceBadge(peerDevice('k', health: 'dead')),
+        '$kPeerBadgeTofu$kPeerHealthDead');
+    final String status = peerStatusText(peerFixture());
+    expect(status,
+        'узлов в DHT: 5 · внешний IP: ещё не выучен · UPnP: не найден · '
+        'объявлен ник «мок ник» (приняли 3) · '
+        'LAN-приветствий получено: 0 (соседи по сети не видны) · '
+        'strict: выкл · mDNS: выключен',
+        reason: 'строка диагностики канона (app.js: peerStatusText) собрана неверно');
+    expect(peerStatusText(peerFixture(helloRx: 2, strict: true, accepted: 0,
+        mdns: <String, Object?>{'available': false, 'running': false, 'found': 0})),
+        'узлов в DHT: 5 · внешний IP: ещё не выучен · UPnP: не найден · '
+        'объявлен ник «мок ник» (пока не приняли) · '
+        'LAN-приветствий получено: 2 · strict: вкл - только подтверждённые устройства · '
+        'mDNS: zeroconf не установлена (pip install zeroconf)');
+    expect(peerProbeLine(<String, Object?>{'error': 'канал не открылся'}),
+        'канал не открылся', reason: 'отказ пробы печатается текстом бэкенка (§8)');
+    expect(peerProbeLine(<String, Object?>{'fingerprint': 'ab cd ef gh',
+      'new_pin': true}), 'канал открыт, ключ ab cd ef gh (первый контакт - запомнен)');
+    expect(peerProbeLine(<String, Object?>{'fingerprint': 'ab cd ef gh',
+      'trust': 'verified', 'revoked': true}),
+        'канал открыт, ключ ab cd ef gh · подтверждён · ДОВЕРИЕ ОТОЗВАНО');
+    for (final String caption in kPeerBlocksNotBuilt.values) {
+      expect(RegExp('волна W\\d').hasMatch(caption), true,
+          reason: 'остаточок диалога участников не назван волной: §8');
+    }
+  });
+
+  testWidgets('право mesh подписано до запроса (§4)', (tester) async {
+    final facade = FakeFacade(scopes: const <String>['read']);
+    await pumpCard(tester, facade);
+    await tester.ensureVisible(segmentsText('Профиль и поиск участников…'));
+    await tester.tap(segmentsText('Профиль и поиск участников…'));
+    await _pump(tester);
+    expect(find.byType(Dialog), findsNothing);
+    expect(facade.peerRequests.isEmpty, true,
+        reason: 'peer_profile ушёл без права mesh: панель читала бы чужой ключ');
+    expect(find.textContaining('право не выдано сервером'), findsOneWidget,
+        reason: 'отказ права не назван текстом i18n http.scope');
+  });
+
+  testWidgets('до ответа сервера тело называет чтение профиля (§8)',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerPending: true);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.text(kPeerLoading), findsOneWidget,
+        reason: 'пустой диалог до ответа выглядит профилем (§8)');
+    facade.peerPendingCompleter!.complete(kProfileTofu);
+    await _pump(tester);
+    expect(find.text(kPeerLoading), findsNothing);
+    expect(find.text(kPeerNickLabel), findsOneWidget);
+    expect(find.text(kPeerNickHint), findsOneWidget,
+        reason: 'хинт ника канона не назван: человек не знает, что уходит наружу');
+    expect(find.text(kPeerFpLabel), findsOneWidget);
+    expect(find.text(kPeerTrustLabel), findsOneWidget);
+    expect(find.text('ab12 cd34 e567 890a'), findsWidgets,
+        reason: 'отпечаток профиля канона не показан');
+    expect(find.textContaining('узлов в DHT: 5'), findsOneWidget,
+        reason: 'строка диагностики канона не названа (§8)');
+  });
+
+  testWidgets('отказ профиля назван текстом бэкенка, молчания нет',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes,
+        peerProfileRefusal: 'ключ идентичности не создан');
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await _pump(tester);
+    expect(find.textContaining('ключ идентичности не создан'), findsOneWidget,
+        reason: 'отказ peer_profile показан молча (§8)');
+    expect(find.text(kPeerLoading), findsNothing,
+        reason: '«Читаю профиль…» висит после отказа: отказ не назван');
+  });
+
+  testWidgets('пустой список устройств назван подписью канона', (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes,
+        peerProfile: peerFixture(devices: const <Map<String, Object?>>[]));
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.text(kPeerDevicesEmpty), findsOneWidget,
+        reason: 'пустой реестр из молчания выглядел бы «нет участников» (§8)');
+  });
+
+  testWidgets('подтверждение сверки: тело канона, вход на «Отклонить», цель verify',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.text('запомнено автоматически (TOFU) · жив · LAN'), findsOneWidget,
+        reason: 'подпись устройства канона не названа (§8)');
+    expect(find.text('без имени'), findsOneWidget,
+        reason: 'устройство без имени молча: канон называет «без имени»');
+    await tester.ensureVisible(segmentsText('192.168.1.5:38574 · LAN'));
+    await tapInDialog(tester, kPeerVerifyButton);
+    expect(find.text(kPeerVerifyQuestion), findsOneWidget,
+        reason: 'вопрос подтверждения канона не назван: решение человека (§3.8)');
+    expect(find.text(kPeerCancel), findsOneWidget);
+    expect(find.text(kPeerOk), findsOneWidget);
+    // Вход - выход (§3.8): тап по «Отмена» не проводит цель.
+    await tapInDialog(tester, kPeerCancel);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('trust_op')),
+        reason: 'trust_op ушёл после отклонения подтверждения (§3.8)');
+    await tapInDialog(tester, kPeerVerifyButton);
+    await tapInDialog(tester, kPeerOk);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        contains('trust_op'));
+    final sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'trust_op');
+    expect((sent['request'] as Map<String, Object?>)['op'], 'verify',
+        reason: 'форма тела не {op, pubkey} (app/gui.py: trust_op)');
+    expect((sent['request'] as Map<String, Object?>)['pubkey'],
+        'ab12cd34e567890a');
+    expect(find.textContaining('подтверждено 2026-11-18'), findsOneWidget,
+        reason: 'список не перечитан после подтверждения: badge остался бы TOFU');
+    expect(find.text(kPeerDoneToast), findsOneWidget,
+        reason: 'сводка канона («Готово») не названа (§8)');
+    expect(find.text(kPeerRevokeButton), findsOneWidget,
+        reason: 'у подтверждённого устройства нет «Отозвать доверие…» (канон)');
+  });
+
+  testWidgets('отзыв и возвращение доверия: тело {op}, сводки названы',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileVerified);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.text('подтверждено 2026-11-18 · молчит (проба)'), findsOneWidget,
+        reason: 'подписи статуса и здоровья канона не собраны (§8)');
+    expect(find.text('ноут друга'), findsNWidgets(2),
+        reason: 'имя устройства не показано (метка строки и поле имени - оба канонны)');
+    await tapInDialog(tester, kPeerRevokeButton);
+    expect(find.text(kPeerRevokeQuestion), findsOneWidget,
+        reason: 'вопрос отзыва канона не назван (§3.8)');
+    await tapInDialog(tester, kPeerCancel);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('trust_op')));
+    await tapInDialog(tester, kPeerRevokeButton);
+    await tapInDialog(tester, kPeerOk);
+    final sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'trust_op');
+    expect((sent['request'] as Map<String, Object?>)['op'], 'revoke');
+    expect(find.textContaining('отозвано - манифесты и файлы не принимаем'),
+        findsOneWidget,
+        reason: 'отзыв не перечитан: барьер восстановления выглядел бы снятым (§8)');
+    expect(find.text(kPeerRestoreButton), findsOneWidget,
+        reason: 'у отозванного устройства нет «Вернуть доверие» (канон)');
+    // Возвращение доверия - прямая цель без подтверждения (тот же канон).
+    await tapInDialog(tester, kPeerRestoreButton);
+    expect(find.textContaining(kPeerBadgeTofu), findsOneWidget,
+        reason: 'возвращение не перечитано: устройство осталось бы отозванным');
+  });
+
+  testWidgets('забыть устройство: подтверждение, {op forget}, строка уходит',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tapInDialog(tester, kPeerForgetButton);
+    expect(find.text(kPeerForgetQuestion), findsOneWidget,
+        reason: 'вопрос забытия канона не назван (§3.8)');
+    await tapInDialog(tester, kPeerCancel);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('trust_op')));
+    await tapInDialog(tester, kPeerForgetButton);
+    await tapInDialog(tester, kPeerOk);
+    final sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'trust_op');
+    expect((sent['request'] as Map<String, Object?>)['op'], 'forget');
+    expect(find.textContaining(kPeerBadgeTofu), findsNothing,
+        reason: 'забытое устройство осталось в списке: карточка не перечитала профиль');
+    expect(find.text(kPeerDevicesEmpty), findsOneWidget,
+        reason: 'пустой реестр после забытия не назван подписью канона (§8)');
+  });
+
+  testWidgets('имя устройства: {op label} без сводки, перечитывание списка',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    final field = find.byKey(const ValueKey<String>('peer-label-ab12cd34e567890a'));
+    await tester.ensureVisible(field);
+    await tester.enterText(field, 'коробка в мастерской');
+    await tapInDialog(tester, kPeerLabelButton);
+    final sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'trust_op');
+    expect((sent['request'] as Map<String, Object?>)['op'], 'label');
+    expect((sent['request'] as Map<String, Object?>)['label'],
+        'коробка в мастерской',
+        reason: 'имя не ушло в поле label (app/gui.py: trust_op label)');
+    expect(find.text('коробка в мастерской'), findsNWidgets(2),
+        reason: 'список не перечитан после имени: метка осталась бы «без имени»');
+    expect(find.text(kPeerDoneToast), findsNothing,
+        reason: 'сводка «Готово» для имени: канон её не печатает (без текста молча)');
+  });
+
+  testWidgets('диагностика: отчёт бэкенка и пустой отчёт названы',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        doctorReport: 'порт входящий открыт, DHT: 5 узлов');
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tapInDialog(tester, kPeerDoctorButton);
+    expect(find.text('порт входящий открыт, DHT: 5 узлов'), findsOneWidget,
+        reason: 'отчёт device_doctor не показан текстом бэкенка (§8)');
+    await tapInDialog(tester, kPeerOk);
+    await tapInDialog(tester, kPeerClose);
+    final empty = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, empty);
+    await openOverlay(tester);
+    await tapInDialog(tester, kPeerDoctorButton);
+    expect(find.text(kPeerReportEmpty), findsOneWidget,
+        reason: 'пустой отчёт молча: канон называет «Отчёт пуст» (§8)');
+  });
+
+  testWidgets('ник: save_setting под server_config, сводка канона',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    final field = find.byKey(const ValueKey<String>('peer-nick'));
+    await tester.ensureVisible(field);
+    await tester.enterText(field, 'Иван Петров');
+    await tapInDialog(tester, kPeerNickSave);
+    final saved = facade.savedSettings.last;
+    expect(saved['key'], 'mesh_nick',
+        reason: 'запись ника идёт не целью save_setting с ключом mesh_nick');
+    expect(saved['value'], 'Иван Петров');
+    expect(find.text('Ник сохранён и объявлен в каталоге'), findsOneWidget,
+        reason: 'сводка канона (app.js:7395-7396) не названа (§8)');
+    await tapInDialog(tester, kPeerClose);
+    final off = FakeFacade(scopes: kMeshScopes,
+        peerProfile: peerFixture(enabled: false, devices: const []));
+    await pumpCard(tester, off);
+    await openOverlay(tester);
+    expect(find.text(kPeerParticipationOff), findsOneWidget,
+        reason: 'выключенное участие не названо канонной подписью (§8)');
+    await tapInDialog(tester, kPeerNickSave);
+    expect(find.text('Ник сохранён'), findsOneWidget,
+        reason: 'сводка без объявления не названа: ник не объявится (§8)');
+    expect(find.textContaining(' и объявлен в каталоге'), findsNothing);
+  });
+
+  testWidgets('отказ записи ника назван текстом бэкенка (§8)', (tester) async {
+    final facade = FakeFacade(scopes: kMeshScopes, peerProfile: kProfileTofu,
+        persistError: 'настройка mesh_nick не принята: пустой ник');
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tapInDialog(tester, kPeerNickSave);
+    expect(find.textContaining('не принята: пустой ник'), findsOneWidget,
+        reason: 'отказ save_setting показан молча (§8)');
+  });
+
+  testWidgets('поиск: проводка {query}, строки результатов, проба адреса',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        nickResults: kSearchResults, nickFound: 1);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.text(kPeerFindLabel), findsOneWidget,
+        reason: 'секция поиска канона не названа (§8)');
+    final hint = find.textContaining('собеседник набирает ваш ник ровно');
+    expect(hint, findsOneWidget,
+        reason: 'хинт поиска канона не показан: поиск точный не назван (§8)');
+    final query = find.byKey(const ValueKey<String>('peer-query'));
+    await tester.ensureVisible(query);
+    await tester.enterText(query, 'Мок Ник');
+    await tapInDialog(tester, kPeerFindButton);
+    final sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'nick_search');
+    expect((sent['request'] as Map<String, Object?>)['query'], 'Мок Ник',
+        reason: 'форма тела nick_search не {query} (app.js:7406)');
+    expect(find.text('Мок Ник'), findsNWidgets(2),
+        reason: 'ник результата и поля поиска не названы: поле и строка (§8)');
+    expect(find.text('203.0.113.7:38574'), findsOneWidget,
+        reason: 'адрес результата не назван (канон строка поиска)');
+    expect(find.text(kPeerProbeFooter), findsOneWidget,
+        reason: 'подпись «Проверить адрес» канона не названа (§8)');
+    await tapInDialog(tester, kPeerProbeButton);
+    final probe = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'nick_probe');
+    expect((probe['request'] as Map<String, Object?>)['addr'], '203.0.113.7:38574');
+    expect((probe['request'] as Map<String, Object?>)['pubkey'], 'ab12cd34e567890a');
+    expect(find.textContaining('канал открыт, ключ'), findsOneWidget,
+        reason: 'результат пробы не назван текстом бэкенка (§8)');
+    expect(find.textContaining('(первый контакт - запомнен)'), findsOneWidget,
+        reason: 'первый контакт не назван канонной подписью (§8)');
+  });
+
+  testWidgets('отказ поиска назван, пустые ветки различаются (§8)',
+      (tester) async {
+    final refused = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        nickSearchRefusal: 'DHT не поднята: включите участие');
+    await pumpCard(tester, refused);
+    await openOverlay(tester);
+    await tapInDialog(tester, kPeerFindButton);
+    expect(find.textContaining('DHT не поднята'), findsOneWidget,
+        reason: 'отказ nick_search показан молча (§8)');
+    await tapInDialog(tester, kPeerClose);
+    final foundNoChannel = FakeFacade(scopes: kMeshOnlyScopes,
+        peerProfile: kProfileTofu, nickFound: 3);
+    await pumpCard(tester, foundNoChannel);
+    await openOverlay(tester);
+    await tapInDialog(tester, kPeerFindButton);
+    expect(find.textContaining('DHT нашла адресов: 3'), findsOneWidget,
+        reason: 'адреса даны, но канал не прошёл - болезнь названа отдельно (§8)');
+    expect(find.text(kPeerNoAddresses), findsNothing,
+        reason: 'обе пустые ветки поиска выглядели одинаково (§8)');
+    await tapInDialog(tester, kPeerClose);
+    final none = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, none);
+    await openOverlay(tester);
+    await tapInDialog(tester, kPeerFindButton);
+    expect(find.text(kPeerNoAddresses), findsOneWidget,
+        reason: 'ветка «адресов нет» канона не названа (§8)');
+  });
+
+  testWidgets('остаточки диалога названы с волной, цели шагов не проводятся',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.textContaining('Сверка отпечатка по SAS не построена: волна W3c шаг 2'),
+        findsOneWidget, reason: 'SAS-сверка не названа остаточком (§8)');
+    expect(find.textContaining('Каталоги участников не построены: волна W3c шаг 3'),
+        findsOneWidget, reason: 'каталоги не названы остаточком (§8)');
+    expect(find.textContaining('Разовая передача по коду не построена: волна W3c шаг 4'),
+        findsOneWidget, reason: 'wormhole не назван остаточком (§8)');
+    final names = facade.peerRequests.map((Map<String, Object?> r) => r['name']);
+    for (final String target in kPeerNotBuiltTargets) {
+      expect(names, isNot(contains(target)),
+          reason: 'цель $target не построена и не должна молча вызываться (§8)');
+    }
+    expect(find.text('Сверить…'), findsNothing,
+        reason: 'кнопка SAS-сверки рисуется до шага W3c шаг 2 (§8)');
+  });
+
+  testWidgets('карточка встроена в карточку настроек и заглушек виджетов нет',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshScopes, peerProfile: kProfileTofu);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade)),
+    ));
+    await _pump(tester);
+    expect(find.byType(PeersCard), findsOneWidget,
+        reason: 'transient-виджет участников не построен: §8 и §4 не видны');
+    expect(find.text('Профиль и поиск участников…'), findsOneWidget,
+        reason: 'подпись кнопки из схемы (action_label) не напечатана');
+    expect(kSettingsWidgetsBuilt.contains('_peers'), true);
+    expect(kSettingsWidgetsNotBuilt.containsKey('_peers'), false,
+        reason: 'построенный виджет имеет заглушку - она пряжет карточку');
+    expect(kSettingsWidgetsNotBuilt.length, 0,
+        reason: 'заглушек transient-виджетов не 0: список схемы потерян молча');
+  });
+}

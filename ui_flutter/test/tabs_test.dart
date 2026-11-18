@@ -5,6 +5,7 @@ import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/account_card.dart';
 import 'package:omnistash_ui/ffmpeg_card.dart';
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/peers_card.dart';
 import 'package:omnistash_ui/refresh_card.dart';
 import 'package:omnistash_ui/settings.dart';
 import 'package:omnistash_ui/serve_card.dart';
@@ -81,8 +82,9 @@ void main() {
     // Вкладка построена на W3 шаг 1: карточка настроек вместо заглушки;
     // карточка доступа по HTTPS построена на W3b шаг 2, карточка хранилищ -
     // на W3b шаг 3, установка ffmpeg - на W3b шаг 4, аккаунты Google и OAuth -
-    // на W3b шаг 5, метаданные с площадки - на W3b шаг 6: заглушек виджетов
-    // осталось 1 («Участники» и юр-гейты - W3c).
+    // на W3b шаг 5, метаданные с площадки - на W3b шаг 6, участники - на
+    // W3c шаг 1: заглушек transient-виджетов 0, остаточки диалога участников
+    // (SAS, каталоги, wormhole) названы капшонами с волной внутри карточки.
     expect(find.byType(SettingsHome), findsOneWidget,
         reason: 'вкладка настроек не построена: заглушка вместо карточки');
     expect(find.byType(ServeAccessCard), findsOneWidget,
@@ -95,8 +97,12 @@ void main() {
         reason: 'карточка аккаунтов не встроена: §2 (OAuth в браузере сервера, куки в запросе) не видны');
     expect(find.byType(RefreshMetaCard), findsOneWidget,
         reason: 'карточка метаданных не встроена: §8 (ход обхода из poll) не виден');
-    expect(find.textContaining('не построен'), findsNWidgets(1),
-        reason: 'заглушки виджетов карточки не названы: карточка выглядела бы полной');
+    expect(find.byType(PeersCard), findsOneWidget,
+        reason: 'карточка участников не встроена: §4 (право mesh) и §8 (статусы) не видны');
+    expect(find.textContaining('не построен'), findsNothing,
+        reason: 'заглушки transient-виджетов остались под построенными карточками: '
+            'остаточки диалога участников живут внутри карточки (видны при '
+            'открытии диалога), а не на вкладке');
 
     // Возврат на построенную вкладку: библиотека снова читает фасад.
     // Тап по подписи валидирован через TabBar: карточка настроек на активной

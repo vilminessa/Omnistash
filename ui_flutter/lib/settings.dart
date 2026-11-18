@@ -44,6 +44,7 @@ import 'account_card.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart' show dialogHint;
 import 'ffmpeg_card.dart';
+import 'peers_card.dart';
 import 'refresh_card.dart';
 import 'serve_card.dart';
 import 'storages_card.dart';
@@ -85,24 +86,20 @@ const Map<String, String> kFlutterAppliedNotes = <String, String>{
 /// хранилища - на шаге W3b шаг 3 (`storages_card.dart`), установка ffmpeg -
 /// на шаге W3b шаг 4 (`ffmpeg_card.dart`), аккаунты Google и OAuth - на
 /// шаге W3b шаг 5 (`account_card.dart`), метаданные с площадки - на шаге
-/// W3b шаг 6 (`refresh_card.dart`).
+/// W3b шаг 6 (`refresh_card.dart`), участники - на шаге W3c шаг 1
+/// (`peers_card.dart`); остаточки диалога участников названы внутри
+/// карточки с волной (`kPeerBlocksNotBuilt`).
 const Set<String> kSettingsWidgetsBuilt = <String>{
   '_serve_access', '_storages', '_ffmpeg', '_google_account', '_refresh_meta',
+  '_peers',
 };
 
 /// Заглушки transient-виджетов: каждый называет, что должно войти в
 /// карточку и на какой волне (страж сверяет ключи со схемой и требует
 /// «волна W\d» в тексте - молча «не построено» выглядело бы полным экраном).
-/// Аккаунты Google и OAuth построены на шаге W3b шаг 5 (`account_card.dart`),
-/// метаданные с площадки - на шаге W3b шаг 6 (`refresh_card.dart`).
-const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{
-  '_peers':
-      'Диалог «Участники» не построен: волна W3c. Должны войти mesh-цели '
-      '(peer_profile, nick_search/nick_probe, trust_sas_begin/confirm, '
-      'trust_op, catalog_*), статусы TOFU/verified/revoked, отпечаток и '
-      'SAS-форматы (слова, эмодзи, иконки, цифры) - тот же источник, что '
-      'app/mesh/sas.py.',
-};
+/// Все transient-виджеты схемы построены: список пуст и это названо -
+/// молча «пустой список» выглядел бы потерей ключей сверки.
+const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{};
 
 /// Зеркало схемы - порядок, ключи и формы те же, что FIELDS в
 /// app/settings_schema.py (72 поля; hidden и transient помечены флагами).
@@ -1048,6 +1045,14 @@ class _SettingsHomeState extends State<SettingsHome> {
           } else if (entry['key'] == '_refresh_meta') {
             rows.add(_widgetHeading(entry));
             rows.add(RefreshMetaCard(facade: widget.facade,
+                actionLabel: entry['actionLabel'] as String));
+          } else if (entry['key'] == '_peers') {
+            // Диалог «Участники» построен на шаге W3c шаг 1 (peers_card.dart):
+            // профиль, ник, отпечаток, устройства и поиск по нику - тот же
+            // канон оверлея; остаточки (SAS, каталоги, wormhole) названы с
+            // волной внутри карточки, их цели здесь не проводятся (§8).
+            rows.add(_widgetHeading(entry));
+            rows.add(PeersCard(facade: widget.facade,
                 actionLabel: entry['actionLabel'] as String));
           } else {
             rows.add(_widgetStub(entry));

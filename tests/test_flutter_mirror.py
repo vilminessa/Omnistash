@@ -127,6 +127,19 @@ def _patch(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
+def _stub_back(settings: str, key: str, caption: str) -> str:
+    """Возврат transient-виджета в заглушки: список заглушек схемы пуст
+    (все виджеты построены на W3b и W3c шаг 1), поэтому тест вписывает
+    названную заглушку под построенной карточкой и требует, чтобы страж
+    назвал противоречие - заглушка пряжет реальную карточку (§8)."""
+    return _patch(settings,
+                  "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                  "<String, String>{};",
+                  "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                  "<String, String>{\n"
+                  f"  '{key}':\n      '{caption}',\n}};")
+
+
 class FlutterMirrorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.parsed = mirror.parse(mirror.TOKENS.read_text(encoding="utf-8"))
@@ -503,12 +516,14 @@ class FlutterMirrorTest(unittest.TestCase):
         # на шаге W3а, serve_card.dart - на шаге W3b шаг 2, storages_card.dart -
         # на шаге W3b шаг 3, ffmpeg_card.dart - на шаге W3b шаг 4,
         # на шаге W3b шаг 5 (`account_card.dart`), метаданные с площадки -
-        # на шаге W3b шаг 6 (`refresh_card.dart`).
+        # на шаге W3b шаг 6 (`refresh_card.dart`), участники - на шаге
+        # W3c шаг 1 (`peers_card.dart`).
         for name in ("video_card.dart", "access.dart", "player.dart",
                      "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                      "tiles.dart", "settings.dart", "serve_card.dart",
                      "storages_card.dart", "ffmpeg_card.dart",
-                     "account_card.dart", "refresh_card.dart"):
+                     "account_card.dart", "refresh_card.dart",
+                     "peers_card.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -1520,12 +1535,8 @@ class ServeMirrorTest(unittest.TestCase):
                             for line in problems), problems)
 
     def test_built_serve_widget_under_stub_is_named(self):
-        broken = _patch(self.settings,
-                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_peers':",
-                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_serve_access':\n"
-                        "      'Карточка доступа не построена: волна W3b.',\n  '_peers':")
+        broken = _stub_back(self.settings, "_serve_access",
+                            "Карточка доступа не построена: волна W3b.")
         problems = mirror.serve_problems(settings_text=broken)
         self.assertTrue(any("пряжет построенную карточку" in line for line in problems),
                         problems)
@@ -1536,7 +1547,7 @@ class ServeMirrorTest(unittest.TestCase):
         broken = _patch(self.settings,
                         "const Set<String> kSettingsWidgetsBuilt = <String>{\n"
                         "  '_serve_access', '_storages', '_ffmpeg', "
-                        "'_google_account', '_refresh_meta',\n};\n", "")
+                        "'_google_account', '_refresh_meta',\n  '_peers',\n};\n", "")
         problems = mirror.settings_problems(broken)
         self.assertTrue(any("kSettingsWidgetsBuilt" in line for line in problems), problems)
 
@@ -1665,12 +1676,8 @@ class StoragesMirrorTest(unittest.TestCase):
                             for line in problems), problems)
 
     def test_built_storages_widget_under_stub_is_named(self):
-        broken = _patch(self.settings,
-                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_peers':",
-                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_storages':\n"
-                        "      'Карточка хранилищ не построена: волна W3b.',\n  '_peers':")
+        broken = _stub_back(self.settings, "_storages",
+                            "Карточка хранилищ не построена: волна W3b.")
         problems = mirror.storages_problems(settings_text=broken)
         self.assertTrue(any("пряжет построенную карточку" in line for line in problems),
                         problems)
@@ -1963,13 +1970,8 @@ class AccountMirrorTest(unittest.TestCase):
                         problems)
 
     def test_account_stub_under_built_card_is_named(self):
-        broken = _patch(self.settings,
-                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_peers':",
-                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_google_account':\n"
-                        "      'Карточка аккаунтов не построена: волна W3b.',\n"
-                        "  '_peers':")
+        broken = _stub_back(self.settings, "_google_account",
+                            "Карточка аккаунтов не построена: волна W3b.")
         problems = mirror.account_problems(settings_text=broken)
         self.assertTrue(any("заглушка аккаунтов осталась" in line for line in problems),
                         problems)
@@ -2115,15 +2117,226 @@ class RefreshMirrorTest(unittest.TestCase):
                             for line in problems), problems)
 
     def test_refresh_stub_under_built_card_is_named(self):
-        broken = _patch(self.settings,
-                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_peers':",
-                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_refresh_meta':\n"
-                        "      'Кнопка метаданных не построена: волна W3b.',\n"
-                        "  '_peers':")
+        broken = _stub_back(self.settings, "_refresh_meta",
+                            "Кнопка метаданных не построена: волна W3b.")
         problems = mirror.refresh_problems(settings_text=broken)
         self.assertTrue(any("заглушка метаданных осталась" in line
+                            for line in problems), problems)
+        self.assertTrue(any("одновременно" in line
+                            for line in mirror.settings_problems(broken)), problems)
+
+
+class PeersMirrorTest(unittest.TestCase):
+    """Карточка участников (W3c, шаг 1): подписи диалога - plain-текст канона
+    app.js и index.html (разметка `<b>`/`<code>` не печатается), право целей
+    - SCOPE_OF (панель под mesh, запись ника под server_config) и гейт права
+    до запроса (§4), формы тел - app/gui.py, обе пустые ветки поиска названы
+    отдельно (§8), подтверждения - вход на «Отклонить», отчёт - на «ОК»
+    (§3.8), остаточки sas/catalogs/wormhole названы капшонами с волной и не
+    проводятся; заглушка участников под построенной карточкой - отказ."""
+
+    def setUp(self) -> None:
+        self.card = mirror.PEERS_FILE.read_text(encoding="utf-8")
+        self.settings = mirror.SETTINGS_FILE.read_text(encoding="utf-8")
+
+    def test_peers_card_matches_canonical(self):
+        self.assertEqual(mirror.peers_problems(), [], mirror.peers_problems())
+        peer_flat = mirror.peer_plain(mirror.JS.read_text(encoding="utf-8"))
+        html_notags = re.sub(r"<[^>]+>", "", mirror.HTML.read_text(encoding="utf-8"))
+        for name, needle in mirror.PEER_JS_TEXTS.items():
+            self.assertTrue(needle in peer_flat or needle in html_notags,
+                            f"источник канона потерял текст {needle!r}")
+            self.assertEqual(mirror.dart_text_constant(self.card, name,
+                                                       "peers_card.dart"),
+                             needle, f"{name} != канон")
+        scope = mirror.dart_text_constant(self.card, "kPeerScope",
+                                          "peers_card.dart")
+        for target in ("peer_profile", "nick_search", "nick_probe",
+                       "trust_op", "device_doctor"):
+            self.assertEqual(scopes.scope_for(target), scope, target)
+        self.assertEqual(scopes.scope_for("save_setting"),
+                         mirror.dart_text_constant(self.card, "kPeerSaveScope",
+                                                   "peers_card.dart"))
+        gate_body = mirror._dart_body(self.card, "_gate", "peers_card.dart")
+        self.assertIn("access.has(scope)", gate_body,
+                      "гейт цели не проверяет право (§4)")
+        self.assertIn("_gate(kPeerScope)", self.card)
+        self.assertIn("_gate(kPeerSaveScope)", self.card)
+        self.assertIn("exitName: 'close'", self.card)
+        self.assertIn("exitName: 'decline'", self.card)
+        self.assertIn("exitName: 'ok'", self.card)
+        self.assertIn("liveRegion: true", self.card)
+        results_body = mirror._dart_body(self.card, "_searchResults",
+                                         "peers_card.dart")
+        self.assertIn("kPeerFoundNoChannelPrefix", results_body)
+        self.assertIn("kPeerNoAddresses", results_body)
+        self.assertIn("_searched", self.card,
+                      "«не искали» и «адресов нет» не различены (§8)")
+        captions = mirror._dart_map(self.card, "kPeerBlocksNotBuilt",
+                                    "peers_card.dart")
+        self.assertEqual(set(captions), {"sas", "catalogs", "wormhole"})
+        for caption in captions.values():
+            self.assertTrue(re.search(r"волна W\d", caption),
+                            f"капшон остаточка не называет волну: {caption!r}")
+        for target in mirror.PEER_NOT_BUILT_TARGETS:
+            self.assertNotIn(f"call('{target}'", self.card,
+                             f"цель {target} не построена и вызываться не должна (§8)")
+
+    def test_peers_action_label_matches_the_schema(self):
+        """Подпись кнопки поля берётся из схемы, а не с головы клиента."""
+        entry = next(f for f in mirror.dart_settings_fields(self.settings)
+                     if f.get("key") == "_peers")
+        src = next(f for f in settings_schema.FIELDS if f["key"] == "_peers")
+        self.assertEqual(entry["action"], src["action"])
+        self.assertEqual(entry["actionLabel"], src["action_label"])
+
+    def test_peer_status_text_drift_is_named(self):
+        broken = _patch(self.card, "const String kPeerStatusNodes = 'узлов в DHT: ';",
+                        "const String kPeerStatusNodes = 'узлы DHT: ';")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("kPeerStatusNodes" in line for line in problems), problems)
+
+    def test_invented_peer_text_is_named(self):
+        broken = self.card + ("\nconst String kPeerMagicNote = "
+                              "'сеть проверена автоматически';\n")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("kPeerMagicNote" in line and "пары" in line
+                            for line in problems),
+                        f"выдуманный текст карточки участников не назван: {problems}")
+
+    def test_peer_scope_drift_is_named(self):
+        broken = _patch(self.card, "const String kPeerScope = 'mesh';",
+                        "const String kPeerScope = 'sources';")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("peer_profile" in line and "SCOPE_OF" in line
+                            for line in problems), problems)
+
+    def test_peer_save_scope_drift_is_named(self):
+        broken = _patch(self.card, "const String kPeerSaveScope = 'server_config';",
+                        "const String kPeerSaveScope = 'mesh';")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("запись ника" in line and "SCOPE_OF" in line
+                            for line in problems), problems)
+
+    def test_gate_without_right_check_is_named(self):
+        broken = _patch(self.card, "    if (!access.has(scope)) {",
+                        "    if (false) {")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("не проверяет право в гейте" in line
+                            for line in problems), problems)
+
+    def test_not_built_target_called_is_named(self):
+        """§8: цель шага W3c 2 не построена - карточка не зовёт её молча."""
+        broken = _patch(self.card,
+                        "      final Map<String, Object?> res = await widget.facade.call('trust_op', request);",
+                        "      final Map<String, Object?> res = await widget.facade.call('trust_sas_begin', request);")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("trust_sas_begin" in line for line in problems), problems)
+
+    def test_caption_without_wave_is_named(self):
+        broken = _patch(self.card,
+                        "'Сверка отпечатка по SAS не построена: волна W3c шаг 2. Должны '",
+                        "'Сверка отпечатка по SAS не построена: когда-нибудь. Должны '")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("не называет " in line and "sas" in line
+                            for line in problems), problems)
+
+    def test_sas_button_drawn_is_named(self):
+        broken = self.card.replace("          OutlinedButton(onPressed: () => _doctor(pubkey),\n"
+                                   "              child: const Text(kPeerDoctorButton)),",
+                                   "          OutlinedButton(onPressed: () => _doctor(pubkey),\n"
+                                   "              child: const Text('Сверить…')),")
+        assert broken != self.card, "anchor кнопки диагностики потерян"
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("SAS-сверки" in line for line in problems), problems)
+
+    def test_confirm_enter_exit_is_named(self):
+        """§3.8: разрушительное решение не по Enter - вход ведёт «Отклонить»."""
+        broken = _patch(self.card, "        exitName: 'decline',",
+                        "        exitName: 'accept',")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("«Отклонить»" in line for line in problems), problems)
+
+    def test_found_branch_merged_is_named(self):
+        """§8: «адреса даны, канал не прошёл» и «адресов нет» - разные болезни."""
+        broken = _patch(self.card,
+                        "      parts.add(_found > 0\n"
+                        "          ? Text('$kPeerFoundNoChannelPrefix$_found$kPeerFoundNoChannelSuffix',\n"
+                        "              style: Theme.of(context).textTheme.bodySmall)\n"
+                        "          : Text(kPeerNoAddresses,\n"
+                        "              style: Theme.of(context).textTheme.bodySmall));",
+                        "      parts.add(Text(kPeerNoAddresses,\n"
+                        "          style: Theme.of(context).textTheme.bodySmall));")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("kPeerFoundNoChannelPrefix" in line
+                            for line in problems), problems)
+
+    def test_search_busy_button_not_gated_is_named(self):
+        broken = _patch(self.card,
+                        "                  onPressed: _busy ? null : () => _search(_queryField?.text ?? ''),",
+                        "                  onPressed: () => _search(_queryField?.text ?? ''),")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("не гасит кнопку поиска" in line
+                            for line in problems), problems)
+
+    def test_trust_wiring_form_lost_is_named(self):
+        broken = _patch(self.card, "      'pubkey': pubkey,", "      'key': pubkey,")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("trust_op" in line for line in problems), problems)
+
+    def test_profile_refusal_silent_is_named(self):
+        broken = _patch(self.card,
+                        "    } on ApiFailure catch (failure) {\n"
+                        "      _updateDialog(() => _dialogNotice = '$kPeerProfileError · ${failure.reason}');\n"
+                        "    }",
+                        "    } on ApiFailure catch (failure) {\n"
+                        "      _updateDialog(() => {});\n"
+                        "    }")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("kPeerProfileError" in line for line in problems), problems)
+
+    def test_search_empty_answer_silent_is_named(self):
+        """§8: пустой ответ поиска без отказа - канон называет «Поиск не
+        удался» (app.js:7408), молча пустой список прочитался бы «не нашли»."""
+        broken = _patch(self.card,
+                        "        } else if (res.isEmpty) {\n"
+                        "          // Пустой ответ без отказа - канон называет «Поиск не удался»\n"
+                        "          // (app.js:7408-7409), а не молча пустым списком (§8).\n"
+                        "          _dialogNotice = kPeerSearchError;\n"
+                        "          _results = const <Object?>[];\n"
+                        "          _found = 0;\n"
+                        "        } else {",
+                        "        } else {")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("Поиск не удался" in line for line in problems), problems)
+
+    def test_probe_empty_answer_silent_is_named(self):
+        """§8: пустой ответ пробы без отказа - «нет ответа» (app.js:7428),
+        молчание прочиталось бы открытым каналом."""
+        broken = _patch(self.card,
+                        "        _probes[addr] = refusal is String && refusal.isNotEmpty\n"
+                        "            ? <String, Object?>{'error': refusal}\n"
+                        "            : (res.isEmpty ? <String, Object?>{'error': kPeerNoResponse} : res);",
+                        "        _probes[addr] = refusal is String && refusal.isNotEmpty\n"
+                        "            ? <String, Object?>{'error': refusal}\n"
+                        "            : res;")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("нет ответа" in line for line in problems), problems)
+
+    def test_peers_wiring_missing_is_named(self):
+        broken = _patch(self.settings,
+                        "            rows.add(PeersCard(facade: widget.facade,\n"
+                        "                actionLabel: entry['actionLabel'] as String));",
+                        "            rows.add(_widgetStub(entry));")
+        problems = mirror.peers_problems(settings_text=broken)
+        self.assertTrue(any("не встраивает PeersCard" in line
+                            for line in problems), problems)
+
+    def test_peers_stub_under_built_card_is_named(self):
+        broken = _stub_back(self.settings, "_peers",
+                            "Диалог «Участники» не построен: волна W3c.")
+        problems = mirror.peers_problems(settings_text=broken)
+        self.assertTrue(any("заглушка участников осталась" in line
                             for line in problems), problems)
         self.assertTrue(any("одновременно" in line
                             for line in mirror.settings_problems(broken)), problems)

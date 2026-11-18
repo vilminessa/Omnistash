@@ -236,7 +236,7 @@ void main() {
     expect(kSettingsWidgetsBuilt.contains('_ffmpeg'), true);
     expect(kSettingsWidgetsNotBuilt.containsKey('_ffmpeg'), false,
         reason: 'построенный виджет имеет заглушку - она пряжет карточку');
-    expect(kSettingsWidgetsNotBuilt.length, 1,
-        reason: 'заглушек виджетов не 1: построенный виджет имеет заглушку');
+    expect(kSettingsWidgetsNotBuilt.length, 0,
+        reason: 'заглушек виджетов не 0: построенный виджет имеет заглушку');
   });
 }

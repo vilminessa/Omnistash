@@ -115,6 +115,17 @@ class FakeFacade implements Facade {
     this.refreshSyncBusy = false,
     this.refreshNoRows = false,
     this.refreshTotal = 5,
+    this.peerProfile,
+    this.peerProfileRefusal,
+    this.peerPending = false,
+    this.trustRefusal,
+    this.nickResults,
+    this.nickFound = 0,
+    this.nickSearchRefusal,
+    this.probeResult,
+    this.probeError,
+    this.doctorReport,
+    this.doctorRefusal,
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -148,7 +159,12 @@ class FakeFacade implements Facade {
          'error': null, 'reason': ''},
        _refresh = refreshState == null
            ? null
-           : Map<String, Object?>.from(refreshState);
+           : Map<String, Object?>.from(refreshState),
+       _devices = <Map<String, Object?>>[
+         for (final Object? item in
+             (peerProfile?['devices'] as List? ?? const <Object?>[]))
+           if (item is Map) Map<String, Object?>.from(item),
+       ];
 
   final String theme;
   final double fontSize;
@@ -308,6 +324,36 @@ class FakeFacade implements Facade {
   Map<String, Object?>? _refresh;
   /// Проводка целей обхода: у канона аргумента нет - `{}`.
   final List<String> refreshCalls = <String>[];
+
+  /// Карточка участников (W3c шаг 1): профиль из `peer_profile` (nick,
+  /// enabled, dht, strict, fingerprint, devices, status - app/gui.py
+  /// peer_profile), список устройств живой `_devices`: `trust_op` правит
+  /// отметку, имя, статус и снимает устройство, как бэкенк (app/mesh/trust),
+  /// иначе карточка зависла бы на старом списке после «Отпечаток…».
+  /// Поиск `nick_search` называет found/results, проба `nick_probe` -
+  /// канал и ключ, `device_doctor` - отчёт; отказ любой цели - текст
+  /// внутри 200 в поле `error` (busy, сеть, «нет адреса») - тот же канон.
+  final Map<String, Object?>? peerProfile;
+  final String? peerProfileRefusal;
+  /// Профиль, который не отвечает (мок «ответ ещё не пришёл»): тело диалога
+  /// остаётся в канонной подписи «Читаю профиль…» - пустота не читается
+  /// профилем (§8). Тест завершает `peerPendingCompleter`.
+  final bool peerPending;
+  Completer<Map<String, Object?>>? peerPendingCompleter;
+  final String? trustRefusal;
+  final List<Map<String, Object?>>? nickResults;
+  /// Число найденных адресов: две разные болезни канон называет отдельно
+  /// (адреса даны, но канал не прошёл / адресов нет - app.js:2097-2112).
+  final int nickFound;
+  final String? nickSearchRefusal;
+  final Map<String, Object?>? probeResult;
+  final String? probeError;
+  final String? doctorReport;
+  final String? doctorRefusal;
+  final List<Map<String, Object?>> _devices;
+  /// Проводка целей панели: имя + тело (nick_search: query; nick_probe:
+  /// addr/pubkey; trust_op: op/pubkey/label; device_doctor: pubkey).
+  final List<Map<String, Object?>> peerRequests = <Map<String, Object?>>[];
 
   final Map<String, Object?>? serveState;
   final String? serveStateRefusal;
@@ -632,6 +678,108 @@ class FakeFacade implements Facade {
           'reason': state['reason'] ?? '', 'error': state['error'],
           'configured': oauthConfigured, 'signed_in': state['phase'] == 'done',
         };
+      }
+      case 'peer_profile': {
+        peerRequests.add(<String, Object?>{'name': 'peer_profile'});
+        if (peerPending) {
+          peerPendingCompleter ??= Completer<Map<String, Object?>>();
+          return peerPendingCompleter!.future;
+        }
+        if (peerProfileRefusal != null) {
+          return <String, Object?>{'error': peerProfileRefusal!};
+        }
+        final Map<String, Object?> profile =
+            Map<String, Object?>.from(peerProfile ?? peerFixture());
+        profile['devices'] = _devices;
+        return profile;
+      }
+      case 'trust_op': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': 'trust_op', 'request': request,
+        });
+        if (trustRefusal != null) return <String, Object?>{'error': trustRefusal!};
+        final String op = '${request['op'] ?? ''}';
+        final String pubkey = '${request['pubkey'] ?? ''}';
+        if (op != 'verify' && op != 'revoke' && op != 'restore' &&
+            op != 'label' && op != 'forget') {
+          // Текст бэкенка (app/gui.py:3827-3828): операция названа как есть.
+          return <String, Object?>{'error': "Неизвестная операция: '$op'"};
+        }
+        int index = _devices.indexWhere(
+            (Map<String, Object?> device) => device['pubkey'] == pubkey);
+        if (op == 'restore') {
+          if (index < 0) {
+            // app/repo.py: truststore_restore требует существования строки:
+            // бэкенк падает, транспорт называет причину (§8).
+            throw ApiFailure('trust_op', 'сервер ответил 500: AssertionError');
+          }
+          _devices[index] = <String, Object?>{..._devices[index],
+            'status': 'tofu', 'verified_at': null, 'revoked_at': null};
+          return <String, Object?>{'ok': true, 'device': _devices[index]};
+        }
+        if (op == 'forget') {
+          // app/repo.py: truststore_forget - строка уходит, при новом
+          // контакте устройство вернётся как TOFU (текст канона вопроса).
+          final bool forgotten = index >= 0;
+          if (forgotten) _devices.removeAt(index);
+          return <String, Object?>{'ok': true, 'forgotten': forgotten,
+            'pins_dropped': forgotten ? 1 : 0};
+        }
+        if (index < 0) {
+          // repo truststore_add для неизвестного ключа (1579-1581 и
+          // 1597-1599): verify/revoke/label создают строку, а не отказывают.
+          _devices.add(<String, Object?>{'pubkey': pubkey, 'status': 'tofu',
+            'label': ''});
+          index = _devices.length - 1;
+        }
+        switch (op) {
+          case 'label':
+            _devices[index] = <String, Object?>{..._devices[index],
+              'label': '${request['label'] ?? ''}'};
+          case 'verify':
+            _devices[index] = <String, Object?>{..._devices[index],
+              'status': 'verified', 'verified_at': '2026-11-18T10:00:00',
+              'revoked_at': null};
+          case 'revoke':
+            _devices[index] = <String, Object?>{..._devices[index],
+              'status': 'revoked', 'verified_at': null,
+              'revoked_at': '2026-11-18T10:00:00'};
+        }
+        return <String, Object?>{'ok': true, 'device': _devices[index]};
+      }
+      case 'nick_search': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': 'nick_search', 'request': request,
+        });
+        if (nickSearchRefusal != null) {
+          return <String, Object?>{'error': nickSearchRefusal!};
+        }
+        return <String, Object?>{
+          'ok': true, 'query': request['query'],
+          'found': nickFound,
+          'results': nickResults ?? const <Map<String, Object?>>[],
+        };
+      }
+      case 'nick_probe': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': 'nick_probe', 'request': request,
+        });
+        if (probeError != null) return <String, Object?>{'error': probeError!};
+        return probeResult ?? <String, Object?>{
+          'fingerprint': 'ab12 cd34 e567 890a', 'new_pin': true,
+          'trust': 'tofu', 'revoked': false,
+        };
+      }
+      case 'device_doctor': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': 'device_doctor', 'request': request,
+        });
+        if (doctorRefusal != null) return <String, Object?>{'error': doctorRefusal!};
+        return <String, Object?>{'report': doctorReport ?? ''};
       }
       case 'oauth_forget': {
         accountRequests.add(<String, Object?>{'name': 'oauth_forget'});
@@ -1112,6 +1260,65 @@ Map<String, Object?> refreshFixture({
       'current': current,
       'errors': errors,
       'summary': summary,
+    };
+
+/// Устройство реестра доверия для подмены (форма app/gui.py: peer_profile -
+/// devices: pubkey, label, status (tofu/verified/revoked), health, path,
+/// last_addr, verified_at; отпечаток карточка считает по канону meshFp).
+Map<String, Object?> peerDevice(String pubkey, {
+  String label = '',
+  String status = 'tofu',
+  String? health,
+  String? path,
+  String? lastAddr,
+  String? verifiedAt,
+}) =>
+    <String, Object?>{
+      'pubkey': pubkey,
+      'label': label,
+      'status': status,
+      'health': health,
+      'path': path,
+      'last_addr': lastAddr,
+      'verified_at': verifiedAt,
+    };
+
+/// Профиль участников для подмены (форма app/gui.py: peer_profile: pubkey,
+/// fingerprint, nick, nick_valid, enabled, strict, dht, devices, catalogs,
+/// status с ветками nodes/external_ip/hello_rx/nick_last/upnp/mdns).
+Map<String, Object?> peerFixture({
+  String nick = 'мок ник',
+  bool enabled = true,
+  bool dht = true,
+  bool strict = false,
+  List<Map<String, Object?>> devices = const <Map<String, Object?>>[],
+  Object nodes = 5,
+  Object helloRx = 0,
+  Object? externalIp = '',
+  Object upnp = 'не найден',
+  Object accepted = 3,
+  Map<String, Object?>? mdns,
+}) =>
+    <String, Object?>{
+      'pubkey': 'ab12cd34e567890a',
+      'fingerprint': 'ab12 cd34 e567 890a',
+      'nick': nick,
+      'nick_valid': true,
+      'enabled': enabled,
+      'strict': strict,
+      'dht': dht,
+      'devices': devices,
+      'catalogs': const <Map<String, Object?>>[],
+      'status': <String, Object?>{
+        'dht': dht,
+        'nodes': nodes,
+        'external_ip': externalIp ?? '',
+        'hello_rx': helloRx,
+        'nick_last': <String, Object?>{'nick': nick, 'accepted': accepted},
+        'upnp': upnp,
+        'mdns': mdns ??
+            <String, Object?>{'available': true, 'running': false, 'found': 0},
+      },
     };
 
 /// Карточка видео - форма `app/repo.py: video_detail`: колонки строки,

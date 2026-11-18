@@ -310,6 +310,17 @@ rem «нечего») назван текстом ответа, сводка п�
 python ..\tools\run_capped.py --cmd "flutter test test\refresh_card_test.dart" --max-mem-mb 4096
 set "rc=%errorlevel%"
 if not "%rc%"=="0" (cd .. & goto after)
+rem W3c шаг 1: карточка «Участники» - 16 проверок (15 widget + 1 pure).
+rem Профиль читается peer_profile под правом mesh, до ответа назван канон
+rem «Читаю профиль…»; статусная строка и подписи устройства - plain-текст
+rem канона; подтверждение сверки, отзыва и забытия ведёт диалог с канонным
+rem телом и входом на «Отклонить» (§3.8); ник пишет save_setting под
+rem server_config; обе пустые ветки поиска названы отдельно (§8); остаточки
+rem SAS, каталогов и wormhole названы капшонами с волной, их цели не
+rem проводятся.
+python ..\tools\run_capped.py --cmd "flutter test test\peers_card_test.dart" --max-mem-mb 4096
+set "rc=%errorlevel%"
+if not "%rc%"=="0" (cd .. & goto after)
 rem Экран библиотеки разделён на группы (test/harness.dart + 6 файла): изолятор
 rem живёт на весь файл и копится линейно по тестам - один файл 34 теста дал
 rem 12708 MB commit (факт прогона при потолке 12288), а группа пометок с

@@ -200,8 +200,9 @@ void main() {
     expect(kSettingsWidgetsBuilt.contains('_refresh_meta'), true);
     expect(kSettingsWidgetsNotBuilt.containsKey('_refresh_meta'), false,
         reason: 'построенный виджет имеет заглушку - она пряжет карточку');
-    expect(kSettingsWidgetsNotBuilt.length, 1,
-        reason: 'заглушек виджетов не 1: построены доступ, хранилища, ffmpeg, аккаунты, метаданные');
+    expect(kSettingsWidgetsNotBuilt.length, 0,
+        reason: 'заглушек виджетов не 0: построены доступ, хранилища, ffmpeg, '
+            'аккаунты, метаданные и участники');
     expect(find.textContaining('refresh_meta_start'), findsNothing,
         reason: 'заглушка метаданных осталась под построенной карточкой');
   });

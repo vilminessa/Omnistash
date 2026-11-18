@@ -104,12 +104,17 @@ DB = ROOT / "app" / "db.py"
 # Шаг W3b шаг 6 добавил карточку метаданных (refresh_card.dart): её подписи -
 # строки app.js и index.html, право целей - SCOPE_OF (sources), ход - поле
 # refresh из poll по канонному интервалу, отказ бэкенка не дублируется (§8).
+# Шаг W3c шаг 1 добавил карточку участников (peers_card.dart): её подписи -
+# строки app.js и index.html, право целей - SCOPE_OF (mesh, запись ника под
+# server_config), обе пустые ветки поиска названы отдельно, цели не
+# построенных шагов (SAS, каталоги, wormhole) не проводятся и названы
+# капшонами с волной (§8).
 PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "video_card.dart", "access.dart", "player.dart",
                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                     "tiles.dart", "settings.dart", "serve_card.dart",
                     "storages_card.dart", "ffmpeg_card.dart",
-                    "account_card.dart", "refresh_card.dart")
+                    "account_card.dart", "refresh_card.dart", "peers_card.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -2577,6 +2582,373 @@ def refresh_problems(card_text: str | None = None,
     return problems
 
 
+# -- карточка участников (W3c, шаг 1): канон диалога, право mesh и остаточки --------
+
+PEERS_FILE = LIB / "peers_card.dart"
+
+# Строки канона диалога «Участники» (ui_src/app.js: openPeerOverlay,
+# peerStatusText, deviceRowsHtml, renderPeerBody и обработчики peer-body;
+# заголовок и выход - ui_src/index.html:604-605).
+PEER_JS_TEXTS = {
+    "kPeerOverlayTitle": "Участники",
+    "kPeerClose": "Закрыть",
+    "kPeerLoading": "Читаю профиль…",
+    "kPeerProfileError": "Не удалось прочитать профиль",
+    "kPeerNickLabel": "Мой никнейм",
+    "kPeerNickHint":
+        "Объявляется в каталоге имён DHT: другие участники, знающие ник, "
+        "найдут ваш адрес и ключ (списка ваших видео в записи нет). Регистр "
+        "не важен; старое имя живёт до суток.",
+    "kPeerNickPlaceholder": "например Иван Петров",
+    "kPeerNickSave": "Сохранить и объявить",
+    "kPeerParticipationDht": " · участие включено, DHT поднимается…",
+    "kPeerParticipationOff":
+        " · участие выключено: ник сохранится, но не объявится",
+    "kPeerNickToast": "Ник сохранён",
+    "kPeerNickToastAnnounced": " и объявлен в каталоге",
+    "kPeerFpLabel": "Мой отпечаток ключа",
+    "kPeerFpHint":
+        "Ник НЕ доказывает личность - её доказывает отпечаток: сверьте его "
+        "друг с другом при личном общении.",
+    "kPeerTrustLabel": "Доверенные устройства",
+    "kPeerTrustHint":
+        "Устройство = его ключ. «Подтвердить» - вы сверили отпечаток лично "
+        "(или по видеосвязи) и ставите отметку сами; отзыв отсекает манифесты "
+        "и файлы этого устройства при восстановлении. Без отметки ключ - "
+        "просто запомненный контакт (TOFU).",
+    "kPeerDevicesEmpty":
+        "Пока никого: устройства появятся после первого контакта (поиск, "
+        "проверка адреса, восстановление) или переноса уже запомненных адресов.",
+    "kPeerBadgeVerified": "подтверждено",
+    "kPeerBadgeRevoked": "отозвано - манифесты и файлы не принимаем",
+    "kPeerBadgeTofu": "запомнено автоматически (TOFU)",
+    "kPeerHealthAlive": " · жив",
+    "kPeerHealthDead": " · молчит (проба)",
+    "kPeerDot": " · ",
+    "kPeerNoName": "без имени",
+    "kPeerDash": "—",
+    "kPeerLabelButton": "Имя",
+    "kPeerLabelPlaceholder": "имя устройства",
+    "kPeerVerifyButton": "Отпечаток…",
+    "kPeerRevokeButton": "Отозвать доверие…",
+    "kPeerRestoreButton": "Вернуть доверие",
+    "kPeerDoctorButton": "Диагностика…",
+    "kPeerForgetButton": "Забыть",
+    "kPeerVerifyQuestion":
+        "Вы сверили отпечаток этого устройства лично (или по видеосвязи)?\n\n"
+        "Подтверждение - ваше решение: программа сама личность доказать не "
+        "может, она только запомнит отметку.",
+    "kPeerRevokeQuestion":
+        "Отозвать доверие устройству?\n\nЕго манифесты и файлы перестанут "
+        "приниматься при восстановлении (включая будущие).",
+    "kPeerForgetQuestion":
+        "Забыть устройство совсем?\n\nПри новом контакте оно вернётся как "
+        "запомненное автоматически (TOFU).",
+    "kPeerDoneToast": "Готово",
+    "kPeerReportEmpty": "Отчёт пуст",
+    "kPeerFindLabel": "Найти участника по нику",
+    "kPeerSearchPrefix":
+        "Поиск точный (DHT не ищет по части ника): собеседник набирает ваш "
+        "ник ровно - как он сохранён здесь: ",
+    "kPeerSearchSuffix":
+        ". Один ник у разных ключей покажет всех - выбирайте по отпечатку.",
+    "kPeerQueryPlaceholder": "ник участника",
+    "kPeerFindButton": "Найти",
+    "kPeerFindBusyButton": "Ищу…",
+    "kPeerSearchError": "Поиск не удался",
+    "kPeerSearchNetError": "Поиск не удался (сеть)",
+    "kPeerFoundNoChannelPrefix": "DHT нашла адресов: ",
+    "kPeerFoundNoChannelSuffix":
+        " - но ни один не прошёл проверку канала (TLS). На машине собеседника "
+        "проверьте: приложение ЗАПУЩЕНО, версия b0.1.10, порт входящий открыт "
+        "(строка «Брандмауэр» в журнале), участие включено.",
+    "kPeerNoAddresses":
+        "Адресов в сети нет: собеседник, вероятно, не запущен (LAN-адрес "
+        "живёт в памяти работающего приложения) либо ник не объявлен - у него "
+        "в этом же диалоге строка «объявлен ник … (приняли N)». Поиск точный: "
+        "наберите столь же, сколько он сохранил (регистр не важен).",
+    "kPeerProbeButton": "Проверить адрес",
+    "kPeerProbePrefix": "канал открыт, ключ ",
+    "kPeerProbeFirstPin": " (первый контакт - запомнен)",
+    "kPeerProbeVerified": " · подтверждён",
+    "kPeerProbeRevoked": " · ДОВЕРИЕ ОТОЗВАНО",
+    "kPeerPinned": " · ключ запомнен",
+    "kPeerNoResponse": "нет ответа",
+    "kPeerProbeFooter":
+        "«Проверить адрес» открывает шифрованный канал и сверяет ключ "
+        "участника - никаких запросов о видео. После проверки адрес работает "
+        "и в восстановлении файлов.",
+    "kPeerStatusNodes": "узлов в DHT: ",
+    "kPeerStatusExternal": "внешний IP: ",
+    "kPeerStatusIpUnknown": "внешний IP: ещё не выучен",
+    "kPeerStatusUpnp": "UPnP: ",
+    "kPeerStatusNickDeclared": "объявлен ник «",
+    "kPeerStatusNickClose": "»",
+    "kPeerStatusAccepted": " (приняли ",
+    "kPeerStatusAcceptedClose": ")",
+    "kPeerStatusNotAccepted": " (пока не приняли)",
+    "kPeerStatusNickNever": "ник ещё не объявлялся",
+    "kPeerStatusHello": "LAN-приветствий получено: ",
+    "kPeerStatusHelloNone": " (соседи по сети не видны)",
+    "kPeerStatusStrictOn": "strict: вкл - только подтверждённые устройства",
+    "kPeerStatusStrictOff": "strict: выкл",
+    "kPeerStatusMdnsSearch": "mDNS: ищем, найдено ",
+    "kPeerStatusMdnsOff": "mDNS: выключен",
+    "kPeerStatusMdnsMissing":
+        "mDNS: zeroconf не установлена (pip install zeroconf)",
+}
+
+# Не тексты канона: права сверяются со SCOPE_OF; подписи кнопок
+# подтверждений канон ведёт через window.confirm и рисует их браузер
+# (названное расхождение - страж сверяет тело диалога и вход §3.8, а не
+# подписи «ОК»/«Отмена»).
+PEER_NON_TEXT_NAMES = {"kPeerScope", "kPeerSaveScope", "kPeerOk", "kPeerCancel"}
+
+# Цели шагов W3c 2-4: карточка шага 1 не имеет права звать их молча (§8),
+# остаток назван капшоном с волной внутри диалога.
+PEER_NOT_BUILT_TARGETS = ("trust_sas_begin", "trust_sas_confirm",
+                          "catalog_refresh", "catalog_list", "catalog_restore",
+                          "catalog_restore_friend", "wormhole_status",
+                          "wormhole_setup", "wormhole_send", "wormhole_receive")
+
+# Канонные подписи секций, которые остаточки называют (§8: молча «диалог
+# полный» был бы обманом).
+PEER_BLOCK_LABELS = ("Каталоги участников", "Разовая передача по коду")
+
+# Содержимое строковых литералов app.js: одинарные и двойные кавычки на
+# одной строке, escape-последовательности расшифрованы. Комментарии и код
+# (операторы `<`, `>`) в поток не попадают, HTML разметка снимается.
+_PEER_LITERAL = re.compile(
+    r"'((?:[^'\\\n]|\\[\s\S])*)'|\"((?:[^\"\\\n]|\\[\s\S])*)\"")
+
+
+def peer_plain(js_text: str) -> str:
+    """Plain-текст канона диалога: содержимое строковых литералов app.js по
+    порядку исходника, escape расшифрованы (`\\n` - перевод строки), соседние
+    литералы склеены без разделителей (склейка `+`), HTML разметка снята
+    (`<b>ровно</b>` - «ровно»). Сверка карточки участников читает этот
+    поток: сравнение подстрок с кодом app.js иначе ломалось на разметке и
+    склейках канона."""
+    parts = []
+    for match in _PEER_LITERAL.finditer(js_text):
+        raw = match.group(1) if match.group(1) is not None else match.group(2)
+        value = re.sub(r"\\([\s\S])",
+                       lambda m: _JS_ESCAPES.get(m.group(1), m.group(1)), raw)
+        parts.append(re.sub(r"<[^>]+>", "", value))
+    return "".join(parts)
+
+
+def peers_problems(card_text: str | None = None,
+                   settings_text: str | None = None) -> list[str]:
+    """Карточка участников (W3c, шаг 1) сверена с каноном: подписи диалога,
+    статусной строки, устройства и поиска - строки ui_src/app.js и
+    index.html; право целей - SCOPE_OF (панель под mesh, запись ника под
+    server_config), право подписано до запроса (§4); проводка - формы тел
+    app/gui.py; обе пустые ветки поиска названы отдельно (§8); цели
+    не построенных шагов (SAS, каталоги, wormhole) не проводятся и названы
+    капшонами с волной; подтверждения ведёт диалог с канонным телом и
+    входом на «Отклонить» (§3.8)."""
+    if card_text is None:
+        if not PEERS_FILE.is_file():
+            return ["peers_card.dart не построен: карточка участников "
+                    "(W3c, шаг 1) отсутствует - §8: профиль, ник и поиск "
+                    "не видны у сервера"]
+        card_text = PEERS_FILE.read_text(encoding="utf-8")
+    settings = (settings_text if settings_text is not None
+                else SETTINGS_FILE.read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    html = HTML.read_text(encoding="utf-8")
+    # Канон диалога несёт разметку (`<b>` в статусах, `<code>` в отпечатке и
+    # нике поиска) и склеивает длинные подписи через `+`: сверка читает
+    # содержимое строковых литералов app.js (escape расшифрованы, соседние
+    # склеены, HTML снят) - plain-текст канона без кода и разметки.
+    peer_flat = peer_plain(js_text)
+    html_notags = re.sub(r"<[^>]+>", "", html)
+    problems: list[str] = []
+
+    for name, needle in PEER_JS_TEXTS.items():
+        if needle not in peer_flat and needle not in html_notags:
+            problems.append(f"ui_src/app.js или ui_src/index.html не содержит "
+                            f"текст {needle!r} - сверка карточки участников "
+                            "потеряла источник канона")
+            continue
+        if dart_text_constant(card_text, name, "peers_card.dart") != needle:
+            problems.append(f"peers_card.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют один диалог разными словами")
+
+    # Права целей из карты бэкенка (§4). Гейт карточки: право проверяется
+    # до каждого запроса через _gate(scope) - body гейта обязан читать
+    # access.has и называть отказ.
+    scope = dart_text_constant(card_text, "kPeerScope", "peers_card.dart")
+    save_scope = dart_text_constant(card_text, "kPeerSaveScope", "peers_card.dart")
+    for target in ("peer_profile", "nick_search", "nick_probe", "trust_op",
+                   "device_doctor"):
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - карточка "
+                            "участников шлёт цель, которой нет на сервере")
+            continue
+        if required != scope:
+            problems.append(f"цель {target}: право карточки {scope!r} != SCOPE_OF "
+                            f"{required!r} - сеть правилась бы чужой рукой")
+    if scopes.scope_for("save_setting") != save_scope:
+        problems.append(f"запись ника: право карточки {save_scope!r} != SCOPE_OF "
+                        f"save_setting {scopes.scope_for('save_setting')!r} - "
+                        "настройка писалась бы без подписанного права")
+    gate_body = _dart_body(card_text, "_gate", "peers_card.dart")
+    if "access.has(scope)" not in gate_body:
+        problems.append("карточка участников не проверяет право в гейте целей - "
+                        "запросы шли бы без проверки (§4)")
+    if "_gate(kPeerScope)" not in card_text:
+        problems.append("карточка участников не подписывает право mesh до "
+                        "запроса (§4)")
+    if "_gate(kPeerSaveScope)" not in card_text:
+        problems.append("карточка участников не подписывает право записи ника "
+                        "до запроса (§4)")
+
+    # Проводка целей - формы тела канона (app/gui.py и app.js обработчики).
+    if "'peer_profile'" not in _dart_body(card_text, "_loadProfile",
+                                          "peers_card.dart"):
+        problems.append("карточка участников не читает peer_profile - тело "
+                        "диалога не имело бы источника (§8)")
+    if "'peer_profile'" not in _dart_body(card_text, "_reloadProfile",
+                                          "peers_card.dart"):
+        problems.append("карточка участников не перечитывает профиль после "
+                        "записи - сводка осталась бы на старом снимке (§8)")
+    search_body = _dart_body(card_text, "_search", "peers_card.dart")
+    if "'nick_search'" not in search_body or "'query'" not in search_body:
+        problems.append("карточка участников не проводит nick_search с {query} - "
+                        "поиск не ушёл бы (app.js:7406)")
+    if "kPeerSearchError" not in search_body:
+        problems.append("карточка участников не называет пустой ответ поиска "
+                        "канонной подписью «Поиск не удался» (app.js:7408) - "
+                        "молчание прочиталось бы пустым списком без причины (§8)")
+    probe_body = _dart_body(card_text, "_probe", "peers_card.dart")
+    if "'nick_probe'" not in probe_body or "'addr'" not in probe_body \
+            or "'pubkey'" not in probe_body:
+        problems.append("карточка участников не проводит nick_probe с "
+                        "{addr, pubkey} - форма тела канона потеряна (app.js:7425)")
+    if "kPeerNoResponse" not in probe_body:
+        problems.append("карточка участников не называет пустой ответ пробы "
+                        "«нет ответа» в теле цели - молчание прочиталось бы "
+                        "каналом (§8)")
+    trust_body = _dart_body(card_text, "_trustOp", "peers_card.dart")
+    if "'trust_op'" not in trust_body or "'op'" not in trust_body \
+            or "'pubkey'" not in trust_body:
+        problems.append("карточка участников не проводит trust_op с {op, pubkey} - "
+                        "отметка доверия не писалась бы (app/gui.py: trust_op)")
+    if "'label'" not in trust_body:
+        problems.append("карточка участников не проводит {label} для имени "
+                        "устройства (app/gui.py: trust_op label)")
+    doctor_body = _dart_body(card_text, "_doctor", "peers_card.dart")
+    if "'device_doctor'" not in doctor_body or "'pubkey'" not in doctor_body:
+        problems.append("карточка участников не проводит device_doctor с "
+                        "{pubkey} - отчёт диагностики не пришёл бы")
+    nick_body = _dart_body(card_text, "_saveNick", "peers_card.dart")
+    if "'save_setting'" not in nick_body or "'mesh_nick'" not in nick_body:
+        problems.append("карточка участников не пишет ник целью save_setting с "
+                        "ключом mesh_nick (app.js:7392) - ник не объявился бы")
+    if "res['error']" not in card_text:
+        problems.append("карточка участников не читает отказ цели - refusal "
+                        "выглядел бы успехом (§8)")
+
+    # Ветки диалога по канону: две разные болезни поиска названы отдельно;
+    # до ответа профиль назван чтением, а не молча; отказ чтения назван
+    # канонной подписью в теле чтения (не в объявлении константы - там
+    # имя есть всегда, и молча съеденный отказ не проходил бы сверку).
+    overlay_body = _dart_body(card_text, "_openOverlay", "peers_card.dart")
+    if "kPeerLoading" not in overlay_body:
+        problems.append("карточка участников не называет чтение профиля до "
+                        "ответа - пустой диалог выглядел бы профилем (§8)")
+    load_body = _dart_body(card_text, "_loadProfile", "peers_card.dart")
+    if "kPeerProfileError" not in load_body:
+        problems.append("peers_card.dart: _loadProfile не называет отказ чтения "
+                        "профиля подписью kPeerProfileError («Не удалось "
+                        "прочитать профиль») - молчание прочиталось бы "
+                        "профилем (§8)")
+    results_body = _dart_body(card_text, "_searchResults", "peers_card.dart")
+    for branch in ("kPeerFoundNoChannelPrefix", "kPeerNoAddresses"):
+        if branch not in results_body:
+            problems.append(f"карточка участников не называет ветку поиска "
+                            f"{branch} - две болезни выглядели бы одинаково (§8)")
+    if "_searched" not in card_text:
+        problems.append("карточка участников не различает «не искали» и "
+                        "«адресов нет» - молча пустый список (§8)")
+    if "_busy ? null" not in card_text or "kPeerFindBusyButton" not in card_text:
+        problems.append("карточка участников не гасит кнопку поиска во время "
+                        "хода и не называет «Ищу…» (канон disabled)")
+    if "kPeerDevicesEmpty" not in card_text:
+        problems.append("карточка участников не называет пустой реестр устройств "
+                        "подписью канона (§8)")
+
+    # §3.8: оверлей - выход; подтверждения - вход на «Отклонить»; отчёт - ОК.
+    if "exitName: 'close'" not in card_text:
+        problems.append("карточка участников не ведёт вход оверлея на «Закрыть» - "
+                        "Enter принялся бы править доверие (§3.8)")
+    if "exitName: 'decline'" not in card_text:
+        problems.append("карточка участников не ведёт вход подтверждений на "
+                        "«Отклонить» - Enter подтвердил бы сверку без человека (§3.8)")
+    if "exitName: 'ok'" not in card_text:
+        problems.append("карточка участников не ведёт вход отчёта диагностики на "
+                        "выход (§3.8: диалог не-разрушительный)")
+    if "liveRegion: true" not in card_text:
+        problems.append("карточка участников не live-region - статус и сводки AT "
+                        "не прочитает (канон data-peer-status и notice)")
+
+    # Остаточки названы с волной, цели шагов 2-4 не проводятся (§8).
+    captions = _dart_map(card_text, "kPeerBlocksNotBuilt", "peers_card.dart")
+    if set(captions.keys()) != {"sas", "catalogs", "wormhole"}:
+        problems.append(f"peers_card.dart: капшоны остаточков {sorted(captions.keys())} "
+                        "!= {sas, catalogs, wormhole} - секция канона осталась бы "
+                        "не названной молча (§8)")
+    for key, caption in captions.items():
+        if not re.search(r"волна W\d", caption):
+            problems.append(f"peers_card.dart: капшон остаточка {key!r} не называет "
+                            "волну: когда секция появится (§8)")
+    for label in PEER_BLOCK_LABELS:
+        if label not in peer_flat:
+            problems.append(f"ui_src/app.js не содержит подпись секции {label!r} - "
+                            "сверка остаточков потеряла источник канона")
+    # Цели шагов 2-4 не проводятся из карточки: вызов `call('<target>'`
+    # не должен жить в теле методов (список kPeerNotBuiltTargets называет
+    # их как остаток - это не вызов, §8).
+    for target in PEER_NOT_BUILT_TARGETS:
+        if f"call('{target}'" in card_text:
+            problems.append(f"peers_card.dart проводит {target} - цель шага W3c 2-4 "
+                            "не построена и не должна молча вызываться (§8)")
+    if "Сверить…" in card_text:
+        problems.append("peers_card.dart рисует кнопку SAS-сверки до шага W3c 2 "
+                        "(§8: остаток назван, а не нарисован)")
+
+    # Встройка и заглушки transient-виджетов.
+    if "PeersCard" not in settings:
+        problems.append("settings.dart не встраивает PeersCard - карточка "
+                        "участников не видна (§8)")
+    if "import 'peers_card.dart'" not in settings:
+        problems.append("settings.dart не импортирует peers_card.dart - встройка "
+                        "карточки участников потеряна")
+    if "entry['key'] == '_peers'" not in settings:
+        problems.append("settings.dart не ветвит виджет _peers - построенная "
+                        "карточка не подключена к ключу схемы")
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", card_text)
+    known = set(PEER_JS_TEXTS) | PEER_NON_TEXT_NAMES
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"peers_card.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (строки app.js и index.html) - клиент "
+                        "выдумал текст диалога (§8)")
+    built = dart_string_list(settings, "kSettingsWidgetsBuilt", "settings.dart")
+    stubs = dart_settings_widgets(settings)
+    overlap = sorted(set(built) & set(stubs))
+    if overlap:
+        problems.append(f"settings.dart: виджеты {overlap} построены и имеют заглушку "
+                        "одновременно - заглушка пряжет построенную карточку")
+    if "_peers" in stubs:
+        problems.append("settings.dart: заглушка участников осталась под "
+                        "построенной карточкой - §8 не виден, а заглушка лжёт")
+    return problems
+
+
 # -- ячейки грида, панель выделения и bulk-цели (W2, шаг 4) -------------------------
 
 
@@ -3716,6 +4088,7 @@ def problems() -> list[str]:
     out += ffmpeg_problems()
     out += account_problems()
     out += refresh_problems()
+    out += peers_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     return out
@@ -3802,7 +4175,16 @@ def main(argv: list[str]) -> int:
           f"{dart_text_constant(REFRESH_FILE.read_text(encoding='utf-8'), 'kRefreshScope', 'refresh_card.dart')}, "
           "ход читается из poll полем refresh по канонному интервалу, «Остановить» "
           "видна только у идущего обхода, отказ бэкенка не дублируется текстом "
-          "клиента, сводка печатается текстом ответа (§8)")
+          "клиента, сводка печатается текстом ответа (§8); карточка участников "
+          f"(W3c шаг 1): подписей {len(PEER_JS_TEXTS)} сверено со plain-текстом "
+          "app.js и index.html (разметка канона не печатается), целей 5 под право "
+          f"{dart_text_constant(PEERS_FILE.read_text(encoding='utf-8'), 'kPeerScope', 'peers_card.dart')} "
+          f"и запись ника под {dart_text_constant(PEERS_FILE.read_text(encoding='utf-8'), 'kPeerSaveScope', 'peers_card.dart')} "
+          "через гейт права до запроса (§4), формы тел сверены с app/gui.py, "
+          "обе пустые ветки поиска названы отдельно (§8), подтверждения ведут "
+          "вход на «Отклонить», отчёт - на «ОК» (§3.8), остаточки sas/catalogs/"
+          f"wormhole названы капшонами с волной и целей {len(PEER_NOT_BUILT_TARGETS)} "
+          "не построенных шагов карточка не проводит (§8)")
     return 0
 
 
