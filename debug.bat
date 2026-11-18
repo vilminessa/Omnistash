@@ -302,6 +302,14 @@ rem вход оверлея - «Закрыть» (§3.8).
 python ..\tools\run_capped.py --cmd "flutter test test\account_card_test.dart" --max-mem-mb 4096
 set "rc=%errorlevel%"
 if not "%rc%"=="0" (cd .. & goto after)
+rem W3b шаг 6: карточка метаданных с площадки - 9 проверок (8 widget + 1 pure).
+rem Ход читается из poll полем refresh по канонному интервалу и перечитывается
+rem таймером; право sources подписано до запроса (§4); «Остановить» видна
+rem только у идущего обхода (канон hidden); отказ бэкенка (busy, синк,
+rem «нечего») назван текстом ответа, сводка печатается текстом бэкенка (§8).
+python ..\tools\run_capped.py --cmd "flutter test test\refresh_card_test.dart" --max-mem-mb 4096
+set "rc=%errorlevel%"
+if not "%rc%"=="0" (cd .. & goto after)
 rem Экран библиотеки разделён на группы (test/harness.dart + 6 файла): изолятор
 rem живёт на весь файл и копится линейно по тестам - один файл 34 теста дал
 rem 12708 MB commit (факт прогона при потолке 12288), а группа пометок с

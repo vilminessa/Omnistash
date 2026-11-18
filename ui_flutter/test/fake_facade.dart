@@ -109,6 +109,12 @@ class FakeFacade implements Facade {
     this.oauthRefusal,
     this.oauthNext,
     this.oauthDone,
+    this.refreshState,
+    this.refreshNext,
+    this.refreshBusy = false,
+    this.refreshSyncBusy = false,
+    this.refreshNoRows = false,
+    this.refreshTotal = 5,
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -139,7 +145,10 @@ class FakeFacade implements Facade {
        _accountNote = '${accountState?['note'] ?? ''}',
        _accountWarning = '${accountState?['browser_warning'] ?? ''}',
        _oauth = <String, Object?>{'phase': 'idle', 'url': '',
-         'error': null, 'reason': ''};
+         'error': null, 'reason': ''},
+       _refresh = refreshState == null
+           ? null
+           : Map<String, Object?>.from(refreshState);
 
   final String theme;
   final double fontSize;
@@ -278,6 +287,27 @@ class FakeFacade implements Facade {
   /// text; account_forget: id; oauth_*: без тела) и каждое чтение poll -
   /// тест сверяет проводку с канонной формой app/gui.py, а не «по ощущению».
   final List<Map<String, Object?>> accountRequests = <Map<String, Object?>>[];
+
+  /// Карточка метаданных с площадки (W3b шаг 6): снимок `refresh` из poll
+  /// (running, done, total, current, errors, summary - app/gui.py:224-227
+  /// и 521). start и stop правят живой `_refresh`, как бэкенк: `_refresh_worker`
+  /// и `refresh_meta_stop`; `refreshNext` - ход, который poll называет со
+  /// второго снимка (имитация обхода в потоке сервера). Отказ цели - текст
+  /// бэкенка внутри 200 (busy, синк, «нечего обновлять») - тот же канон.
+  final Map<String, Object?>? refreshState;
+  /// Состояние, которое poll возвращает со второго снимка (обход идёт:
+  /// done и current меняются тем же опросом, что журнал).
+  final Map<String, Object?>? refreshNext;
+  /// Обход уже идёт (app/gui.py:3324-3325) и идёт синхронизация
+  /// (3326-3328): обе отказывают текстом бэкенка, вторая цель не начинается.
+  final bool refreshBusy;
+  final bool refreshSyncBusy;
+  /// Площадочных видео нет (app/gui.py:3333-3334): отказ текстом бэкенка.
+  final bool refreshNoRows;
+  final int refreshTotal;
+  Map<String, Object?>? _refresh;
+  /// Проводка целей обхода: у канона аргумента нет - `{}`.
+  final List<String> refreshCalls = <String>[];
 
   final Map<String, Object?>? serveState;
   final String? serveStateRefusal;
@@ -449,10 +479,15 @@ class FakeFacade implements Facade {
         _pollCount += 1;
         final Map<String, Object?> ff =
             (_pollCount > 1 && ffmpegNext != null) ? ffmpegNext! : (_ffmpeg ?? <String, Object?>{});
+        final Map<String, Object?>? refresh =
+            (_pollCount > 1 && refreshNext != null && _refresh != null)
+                ? <String, Object?>{..._refresh!, ...refreshNext!}
+                : _refresh;
         return <String, Object?>{
           'logs': logs, 'rev': logs.length,
           'ffmpeg': ff,
           'account': _accountSnapshot(),
+          'refresh': refresh,
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
@@ -474,6 +509,45 @@ class FakeFacade implements Facade {
         }
         _ffmpeg = <String, Object?>{'running': 0, 'phase': 'cancelled', 'pct': 0,
             'found': 0, 'error': '', 'encoders': <Object?>[], 'degraded': 0};
+        return <String, Object?>{'ok': true};
+      }
+      case 'refresh_meta_start': {
+        refreshCalls.add('refresh_meta_start');
+        if (_refresh != null &&
+            (_refresh!['running'] == true || _refresh!['running'] == 1)) {
+          // Текст бэкенка (app/gui.py:3324-3325): второй обход не начинается.
+          return <String, Object?>{'error': 'Обновление метаданных уже идёт'};
+        }
+        if (refreshSyncBusy) {
+          // Текст бэкенка (app/gui.py:3326-3328): синк сама принесёт данные.
+          return <String, Object?>{'error': 'Идёт синхронизация - дождитесь, '
+              'она сама обновит метаданные источников'};
+        }
+        if (refreshNoRows) {
+          // Текст бэкенка (app/gui.py:3333-3334): молча «нечего» не называют.
+          return <String, Object?>{'error': 'Обновлять нечего: '
+              'площадочных видео нет'};
+        }
+        _refresh = <String, Object?>{'running': 1, 'done': 0,
+          'total': refreshTotal, 'current': '', 'errors': 0, 'summary': null};
+        return <String, Object?>{'ok': true, 'total': refreshTotal};
+      }
+      case 'refresh_meta_stop': {
+        refreshCalls.add('refresh_meta_stop');
+        if (_refresh == null ||
+            !(_refresh!['running'] == true || _refresh!['running'] == 1)) {
+          // app/gui.py:3350-3357: остановка без обхода отвечает ok:false
+          // без текста - карточка перечитывает состояние, молчания нет.
+          return <String, Object?>{'ok': false};
+        }
+        final int done = (_refresh!['done'] as num? ?? 0).toInt();
+        final int total = (_refresh!['total'] as num? ?? 0).toInt();
+        final Object errors = _refresh!['errors'] ?? 0;
+        _refresh = <String, Object?>{
+          ..._refresh!, 'running': 0, 'current': '',
+          'summary': 'Остановлено: Метаданные обновлены: $done из $total'
+              ' · ошибок $errors',
+        };
         return <String, Object?>{'ok': true};
       }
       case 'account_import': {
@@ -1019,6 +1093,26 @@ Map<String, Object?> account(String id, {
   String since = '2026-11-16T12:00:00',
 }) =>
     <String, Object?>{'id': id, 'label': label, 'since': since};
+
+/// Снимок `refresh` из poll (app/gui.py:224-227 и 521): running, done,
+/// total, current, errors, summary - сводка после обхода приходит текстом
+/// бэкенка, тест не выдумывает её форму.
+Map<String, Object?> refreshFixture({
+  Object running = 0,
+  Object done = 0,
+  Object total = 0,
+  Object current = '',
+  Object errors = 0,
+  String? summary,
+}) =>
+    <String, Object?>{
+      'running': running,
+      'done': done,
+      'total': total,
+      'current': current,
+      'errors': errors,
+      'summary': summary,
+    };
 
 /// Карточка видео - форма `app/repo.py: video_detail`: колонки строки,
 /// `files[]` (kind, path, missing, format_json строкой) и `playlists[]`.

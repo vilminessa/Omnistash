@@ -44,6 +44,7 @@ import 'account_card.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart' show dialogHint;
 import 'ffmpeg_card.dart';
+import 'refresh_card.dart';
 import 'serve_card.dart';
 import 'storages_card.dart';
 import 'theme.dart';
@@ -83,21 +84,18 @@ const Map<String, String> kFlutterAppliedNotes = <String, String>{
 /// Доступ по HTTPS построен на шаге W3b шаг 2 (`serve_card.dart`),
 /// хранилища - на шаге W3b шаг 3 (`storages_card.dart`), установка ffmpeg -
 /// на шаге W3b шаг 4 (`ffmpeg_card.dart`), аккаунты Google и OAuth - на
-/// шаге W3b шаг 5 (`account_card.dart`).
+/// шаге W3b шаг 5 (`account_card.dart`), метаданные с площадки - на шаге
+/// W3b шаг 6 (`refresh_card.dart`).
 const Set<String> kSettingsWidgetsBuilt = <String>{
-  '_serve_access', '_storages', '_ffmpeg', '_google_account',
+  '_serve_access', '_storages', '_ffmpeg', '_google_account', '_refresh_meta',
 };
 
 /// Заглушки transient-виджетов: каждый называет, что должно войти в
 /// карточку и на какой волне (страж сверяет ключи со схемой и требует
 /// «волна W\d» в тексте - молча «не построено» выглядело бы полным экраном).
-/// Аккаунты Google и OAuth построены на шаге W3b шаг 5 (`account_card.dart`).
+/// Аккаунты Google и OAuth построены на шаге W3b шаг 5 (`account_card.dart`),
+/// метаданные с площадки - на шаге W3b шаг 6 (`refresh_card.dart`).
 const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{
-  '_refresh_meta':
-      'Кнопка «Метаданные с площадки» не построена: волна W3b. Должны войти '
-      'refresh_meta_start/refresh_meta_stop под право sources с ходом '
-      'прогона в poll (поле refresh) - тот же канон, что «Целостность» в '
-      'списке.',
   '_peers':
       'Диалог «Участники» не построен: волна W3c. Должны войти mesh-цели '
       '(peer_profile, nick_search/nick_probe, trust_sas_begin/confirm, '
@@ -1041,9 +1039,15 @@ class _SettingsHomeState extends State<SettingsHome> {
         case 'action':
           // Установка ffmpeg построена на шаге W3b шаг 4 (ffmpeg_card.dart):
           // состояние из poll, качает человек по кнопке (GPL не вшиваем).
+          // Метаданные с площадки построены на шаге W3b шаг 6
+          // (refresh_card.dart): ход из poll полем refresh, цели под sources.
           if (entry['key'] == '_ffmpeg') {
             rows.add(_widgetHeading(entry));
             rows.add(FfmpegCard(facade: widget.facade,
+                actionLabel: entry['actionLabel'] as String));
+          } else if (entry['key'] == '_refresh_meta') {
+            rows.add(_widgetHeading(entry));
+            rows.add(RefreshMetaCard(facade: widget.facade,
                 actionLabel: entry['actionLabel'] as String));
           } else {
             rows.add(_widgetStub(entry));

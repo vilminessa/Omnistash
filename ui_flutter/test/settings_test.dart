@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/account_card.dart';
 import 'package:omnistash_ui/ffmpeg_card.dart';
+import 'package:omnistash_ui/refresh_card.dart';
 import 'package:omnistash_ui/serve_card.dart';
 import 'package:omnistash_ui/settings.dart';
 import 'package:omnistash_ui/storages_card.dart';
@@ -351,6 +352,8 @@ void main() {
         reason: 'карточка ffmpeg не встроена в карточку настроек (§3.7)');
     expect(find.byType(AccountCard), findsOneWidget,
         reason: 'карточка аккаунтов не встроена в карточку настроек (§2)');
+    expect(find.byType(RefreshMetaCard), findsOneWidget,
+        reason: 'карточка метаданных не встроена в карточку настроек (§8)');
     expect(find.textContaining('serve_pair_begin'), findsNothing,
         reason: 'заглушка доступа осталась под построенной карточкой: §5 не виден');
     expect(find.textContaining('storage_enable'), findsNothing,
@@ -359,6 +362,8 @@ void main() {
         reason: 'заглушка ffmpeg осталась под построенной карточкой: §3.7 не виден');
     expect(find.textContaining('account_import'), findsNothing,
         reason: 'заглушка аккаунтов осталась под построенной карточкой: §2 не виден');
+    expect(find.textContaining('refresh_meta_start'), findsNothing,
+        reason: 'заглушка метаданных осталась под построенной карточкой: §8 не виден');
     expect(kSettingsWidgetsBuilt.contains('_serve_access'), true,
         reason: 'построенный виджет доступа не назван в списке построенных');
     expect(kSettingsWidgetsBuilt.contains('_storages'), true,
@@ -367,8 +372,10 @@ void main() {
         reason: 'построенный виджет ffmpeg не назван в списке построенных');
     expect(kSettingsWidgetsBuilt.contains('_google_account'), true,
         reason: 'построенный виджет аккаунтов не назван в списке построенных');
-    expect(kSettingsWidgetsNotBuilt.length, 2,
-        reason: 'заглушек виджетов не 2: построенный виджет имеет заглушку');
+    expect(kSettingsWidgetsBuilt.contains('_refresh_meta'), true,
+        reason: 'построенный виджет метаданных не назван в списке построенных');
+    expect(kSettingsWidgetsNotBuilt.length, 1,
+        reason: 'заглушек виджетов не 1: построенный виджет имеет заглушку');
   });
 
   testWidgets('семантика: флажок назван подписью поля', (tester) async {

@@ -338,8 +338,8 @@ void main() {
     expect(kSettingsWidgetsBuilt.contains('_google_account'), true);
     expect(kSettingsWidgetsNotBuilt.containsKey('_google_account'), false,
         reason: 'построенный виджет имеет заглушку - она пряжет карточку');
-    expect(find.textContaining('не построен'), findsNWidgets(2),
-        reason: 'заглушек виджетов не 2: карточка аккаунтов построена');
+    expect(find.textContaining('не построен'), findsNWidgets(1),
+        reason: 'заглушек виджетов не 1: карточка аккаунтов построена');
     expect(find.textContaining('account_import'), findsNothing,
         reason: 'заглушка аккаунтов осталась под построенной карточкой');
   });

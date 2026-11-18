@@ -101,12 +101,15 @@ DB = ROOT / "app" / "db.py"
 # Шаг W3b шаг 5 добавил карточку аккаунтов (account_card.dart): её подписи -
 # строки app.js и index.html, право пяти целей - SCOPE_OF (accounts), куки -
 # содержимым в запросе и OAuth - браузером машины сервера (§2: окон входа нет).
+# Шаг W3b шаг 6 добавил карточку метаданных (refresh_card.dart): её подписи -
+# строки app.js и index.html, право целей - SCOPE_OF (sources), ход - поле
+# refresh из poll по канонному интервалу, отказ бэкенка не дублируется (§8).
 PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "video_card.dart", "access.dart", "player.dart",
                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                     "tiles.dart", "settings.dart", "serve_card.dart",
                     "storages_card.dart", "ffmpeg_card.dart",
-                    "account_card.dart")
+                    "account_card.dart", "refresh_card.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -2398,6 +2401,182 @@ def account_problems(card_text: str | None = None,
     return problems
 
 
+# -- карточка метаданных с площадки (W3b, шаг 6): канон хода, право и отказ ---------
+
+REFRESH_FILE = LIB / "refresh_card.dart"
+
+# Строки канона обхода метаданных (ui_src/app.js: renderRefresh - span поля
+# и панель хода; сводка запуска - app.js:5033; «Остановить» - index.html:152).
+REFRESH_JS_TEXTS = {
+    "kRefreshRunningPrefix": "идёт ",
+    "kRefreshSlash": " / ",
+    "kRefreshProgressPrefix": "Метаданные ",
+    "kRefreshDot": " · ",
+    "kRefreshErrorsPrefix": "ошибок ",
+    "kRefreshStop": "Остановить",
+    "kRefreshToastPrefix": "Обновление метаданных: ",
+    "kRefreshToastSuffix": " видео",
+}
+
+# Не тексты канона: право сверяется со SCOPE_OF, заглушка непрочитанного
+# хода - факт карточки (страж сверяет источник и запрет обещать прогон).
+REFRESH_NON_TEXT_NAMES = {"kRefreshScope", "kRefreshPending"}
+
+# Отказы бэкенка (app/gui.py): карточка показывает их текстом ответа, а не
+# дублирует строкой у себя - клиент не выдумывает причину (§8).
+REFRESH_BACKEND_REFUSALS = (
+    "Обновление метаданных уже идёт",
+    "Идёт синхронизация - дождитесь, она сама обновит метаданные источников",
+    "Обновлять нечего: площадочных видео нет",
+)
+
+
+def refresh_problems(card_text: str | None = None,
+                     settings_text: str | None = None) -> list[str]:
+    """Карточка метаданных (W3b, шаг 6) сверена с каноном: подписи поля и
+    хода - строки ui_src/app.js, «Остановить» - index.html, право целей -
+    SCOPE_OF (refresh_meta_start и refresh_meta_stop = sources), право
+    подписано до запроса (§4), ход читается из poll полем refresh и
+    перечитывается канонным интервалом, остановка видна только у идущего
+    обхода (канон hidden), отказ бэкенка не дублируется текстом клиента,
+    сводка печатается текстом ответа (§8), непрочитанный ход назван с
+    источником и не обещает завершённый прогон."""
+    if card_text is None:
+        if not REFRESH_FILE.is_file():
+            return ["refresh_card.dart не построен: карточка метаданных "
+                    "(W3b, шаг 6) отсутствует - §8: ход обхода из poll не виден"]
+        card_text = REFRESH_FILE.read_text(encoding="utf-8")
+    settings = (settings_text if settings_text is not None
+                else SETTINGS_FILE.read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    html = HTML.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    problems: list[str] = []
+
+    for name, needle in REFRESH_JS_TEXTS.items():
+        if needle not in flat and needle not in html:
+            problems.append(f"ui_src/app.js или ui_src/index.html не содержит "
+                            f"текст {needle!r} - сверка карточки метаданных "
+                            "потеряла источник канона")
+            continue
+        if dart_text_constant(card_text, name, "refresh_card.dart") != needle:
+            problems.append(f"refresh_card.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют один прогон разными словами")
+
+    # Право целей из карты бэкенка, не с головы клиента (§4).
+    scope = dart_text_constant(card_text, "kRefreshScope", "refresh_card.dart")
+    for target in ("refresh_meta_start", "refresh_meta_stop"):
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - карточка "
+                            "метаданных шлёт цель, которой нет на сервере")
+            continue
+        if required != scope:
+            problems.append(f"цель {target}: право карточки {scope!r} != SCOPE_OF "
+                            f"{required!r} - обход ушёл бы без подписанного права")
+    if "access.has(kRefreshScope)" not in card_text:
+        problems.append("карточка метаданных не подписывает право sources до "
+                        "запроса - обход правил бы строки чужой рукой (§4)")
+    if "'refresh_meta_start'" not in _dart_body(card_text, "_start",
+                                                 "refresh_card.dart"):
+        problems.append("карточка метаданных не проводит refresh_meta_start - "
+                        "кнопка не начала бы обход (app.js:5030)")
+    if "'refresh_meta_stop'" not in _dart_body(card_text, "_stop",
+                                               "refresh_card.dart"):
+        problems.append("карточка метаданных не проводит refresh_meta_stop - "
+                        "обход нельзя остановить (app.js:7323)")
+    if "res['error']" not in card_text:
+        problems.append("карточка метаданных не читает отказ цели - busy и «нечего» "
+                        "выглядели бы успехом (§8)")
+
+    # Ход читается тем же снимком, что у канона (app.js:1115), и перечитывается
+    # канонным интервалом опроса.
+    state_body = _dart_body(card_text, "_readState", "refresh_card.dart")
+    if "'poll'" not in state_body:
+        problems.append("карточка метаданных не читает poll - счётчики были бы "
+                        "выдуманными (§8)")
+    if "res['refresh']" not in state_body:
+        problems.append("карточка метаданных не читает поле refresh из poll - "
+                        "ход прогона потерял источник (app/gui.py:521)")
+    if "Duration(milliseconds: kPollIntervalMs)" not in card_text:
+        problems.append("карточка метаданных не перечитывает ход по канонному "
+                        "интервалу опроса (kPollIntervalMs) - счётчики зависали бы "
+                        "на старом или интервал был бы написан числом из головы")
+
+    # Подпись поля и хода по канону; сводка бэкенка печатается как есть.
+    state_fn = _dart_body(card_text, "refreshStateText", "refresh_card.dart")
+    if "kRefreshRunningPrefix" not in state_fn or "kRefreshSlash" not in state_fn:
+        problems.append("refresh_card.dart: состояние идущего обхода не названо "
+                        "канонным «идёт N / M» (app.js:1307-1308)")
+    if "summary" not in state_fn:
+        problems.append("refresh_card.dart: сводка после обхода не печатается "
+                        "текстом бэкенка - завершение молчало бы (§8)")
+    progress_fn = _dart_body(card_text, "refreshProgressText", "refresh_card.dart")
+    if "kRefreshErrorsPrefix" not in progress_fn or "current" not in progress_fn:
+        problems.append("refresh_card.dart: ход прогона не называет текущую строку "
+                        "и ошибки по канону (app.js:1291-1294)")
+
+    # «Остановить» видна только у идущего обхода (канон hidden по running).
+    if "if (running)" not in card_text:
+        problems.append("карточка метаданных не прячет «Остановить» без идущего "
+                        "обхода - остановка выглядела бы доступной (§8)")
+    if "if (running)\n            TextButton(onPressed: _stop" not in card_text:
+        problems.append("refresh_card.dart: «Остановить» рисуется не под веткой "
+                        "running - остановка была бы видна без обхода "
+                        "(канон hidden, index.html:152)")
+    if "TextButton(onPressed: _stop" not in card_text:
+        problems.append("карточка метаданных не даёт «Остановить» у идущего "
+                        "обхода - прогон нельзя прервать (index.html:152)")
+
+    # Отказы бэкенка текстом ответа, а не строкой клиента (§8): клиент
+    # дублирует причину, если она лежит у него в константе.
+    for refusal in REFRESH_BACKEND_REFUSALS:
+        if refusal in card_text:
+            problems.append(f"refresh_card.dart дублирует отказ бэкенка "
+                            f"{refusal!r} текстом клиента - причину называет "
+                            "ответ сервера, а не карточка (§8)")
+
+    # Непрочитанный ход назван с источником и не обещает прогон.
+    pending = dart_text_constant(card_text, "kRefreshPending", "refresh_card.dart")
+    if "refresh" not in pending:
+        problems.append("refresh_card.dart: подпись «не прочитано» не называет "
+                        "poll поле refresh - пустота выглядела бы прогоном (§8)")
+    if "Метаданные обновлены" in pending:
+        problems.append("refresh_card.dart: подпись непрочитанного хода обещает "
+                        "«Метаданные обновлены» - молчание прочиталось бы итогом")
+    if "liveRegion: true" not in card_text:
+        problems.append("карточка метаданных не live-region - счётчики хода AT не "
+                        "прочитает (канон scan-text и refresh-stop-btn)")
+
+    # Встройка и заглушки.
+    if "RefreshMetaCard" not in settings:
+        problems.append("settings.dart не встраивает RefreshMetaCard - карточка "
+                        "метаданных не видна (§8)")
+    if "import 'refresh_card.dart'" not in settings:
+        problems.append("settings.dart не импортирует refresh_card.dart - встройка "
+                        "карточки метаданных потеряна")
+    if "'_refresh_meta'" not in settings:
+        problems.append("settings.dart не ветвит виджет _refresh_meta - "
+                        "построенная карточка не подключена к ключу схемы")
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", card_text)
+    known = set(REFRESH_JS_TEXTS) | REFRESH_NON_TEXT_NAMES
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"refresh_card.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (строки app.js и index.html) - клиент "
+                        "выдумал текст прогона (§8)")
+    built = dart_string_list(settings, "kSettingsWidgetsBuilt", "settings.dart")
+    stubs = dart_settings_widgets(settings)
+    overlap = sorted(set(built) & set(stubs))
+    if overlap:
+        problems.append(f"settings.dart: виджеты {overlap} построены и имеют заглушку "
+                        "одновременно - заглушка пряжет построенную карточку")
+    if "_refresh_meta" in stubs:
+        problems.append("settings.dart: заглушка метаданных осталась под "
+                        "построенной карточкой - §8 не виден, а заглушка лжёт")
+    return problems
+
+
 # -- ячейки грида, панель выделения и bulk-цели (W2, шаг 4) -------------------------
 
 
@@ -3536,6 +3715,7 @@ def problems() -> list[str]:
     out += storages_problems()
     out += ffmpeg_problems()
     out += account_problems()
+    out += refresh_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     return out
@@ -3616,7 +3796,13 @@ def main(argv: list[str]) -> int:
           f"{dart_text_constant(ACCOUNT_FILE.read_text(encoding='utf-8'), 'kAccountScope', 'account_card.dart')}, "
           "список читается из poll полем account, вход начинается только по явном "
           "нажатии и не возвращается окнами NATIVE, куки - содержимым в запросе, "
-          "значения токенов не печатаются (§8), вход оверлея - «Закрыть» (§3.8)")
+          "значения токенов не печатаются (§8), вход оверлея - «Закрыть» (§3.8); карточка "
+          f"метаданных (W3b шаг 6): подписей {len(REFRESH_JS_TEXTS)} сверено со строками "
+          "app.js и index.html, целей 2 под право "
+          f"{dart_text_constant(REFRESH_FILE.read_text(encoding='utf-8'), 'kRefreshScope', 'refresh_card.dart')}, "
+          "ход читается из poll полем refresh по канонному интервалу, «Остановить» "
+          "видна только у идущего обхода, отказ бэкенка не дублируется текстом "
+          "клиента, сводка печатается текстом ответа (§8)")
     return 0
 
 

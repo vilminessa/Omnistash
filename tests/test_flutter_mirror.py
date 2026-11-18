@@ -97,7 +97,12 @@
     «Аккаунтов нет» до ответа сервера и подпись без источника poll, диалог с
     дефолтом «Добавить куки», поле куков без канонной подписи, цель без
     _gate, потерянная встройка и вернувшаяся заглушка аккаунтов - каждый
-    назван отказом.
+    назван отказом; на шаге W3b шаг 6 - сменённая подпись «идёт », выдуманный
+    текст прогона, дублированный отказ бэкенка текстом клиента (§8), сменённое
+    право целей, «Остановить» вне ветки running, ход из не того поля poll,
+    интервал числом, заглушка хода, обещающая «Метаданные обновлены», подпись
+    без источника poll, потерянная цель остановки, потерянная встройка и
+    вернувшаяся заглушка метаданных - каждый назван отказом.
 """
 
 import pathlib
@@ -497,12 +502,13 @@ class FlutterMirrorTest(unittest.TestCase):
         # PRODUCTION_FILES на шаге 4, tiles.dart - на шаге 4б, settings.dart -
         # на шаге W3а, serve_card.dart - на шаге W3b шаг 2, storages_card.dart -
         # на шаге W3b шаг 3, ffmpeg_card.dart - на шаге W3b шаг 4,
-        # account_card.dart - на шаге W3b шаг 5).
+        # на шаге W3b шаг 5 (`account_card.dart`), метаданные с площадки -
+        # на шаге W3b шаг 6 (`refresh_card.dart`).
         for name in ("video_card.dart", "access.dart", "player.dart",
                      "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                      "tiles.dart", "settings.dart", "serve_card.dart",
                      "storages_card.dart", "ffmpeg_card.dart",
-                     "account_card.dart"):
+                     "account_card.dart", "refresh_card.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -1516,10 +1522,10 @@ class ServeMirrorTest(unittest.TestCase):
     def test_built_serve_widget_under_stub_is_named(self):
         broken = _patch(self.settings,
                         "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_refresh_meta':",
+                        "<String, String>{\n  '_peers':",
                         "const Map<String, String> kSettingsWidgetsNotBuilt = "
                         "<String, String>{\n  '_serve_access':\n"
-                        "      'Карточка доступа не построена: волна W3b.',\n  '_refresh_meta':")
+                        "      'Карточка доступа не построена: волна W3b.',\n  '_peers':")
         problems = mirror.serve_problems(settings_text=broken)
         self.assertTrue(any("пряжет построенную карточку" in line for line in problems),
                         problems)
@@ -1530,7 +1536,7 @@ class ServeMirrorTest(unittest.TestCase):
         broken = _patch(self.settings,
                         "const Set<String> kSettingsWidgetsBuilt = <String>{\n"
                         "  '_serve_access', '_storages', '_ffmpeg', "
-                        "'_google_account',\n};\n", "")
+                        "'_google_account', '_refresh_meta',\n};\n", "")
         problems = mirror.settings_problems(broken)
         self.assertTrue(any("kSettingsWidgetsBuilt" in line for line in problems), problems)
 
@@ -1661,10 +1667,10 @@ class StoragesMirrorTest(unittest.TestCase):
     def test_built_storages_widget_under_stub_is_named(self):
         broken = _patch(self.settings,
                         "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_refresh_meta':",
+                        "<String, String>{\n  '_peers':",
                         "const Map<String, String> kSettingsWidgetsNotBuilt = "
                         "<String, String>{\n  '_storages':\n"
-                        "      'Карточка хранилищ не построена: волна W3b.',\n  '_refresh_meta':")
+                        "      'Карточка хранилищ не построена: волна W3b.',\n  '_peers':")
         problems = mirror.storages_problems(settings_text=broken)
         self.assertTrue(any("пряжет построенную карточку" in line for line in problems),
                         problems)
@@ -1959,14 +1965,166 @@ class AccountMirrorTest(unittest.TestCase):
     def test_account_stub_under_built_card_is_named(self):
         broken = _patch(self.settings,
                         "const Map<String, String> kSettingsWidgetsNotBuilt = "
-                        "<String, String>{\n  '_refresh_meta':",
+                        "<String, String>{\n  '_peers':",
                         "const Map<String, String> kSettingsWidgetsNotBuilt = "
                         "<String, String>{\n  '_google_account':\n"
                         "      'Карточка аккаунтов не построена: волна W3b.',\n"
-                        "  '_refresh_meta':")
+                        "  '_peers':")
         problems = mirror.account_problems(settings_text=broken)
         self.assertTrue(any("заглушка аккаунтов осталась" in line for line in problems),
                         problems)
+        self.assertTrue(any("одновременно" in line
+                            for line in mirror.settings_problems(broken)), problems)
+
+
+class RefreshMirrorTest(unittest.TestCase):
+    """Карточка метаданных (W3b, шаг 6): подписи поля и хода - строки канона
+    app.js и index.html, право целей - SCOPE_OF (sources), ход - поле
+    refresh из poll по канонному интервалу, отказ бэкенка не дублируется
+    текстом клиента (§8), «Остановить» видна только у идущего обхода."""
+
+    def setUp(self) -> None:
+        self.card = mirror.REFRESH_FILE.read_text(encoding="utf-8")
+        self.settings = mirror.SETTINGS_FILE.read_text(encoding="utf-8")
+
+    def test_refresh_card_matches_canonical(self):
+        self.assertEqual(mirror.refresh_problems(), [], mirror.refresh_problems())
+        flat = mirror.js_flat(mirror.JS.read_text(encoding="utf-8"))
+        html = mirror.HTML.read_text(encoding="utf-8")
+        for name, needle in mirror.REFRESH_JS_TEXTS.items():
+            self.assertTrue(needle in flat or needle in html,
+                            f"источник канона потерял текст {needle!r}")
+            self.assertEqual(mirror.dart_text_constant(self.card, name,
+                                                       "refresh_card.dart"),
+                             needle, f"{name} != канон")
+        scope = mirror.dart_text_constant(self.card, "kRefreshScope",
+                                          "refresh_card.dart")
+        for target in ("refresh_meta_start", "refresh_meta_stop"):
+            self.assertEqual(scopes.scope_for(target), scope, target)
+        state_body = mirror._dart_body(self.card, "_readState", "refresh_card.dart")
+        self.assertIn("'poll'", state_body)
+        self.assertIn("res['refresh']", state_body)
+        self.assertIn("Duration(milliseconds: kPollIntervalMs)", self.card)
+        pending = mirror.dart_text_constant(self.card, "kRefreshPending",
+                                            "refresh_card.dart")
+        self.assertIn("refresh", pending)
+        self.assertNotIn("Метаданные обновлены", pending)
+        for refusal in mirror.REFRESH_BACKEND_REFUSALS:
+            self.assertNotIn(refusal, self.card,
+                             f"отказ бэкенка {refusal!r} дублируется клиентом (§8)")
+        self.assertIn("if (running)\n            TextButton(onPressed: _stop",
+                      self.card, "«Остановить» не под веткой running")
+        self.assertIn("liveRegion: true", self.card)
+
+    def test_refresh_action_label_matches_the_schema(self):
+        """Подпись кнопки поля берётся из схемы, а не с головы клиента."""
+        entry = next(f for f in mirror.dart_settings_fields(self.settings)
+                     if f.get("key") == "_refresh_meta")
+        src = next(f for f in settings_schema.FIELDS if f["key"] == "_refresh_meta")
+        self.assertEqual(entry["action"], src["action"])
+        self.assertEqual(entry["actionLabel"], src["action_label"])
+
+    def test_refresh_text_drift_is_named(self):
+        broken = _patch(self.card, "const String kRefreshRunningPrefix = 'идёт ';",
+                        "const String kRefreshRunningPrefix = 'качаем ';")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("kRefreshRunningPrefix" in line for line in problems),
+                        problems)
+
+    def test_invented_refresh_text_is_named(self):
+        broken = self.card + ("\nconst String kRefreshWaitingNote = "
+                              "'ждём ответа площадки';\n")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("kRefreshWaitingNote" in line and "пары" in line
+                            for line in problems),
+                        f"выдуманный текст карточки метаданных не назван: {problems}")
+
+    def test_backend_refusal_duplicated_is_named(self):
+        """§8: причину называет ответ сервера, а не строка клиента."""
+        broken = self.card + ("\nconst String kRefreshBusyNote = "
+                              "'Обновление метаданных уже идёт';\n")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("дублирует отказ бэкенка" in line for line in problems),
+                        problems)
+
+    def test_refresh_scope_drift_is_named(self):
+        broken = _patch(self.card, "const String kRefreshScope = 'sources';",
+                        "const String kRefreshScope = 'server_config';")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("refresh_meta_start" in line and "SCOPE_OF" in line
+                            for line in problems), problems)
+
+    def test_stop_without_running_branch_is_named(self):
+        broken = _patch(self.card,
+                        "          if (running)\n"
+                        "            TextButton(onPressed: _stop,"
+                        " child: const Text(kRefreshStop)),",
+                        "          TextButton(onPressed: _stop,"
+                        " child: const Text(kRefreshStop)),")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("не под веткой running" in line for line in problems),
+                        problems)
+
+    def test_progress_from_wrong_poll_field_is_named(self):
+        broken = _patch(self.card, "      final Object? refresh = res['refresh'];",
+                        "      final Object? refresh = res['logs'];")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("поле refresh" in line for line in problems), problems)
+
+    def test_poll_interval_written_as_number_is_named(self):
+        broken = _patch(self.card, "Duration(milliseconds: kPollIntervalMs)",
+                        "Duration(milliseconds: 500)")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("канонному интервалу" in line for line in problems),
+                        problems)
+
+    def test_pending_promises_finished_run_is_named(self):
+        broken = _patch(self.card,
+                        "    'метаданные не прочитаны - ход прогона пуст до ответа "
+                        "сервера (poll '\n    'поле refresh)'",
+                        "    'Метаданные обновлены: сервер молчит'")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("обещает «Метаданные обновлены»" in line
+                            for line in problems), problems)
+
+    def test_pending_without_source_is_named(self):
+        broken = _patch(self.card,
+                        "    'метаданные не прочитаны - ход прогона пуст до ответа "
+                        "сервера (poll '\n    'поле refresh)'",
+                        "    'метаданные не прочитаны - ход прогона пуст до ответа "
+                        "сервера'")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("не называет poll поле refresh" in line
+                            for line in problems), problems)
+
+    def test_stop_target_missing_is_named(self):
+        broken = _patch(self.card, "'refresh_meta_stop', null);",
+                        "'refresh_meta_start', null);")
+        problems = mirror.refresh_problems(broken)
+        self.assertTrue(any("refresh_meta_stop" in line for line in problems),
+                        problems)
+
+    def test_refresh_wiring_missing_is_named(self):
+        broken = _patch(self.settings,
+                        "rows.add(RefreshMetaCard(facade: widget.facade,\n"
+                        "                actionLabel: entry['actionLabel'] "
+                        "as String));",
+                        "rows.add(_widgetStub(entry));")
+        problems = mirror.refresh_problems(settings_text=broken)
+        self.assertTrue(any("не встраивает RefreshMetaCard" in line
+                            for line in problems), problems)
+
+    def test_refresh_stub_under_built_card_is_named(self):
+        broken = _patch(self.settings,
+                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                        "<String, String>{\n  '_peers':",
+                        "const Map<String, String> kSettingsWidgetsNotBuilt = "
+                        "<String, String>{\n  '_refresh_meta':\n"
+                        "      'Кнопка метаданных не построена: волна W3b.',\n"
+                        "  '_peers':")
+        problems = mirror.refresh_problems(settings_text=broken)
+        self.assertTrue(any("заглушка метаданных осталась" in line
+                            for line in problems), problems)
         self.assertTrue(any("одновременно" in line
                             for line in mirror.settings_problems(broken)), problems)
 
