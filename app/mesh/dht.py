@@ -450,7 +450,17 @@ class DHTNode:
                 mc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 mc.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 mc.bind(("", MULTICAST_PORT))
-                for iface in (local_ip(), "0.0.0.0"):
+                # Порядок важен: сначала 0.0.0.0 - подписка на интерфейс по
+                # умолчанию, тот же, через который уходит multicast-отправка.
+                # На мультидомной Windows (LAN + Tailscale/WSL/virtual)
+                # подписка на конкретный адрес ПЕРВОЙ делает следующую
+                # подписку на 0.0.0.0 невозможной (WinError 10022), а если
+                # исходящий multicast идёт через ДРУГОЙ интерфейс, приём
+                # остаётся глухим: узел не слышит даже своё приветствие
+                # (воспроизведено на живой машине: local_ip=172.16.0.2,
+                # отправка - через 26.201.28.227). local_ip() пробуем
+                # вторым - на обычной машине это тот же интерфейс.
+                for iface in ("0.0.0.0", local_ip()):
                     try:
                         membership = socket.inet_aton(MULTICAST_GROUP) + \
                             socket.inet_aton(iface)

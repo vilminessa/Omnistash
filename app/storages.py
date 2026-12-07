@@ -314,7 +314,7 @@ def set_path(conn, storage_id: str, new_path: str) -> dict:
 
     old = normalize_path(storage["path"])
     conn.commit()
-    conn.execute("BEGIN")
+    conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute("UPDATE storages SET path=?, updated_at=? WHERE id=?",
                      (normalized, now_iso(), storage_id))
@@ -349,7 +349,7 @@ def detach(conn, storage_id: str, keep_trace: bool = True) -> dict:
         return {"error": "Хранилище не найдено"}
 
     conn.commit()
-    conn.execute("BEGIN")
+    conn.execute("BEGIN IMMEDIATE")
     try:
         files_removed = conn.execute(
             "SELECT COUNT(*) n FROM files WHERE storage_id=?",

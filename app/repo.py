@@ -685,9 +685,12 @@ def commit_plan(conn: sqlite3.Connection, snapshot: dict, plan: dict,
     stats = dict(plan["counts"])
     platform = str(snapshot["playlist"].get("platform") or PLATFORM)
 
-    # Явный BEGIN/COMMIT: соединения работают в autocommit (иначе запись
-    # воркера висела бы незакоммиченной и держала лок файла базы).
-    conn.execute("BEGIN")
+    # Явный BEGIN IMMEDIATE/COMMIT: соединения работают в autocommit (иначе
+    # запись воркера висела бы незакоммиченной и держала лок файла базы).
+    # IMMEDIATE - потому что транзакция пишущая: отложенная апгрейдится при
+    # первой записи и на конфликте снимков (другой поток закоммитил после
+    # нашего чтения) получает мгновенный SQLITE_BUSY мимо busy_timeout.
+    conn.execute("BEGIN IMMEDIATE")
     try:
         # --- стадия 1: плейлист -------------------------------------------
         stage("playlist", "active", 0, 1)
@@ -1095,7 +1098,7 @@ def _transaction(conn, work):
     autocommit (isolation_level=None) пишет каждую строку сразу, поэтому
     без транзакции half-way отказ оставил бы группу «наполовину помеченной».
     """
-    conn.execute("BEGIN")
+    conn.execute("BEGIN IMMEDIATE")
     try:
         result = work()
     except BaseException:
