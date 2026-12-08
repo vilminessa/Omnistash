@@ -1278,3 +1278,21 @@ release-бандл 25.5 МБ, сам exe 0.1 МБ, рабочий набор о�
   подтверждения из отмены, канонные тексты); `tests/test_flutter_mirror.py`
   - Ran 218, OK; `tests/test_mesh_net.py::TestSasConfirmationSides` - 3 OK;
   `python tools/run_tests.py` - Ran 1929, OK (skipped=17).
+
+**W3c, юр-гейты - включение mesh через AUP (прогон 08.12.2026):**
+
+- `lib/settings.dart` - `_meshGate`: `legal_state` -> без `aup_accepted_at`
+  диалог правил (`docs/ACCEPTABLE_USE.md`, галка обязательна, вход на
+  отказ) -> `legal_accept {aup: true, first_send: true}` -> подтверждение
+  того, что уходит наружу -> только потом `save_setting mesh_enabled`.
+  Отказ на любом шаге: `_overrides[key] = false`, настройка не пишется.
+- `test/settings_test.dart` - +3 (отказ правил, полный путь с проводкой
+  legal_accept и записью true, уже принятый AUP без повторного диалога).
+  Переключатель получил ключ `switch-<key>` - тест находит поле по схеме,
+  а не по счёту.
+- Названное ограничение: сервер (`save_setting`) не отказывает
+  `mesh_enabled` без AUP - гейт клиентский, как канон JS; серверный гейт -
+  отдельное решение.
+- Меры: `flutter analyze` - No issues found; `flutter test` - 184, все
+  зелёные (было 181); `tests/test_legal_gates.py` - 21 OK;
+  `python tools/run_tests.py` - Ran 1929, OK (skipped=17).

@@ -129,6 +129,7 @@ class FakeFacade implements Facade {
     this.sasBegin,
     this.sasBeginRefusal,
     this.sasConfirmRefusal,
+    this.aupAcceptedAt = '',
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -358,6 +359,11 @@ class FakeFacade implements Facade {
   final Map<String, Object?>? sasBegin;
   final String? sasBeginRefusal;
   final String? sasConfirmRefusal;
+  /// Юр-согласия: дата принятия AUP в legal_state ('' = не приняты) и
+  /// проводка legal_accept - тест сверяет флаги, а не «по ощущению».
+  final String aupAcceptedAt;
+  final List<Map<String, Object?>> legalRequests =
+      <Map<String, Object?>>[];
   final List<Map<String, Object?>> _devices;
   /// Проводка целей панели: имя + тело (nick_search: query; nick_probe:
   /// addr/pubkey; trust_op: op/pubkey/label; device_doctor: pubkey).
@@ -685,6 +691,29 @@ class FakeFacade implements Facade {
           'phase': state['phase'], 'url': state['url'] ?? '',
           'reason': state['reason'] ?? '', 'error': state['error'],
           'configured': oauthConfigured, 'signed_in': state['phase'] == 'done',
+        };
+      }
+      case 'legal_state': {
+        // Форма app/gui.py legal_state: три факта согласий.
+        return <String, Object?>{
+          'ok': true,
+          'aup_accepted_at': aupAcceptedAt,
+          'first_send_accepted': false,
+          'adult_ok': '',
+        };
+      }
+      case 'legal_accept': {
+        // Форма app/gui.py legal_accept: флаги принятия; значения не
+        // выдумываются - тест сверяет проводку.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        legalRequests.add(<String, Object?>{
+          'name': 'legal_accept', 'request': request,
+        });
+        return <String, Object?>{
+          'ok': true,
+          'aup_accepted_at': '2026-12-08T12:00:00',
+          'first_send_accepted': true,
+          'adult_ok': '',
         };
       }
       case 'peer_profile': {

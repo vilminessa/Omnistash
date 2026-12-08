@@ -402,4 +402,74 @@ void main() {
             'прочитал бы галку включённой');
     handle.dispose();
   });
+
+  testWidgets('включение mesh без AUP: диалог правил, отказ не включает',
+      (tester) async {
+    final facade = FakeFacade(scopes: const <String>['read', 'server_config']);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot()))));
+    await _pump(tester);
+    final Finder mesh = find.byKey(const ValueKey<String>('switch-mesh_enabled'));
+    await tester.ensureVisible(mesh);
+    await tester.tap(mesh);
+    await tester.pumpAndSettle();
+    expect(find.text(kLegalAupTitle), findsOneWidget,
+        reason: 'включение mesh без принятых правил не спрашивает AUP');
+    expect(facade.legalRequests, isEmpty,
+        reason: 'согласие записано до решения человека');
+    await tester.tap(find.text(kLegalDecline));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(mesh).value, false,
+        reason: 'отказ правил должен оставить переключатель выключенным');
+    expect(facade.savedSettings.any(
+            (Map<String, Object?> row) => row['key'] == 'mesh_enabled'), false,
+        reason: 'mesh_enabled записан, хотя человек отказался от правил');
+  });
+
+  testWidgets('включение mesh: AUP, подтверждение и запись true',
+      (tester) async {
+    final facade = FakeFacade(scopes: const <String>['read', 'server_config']);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot()))));
+    await _pump(tester);
+    final Finder mesh = find.byKey(const ValueKey<String>('switch-mesh_enabled'));
+    await tester.ensureVisible(mesh);
+    await tester.tap(mesh);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('legal-aup-check')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(kLegalAccept));
+    await tester.pumpAndSettle();
+    expect(facade.legalRequests.single['request'],
+        <String, Object?>{'aup': true, 'first_send': true},
+        reason: 'согласие ушло не канонной формой legal_accept');
+    expect(find.text(kMeshConfirmTitle), findsOneWidget,
+        reason: 'после принятия правил канон показывает, что уходит наружу');
+    await tester.tap(find.text('Продолжить'));
+    await tester.pumpAndSettle();
+    expect(facade.savedSettings.last,
+        <String, Object?>{'key': 'mesh_enabled', 'value': true});
+  });
+
+  testWidgets('AUP уже принят: только подтверждение, отказ не пишет',
+      (tester) async {
+    final facade = FakeFacade(scopes: const <String>['read', 'server_config'],
+        aupAcceptedAt: '2026-12-01T10:00:00');
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot()))));
+    await _pump(tester);
+    final Finder mesh = find.byKey(const ValueKey<String>('switch-mesh_enabled'));
+    await tester.ensureVisible(mesh);
+    await tester.tap(mesh);
+    await tester.pumpAndSettle();
+    expect(find.text(kLegalAupTitle), findsNothing,
+        reason: 'принятые правила не спрашивают повторно');
+    expect(find.text(kMeshConfirmTitle), findsOneWidget);
+    await tester.tap(find.text(kLegalDecline));
+    await tester.pumpAndSettle();
+    expect(facade.savedSettings.any(
+            (Map<String, Object?> row) => row['key'] == 'mesh_enabled'), false);
+    expect(facade.legalRequests, isEmpty,
+        reason: 'уже принятый AUP не переписывается');
+  });
 }

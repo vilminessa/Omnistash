@@ -42,7 +42,7 @@ import 'package:flutter/material.dart';
 import 'access.dart';
 import 'account_card.dart';
 import 'api_client.dart';
-import 'dialog_trap.dart' show dialogHint;
+import 'dialog_trap.dart' show DialogScaffold, DialogTrap, dialogHint;
 import 'ffmpeg_card.dart';
 import 'peers_card.dart';
 import 'refresh_card.dart';
@@ -59,6 +59,30 @@ const String kSettingsIntro =
     'Карточка настроек сервера: окно на этой машине пишет настройки через '
     'save_setting (право server_config), сервер решает право и границы. '
     'Значение пишется только при изменении; отказ называется текстом сервера.';
+
+/// Юр-гейт включения mesh (канон ui_src/app.js:4977-5018): включать
+/// участие можно только после явного согласия с правилами.
+const String kLegalAupTitle = 'Правила использования';
+const String kLegalAupText =
+    'Участие в mesh - это передача файлов ДРУГИМ ЛИЦАМ в рамках ваших '
+    'прав (docs/ACCEPTABLE_USE.md).';
+const String kLegalAupCheck = 'Правила использования приняты';
+const String kLegalAccept = 'Принять';
+const String kLegalDecline = 'Отмена';
+const String kMeshConfirmTitle = 'Включить участие в mesh?';
+const String kMeshConfirmText =
+    'Наружу будут уходить: ваш адрес (когда поднят сервер) и id '
+    'запрашиваемых видео. Метаданные от участников НЕ принимаются никогда - '
+    'только файлы, и те проверяются (sha256, структура, стоп-лист '
+    '«несовпадений»).\n\n'
+    'С роутера также будет запрошен проброс порта (UPnP) - это меняет '
+    'настройки роутера; выключается настройкой «Проброс порта через роутер» '
+    'в этой же секции.\n\n'
+    'Программа один раз разрешит себя в брандмауэр Windows (входящий порт) - '
+    'без него к вам не смогут подключиться; если понадобятся права '
+    'администратора, журнал даст готовую команду.\n\n'
+    'Вы отдаёте файлы только тем, кому они нужны, и только в рамках ваших '
+    'прав (docs/ACCEPTABLE_USE.md).\n\nПродолжить?';
 const String kSaveEnterHint = 'Enter - сохранить значение';
 const String kSecretSetLabel = 'установлен';
 const String kSecretUnsetLabel = 'не установлен';
@@ -833,6 +857,112 @@ class _SettingsHomeState extends State<SettingsHome> {
     }
   }
 
+  /// Юр-гейт включения mesh (канон app.js:4977-5018): без принятых правил
+  /// переключатель остаётся выключенным - сначала AUP, потом подтверждение
+  /// того, что уходит наружу. Отказ на любом шаге возвращает выключатель.
+  Future<void> _meshGate(Map<String, Object?> entry) async {
+    final String key = entry['key'] as String;
+    Map<String, Object?> legal;
+    try {
+      legal = await widget.facade.call('legal_state', null);
+    } on Object catch (error) {
+      setState(() {
+        _refusals[key] = 'не удалось прочитать согласия: $error';
+        _overrides[key] = false;
+      });
+      return;
+    }
+    if ('${legal['aup_accepted_at'] ?? ''}'.isEmpty) {
+      final bool? accepted = await _legalDialog();
+      if (accepted != true) {
+        setState(() => _overrides[key] = false);
+        return;
+      }
+      try {
+        await widget.facade.call('legal_accept',
+            <String, Object?>{'aup': true, 'first_send': true});
+      } on Object catch (error) {
+        setState(() {
+          _refusals[key] = 'согласие не записалось: $error';
+          _overrides[key] = false;
+        });
+        return;
+      }
+    }
+    final bool? proceed = await _meshConfirm();
+    if (proceed != true) {
+      setState(() => _overrides[key] = false);
+      return;
+    }
+    await _save(entry, true);
+  }
+
+  /// Диалог правил: галка обязательна, вход ведёт на отказ (§3.8).
+  Future<bool?> _legalDialog() {
+    bool checked = false;
+    return showDialog<bool>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      builder: (BuildContext dialogContext) => StatefulBuilder(
+        builder: (BuildContext context, StateSetter setDialogState) =>
+            DialogScaffold(
+          title: kLegalAupTitle,
+          exitName: 'decline',
+          showExitIcon: false,
+          body: (BuildContext context, DialogTrap trap) => <Widget>[
+            Text(kLegalAupText,
+                style: Theme.of(context).textTheme.bodyMedium),
+            CheckboxListTile(
+              key: const ValueKey<String>('legal-aup-check'),
+              value: checked,
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              onChanged: (bool? value) =>
+                  setDialogState(() => checked = value ?? false),
+              title: const Text(kLegalAupCheck),
+            ),
+          ],
+          actions: (BuildContext context, DialogTrap trap) => <Widget>[
+            FilledButton(
+                focusNode: trap.node('accept'),
+                onPressed: checked
+                    ? () => Navigator.pop(context, true)
+                    : null,
+                child: const Text(kLegalAccept)),
+            OutlinedButton(focusNode: trap.node('decline'),
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text(kLegalDecline)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Подтверждение включения: что уходит наружу и что меняется на машине.
+  Future<bool?> _meshConfirm() {
+    return showDialog<bool>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      builder: (BuildContext dialogContext) => DialogScaffold(
+        title: kMeshConfirmTitle,
+        exitName: 'decline',
+        showExitIcon: false,
+        body: (BuildContext context, DialogTrap trap) => <Widget>[
+          Text(kMeshConfirmText,
+              style: Theme.of(context).textTheme.bodyMedium),
+        ],
+        actions: (BuildContext context, DialogTrap trap) => <Widget>[
+          FilledButton(focusNode: trap.node('accept'),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Продолжить')),
+          OutlinedButton(focusNode: trap.node('decline'),
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text(kLegalDecline)),
+        ],
+      ),
+    );
+  }
+
   Widget _boolField(Map<String, Object?> entry) {
     final value = boolValue(entry, widget.settings, _overrides);
     return _fieldBlock(entry, Row(
@@ -845,8 +975,11 @@ class _SettingsHomeState extends State<SettingsHome> {
           ),
         ),
         Switch(
+          key: ValueKey<String>('switch-${entry['key']}'),
           value: value,
-          onChanged: (next) => _save(entry, next),
+          onChanged: (next) => entry['key'] == 'mesh_enabled' && next
+              ? _meshGate(entry)
+              : _save(entry, next),
         ),
       ],
     ), inlineLabel: true);

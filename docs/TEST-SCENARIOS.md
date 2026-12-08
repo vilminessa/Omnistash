@@ -102,7 +102,7 @@ H — разработчик/CI.
 
 | ID | Сценарий | Ожидание | Статус |
 |---|---|---|---|
-| S-G1 | Включение mesh без AUP | отказ, переключатель возвращается выключенным | покрыто: `test_legal_gates.py` |
+| S-G1 | Включение mesh без AUP | отказ, переключатель возвращается выключенным | покрыто: `test_legal_gates.py` (JS и Dart: гейт mesh сверяется структурой — `legal_state` → AUP → `legal_accept(aup, first_send)` → возврат переключателя), `settings_test.dart` (3 widget-теста: отказ, принятие, уже принятый AUP) |
 | S-G2 | Первая отправка файла | одноразовое предупреждение, флаг в настройках | покрыто: `test_legal_gates.py` |
 | S-G3 | Редистрибуция exe | LICENSE + Required Notice + THIRD_PARTY_NOTICES + юр-пак | покрыто: `test_release_pack.py`, `test_license_texts.py` |
 | S-G4 | Релиз | лицензии вшиты в exe и рядом; состав сверен по TOC | покрыто: `test_exe_contents.py`, `test_release_pack.py` |
