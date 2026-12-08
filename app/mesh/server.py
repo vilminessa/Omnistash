@@ -5,6 +5,10 @@ sha256 (files.hash) - ничем непроверенным не делимся.
 подписывается нашим ключом на лету (manifest.build), поэтому дата синка
 и хеш всегда свежие относительно базы.
 
+POST /request - канал «друг просит файл у меня как у ретранслятора»:
+подписанный запрос проверяется здесь (ключ, окно 5 минут, лимит тела),
+а решение выдаёт relay.accept (AUP, своя библиотека, квоты, журнал).
+
 Работает в отдельном потоке (ThreadingHTTPServer): соединения участников
 не трогают ни окно, ни очередь. Логи http.server глушим - строки уходят
 в журнал программы самим сервером, а не в stderr.
@@ -16,6 +20,7 @@ import json
 import socket
 import ssl
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from urllib.parse import parse_qs
@@ -28,6 +33,10 @@ from . import pacing
 
 # Отдаём только байты: тела файлов чанками, без чтения в память целиком.
 CHUNK = 256 * 1024
+# Тело /request: подписанный JSON ~400 байт; 64 КиБ - запас на будущие
+# поля, а не транспорт для файлов (файлы идут /file чанками). Больше -
+# 413 с причиной, тело дочитывается и выбрасывается.
+RELAY_MAX_BODY = 64 * 1024
 
 
 class _Server(ThreadingHTTPServer):
@@ -95,6 +104,7 @@ class _Handler(BaseHTTPRequestHandler):
     database = None          # app.db.Database (свое соединение - в потоке)
     max_bytes = 0            # лимит размера файла (0 = без лимита)
     rate_bps = 0             # лимит отдачи в байтах/с (0 = без лимита)
+    settings = staticmethod(lambda: {})   # настройки для relay-политики
 
     def log_message(self, *args) -> None:   # noqa: D102 - в stderr не пишем
         pass
@@ -230,6 +240,122 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 pass
 
+    def do_POST(self) -> None:  # noqa: N802 - имя из http.server
+        path = (self.path or "").partition("?")[0]
+        try:
+            if path == "/request":
+                self._relay_request()
+                return
+            self._error(404, "неизвестный путь")
+        except (BrokenPipeError, ConnectionResetError):
+            pass                             # участник отключился - не беда
+        except Exception as exc:             # noqa: BLE001 - сервер не должен умереть
+            try:
+                self._error(500, f"внутренняя ошибка: {exc}")
+            except Exception:  # noqa: BLE001
+                pass
+
+    # -- relay: подписанный запрос файла ------------------------------------
+
+    def _read_body(self, limit: int) -> tuple[bytes | None, int, str]:
+        """Тело запроса целиком -> (байты, 0, "") или (None, код, причина).
+
+        Больше лимита тело дочитывается и выбрасывается: иначе остаток
+        «съел» бы следующий запрос в том же соединении.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None, 400, "битая длина тела"
+        if length <= 0:
+            return None, 400, "пустое тело запроса"
+        if length > limit:
+            left = length
+            while left > 0:
+                piece = self.rfile.read(min(CHUNK, left))
+                if not piece:
+                    break
+                left -= len(piece)
+            return None, 413, f"тело больше лимита {limit} байт"
+        return self.rfile.read(length), 0, ""
+
+    def _relay_request(self) -> None:
+        """POST /request: друг просит файл у меня как у ретранслятора.
+
+        Тело - подписанный JSON {remote_id, pubkey, size, ts, sig}.
+        Подпись Ed25519 проверяется по заявленному ключу (identity.verify;
+        отпечаток - identity.fingerprint, он же в журнале), ts - секунды
+        UNIX в окне 5 минут (анти-replay). Дальше relay.accept: AUP, своя
+        библиотека, квоты и журнал; ответ называет итог, а не молчит.
+        """
+        from . import identity
+        from . import relay
+
+        raw, code, reason = self._read_body(RELAY_MAX_BODY)
+        if raw is None:
+            self._json(code, {"ok": False, "reason": reason})
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            self._json(400, {"ok": False, "reason": "тело не JSON"})
+            return
+        if not isinstance(payload, dict):
+            self._json(400, {"ok": False, "reason": "тело - не объект"})
+            return
+
+        value = payload.get("remote_id")
+        remote_id = value.strip() if isinstance(value, str) else ""
+        if (not remote_id or len(remote_id) > relay.MAX_REMOTE_ID
+                or any(ch.isspace() or ord(ch) < 32 for ch in remote_id)):
+            self._json(400, {"ok": False, "reason": "пустой/битый remote_id"})
+            return
+        try:
+            size = int(payload.get("size") or 0)
+            ts = int(payload.get("ts") or 0)
+        except (TypeError, ValueError):
+            self._json(400, {"ok": False, "reason": "size/ts - не числа"})
+            return
+        if size < 0 or ts <= 0:
+            self._json(400, {"ok": False, "reason": "size/ts вне диапазона"})
+            return
+        claimed = str(payload.get("pubkey") or "").strip().lower()
+        try:
+            pub_raw = bytes.fromhex(claimed)
+            sig = bytes.fromhex(str(payload.get("sig") or "").strip())
+        except ValueError:
+            pub_raw, sig = b"", b""
+        message = relay.request_message(remote_id, size, ts)
+        if len(pub_raw) != 32 or not identity.verify(pub_raw, message, sig):
+            # Отказ тоже в журнал: запрос назвался ключом - разбор
+            # полезен тому же ключу, а declined квоту не расходует.
+            # requester="-" обязательно: подпись не сошлась, ключ не
+            # доказан, и подделка не должна выглядеть в журнале как
+            # запрос от реального устройства. Заявленный отпечаток -
+            # только в тексте причины.
+            shown = (identity.fingerprint(pub_raw) if len(pub_raw) == 32
+                     else claimed[:16])
+            reason = "подпись запроса не сошлась"
+            if shown:
+                reason += ", заявлен " + shown
+            relay.decline(self.database.conn,
+                          requester="-",
+                          remote_id=remote_id, size=size,
+                          reason=reason)
+            self._json(403, {"ok": False,
+                             "reason": "подпись запроса не сошлась"})
+            return
+        if abs(time.time() - ts) > relay.WINDOW_SECONDS:
+            relay.decline(self.database.conn, requester=claimed,
+                          remote_id=remote_id, size=size,
+                          reason="запрос вне окна 5 минут")
+            self._json(403, {"ok": False, "reason":
+                             "запрос вне окна 5 минут - повторите"})
+            return
+        self._json(200, relay.accept(self.database.conn, requester=claimed,
+                                     remote_id=remote_id, size=size,
+                                     config=self.settings()))
+
     def _send_file(self, remote_id: str, query: str = "") -> None:
         import os
         found = self._find_file(remote_id)
@@ -336,12 +462,15 @@ class PeerServer:
     """HTTPS-сервер участника: start() - фоном, stop() - дожидается."""
 
     def __init__(self, database, port: int = 0, log=None,
-                 max_bytes: int = 0, rate_bps: int = 0):
+                 max_bytes: int = 0, rate_bps: int = 0, settings=None):
         self._database = database
         self._port = int(port)
         self._log = log or (lambda message: None)
         self._max_bytes = int(max_bytes or 0)   # 0 = без лимита
         self._rate_bps = int(rate_bps or 0)     # 0 = без ограничения
+        # Настройки читаются на каждый /request: включение relay и квоты
+        # применяются без перезапуска сервера (как serve_hls_transcode).
+        self._settings = settings or (lambda: {})
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -362,7 +491,8 @@ class PeerServer:
         handler = type("_BoundHandler", (_Handler,),
                        {"database": self._database,
                         "max_bytes": self._max_bytes,
-                        "rate_bps": self._rate_bps})
+                        "rate_bps": self._rate_bps,
+                        "settings": staticmethod(self._settings)})
         httpd = _Server(("0.0.0.0", self._port), handler)
         httpd.daemon_threads = True
         httpd.log = self._log

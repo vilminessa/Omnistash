@@ -18,6 +18,7 @@ from ..mesh import firewall as mesh_firewall
 from ..mesh import mdns as mesh_mdns
 from ..mesh import nat as mesh_nat
 from ..mesh import pacing as mesh_pacing
+from ..mesh import relay as mesh_relay
 from ..mesh import server as mesh_server
 from ..paths import profile_dir
 
@@ -48,7 +49,8 @@ class MeshMixin:
             self._nat_stop()    # проброс старого порта нам больше не нужен
             self._mesh_server = mesh_server.PeerServer(
                 self.db, port, log=self._log,
-                max_bytes=limits[0], rate_bps=limits[1])
+                max_bytes=limits[0], rate_bps=limits[1],
+                settings=self._current_settings)
             self._server_limits = limits
             self._mesh_dht = mesh_dht.DHTNode(
                 log=self._log, port=port,
@@ -64,7 +66,8 @@ class MeshMixin:
                           "переноса")
             self._mesh_server = mesh_server.PeerServer(
                 self.db, self._mesh_port, log=self._log,
-                max_bytes=limits[0], rate_bps=limits[1])
+                max_bytes=limits[0], rate_bps=limits[1],
+                settings=self._current_settings)
             self._server_limits = limits
         if want and bool(config.get("mesh_upnp", True)):
             if self._nat is None or self._nat.port != port:
@@ -218,6 +221,40 @@ class MeshMixin:
         self._log(f"Mesh: запрос файла {remote_id} ({platform}) у сети "
                   "участников (площадка недоступна)")
         return {"ok": True, "remote_id": remote_id}
+
+    def relay_cancel(self, request=None) -> dict:
+        """«Отклонить» relay-запрос: снять строку с очереди, записать declined.
+
+        Снимается только relay-строка: она опознаётся по журналу (была
+        выдача accepted) и по статусу queued - качающееся или скачанное
+        не трогается. Отказ называет причину, в журнал дописывается
+        declined с ней же.
+        """
+        request = request or {}
+        remote_id = str(request.get("remote_id") or "").strip()
+        if not remote_id:
+            return {"ok": False, "reason": "не назван remote_id"}
+        result = mesh_relay.cancel(
+            self.db.conn, remote_id=remote_id,
+            reason=str(request.get("reason") or "отклонено получателем"))
+        if result.get("ok"):
+            self._log(f"Relay: запрос {remote_id} отклонён - снят с очереди")
+        return result
+
+    def relay_journal(self, request=None) -> dict:
+        """Журнал relay: последние решения - выдачи, отказы, квоты.
+
+        requester - фильтр по ключу запросчика, limit - сколько строк
+        (1..1000, по умолчанию 100). Новые сверху.
+        """
+        request = request or {}
+        try:
+            limit = max(1, min(1000, int(request.get("limit") or 100)))
+        except (TypeError, ValueError):
+            limit = 100
+        requester = str(request.get("requester") or "").strip() or None
+        return {"rows": mesh_relay.journal(self.db.conn, requester=requester,
+                                          limit=limit)}
 
     def _mdns_apply(self, config: dict) -> None:
         """Поднять/перенастроить mDNS при включённом участии.

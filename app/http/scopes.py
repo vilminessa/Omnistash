@@ -25,6 +25,7 @@ SCOPE_OF: dict[str, str] = {
     "get_thumb": "read", "get_thumbs": "read", "get_video": "read",
     "language_list": "read", "legal_state": "read", "list_videos": "read",
     "migrate_preview": "read", "platforms_list": "read", "poll": "read",
+    "relay_journal": "read",
     "repack_preview": "read", "site_catalog": "read",
     "site_catalog_cancel": "read", "site_catalog_channels": "read",
     "site_catalog_clear": "read", "site_catalog_more": "read",
@@ -62,8 +63,9 @@ SCOPE_OF: dict[str, str] = {
     "device_doctor": "mesh", "mesh_fetch_stop": "mesh",
     "mesh_fetch_video": "mesh", "mesh_reject": "mesh",
     "mesh_request_video": "mesh", "nick_probe": "mesh", "nick_search": "mesh",
-    "peer_profile": "mesh", "trust_op": "mesh", "trust_sas_begin": "mesh",
-    "trust_sas_confirm": "mesh", "wormhole_receive": "mesh",
+    "peer_profile": "mesh", "relay_cancel": "mesh", "trust_op": "mesh",
+    "trust_sas_begin": "mesh", "trust_sas_confirm": "mesh",
+    "wormhole_receive": "mesh",
     "wormhole_send": "mesh", "wormhole_status": "mesh",
 
     # accounts: аккаунты и OAuth без нативного окна: вход installed-app

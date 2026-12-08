@@ -29,7 +29,7 @@ class RelayCase(GuiCase):
         self.config = {"relay_enabled": True, "relay_daily_mb": 2,
                        "relay_daily_files": 2, "relay_monthly_mb": 0}
         self.own_id = "vid000000001"
-        self.make_own_file(self.own_id)
+        self.own_vid = self.make_own_file(self.own_id)
 
     def patch_aup(self, state):
         patcher = mock.patch("app.legal.state", return_value=state)
@@ -188,3 +188,27 @@ class TestJournal(RelayCase):
         rows = relay.journal(self.conn)
         self.assertEqual(len(rows), 1, "запись старше 90 дней должна уйти")
         self.assertEqual(rows[0]["decision"], "accepted")
+
+
+class TestFacade(RelayCase):
+    """Проводка целей relay_cancel и relay_journal через фасад Api."""
+
+    def test_relay_journal_target(self):
+        self.admit()
+        answer = self.api.relay_journal({"limit": 5})
+        self.assertEqual(len(answer["rows"]), 1)
+        self.assertEqual(answer["rows"][0]["decision"], "accepted")
+
+    def test_relay_cancel_target(self):
+        """«Отклонить» из фасада снимает relay-строку и пишет declined."""
+        self.assertTrue(self.admit()["allowed"])
+        repo.enqueue(self.conn, [self.own_vid])
+        result = self.api.relay_cancel({"remote_id": self.own_id})
+        self.assertTrue(result["ok"], result)
+        status = self.conn.execute(
+            "SELECT status FROM videos WHERE id=?",
+            (self.own_vid,)).fetchone()["status"]
+        self.assertEqual(status, "known")
+        rows = self.api.relay_journal()["rows"]
+        self.assertEqual(rows[0]["decision"], "declined")
+        self.assertEqual(rows[1]["decision"], "accepted")

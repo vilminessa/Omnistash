@@ -20,6 +20,7 @@ from __future__ import annotations
 import http.client
 import json
 import ssl
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
@@ -34,6 +35,7 @@ READ_TIMEOUT = 60.0          # большие файлы читаем чанка
 CHUNK = 256 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_CATALOG_BYTES = 4 * 1024 * 1024
+MAX_REQUEST_BYTES = 64 * 1024     # ответ /request: короткий JSON-итог
 USER_AGENT = "OmnistashMesh/1"
 
 
@@ -201,6 +203,55 @@ def probe(addr: str, expect: str | None = None,
         return str(getattr(conn, "mesh_identity", ""))
     finally:
         conn.close()
+
+
+def relay_request(addr: str, remote_id: str, size: int = 0,
+                  timeout: float = CONNECT_TIMEOUT) -> dict:
+    """POST /request: подписанный запрос файла у участника-ретранслятора.
+
+    Сценарий: у друга нет доступа к площадке - он просит у меня файл,
+    который я как ретранслятор скачаю своей очередью. Подпись Ed25519 по
+    канону relay.request_message (remote_id, size, ts), ts - секунды
+    UNIX: сервер принимает только окно 5 минут (анти-replay), поэтому
+    часы должны идти. Аттестация канала - в _connect до первого байта.
+    Ответ сервера возвращается как есть ({"ok", "state"/"reason"});
+    HTTP-отказ - RuntimeError с причиной из тела.
+    """
+    from . import identity
+    from . import relay
+
+    remote_id = str(remote_id or "").strip()
+    if not remote_id:
+        raise ValueError("нужен remote_id")
+    size = max(0, int(size or 0))
+    ts = int(time.time())
+    message = relay.request_message(remote_id, size, ts)
+    body = json.dumps({
+        "remote_id": remote_id,
+        "pubkey": identity.get_identity()[1].hex(),
+        "size": size,
+        "ts": ts,
+        "sig": identity.sign(message).hex(),
+    }).encode("utf-8")
+    conn = _connect(addr, timeout, None)
+    try:
+        conn.request("POST", "/request", body=body,
+                     headers={"User-Agent": USER_AGENT,
+                              "Content-Type": "application/json"})
+        response = conn.getresponse()
+        raw = response.read(MAX_REQUEST_BYTES)
+        status = response.status
+    finally:
+        conn.close()
+    try:
+        answer = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError(f"ответ /request не JSON (код {status})") from exc
+    if status != 200:
+        reason = (answer.get("reason") if isinstance(answer, dict) else "") \
+            or answer
+        raise RuntimeError(f"участник ответил {status}: {reason}")
+    return answer
 
 
 def sas_begin(addr: str, method: str = "words",

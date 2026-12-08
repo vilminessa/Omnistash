@@ -1233,6 +1233,17 @@ class Api(CoreMixin, LibraryMixin, BulkMixin, CatalogMixin, ServeMixin,
         """
         return super().mesh_reject(request)
 
+    def relay_cancel(self, request=None) -> dict:
+        """«Отклонить» relay-запрос: снять строку с очереди и записать declined.
+
+        Снимается только relay-строка (по журналу), отказ называет причину.
+        """
+        return super().relay_cancel(request)
+
+    def relay_journal(self, request=None) -> dict:
+        """Журнал relay: последние решения - выдачи, отказы, квоты."""
+        return super().relay_journal(request)
+
     # ------------------------------------------------------------------ #
     #  B1: профиль участника и поиск по нику (каталог имён DHT)
     # ------------------------------------------------------------------ #

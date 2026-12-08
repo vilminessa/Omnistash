@@ -17,6 +17,12 @@
 
 Сеть здесь не живёт: модуль - ядро решения, которое relay-сервер вызовет
 перед отдачей байтов. Сценарии - S-D1..S-D5 в docs/TEST-SCENARIOS.md.
+
+Канал запроса (POST /request в app/mesh/server.py) тоже решается здесь:
+request_message - канон подписанного запроса (клиент подписывает то же
+самое), accept - admit + постановка строки в очередь, cancel - «Отклонить»
+(снять relay-строку и записать отказ), decline - запись отказа в журнал
+для решений, принятых до/вне admit.
 """
 
 from __future__ import annotations
@@ -30,6 +36,26 @@ DEFAULT_DAILY_FILES = 10
 DEFAULT_MONTHLY_MB = 20480
 JOURNAL_DAYS = 90
 MIB = 1024 * 1024
+# Окно подписи запроса /request: анти-replay. ts - секунды UNIX, окно
+# симметричное (часы запросчика могут отставать не меньше, чем спешить).
+WINDOW_SECONDS = 300
+# Префикс канона подписи: запрос, подписанный для другого маршрута, не
+# должен сойтись здесь, даже если поля совпали.
+REQUEST_PREFIX = "omnistash-relay-request-v1"
+MAX_REMOTE_ID = 128
+
+
+def request_message(remote_id: str, size: int, ts: int) -> bytes:
+    """Канон подписанного запроса /request: префикс и поля по строкам.
+
+    Подписывается ровно эта строка, а не JSON: порядок ключей и пробелы
+    в теле тогда не важны, а сервер собирает её из уже проверенных полей.
+    remote_id не содержит пробельных символов (проверяется при приёме) -
+    иначе граница полей была бы неоднозначной.
+    """
+    return (f"{REQUEST_PREFIX}\n{remote_id}\n{int(size)}\n{int(ts)}"
+            ).encode("utf-8")
+
 
 
 def _int(config: dict, key: str, default: int) -> int:
@@ -176,7 +202,96 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
         raise
 
 
+def decline(conn, *, requester: str, remote_id: str = "", size: int = 0,
+            reason: str, now: float | None = None) -> None:
+    """Записать отказ в журнал: факт, а не только решение admit.
+
+    Нужен там, где решение принимается ДО/вне политики: запрос отклонён
+    по подписи или окну времени, либо человек снял relay-строку с
+    очереди (relay_cancel). Журнал остаётся единственным источником
+    ответа на «что я решил и почему», а declined не расходует квоту.
+    """
+    now = time.time() if now is None else now
+    try:
+        size = max(0, int(size))
+    except (TypeError, ValueError):
+        size = 0
+    _record(conn, stamp=_stamp(now), requester=str(requester or "-"),
+            remote_id=str(remote_id or ""), size=size,
+            decision="declined", reason=str(reason or ""))
+
+
+def accept(conn, *, requester: str, remote_id: str, size: int,
+           config: dict, now: float | None = None) -> dict:
+    """Валидный запрос: admit -> постановка в очередь -> состояние строки.
+
+    Возвращает {"ok", "reason"?, "state"?, "remote_id"?}. В очередь
+    строка встаёт, только если её там нет: repo.enqueue не трогает
+    скачанное и качающееся, а state честно называет уже наступивший
+    итог (downloaded/downloading/...) вместо выдуманного «queued».
+    Relay-строку потом снимает cancel.
+    """
+    from .. import repo
+
+    decision = admit(conn, requester=requester, remote_id=remote_id,
+                     size=size, config=config, now=now)
+    if not decision["allowed"]:
+        return {"ok": False, "reason": decision["reason"]}
+    row = conn.execute(
+        "SELECT id, status FROM videos WHERE remote_id=? ORDER BY id LIMIT 1",
+        (remote_id,)).fetchone()
+    if row is None:                     # гонка: строку убрали после admit
+        return {"ok": False, "reason": "строки нет в библиотеке"}
+    status = str(row["status"] or "")
+    if status not in ("downloaded", "downloading", "queued"):
+        repo.enqueue(conn, [int(row["id"])])
+        status = str(conn.execute(
+            "SELECT status FROM videos WHERE id=?",
+            (row["id"],)).fetchone()["status"] or status)
+    return {"ok": True, "state": status, "remote_id": remote_id}
+
+
+def cancel(conn, *, remote_id: str, requester: str | None = None,
+           reason: str = "отклонено получателем",
+           now: float | None = None) -> dict:
+    """«Отклонить»: снять relay-строку с очереди и записать declined.
+
+    Очередь не помечает строки источником, поэтому relay-строка
+    опознаётся парой «есть accepted в журнале» + «строка ещё queued»:
+    скачанное, качающееся или поставленное в очередь вручную не
+    трогается - отказ называет причину. Статус возвращается в known
+    (файла локально нет), в журнал дописывается declined.
+    """
+    from .. import repo
+
+    remote_id = str(remote_id or "").strip()
+    if not remote_id:
+        return {"ok": False, "reason": "не назван remote_id"}
+    row = conn.execute(
+        "SELECT id, status FROM videos WHERE remote_id=? ORDER BY id LIMIT 1",
+        (remote_id,)).fetchone()
+    if row is None:
+        return {"ok": False, "reason": "строки нет в библиотеке"}
+    last = conn.execute(
+        "SELECT requester, size FROM relay_journal WHERE remote_id=? "
+        "AND decision='accepted' ORDER BY id DESC LIMIT 1",
+        (remote_id,)).fetchone()
+    if last is None:
+        return {"ok": False, "reason": "relay-запроса по строке не было"}
+    status = str(row["status"] or "")
+    if status != "queued":
+        return {"ok": False,
+                "reason": f"строка не в очереди (статус {status}) - "
+                          "уже качается или скачана"}
+    repo.set_status(conn, [int(row["id"])], "known")
+    decline(conn, requester=str(requester or last["requester"] or "-"),
+            remote_id=remote_id, size=int(last["size"] or 0),
+            reason=reason, now=now)
+    return {"ok": True, "remote_id": remote_id, "reason": reason}
+
+
 def journal(conn, *, requester: str | None = None,
+
             limit: int = 100) -> list[dict]:
     """Последние решения (новые сверху), при желании - одного запросчика."""
     if requester:
