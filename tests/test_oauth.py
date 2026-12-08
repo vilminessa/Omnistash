@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.parse
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -37,6 +38,27 @@ class ProfileCase(unittest.TestCase):
 
     def tokens_file(self) -> Path:
         return paths.google_tokens_path()
+
+    def seed_tokens(self, *, checked_days_ago: float = 0.0,
+                    access: str = "at-cached",
+                    access_valid_for_s: float = 3600.0) -> dict:
+        """Сохранённый вход с заданной давностью проверки и живым кэшем access.
+
+        Пишем через внутренний _write_payload: это тот же формат, что у
+        save_tokens, но с управляемой датой (30 дней иначе не проверить).
+        """
+        oauth.save_tokens("rt-1", scope="s", client_id="cid")
+        tokens = oauth.load_tokens()
+        checked = datetime.now() - timedelta(days=checked_days_ago)
+        expires = datetime.now() + timedelta(seconds=access_valid_for_s)
+        payload = {"refresh_token": tokens["refresh_token"],
+                   "scope": tokens["scope"], "client_id": tokens["client_id"],
+                   "since": tokens["since"],
+                   "checked_at": checked.replace(microsecond=0).isoformat(),
+                   "access_token": access,
+                   "expires_at": expires.replace(microsecond=0).isoformat()}
+        oauth._write_payload(payload)
+        return payload
 
 
 class TestPkce(unittest.TestCase):
@@ -273,15 +295,16 @@ class TestTokenEndpoints(ProfileCase):
 
     def test_access_token_returns_fresh_access(self):
         oauth.save_tokens("rt-1", scope="s", client_id="cid")
-        with mock.patch.object(oauth, "refresh_access_token",
-                               return_value="at-2"):
+        with mock.patch.object(oauth, "refresh_tokens",
+                               return_value={"access_token": "at-2",
+                                             "expires_in": 0}):
             self.assertEqual(oauth.access_token({"oauth_client_id": "cid"}), "at-2")
 
     def test_access_token_invalid_grant_forgets_token(self):
         oauth.save_tokens("rt-old", scope="s", client_id="cid")
-        with mock.patch.object(oauth, "refresh_access_token",
-                               side_effect=oauth.FlowError("bad",
-                                                           kind="invalid_grant")):
+        with mock.patch.object(
+                oauth, "refresh_tokens",
+                side_effect=oauth.FlowError("bad", kind="invalid_grant")):
             with self.assertRaises(oauth.FlowError) as caught:
                 oauth.access_token({"oauth_client_id": "cid"})
         self.assertEqual(caught.exception.kind, "invalid_grant")
@@ -297,8 +320,10 @@ class TestStorageAndForget(ProfileCase):
         saved = oauth.save_tokens("rt", scope="s", client_id="cid")
         self.assertTrue(self.tokens_file().exists())
         self.assertTrue(saved["since"])
-        forget = oauth.forget()
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"")):
+            forget = oauth.forget()
         self.assertTrue(forget["removed"])
+        self.assertTrue(forget["revoked"])
         self.assertFalse(self.tokens_file().exists())
         self.assertFalse(oauth.forget()["removed"])
         self.assertIsNone(oauth.load_tokens())
@@ -326,6 +351,111 @@ class TestStorageAndForget(ProfileCase):
         status = oauth.status({"oauth_client_id": "cid"})
         self.assertTrue(status["signed_in"])
         self.assertNotIn("rt-секрет", str(status))
+
+
+class TestRevokeAndRevalidate(ProfileCase):
+    """Отзыв при «забыть вход» и 30-дневная перепроверка токена (III.E.4)."""
+
+    def _fake_urlopen(self, calls, *, error=None):
+        def fake(request, timeout=None):
+            calls.append(request)
+            if error is not None:
+                raise error
+            return io.BytesIO(b"")
+        return fake
+
+    def test_forget_revokes_at_google_and_removes_locally(self):
+        oauth.save_tokens("rt-secret-1", scope="s", client_id="cid")
+        calls = []
+        with mock.patch("urllib.request.urlopen", self._fake_urlopen(calls)):
+            result = oauth.forget()
+        self.assertTrue(result["removed"])
+        self.assertTrue(result["revoked"], result)
+        self.assertEqual(calls[0].full_url, oauth.REVOKE_ENDPOINT)
+        self.assertIn("token=rt-secret-1", calls[0].data.decode("ascii"))
+        self.assertFalse(self.tokens_file().exists())
+
+    def test_forget_network_failure_still_removes_locally(self):
+        oauth.save_tokens("rt-secret-2", scope="s", client_id="cid")
+        calls = []
+        with mock.patch(
+                "urllib.request.urlopen",
+                self._fake_urlopen(calls,
+                                   error=urllib.error.URLError("нет сети"))):
+            result = oauth.forget()
+        self.assertTrue(calls, "попытка отзыва была, несмотря на отказ")
+        self.assertTrue(result["removed"], "сеть не отменяет локальное удаление")
+        self.assertFalse(result["revoked"])
+        self.assertIn("сеть", result["reason"])
+        self.assertNotIn("rt-secret-2", result["reason"])
+        self.assertFalse(self.tokens_file().exists())
+
+    def test_forget_http_refusal_still_removes_locally(self):
+        oauth.save_tokens("rt-3", scope="s", client_id="cid")
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=http_error(400, b'{"error": "invalid_token"}')):
+            result = oauth.forget()
+        self.assertTrue(result["removed"])
+        self.assertFalse(result["revoked"])
+        self.assertIn("HTTP 400", result["reason"])
+        self.assertFalse(self.tokens_file().exists())
+
+    def test_stale_token_revalidated_and_date_updated(self):
+        before = self.seed_tokens(checked_days_ago=31)
+        with mock.patch.object(
+                oauth, "refresh_tokens",
+                return_value={"access_token": "at-new",
+                              "expires_in": 3600}) as refresh:
+            self.assertEqual(oauth.access_token({"oauth_client_id": "cid"}),
+                             "at-new")
+        refresh.assert_called_once()
+        after = oauth.load_tokens()
+        self.assertNotEqual(after["checked_at"], before["checked_at"],
+                            "дата проверки обязана обновиться")
+        self.assertEqual(after["access_token"], "at-new")
+
+    def test_google_refusal_deletes_data_and_requires_login(self):
+        self.seed_tokens(checked_days_ago=31)
+        with mock.patch.object(
+                oauth, "refresh_tokens",
+                side_effect=oauth.FlowError("invalid_grant",
+                                            kind="invalid_grant")):
+            with self.assertRaises(oauth.FlowError) as caught:
+                oauth.access_token({"oauth_client_id": "cid"})
+        self.assertEqual(caught.exception.kind, "invalid_grant")
+        self.assertIn("войдите заново", str(caught.exception))
+        self.assertFalse(self.tokens_file().exists(),
+                         "Authorized Data после отказа Google удаляются")
+
+    def test_fresh_token_with_live_cache_skips_network(self):
+        self.seed_tokens(checked_days_ago=1)
+        with mock.patch.object(oauth, "refresh_tokens") as refresh:
+            self.assertEqual(oauth.access_token({"oauth_client_id": "cid"}),
+                             "at-cached")
+        refresh.assert_not_called()
+
+    def test_needs_revalidation_bounds(self):
+        now = datetime.now()
+        fresh = {"refresh_token": "rt",
+                 "checked_at": (now - timedelta(days=29)).isoformat()}
+        stale = {"refresh_token": "rt",
+                 "checked_at": (now - timedelta(days=31)).isoformat()}
+        self.assertFalse(oauth.needs_revalidation(fresh, now=now))
+        self.assertTrue(oauth.needs_revalidation(stale, now=now))
+
+    def test_needs_revalidation_legacy_since_fallback(self):
+        now = datetime.now()
+        legacy_old = {"refresh_token": "rt",
+                      "since": (now - timedelta(days=31)).isoformat()}
+        legacy_new = {"refresh_token": "rt",
+                      "since": (now - timedelta(days=1)).isoformat()}
+        self.assertTrue(oauth.needs_revalidation(legacy_old, now=now),
+                        "без checked_at давность берётся из since")
+        self.assertFalse(oauth.needs_revalidation(legacy_new, now=now))
+        self.assertTrue(oauth.needs_revalidation({"refresh_token": "rt"},
+                                                 now=now),
+                        "дат нет - свежесть не доказана")
+        self.assertFalse(oauth.needs_revalidation(None, now=now))
 
 
 class TestNoClientSecretInCode(unittest.TestCase):
