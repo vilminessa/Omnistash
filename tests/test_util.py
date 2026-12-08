@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.util import atomic_write, chunked, read_json, write_json
+from app.util import atomic_write, chunked, read_json, rotate_tail, write_json
 
 
 class TestJsonFiles(unittest.TestCase):
@@ -55,6 +55,44 @@ class TestJsonFiles(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b"\x00\x01\x02")
         self.assertEqual([p.name for p in self.folder.iterdir()],
                          ["blob.bin"])
+
+    def test_atomic_write_cleans_tmp_on_any_failure(self):
+        # Суррогат в строке: UnicodeEncodeError - не OSError, но tmp тоже
+        # не должен остаться (обещание помощника, ревью 72f5683).
+        path = self.folder / "data.json"
+        with self.assertRaises(UnicodeEncodeError):
+            atomic_write(path, "\ud800")
+        self.assertEqual(list(self.folder.iterdir()), [],
+                         "неудачная запись оставила tmp-файл")
+
+
+class TestRotateTail(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "log.txt"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_no_file_is_silent(self):
+        rotate_tail(self.path, max_bytes=10, keep_bytes=5, marker=b"# ")
+        self.assertFalse(self.path.exists())
+
+    def test_exactly_max_is_not_rotated(self):
+        self.path.write_bytes(b"x" * 10)
+        rotate_tail(self.path, max_bytes=10, keep_bytes=5, marker=b"# ")
+        self.assertEqual(self.path.read_bytes(), b"x" * 10)
+
+    def test_tail_is_kept_with_marker(self):
+        self.path.write_bytes(b"0123456789")
+        rotate_tail(self.path, max_bytes=5, keep_bytes=4, marker=b"# ")
+        self.assertEqual(self.path.read_bytes(), b"# 6789")
+
+    def test_keep_larger_than_file_still_rotates(self):
+        # max < size <= keep: раньше seek(-keep) падал и журнал не обрезался.
+        self.path.write_bytes(b"0123456789")
+        rotate_tail(self.path, max_bytes=5, keep_bytes=99, marker=b"# ")
+        self.assertEqual(self.path.read_bytes(), b"# 0123456789")
 
 
 class TestChunked(unittest.TestCase):

@@ -112,6 +112,9 @@ def read_json(path, default=None):
 
     Файл-кэш, реестр или настройки не должны ронять вызывающего своим
     мусором: сбой чтения - это «значения нет», а не исключение.
+    Не-UTF-8 содержимое НЕ глотается: UnicodeDecodeError - это «файл не
+    наш», и вызывающий решает сам (кто-то ловит его отдельно, а
+    настройки не должны молча перезаписать чужой файл дефолтами).
     """
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -123,7 +126,8 @@ def atomic_write(path, data, *, encoding: str = "utf-8") -> None:
     """Записать файл целиком и атомарно: tmp рядом -> replace.
 
     data - str (пишется в encoding) или bytes. Читатель видит либо старый
-    файл, либо новый, но не половину; при сбое временный файл убирается.
+    файл, либо новый, но не половину; при любом сбое (не только OSError:
+    UnicodeEncodeError, KeyboardInterrupt) временный файл убирается.
     """
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
@@ -133,7 +137,7 @@ def atomic_write(path, data, *, encoding: str = "utf-8") -> None:
         else:
             tmp.write_text(data, encoding=encoding)
         os.replace(tmp, path)
-    except OSError:
+    except BaseException:
         try:
             tmp.unlink()
         except OSError:
@@ -163,9 +167,13 @@ def rotate_tail(path, *, max_bytes: int, keep_bytes: int,
         return
     if size <= max_bytes:
         return
+    # keep_bytes больше файла - читаем столько, сколько есть: seek(-keep)
+    # за начало файла иначе бросает OSError, и журнал не обрезался бы
+    # никогда (молча, при каждом запуске).
+    keep = min(keep_bytes, size)
     try:
         with open(path, "rb") as handle:
-            handle.seek(-keep_bytes, os.SEEK_END)
+            handle.seek(-keep, os.SEEK_END)
             tail = handle.read()
         path.write_bytes(marker + tail)
     except OSError:
