@@ -20,6 +20,16 @@
 /// лимитом 100 ид (отказ текстом бэка) и `get_thumb` ->
 /// `{"ok":true,"data":...}` / `{"ok":false,"reason":...}`; вызовы `get_thumbs`
 /// пишутся в `thumbRequests` списком id - тест сверяет батч и коалесинг.
+///
+/// Шаг W3c 3 добавляет каталоги участников в той же форме ответа бэкенда
+/// (app/api/mesh_catalog.py): `catalog_refresh` -> `{"ok":true,"fetched":
+/// [...]}` (отказ - текст в поле `error`), `catalog_list {query}` ->
+/// `{"ok":true,"rows":[...],"origins":[...]}` (строки фильтруются подстрокой
+/// без регистра, как repo.catalog_list), `catalog_restore {remote_id, origin,
+/// addr}` -> `{"ok":true,"title":...}` и `catalog_restore_friend {remote_id,
+/// origin, addr, title}` -> `{"ok":true,"title":...}`. Профиль `peer_profile`
+/// отдаёт `catalogs` из `catalogOrigins`, как app/gui.py. Каждый вызов
+/// пишется в `peerRequests` именем и телом - тест сверяет проводку.
 
 library;
 
@@ -129,6 +139,10 @@ class FakeFacade implements Facade {
     this.sasBegin,
     this.sasBeginRefusal,
     this.sasConfirmRefusal,
+    this.catalogRows = const <Map<String, Object?>>[],
+    this.catalogOrigins = const <Map<String, Object?>>[],
+    this.catalogRefreshFetched = 1,
+    this.catalogRefusal,
     this.aupAcceptedAt = '',
     this.serveState,
     this.serveStateRefusal,
@@ -359,6 +373,15 @@ class FakeFacade implements Facade {
   final Map<String, Object?>? sasBegin;
   final String? sasBeginRefusal;
   final String? sasConfirmRefusal;
+  /// Каталоги участников (W3c шаг 3): строки зеркала формы repo.catalog_list
+  /// (origin, remote_id, title, synced_at, addr, label, own_id/own_status...),
+  /// зеркала профиля (`catalogs` - origin/entries/label...), число
+  /// обновлённых зеркал в ответе catalog_refresh и отказ любой catalog-цели
+  /// текстом в поле error (тот же канон фасада).
+  final List<Map<String, Object?>> catalogRows;
+  final List<Map<String, Object?>> catalogOrigins;
+  final int catalogRefreshFetched;
+  final String? catalogRefusal;
   /// Юр-согласия: дата принятия AUP в legal_state ('' = не приняты) и
   /// проводка legal_accept - тест сверяет флаги, а не «по ощущению».
   final String aupAcceptedAt;
@@ -728,6 +751,7 @@ class FakeFacade implements Facade {
         final Map<String, Object?> profile =
             Map<String, Object?>.from(peerProfile ?? peerFixture());
         profile['devices'] = _devices;
+        profile['catalogs'] = catalogOrigins;
         return profile;
       }
       case 'trust_op': {
@@ -869,6 +893,88 @@ class FakeFacade implements Facade {
           'device': <String, Object?>{'pubkey': request['pubkey'],
                                      'status': 'verified'},
         };
+      }
+      case 'catalog_refresh': {
+        // Форма app/api/mesh_catalog.py catalog_refresh: аргумента нет,
+        // ответ {ok, fetched: [сводки зеркал]}; отказ - текст в error.
+        peerRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (catalogRefusal != null) {
+          return <String, Object?>{'error': catalogRefusal!};
+        }
+        return <String, Object?>{
+          'ok': true,
+          'fetched': <Map<String, Object?>>[
+            for (int i = 0; i < catalogRefreshFetched; i++)
+              <String, Object?>{'addr': '192.168.1.5:38574',
+                'pubkey': 'ab12cd34e567890a',
+                'fingerprint': 'ab12 cd34 e567 890a',
+                'added': 1, 'updated': 0, 'unchanged': 0, 'removed': 0},
+          ],
+        };
+      }
+      case 'catalog_list': {
+        // Форма app/api/mesh_catalog.py catalog_list: {query} на входе,
+        // {ok, rows, origins} на выходе; поиск - подстрока без регистра, как
+        // repo.catalog_list.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': name, 'request': request,
+        });
+        if (catalogRefusal != null) {
+          return <String, Object?>{'error': catalogRefusal!};
+        }
+        final String needle = '${request['query'] ?? ''}'.toLowerCase();
+        final List<Map<String, Object?>> rows = <Map<String, Object?>>[
+          for (final Map<String, Object?> row in catalogRows)
+            if (needle.isEmpty ||
+                '${row['title'] ?? ''}'.toLowerCase().contains(needle) ||
+                '${row['remote_id'] ?? ''}'.toLowerCase().contains(needle))
+              Map<String, Object?>.from(row),
+        ];
+        return <String, Object?>{
+          'ok': true, 'rows': rows, 'origins': catalogOrigins,
+        };
+      }
+      case 'catalog_restore': {
+        // Форма app/api/mesh_catalog.py catalog_restore: {remote_id, origin,
+        // addr}; строки нет в индексе - отказ бэкенка текстом.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': name, 'request': request,
+        });
+        if (catalogRefusal != null) {
+          return <String, Object?>{'error': catalogRefusal!};
+        }
+        final Map<String, Object?> row = catalogRows.firstWhere(
+            (Map<String, Object?> item) =>
+                item['remote_id'] == request['remote_id'],
+            orElse: () => <String, Object?>{});
+        if (row['own_id'] == null) {
+          return <String, Object?>{'error': 'Такой строки нет в вашем '
+              'индексе: сначала добавьте источник и синхронизируйте его'};
+        }
+        return <String, Object?>{
+          'ok': true, 'title': row['title'] ?? request['remote_id'],
+        };
+      }
+      case 'catalog_restore_friend': {
+        // Форма app/api/mesh_catalog.py catalog_restore_friend: {remote_id,
+        // origin, addr, title}; своя строка - отказ «пользуйтесь обычным
+        // восстановлением».
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': name, 'request': request,
+        });
+        if (catalogRefusal != null) {
+          return <String, Object?>{'error': catalogRefusal!};
+        }
+        final bool own = catalogRows.any((Map<String, Object?> item) =>
+            item['remote_id'] == request['remote_id'] && item['own_id'] != null);
+        if (own) {
+          return <String, Object?>{'error': 'Строка есть в вашем индексе - '
+              'пользуйтесь обычным восстановлением'};
+        }
+        return <String, Object?>{'ok': true, 'title': request['title']};
       }
       case 'oauth_forget': {
         accountRequests.add(<String, Object?>{'name': 'oauth_forget'});

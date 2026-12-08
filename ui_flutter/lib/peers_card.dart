@@ -9,12 +9,19 @@
 /// «Отклонить» (§3.8: решение человека, не Enter). Молчания нет (§8):
 /// пустые списки, отказ бэкенка и фазы поиска названы текстом канона.
 ///
-/// Секции, которые ещё не построены, названы с волной, а не промолчаны:
-/// каталоги участников (W3c шаг 3) и разовая передача wormhole (W3c шаг 4) -
-/// их цели в этой карточке не проводятся. SAS-сверка (шаг 2) построена:
+/// Каталоги участников (W3c шаг 3) построены по канону
+/// `catalogSectionHtml`/`catalogRowsHtml` (app.js:1970-2020) и обработчикам
+/// `catalog-refresh`/`catalog-list`/`catalog-restore`/`catalog-friend`
+/// (app.js:7518-7568): «Обновить каталоги» зовёт `catalog_refresh`, поиск -
+/// `catalog_list {query}`, строка восстанавливается `catalog_restore`
+/// (только своя), чужая забирается `catalog_restore_friend` - формы тел
+/// читаются в app/api/mesh_catalog.py. SAS-сверка (шаг 2) построена:
 /// формат выбирается рядом с устройством, показ и подтверждение живут в
 /// панели `SasPanel` (без вложенного диалога - форма отличается от
 /// каннонного `confirm()`, названо в отчёте шага).
+/// Секция, которая ещё не построена, названа с волной, а не промолчана:
+/// разовая передача wormhole (W3c шаг 4) - её цели в этой карточке не
+/// проводятся.
 /// Подписи кнопок подтверждений канон ведёт через `window.confirm`: тело
 /// диалога канонное, кнопки рисует браузер - Dart держит «ОК»/«Отмена»,
 /// это названо расхождением (страж сверяет тело и вход §3.8).
@@ -153,15 +160,45 @@ const String kPeerStatusMdnsOff = 'mDNS: выключен';
 const String kPeerStatusMdnsMissing =
     'mDNS: zeroconf не установлена (pip install zeroconf)';
 
+/// Каталоги участников (канон `catalogSectionHtml`/`catalogRowsHtml`
+/// app.js:1970-2020 и обработчики `catalog-*` app.js:7518-7568): зеркало
+/// подписанных снапшотов, восстановление по СВОЕЙ строке и забор чужой у
+/// друга. Подписи - строки канона, отказы и пустота названы текстом (§8).
+const String kPeerCatalogLabel = 'Каталоги участников';
+const String kPeerCatalogHint =
+    'Что лежит сейчас у участников (их подписанные снапшоты, зеркало с '
+    'версиями строк). Восстановление идёт по вашей строке - чужие '
+    'метаданные не принимаются. ';
+const String kPeerCatalogOriginsPrefix = 'Зеркала: ';
+const String kPeerCatalogOriginsEmpty = 'Пока пусто.';
+const String kPeerCatalogEntriesSuffix = ' строк';
+const String kPeerCatalogRefreshButton = 'Обновить каталоги';
+const String kPeerCatalogQueryPlaceholder = 'поиск по названию/id';
+const String kPeerCatalogSearchButton = 'Искать';
+const String kPeerCatalogRestoreButton = 'Восстановить…';
+const String kPeerCatalogFriendButton = 'Забрать у друга…';
+const String kPeerCatalogEmptyRows =
+    'В зеркалах ничего не найдено (обновите каталоги или измените запрос).';
+const String kPeerCatalogSyncedPrefix = ' · синк ';
+const String kPeerCatalogNotMine = ' · нет в моём индексе';
+const String kPeerCatalogRefreshToast = 'Каталогов обновлено: ';
+const String kPeerCatalogRefreshNetError =
+    'Обновление каталогов не удалось (сеть)';
+const String kPeerCatalogRestoreQuestion =
+    'Восстановить файл у участника?\n\nПуть привычный: манифесты -> '
+    'стоп-лист -> перенос -> sha256 -> структура.';
+const String kPeerCatalogFriendQuestion =
+    'Забрать файл у друга по ЕГО строке?\n\nЭто чужая строка: в ваш '
+    'индекс она НЕ заводится, файл ляжет с пометкой происхождения '
+    '(origin=friend). Хеш берётся из подписанного манифеста друга и '
+    'сверяется по sha256 после переноса.';
+const String kPeerCatalogRestoreToast = 'Запрос у участника запущен: ';
+const String kPeerCatalogFriendToast = 'Забор у друга запущен: ';
+
 /// Названные остаточки карточки (страж требует «волна W\d» и сверяет, что
 /// канонные секции живят в app.js, а цели этих шагов карточка не проводит):
 /// молча «диалог полный» выглядел бы обманом (§8).
 const Map<String, String> kPeerBlocksNotBuilt = <String, String>{
-  'catalogs':
-      'Каталоги участников не построены: волна W3c шаг 3. Должны войти '
-      'catalog_refresh, catalog_list, catalog_restore и '
-      'catalog_restore_friend - зеркало подписанных снапшотов участников, '
-      'восстановление по вашей строке.',
   'wormhole':
       'Разовая передача по коду не построена: волна W3c шаг 4. Должны '
       'войти wormhole_status, wormhole_setup, wormhole_send и '
@@ -169,12 +206,10 @@ const Map<String, String> kPeerBlocksNotBuilt = <String, String>{
       'человека (§3.7).',
 };
 
-/// Цели шагов W3c 3-4, которые эта карточка не проводит (§8: остаток
-/// назван, а не молча вызван).
+/// Цели шага W3c 4, которые эта карточка не проводит (§8: остаток назван,
+/// а не молча вызван).
 const List<String> kPeerNotBuiltTargets = <String>[
-  'catalog_refresh', 'catalog_list',
-  'catalog_restore', 'catalog_restore_friend', 'wormhole_status',
-  'wormhole_setup', 'wormhole_send', 'wormhole_receive',
+  'wormhole_status', 'wormhole_setup', 'wormhole_send', 'wormhole_receive',
 ];
 
 /// Отпечаток по канону `meshFp` (app.js:1899-1906): первые 16 hex-символов
@@ -313,9 +348,15 @@ class _PeersCardState extends State<PeersCard> {
   String _sasError = '';
   String _sasNotice = '';
   bool _sasBusy = false;
+  /// Каталоги (шаг 3): строки зеркала из `catalog_list` (null - ещё не
+  /// искали: канон `peerState.catalogRows` рисует пустоту только после
+  /// поиска) и ход обновления (канон гасит кнопку на время запроса).
+  List<Object?>? _catalogRows;
+  bool _catalogBusy = false;
   StateSetter? _setDialog;
   TextEditingController? _nickField;
   TextEditingController? _queryField;
+  TextEditingController? _catalogQueryField;
   final Map<String, TextEditingController> _labelFields =
       <String, TextEditingController>{};
 
@@ -329,6 +370,8 @@ class _PeersCardState extends State<PeersCard> {
     _nickField = null;
     _queryField?.dispose();
     _queryField = null;
+    _catalogQueryField?.dispose();
+    _catalogQueryField = null;
     super.dispose();
   }
 
@@ -399,8 +442,12 @@ class _PeersCardState extends State<PeersCard> {
     _sasError = '';
     _sasNotice = '';
     _sasBusy = false;
+    _catalogRows = null;
+    _catalogBusy = false;
+    _catalogQueryField?.dispose();
     _nickField = TextEditingController();
     _queryField = TextEditingController();
+    _catalogQueryField = TextEditingController();
     if (!mounted) return;
     // Тот же канон: оверлей открывается сразу, профиль читается асинхронно -
     // до ответа сервера тело называет «Читаю профиль…» (app.js:2053-2054).
@@ -473,6 +520,9 @@ class _PeersCardState extends State<PeersCard> {
                 }
               }
             }
+            // Каталоги участников (шаг 3): канон catalogSectionHtml -
+            // секция после устройств, до поиска (app.js:2001-2020).
+            body.add(_catalogSection(context));
             // SAS-панель: показ и два решения человека (шаг 2). Живёт здесь
             // же, без вложенного диалога - фокусная ловушка одна (§3.8).
             if (_sasResult != null || _sasError.isNotEmpty ||
@@ -486,12 +536,9 @@ class _PeersCardState extends State<PeersCard> {
                 onCancel: _sasCancel,
               ));
             }
-            // Остаточки названы с волной (§8), а не молча: цели шагов 3-4
+            // Остаточки названы с волной (§8), а не молча: цели шага 4
             // здесь не проводятся (страж сверяет это отказом).
-            for (final String caption in <String>[
-              kPeerBlocksNotBuilt['catalogs']!,
-              kPeerBlocksNotBuilt['wormhole']!,
-            ]) {
+            for (final String caption in kPeerBlocksNotBuilt.values) {
               body.add(Semantics(liveRegion: true, label: caption,
                   child: Text(caption,
                       style: Theme.of(context).textTheme.bodySmall)));
@@ -640,6 +687,99 @@ class _PeersCardState extends State<PeersCard> {
     );
   }
 
+  /// Секция каталогов по канону `catalogSectionHtml` (app.js:2001-2020):
+  /// зеркала из профиля (`catalogs`), обновление, поиск и строки. Пустой
+  /// список зеркал назван «Пока пусто.», а не молча (§8).
+  Widget _catalogSection(BuildContext context) {
+    final Map<String, Object?>? profile = _profile;
+    final List<Object?> origins =
+        profile?['catalogs'] as List? ?? const <Object?>[];
+    final String originsText = origins.isEmpty
+        ? kPeerCatalogOriginsEmpty
+        : kPeerCatalogOriginsPrefix +
+            origins.whereType<Map>().map((Map origin) {
+              final Map<String, Object?> o = Map<String, Object?>.from(origin);
+              final String label = '${o['label'] ?? ''}';
+              final String who = label.isNotEmpty ? label : peerFpOf(o['origin']);
+              return '$who$kPeerDot${o['entries'] ?? 0}$kPeerCatalogEntriesSuffix';
+            }).join(kPeerDot);
+    final List<Widget> children = <Widget>[
+      Text(kPeerCatalogLabel, style: Theme.of(context).textTheme.titleSmall),
+      dialogHint(context, '$kPeerCatalogHint$originsText'),
+      Row(
+        children: <Widget>[
+          OutlinedButton(
+            onPressed: _catalogBusy ? null : _catalogRefresh,
+            child: const Text(kPeerCatalogRefreshButton),
+          ),
+          SizedBox(width: kMetrics.s2),
+          Expanded(child: TextField(
+            key: const ValueKey<String>('catalog-query'),
+            controller: _catalogQueryField,
+            maxLength: 80,
+            decoration: InputDecoration(
+              hintText: kPeerCatalogQueryPlaceholder,
+              border: const OutlineInputBorder(),
+            ),
+          )),
+          SizedBox(width: kMetrics.s2),
+          OutlinedButton(
+            onPressed: _catalogList,
+            child: const Text(kPeerCatalogSearchButton),
+          ),
+        ],
+      ),
+    ];
+    final List<Object?>? rows = _catalogRows;
+    if (rows != null) {
+      if (rows.isEmpty) {
+        children.add(Semantics(liveRegion: true, label: kPeerCatalogEmptyRows,
+            child: Text(kPeerCatalogEmptyRows,
+                style: Theme.of(context).textTheme.bodySmall)));
+      } else {
+        // Канон рисует первые 60 строк (app.js:1977 slice(0, 60)): список
+        // не раздувает диалог, остаток достижим поиском.
+        for (final Object? row in rows.take(60)) {
+          if (row is Map) {
+            children.add(
+                _catalogRow(context, Map<String, Object?>.from(row)));
+          }
+        }
+      }
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: kMetrics.s2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+    );
+  }
+
+  /// Строка зеркала по канону `catalogRowsHtml` (app.js:1970-1999): автор
+  /// (метка устройства или отпечаток), дата синка, «нет в моём индексе»;
+  /// своя строка восстанавливается, чужая забирается у друга.
+  Widget _catalogRow(BuildContext context, Map<String, Object?> row) {
+    final String title = '${row['title'] ?? row['remote_id'] ?? ''}';
+    final String label = '${row['label'] ?? ''}';
+    final String who = label.isNotEmpty ? label : peerFpOf(row['origin']);
+    final Object? synced = row['synced_at'];
+    final String syncedText = synced is String && synced.isNotEmpty
+        ? kPeerCatalogSyncedPrefix +
+            (synced.length > 10 ? synced.substring(0, 10) : synced)
+        : '';
+    final bool own = row['own_id'] != null;
+    return Padding(
+      padding: EdgeInsets.only(top: kMetrics.s2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
+        Text(title, style: Theme.of(context).textTheme.bodyMedium),
+        Text('$who$syncedText${own ? '' : kPeerCatalogNotMine}',
+            style: Theme.of(context).textTheme.bodySmall),
+        OutlinedButton(
+          onPressed: own ? () => _catalogRestore(row) : () => _catalogFriend(row),
+          child: Text(own ? kPeerCatalogRestoreButton : kPeerCatalogFriendButton),
+        ),
+      ]),
+    );
+  }
+
   Widget _searchResults(BuildContext context) {
     final List<Widget> parts = <Widget>[];
     if (_results.isEmpty) {
@@ -784,6 +924,113 @@ class _PeersCardState extends State<PeersCard> {
     }
   }
 
+  /// «Обновить каталоги» по канону app.js:7518-7531: право mesh до запроса,
+  /// кнопка гаснет на время хода; отказ назван текстом бэкенка, успех -
+  /// сводкой «Каталогов обновлено: N» и перечитыванием профиля (канон
+  /// openPeerOverlay), сбой сети - канонной подписью с причиной (§8).
+  Future<void> _catalogRefresh() async {
+    if (!await _gate(kPeerScope)) return;
+    _updateDialog(() {
+      _catalogBusy = true;
+      _dialogNotice = '';
+    });
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call('catalog_refresh', null);
+      final Object? refusal = res['error'];
+      _updateDialog(() {
+        _catalogBusy = false;
+        if (refusal is String && refusal.isNotEmpty) {
+          _dialogNotice = refusal;
+        } else {
+          final List<Object?> fetched =
+              res['fetched'] as List? ?? const <Object?>[];
+          _dialogNotice = '$kPeerCatalogRefreshToast${fetched.length}';
+        }
+      });
+      if (refusal == null) await _reloadProfile();
+    } on ApiFailure catch (failure) {
+      _updateDialog(() {
+        _catalogBusy = false;
+        _dialogNotice = '$kPeerCatalogRefreshNetError · ${failure.reason}';
+      });
+    }
+  }
+
+  /// Поиск по зеркалам по канону app.js:7533-7541: тело {query}; пустой
+  /// ответ и пустой список названы подписью «В зеркалах ничего не найдено…»
+  /// (§8), отказ - текстом бэкенка.
+  Future<void> _catalogList() async {
+    if (!await _gate(kPeerScope)) return;
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          'catalog_list',
+          <String, Object?>{'query': _catalogQueryField?.text ?? ''});
+      final Object? refusal = res['error'];
+      _updateDialog(() {
+        if (refusal is String && refusal.isNotEmpty) {
+          _dialogNotice = refusal;
+          _catalogRows = const <Object?>[];
+        } else {
+          _catalogRows = res['rows'] as List? ?? const <Object?>[];
+        }
+      });
+    } on ApiFailure catch (failure) {
+      _updateDialog(() => _dialogNotice = failure.reason);
+    }
+  }
+
+  /// Восстановление СВОЕЙ строки по канону app.js:7558-7568: вопрос канона,
+  /// право mesh до запроса, тело {remote_id, origin, addr} (форма
+  /// app/api/mesh_catalog.py: catalog_restore), успех назван сводкой.
+  Future<void> _catalogRestore(Map<String, Object?> row) async {
+    if (!await _ask(kPeerCatalogRestoreButton, kPeerCatalogRestoreQuestion)) {
+      return;
+    }
+    if (!await _gate(kPeerScope)) return;
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          'catalog_restore', <String, Object?>{
+        'remote_id': '${row['remote_id'] ?? ''}',
+        'origin': '${row['origin'] ?? ''}',
+        'addr': '${row['addr'] ?? ''}',
+      });
+      final Object? refusal = res['error'];
+      _updateDialog(() => _dialogNotice = refusal is String && refusal.isNotEmpty
+          ? refusal
+          : '$kPeerCatalogRestoreToast${res['title'] ?? ''}');
+    } on ApiFailure catch (failure) {
+      _updateDialog(() => _dialogNotice = failure.reason);
+    }
+  }
+
+  /// Забор ЧУЖОЙ строки у друга по канону app.js:7542-7556: тело
+  /// {remote_id, origin, addr, title} (форма app/api/mesh_catalog.py:
+  /// catalog_restore_friend), вопрос канона предупреждает, что строка в
+  /// индекс не заводится.
+  Future<void> _catalogFriend(Map<String, Object?> row) async {
+    if (!await _ask(kPeerCatalogFriendButton, kPeerCatalogFriendQuestion)) {
+      return;
+    }
+    if (!await _gate(kPeerScope)) return;
+    final String title = '${row['title'] ?? row['remote_id'] ?? ''}';
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          'catalog_restore_friend', <String, Object?>{
+        'remote_id': '${row['remote_id'] ?? ''}',
+        'origin': '${row['origin'] ?? ''}',
+        'addr': '${row['addr'] ?? ''}',
+        'title': title,
+      });
+      final Object? refusal = res['error'];
+      _updateDialog(() => _dialogNotice = refusal is String && refusal.isNotEmpty
+          ? refusal
+          : '$kPeerCatalogFriendToast${res['title'] ?? ''}');
+    } on ApiFailure catch (failure) {
+      _updateDialog(() => _dialogNotice = failure.reason);
+    }
+  }
+
   Future<void> _trustOp(String op, String pubkey, String? label) async {
     if (!await _gate(kPeerScope)) return;
     final Map<String, Object?> request = <String, Object?>{
@@ -880,10 +1127,10 @@ class _PeersCardState extends State<PeersCard> {
     });
   }
 
-  /// Подтверждение по канону `window.confirm`: тело - канонный вопрос,
-  /// вход диалога - «Отклонить» (§3.8: разрушительное решение не по Enter).
-  Future<void> _confirmQuestion(String title, String question,
-      String op, String pubkey) async {
+  /// Вопрос канона общим диалогом §3.8: тело - канонный вопрос, вход
+  /// диалога - «Отклонить» (разрушительное решение не по Enter). Возвращает
+  /// решение человека; отмена и выход дают false.
+  Future<bool> _ask(String title, String question) async {
     final bool? accepted = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => DialogScaffold(
@@ -903,7 +1150,14 @@ class _PeersCardState extends State<PeersCard> {
         ],
       ),
     );
-    if (accepted == true) await _trustOp(op, pubkey, null);
+    return accepted == true;
+  }
+
+  /// Подтверждение по канону `window.confirm`: тело - канонный вопрос,
+  /// вход диалога - «Отклонить» (§3.8: разрушительное решение не по Enter).
+  Future<void> _confirmQuestion(String title, String question,
+      String op, String pubkey) async {
+    if (await _ask(title, question)) await _trustOp(op, pubkey, null);
   }
 
   /// Отчёт диагностики: канон ведёт его тем же confirm; текст отчёта
