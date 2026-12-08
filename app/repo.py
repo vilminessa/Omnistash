@@ -16,14 +16,13 @@ import json
 import os
 import re
 import sqlite3
-from collections import Counter
 from pathlib import Path
 
 from . import platforms as platforms_mod
 from . import storages as storages_mod
 from .db import MEDIA_KINDS, STATUSES, SYNC_MODES
 from .metadata import PLATFORM, local_key, video_key
-from .util import SIDECAR_SUFFIX, now_iso
+from .util import SIDECAR_SUFFIX, chunked, now_iso
 
 # Подписи статусов для таблицы и карточки.
 STATUS_LABELS = {
@@ -38,13 +37,6 @@ STATUS_LABELS = {
 
 KIND_LABELS = {"uploads": "загрузки канала", "remote": "плейлист",
                "local": "подборка", "mix": "микс"}
-
-_CHUNK = 400  # меньше лимита SQLite на ?-параметры, с запасом
-
-
-def _chunks(seq, size: int = _CHUNK):
-    for start in range(0, len(seq), size):
-        yield seq[start:start + size]
 
 
 def _media_kind_value(data: dict) -> str | None:
@@ -293,7 +285,7 @@ def collection_add(conn: sqlite3.Connection, collection_id: int,
     stamp = now_iso()
     added = 0
     offset = 0
-    for chunk in _chunks(ids):
+    for chunk in chunked(ids):
         cursor = conn.executemany(
             "INSERT OR IGNORE INTO collection_items "
             "(collection_id, video_id, position, added_at) "
@@ -315,7 +307,7 @@ def collection_remove(conn: sqlite3.Connection, collection_id: int,
     cid = int(collection_id)
     ids = _dedupe_ids(video_ids)
     removed = 0
-    for chunk in _chunks(ids):
+    for chunk in chunked(ids):
         marks = ",".join("?" * len(chunk))
         cursor = conn.execute(
             f"DELETE FROM collection_items WHERE collection_id=? "
@@ -514,7 +506,7 @@ def set_status(conn: sqlite3.Connection, video_ids, status: str) -> int:
         raise ValueError(f"неизвестный статус {status!r}")
     changed = 0
     now = now_iso()
-    for chunk in _chunks([int(v) for v in video_ids]):
+    for chunk in chunked([int(v) for v in video_ids]):
         marks = ",".join("?" * len(chunk))
         cur = conn.execute(
             f"UPDATE videos SET status=?, updated_at=? WHERE id IN ({marks})",
@@ -543,7 +535,7 @@ def enqueue(conn: sqlite3.Connection, video_ids,
     changed = 0
     now = now_iso()
     audio_sql = "" if include_audio else " AND media_kind<>'audio'"
-    for chunk in _chunks([int(v) for v in video_ids]):
+    for chunk in chunked([int(v) for v in video_ids]):
         marks = ",".join("?" * len(chunk))
         cur = conn.execute(
             f"""UPDATE videos SET status='queued', updated_at=?,
@@ -575,7 +567,7 @@ def plan_diff(conn: sqlite3.Connection, snapshot: dict) -> dict:
     # 1. Что уже есть в индексе: видео одним запросом, каналы - вторым.
     remote_ids = [e["remote_id"] for e in entries if e.get("remote_id")]
     known_ids: set[str] = set()
-    for chunk in _chunks(remote_ids):
+    for chunk in chunked(remote_ids):
         marks = ",".join("?" * len(chunk))
         rows = conn.execute(
             f"SELECT id, key FROM videos WHERE key IN ({marks})",
@@ -588,7 +580,7 @@ def plan_diff(conn: sqlite3.Connection, snapshot: dict) -> dict:
         if isinstance(ref, dict) and ref.get("remote_id"):
             channel_refs.setdefault(ref["remote_id"], ref)
     known_channels: set[str] = set()
-    for chunk in _chunks(list(channel_refs)):
+    for chunk in chunked(list(channel_refs)):
         marks = ",".join("?" * len(chunk))
         rows = conn.execute(
             f"SELECT remote_id FROM channels WHERE platform=? AND remote_id IN ({marks})",
@@ -1063,7 +1055,7 @@ def _video_rows_by_id(conn, video_ids) -> dict[int, dict]:
     """
     ids = sorted({int(v) for v in video_ids})
     out: dict[int, dict] = {}
-    for chunk in _chunks(ids):
+    for chunk in chunked(ids):
         marks = ",".join("?" * len(chunk))
         for row in conn.execute(
             f"""SELECT v.id, v.title, v.status, v.platform, v.user_tags,
@@ -1255,7 +1247,7 @@ def bulk_delete_rows(conn, video_ids) -> dict:
     removed = 0
 
     covers: list[str] = []
-    for chunk in _chunks(ids):
+    for chunk in chunked(ids):
         marks = ",".join("?" * len(chunk))
         for row in conn.execute(
                 f"SELECT path FROM files WHERE kind='thumbnail' "
@@ -1264,7 +1256,7 @@ def bulk_delete_rows(conn, video_ids) -> dict:
 
     def write():
         nonlocal removed
-        for chunk in _chunks(ids):
+        for chunk in chunked(ids):
             marks = ",".join("?" * len(chunk))
             cursor = conn.execute(
                 f"DELETE FROM videos WHERE id IN ({marks})", chunk)
@@ -2140,14 +2132,6 @@ def enqueue_playlist(conn: sqlite3.Connection, playlist_id: int,
               AND v.status IN ('known','failed')""",
         (playlist_id,)).fetchall()
     return enqueue(conn, [row["id"] for row in rows], storage_id=storage_id)
-
-
-def status_breakdown(conn: sqlite3.Connection) -> list[tuple[str, int]]:
-    """[(статус, сколько)] для панели фильтров (всегда полный список)."""
-    counts = Counter({s: 0 for s in STATUSES})
-    for row in conn.execute("SELECT status, COUNT(*) n FROM videos GROUP BY status"):
-        counts[row["status"]] = row["n"]
-    return [(s, counts[s]) for s in STATUSES]
 
 
 def video_id_by_key(conn: sqlite3.Connection, key: str) -> int | None:

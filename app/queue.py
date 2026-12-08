@@ -142,6 +142,25 @@ class DownloadWorker:
         """
         return storages.resolve_for_row(conn, row, settings)
 
+    def _fail(self, conn, row: dict, error: str | None = None, *,
+              log_text: str | None = None, bot_hint: bool = False) -> None:
+        """Пометить строку упавшей: статус, причина, счётчик и строка журнала.
+
+        Один хвост на все отказы загрузки: без него счётчик failed и
+        last_error легко разъезжаются между ветками.
+        """
+        repo.set_status(conn, [row["id"]], "failed")
+        if error is not None:
+            repo.set_last_error(conn, row["id"], error)
+        with self._lock:
+            self._state["failed"] += 1
+            if bot_hint:
+                # Площадка просит сессию/подтверждение человека -
+                # подсказываем про аккаунт и токен (гаснет, как только
+                # куки или подтверждение появятся).
+                self._state["bot_hint"] = True
+        self._log(log_text or f"Ошибка: {row['title'] or row['key']} - {error}")
+
     def _download_one(self, conn, row: dict, settings: dict) -> None:
         if not self._ffmpeg_warned and not downloader.find_ffmpeg():
             # Без ffmpeg склейки и субтитров в файл не будет, а перекодировка
@@ -166,11 +185,7 @@ class DownloadWorker:
                       "Python; установите: pip install curl_cffi")
         target, error = self._resolve_target(conn, row, settings)
         if error:
-            repo.set_status(conn, [row["id"]], "failed")
-            repo.set_last_error(conn, row["id"], error)
-            with self._lock:
-                self._state["failed"] += 1
-            self._log(f"Ошибка: {row['title'] or row['key']} - {error}")
+            self._fail(conn, row, error)
             return
 
         repo.set_status(conn, [row["id"]], "downloading")
@@ -244,16 +259,8 @@ class DownloadWorker:
                 self._log(f"Удалено на площадке: "
                           f"{row['title'] or row['key']} - {result['error']}")
                 return
-            repo.set_status(conn, [row["id"]], "failed")
-            repo.set_last_error(conn, row["id"], result["error"])
-            with self._lock:
-                self._state["failed"] += 1
-                if needs_login or kind == "bot":
-                    # Площадка просит сессию/подтверждение человека -
-                    # подсказываем про аккаунт и токен (гаснет, как только
-                    # куки или подтверждение появятся).
-                    self._state["bot_hint"] = True
-            self._log(f"Ошибка: {row['title'] or row['key']} - {result['error']}")
+            self._fail(conn, row, result["error"],
+                       bot_hint=needs_login or kind == "bot")
             return
 
         recorded = 0
@@ -268,10 +275,9 @@ class DownloadWorker:
             recorded += 1
         # record_file(kind='video') сам переводит запись в downloaded.
         if not any(kind == "video" for _path, kind in result.get("files") or []):
-            repo.set_status(conn, [row["id"]], "failed")
-            with self._lock:
-                self._state["failed"] += 1
-            self._log(f"Файл не найден после загрузки: {row['title'] or row['key']}")
+            self._fail(conn, row,
+                       log_text=f"Файл не найден после загрузки: "
+                                f"{row['title'] or row['key']}")
             return
 
         with self._lock:

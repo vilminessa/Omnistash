@@ -35,7 +35,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import secrets
 import threading
 import urllib.error
@@ -46,7 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import google_auth
 from .paths import google_tokens_path
-from .util import clean_text, now_iso, to_text
+from .util import atomic_write, clean_text, now_iso, to_text
 
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
@@ -270,9 +269,7 @@ def save_tokens(refresh_token: str, *, scope: str, client_id: str) -> dict:
                                 .encode("utf-8"))
     path = google_tokens_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(blob)
-    os.replace(tmp, path)
+    atomic_write(path, blob)
     return {"since": payload["since"], "scope": scope}
 
 

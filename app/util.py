@@ -8,9 +8,12 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import unicodedata
 from datetime import datetime
+from pathlib import Path
 
 # Имя sidecar-файла рядом с видео: "video.mp4" -> "video.post.json".
 # Общий для загрузчика (пишет), сканера (читает) и репозитория (удаляет
@@ -91,6 +94,84 @@ def to_text(value) -> str | None:
     return text or None
 
 
+CHUNK_SIZE = 400  # меньше лимита SQLite на ?-параметры, с запасом
+
+
+def chunked(seq, size: int = CHUNK_SIZE):
+    """Часть последовательности не длиннее size (IN (...) пачками)."""
+    for start in range(0, len(seq), size):
+        yield seq[start:start + size]
+
+
+# ---------------------------------------------------------------------- #
+#  Файлы: чтение JSON с fallback и атомарная запись (tmp -> replace)
+# ---------------------------------------------------------------------- #
+
+def read_json(path, default=None):
+    """JSON из файла UTF-8; нет файла или битый JSON - default.
+
+    Файл-кэш, реестр или настройки не должны ронять вызывающего своим
+    мусором: сбой чтения - это «значения нет», а не исключение.
+    """
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def atomic_write(path, data, *, encoding: str = "utf-8") -> None:
+    """Записать файл целиком и атомарно: tmp рядом -> replace.
+
+    data - str (пишется в encoding) или bytes. Читатель видит либо старый
+    файл, либо новый, но не половину; при сбое временный файл убирается.
+    """
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        if isinstance(data, bytes):
+            tmp.write_bytes(data)
+        else:
+            tmp.write_text(data, encoding=encoding)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def write_json(path, data, *, indent: int | None = None,
+               ensure_ascii: bool = False) -> None:
+    """Атомарная запись JSON (см. atomic_write); отступ - как у вызывающего."""
+    atomic_write(path, json.dumps(data, ensure_ascii=ensure_ascii,
+                                  indent=indent))
+
+
+def rotate_tail(path, *, max_bytes: int, keep_bytes: int,
+                marker: bytes) -> None:
+    """Обрезать журнал до хвоста, если он разросся больше max_bytes.
+
+    Сверху остаётся marker + последние keep_bytes: старые записи не жалко,
+    а последние - то, ради чего журнал читают. Нет файла или не пишется -
+    молча выходим (журнал не должен валить вызывающего).
+    """
+    path = Path(path)
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return
+    if size <= max_bytes:
+        return
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(-keep_bytes, os.SEEK_END)
+            tail = handle.read()
+        path.write_bytes(marker + tail)
+    except OSError:
+        pass
+
+
 def clean_text(value) -> str:
     """Текст без ANSI-escape'ов ([0;31m и подобные).
 
@@ -151,18 +232,6 @@ def human_size(size) -> str:
     if index == 0:
         return f"{int(left)} {units[0]}"
     return f"{left:.1f} {units[index]}"
-
-
-def human_duration(seconds) -> str:
-    """Секунды -> «1:23:45» (для таблицы библиотеки)."""
-    total = to_int(seconds)
-    if total is None or total < 0:
-        return "-"
-    hours, rest = divmod(total, 3600)
-    minutes, secs = divmod(rest, 60)
-    if hours:
-        return f"{hours}:{minutes:02d}:{secs:02d}"
-    return f"{minutes}:{secs:02d}"
 
 
 def sanitize_name(name: str, limit: int = 150) -> str:

@@ -24,12 +24,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import os
 import socket
 import threading
 import time
 
+from ..util import read_json, write_json
 from . import bencode, identity
 
 NODE_ID_LEN = 20
@@ -196,8 +196,8 @@ def load_peers(path: str) -> list:
     """Загрузка живых контактов из профиля: продолжаем сеть, а не
     начинаем каждый запуск с нуля."""
     try:
-        data = json.loads(open(path, encoding="utf-8").read())
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        data = read_json(path) or {}
+    except UnicodeDecodeError:
         return []
     out = []
     for item in (data.get("peers") or [])[:PEER_LIMIT]:
@@ -219,10 +219,7 @@ def save_peers(path: str, contacts) -> None:
         {"node": c.node.hex(), "host": c.host, "port": c.port}
         for c in contacts[:PEER_LIMIT]]}
     try:
-        tmp = path + ".tmp"
-        open(tmp, "w", encoding="utf-8").write(
-            json.dumps(payload, ensure_ascii=False))
-        os.replace(tmp, path)
+        write_json(path, payload)
     except OSError:
         pass
 

@@ -29,7 +29,6 @@ plaintext - пренебрежимо против файлов в МБ/ГБ): TL
 from __future__ import annotations
 
 import datetime
-import json
 import ssl
 import threading
 from pathlib import Path
@@ -42,6 +41,7 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import NameOID
 
 from ..paths import profile_dir
+from ..util import read_json, write_json
 
 # OID проекта в частной дуге private-enterprise (1.3.6.1.4.1):
 # значение - аттестация SPKI (см. модуль).
@@ -208,12 +208,17 @@ def _load() -> dict:
     global _pins
     if _pins is not None:
         return _pins
-    try:
-        data = json.loads(_pins_path().read_text(encoding="utf-8"))
-        _pins = data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        _pins = {}
+    data = read_json(_pins_path())
+    _pins = data if isinstance(data, dict) else {}
     return _pins
+
+
+def _save(pins: dict) -> None:
+    """Записать кэш пинов атомарно; недоступный профиль не валит вызов."""
+    try:
+        write_json(_pins_path(), pins, indent=1)
+    except OSError:
+        pass                    # профиль недоступен - пин живёт в памяти
 
 
 def pin_get(addr: str) -> str:
@@ -227,12 +232,7 @@ def pin_set(addr: str, pubkey_hex: str) -> None:
         if pins.get(addr) == pubkey_hex:
             return
         pins[addr] = pubkey_hex
-        try:
-            _pins_path().write_text(
-                json.dumps(pins, indent=1, ensure_ascii=False),
-                encoding="utf-8")
-        except OSError:
-            pass                # профиль недоступен - пин живёт в памяти
+        _save(pins)
 
 
 def pin_del(addr: str) -> bool:
@@ -243,12 +243,7 @@ def pin_del(addr: str) -> bool:
         if addr not in pins:
             return False
         del pins[addr]
-        try:
-            _pins_path().write_text(
-                json.dumps(pins, indent=1, ensure_ascii=False),
-                encoding="utf-8")
-        except OSError:
-            pass
+        _save(pins)
         return True
 
 
@@ -265,12 +260,7 @@ def pin_del_key(pubkey_hex: str) -> int:
         for addr in doomed:
             del pins[addr]
         if doomed:
-            try:
-                _pins_path().write_text(
-                    json.dumps(pins, indent=1, ensure_ascii=False),
-                    encoding="utf-8")
-            except OSError:
-                pass
+            _save(pins)
     return len(doomed)
 
 
