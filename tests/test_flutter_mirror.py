@@ -523,7 +523,7 @@ class FlutterMirrorTest(unittest.TestCase):
                      "tiles.dart", "settings.dart", "serve_card.dart",
                      "storages_card.dart", "ffmpeg_card.dart",
                      "account_card.dart", "refresh_card.dart",
-                     "peers_card.dart"):
+                     "peers_card.dart", "sas_panel.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -2127,13 +2127,15 @@ class RefreshMirrorTest(unittest.TestCase):
 
 
 class PeersMirrorTest(unittest.TestCase):
-    """Карточка участников (W3c, шаг 1): подписи диалога - plain-текст канона
-    app.js и index.html (разметка `<b>`/`<code>` не печатается), право целей
-    - SCOPE_OF (панель под mesh, запись ника под server_config) и гейт права
-    до запроса (§4), формы тел - app/gui.py, обе пустые ветки поиска названы
-    отдельно (§8), подтверждения - вход на «Отклонить», отчёт - на «ОК»
-    (§3.8), остаточки sas/catalogs/wormhole названы капшонами с волной и не
-    проводятся; заглушка участников под построенной карточкой - отказ."""
+    """Карточка участников (W3c, шаг 1) и SAS-сверка (шаг 2): подписи диалога -
+    plain-текст канона app.js и index.html (разметка `<b>`/`<code>` не
+    печатается), право целей - SCOPE_OF (панель под mesh, запись ника под
+    server_config) и гейт права до запроса (§4), формы тел - app/gui.py, обе
+    пустые ветки поиска названы отдельно (§8), подтверждения - вход на
+    «Отклонить», отчёт - на «ОК» (§3.8); SAS-форматы, иконки по индексам и
+    проводка trust_sas_* сверены с app/mesh/sas.py, отмена не подтверждает;
+    остаточки catalogs/wormhole названы капшонами с волной и не проводятся;
+    заглушка участников под построенной карточкой - отказ."""
 
     def setUp(self) -> None:
         self.card = mirror.PEERS_FILE.read_text(encoding="utf-8")
@@ -2174,7 +2176,7 @@ class PeersMirrorTest(unittest.TestCase):
                       "«не искали» и «адресов нет» не различены (§8)")
         captions = mirror._dart_map(self.card, "kPeerBlocksNotBuilt",
                                     "peers_card.dart")
-        self.assertEqual(set(captions), {"sas", "catalogs", "wormhole"})
+        self.assertEqual(set(captions), {"catalogs", "wormhole"})
         for caption in captions.values():
             self.assertTrue(re.search(r"волна W\d", caption),
                             f"капшон остаточка не называет волну: {caption!r}")
@@ -2235,20 +2237,38 @@ class PeersMirrorTest(unittest.TestCase):
 
     def test_caption_without_wave_is_named(self):
         broken = _patch(self.card,
-                        "'Сверка отпечатка по SAS не построена: волна W3c шаг 2. Должны '",
-                        "'Сверка отпечатка по SAS не построена: когда-нибудь. Должны '")
+                        "'Каталоги участников не построены: волна W3c шаг 3. Должны войти '",
+                        "'Каталоги участников не построены: когда-нибудь. Должны войти '")
         problems = mirror.peers_problems(broken)
-        self.assertTrue(any("не называет " in line and "sas" in line
+        self.assertTrue(any("не называет " in line and "catalogs" in line
                             for line in problems), problems)
 
-    def test_sas_button_drawn_is_named(self):
-        broken = self.card.replace("          OutlinedButton(onPressed: () => _doctor(pubkey),\n"
-                                   "              child: const Text(kPeerDoctorButton)),",
-                                   "          OutlinedButton(onPressed: () => _doctor(pubkey),\n"
-                                   "              child: const Text('Сверить…')),")
-        assert broken != self.card, "anchor кнопки диагностики потерян"
-        problems = mirror.peers_problems(broken)
-        self.assertTrue(any("SAS-сверки" in line for line in problems), problems)
+    def test_sas_panel_matches_canonical(self):
+        """SAS-панель сверена с app/mesh/sas.py и проводкой фасада."""
+        self.assertEqual(mirror.sas_problems(), [], mirror.sas_problems())
+
+    def test_sas_method_drift_is_named(self):
+        panel = mirror.SAS_FILE.read_text(encoding="utf-8")
+        broken = _patch(panel, "'words', 'emoji', 'icons', 'digits'",
+                        "'words', 'emoji', 'digits'")
+        problems = mirror.sas_problems(broken)
+        self.assertTrue(any("METHODS" in line for line in problems), problems)
+
+    def test_sas_icon_color_drift_is_named(self):
+        panel = mirror.SAS_FILE.read_text(encoding="utf-8")
+        broken = _patch(panel, "0xFFE5484D", "0xFF000000")
+        problems = mirror.sas_problems(broken)
+        self.assertTrue(any("цвета иконок" in line for line in problems), problems)
+
+    def test_sas_cancel_confirming_is_named(self):
+        """«Не совпало» не подтверждает устройство - это проверяет страж."""
+        broken = _patch(self.card,
+                        "  void _sasCancel() {\n    _updateDialog(() {",
+                        "  void _sasCancel() {\n"
+                        "    widget.facade.call('trust_sas_confirm', "
+                        "<String, Object?>{});\n    _updateDialog(() {")
+        problems = mirror.sas_problems(card_text=broken)
+        self.assertTrue(any("отмена SAS" in line for line in problems), problems)
 
     def test_confirm_enter_exit_is_named(self):
         """§3.8: разрушительное решение не по Enter - вход ведёт «Отклонить»."""

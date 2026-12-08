@@ -114,7 +114,8 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                     "tiles.dart", "settings.dart", "serve_card.dart",
                     "storages_card.dart", "ffmpeg_card.dart",
-                    "account_card.dart", "refresh_card.dart", "peers_card.dart")
+                    "account_card.dart", "refresh_card.dart", "peers_card.dart",
+                    "sas_panel.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -2582,7 +2583,7 @@ def refresh_problems(card_text: str | None = None,
     return problems
 
 
-# -- карточка участников (W3c, шаг 1): канон диалога, право mesh и остаточки --------
+# -- карточка участников (W3c, шаг 1) и SAS-сверка (шаг 2): канон, право --------
 
 PEERS_FILE = LIB / "peers_card.dart"
 
@@ -2895,11 +2896,11 @@ def peers_problems(card_text: str | None = None,
         problems.append("карточка участников не live-region - статус и сводки AT "
                         "не прочитает (канон data-peer-status и notice)")
 
-    # Остаточки названы с волной, цели шагов 2-4 не проводятся (§8).
+    # Остаточки названы с волной, цели шагов 3-4 не проводятся (§8).
     captions = _dart_map(card_text, "kPeerBlocksNotBuilt", "peers_card.dart")
-    if set(captions.keys()) != {"sas", "catalogs", "wormhole"}:
+    if set(captions.keys()) != {"catalogs", "wormhole"}:
         problems.append(f"peers_card.dart: капшоны остаточков {sorted(captions.keys())} "
-                        "!= {sas, catalogs, wormhole} - секция канона осталась бы "
+                        "!= {catalogs, wormhole} - секция канона осталась бы "
                         "не названной молча (§8)")
     for key, caption in captions.items():
         if not re.search(r"волна W\d", caption):
@@ -2909,16 +2910,13 @@ def peers_problems(card_text: str | None = None,
         if label not in peer_flat:
             problems.append(f"ui_src/app.js не содержит подпись секции {label!r} - "
                             "сверка остаточков потеряла источник канона")
-    # Цели шагов 2-4 не проводятся из карточки: вызов `call('<target>'`
+    # Цели шагов 3-4 не проводятся из карточки: вызов `call('<target>'`
     # не должен жить в теле методов (список kPeerNotBuiltTargets называет
     # их как остаток - это не вызов, §8).
     for target in PEER_NOT_BUILT_TARGETS:
         if f"call('{target}'" in card_text:
-            problems.append(f"peers_card.dart проводит {target} - цель шага W3c 2-4 "
+            problems.append(f"peers_card.dart проводит {target} - цель шага W3c 3-4 "
                             "не построена и не должна молча вызываться (§8)")
-    if "Сверить…" in card_text:
-        problems.append("peers_card.dart рисует кнопку SAS-сверки до шага W3c 2 "
-                        "(§8: остаток назван, а не нарисован)")
 
     # Встройка и заглушки transient-виджетов.
     if "PeersCard" not in settings:
@@ -2946,6 +2944,102 @@ def peers_problems(card_text: str | None = None,
     if "_peers" in stubs:
         problems.append("settings.dart: заглушка участников осталась под "
                         "построенной карточкой - §8 не виден, а заглушка лжёт")
+    return problems
+
+
+# -- SAS-сверка (W3c, шаг 2) ------------------------------------------------
+
+SAS_FILE = LIB / "sas_panel.dart"
+
+
+def sas_problems(panel_text: str | None = None,
+                 card_text: str | None = None) -> list[str]:
+    """SAS-сверка (W3c шаг 2) сверена с каноном app/mesh/sas.py.
+
+    Форматы и подписи; формы/цвета иконок (Flutter рисует по индексам, SVG
+    ему недоступен без новой зависимости); проводка trust_sas_begin
+    {addr, method} и trust_sas_confirm {pubkey} под правом mesh; отмена НЕ
+    подтверждает устройство - решает человек.
+    """
+    from app.mesh import sas as sas_mod
+
+    if panel_text is None:
+        if not SAS_FILE.is_file():
+            return ["sas_panel.dart не построен: SAS-сверка (W3c, шаг 2) "
+                    "отсутствует - устройство нельзя было бы сверить"]
+        panel_text = SAS_FILE.read_text(encoding="utf-8")
+    if card_text is None:
+        card_text = PEERS_FILE.read_text(encoding="utf-8")
+    problems: list[str] = []
+
+    methods = dart_string_list(panel_text, "kSasMethods", "sas_panel.dart")
+    if tuple(methods) != tuple(sas_mod.METHODS):
+        problems.append(f"sas_panel.dart: форматы {methods} != METHODS "
+                        f"{list(sas_mod.METHODS)} - формат сверки разошёлся")
+    labels = _dart_map(panel_text, "kSasMethodLabels", "sas_panel.dart")
+    if labels != dict(sas_mod.METHOD_LABELS):
+        problems.append(f"sas_panel.dart: подписи форматов {labels} != "
+                        f"METHOD_LABELS {dict(sas_mod.METHOD_LABELS)}")
+    shapes = dart_string_list(panel_text, "kSasIconShapes", "sas_panel.dart")
+    if tuple(shapes) != tuple(sas_mod._ICON_SHAPES):
+        problems.append(f"sas_panel.dart: формы иконок {shapes} != "
+                        f"_ICON_SHAPES {list(sas_mod._ICON_SHAPES)} - "
+                        "рисуется не та пиктограмма")
+    colors_match = re.search(r"kSasIconColors\s*=\s*<int>\[(.*?)\]",
+                             panel_text, flags=re.S)
+    colors = re.findall(r"0xFF([0-9A-Fa-f]{6})",
+                        colors_match.group(1) if colors_match else "")
+    canon_colors = [value.lstrip("#").upper() for value in sas_mod._ICON_COLORS]
+    if [value.upper() for value in colors] != canon_colors:
+        problems.append(f"sas_panel.dart: цвета иконок {colors} != "
+                        f"_ICON_COLORS {list(sas_mod._ICON_COLORS)} - цвет "
+                        "перестал соответствовать индексу")
+    if "i % 8" not in panel_text or "i ~/ 8" not in panel_text:
+        problems.append("sas_panel.dart не раскладывает индекс на форму "
+                        "(index % 8) и цвет (index ~/ 8) - канон sas.py")
+    if "shown_indexes" not in panel_text:
+        problems.append("sas_panel.dart не читает shown_indexes - иконки "
+                        "рисовались бы без индексов (SVG Flutter не умеет без "
+                        "новой зависимости)")
+    client_src = (ROOT / "app" / "mesh" / "client.py").read_text(
+        encoding="utf-8")
+    if "shown_indexes" not in client_src:
+        problems.append("app/mesh/client.py не отдаёт shown_indexes - "
+                        "Flutter-панель осталась бы без индексов иконок")
+
+    begin_body = _dart_body(card_text, "_sasBegin", "peers_card.dart")
+    for needed in ("'trust_sas_begin'", "'addr'", "'method'"):
+        if needed not in begin_body:
+            problems.append(f"карточка участников не проводит {needed} в "
+                            "trust_sas_begin - сверка не началась бы")
+    confirm_body = _dart_body(card_text, "_sasConfirm", "peers_card.dart")
+    for needed in ("'trust_sas_confirm'", "'pubkey'"):
+        if needed not in confirm_body:
+            problems.append(f"карточка участников не проводит {needed} в "
+                            "trust_sas_confirm - подтверждение не дошло бы")
+    cancel_body = _dart_body(card_text, "_sasCancel", "peers_card.dart")
+    if "trust_sas_confirm" in cancel_body:
+        problems.append("отмена SAS подтверждает устройство - решение "
+                        "человека подменено самим клиентом")
+    for target in ("trust_sas_begin", "trust_sas_confirm"):
+        required = scopes.scope_for(target)
+        if required != "mesh":
+            problems.append(f"цель {target}: SCOPE_OF {required!r} != 'mesh' - "
+                            "сверка правилась бы чужой рукой")
+    if "onConfirm: _sasConfirm" not in card_text \
+            or "onCancel: _sasCancel" not in card_text:
+        problems.append("peers_card.dart не связала решения панели SAS с "
+                        "своими обработчиками - кнопки были бы мёртвыми")
+    if "kSasStartButton" not in card_text:
+        problems.append("peers_card.dart не рисует кнопку SAS-сверки - шаг 2 "
+                        "не виден человеку")
+
+    js_text = JS.read_text(encoding="utf-8")
+    for name in ("kSasCancelled", "kSasConfirmed", "kSasNoAddr"):
+        needle = dart_text_constant(panel_text, name, "sas_panel.dart")
+        if needle not in js_text:
+            problems.append(f"sas_panel.dart: {name} ({needle!r}) нет в каноне "
+                            "app.js - две оболочки говорят разное")
     return problems
 
 
@@ -4005,6 +4099,15 @@ def literal_problems(lib: pathlib.Path = LIB) -> list[str]:
         if path.name == "theme_tokens.dart":
             continue
         text = path.read_text(encoding="utf-8")
+        if path.name == "sas_panel.dart":
+            # Цвета SAS-иконок - данные протокола (sas._ICON_COLORS), а не
+            # палитра окна. Исключается РОВНО блок kSasIconColors: его
+            # значения сверяет sas_problems с Python-каноном, поэтому
+            # ослабления правила нет - остальной hex всё равно откажет.
+            block = re.search(r"kSasIconColors\s*=\s*<int>\[.*?\]", text,
+                              flags=re.S)
+            if block:
+                text = text[:block.start()] + text[block.end():]
         for match in HEX_LITERAL.finditer(text):
             problems.append(f"{path.name}: hex-литерал {match.group(0)} - роль "
                             "должна читаться из токенов темы")
@@ -4089,6 +4192,7 @@ def problems() -> list[str]:
     out += account_problems()
     out += refresh_problems()
     out += peers_problems()
+    out += sas_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     return out
@@ -4176,13 +4280,16 @@ def main(argv: list[str]) -> int:
           "ход читается из poll полем refresh по канонному интервалу, «Остановить» "
           "видна только у идущего обхода, отказ бэкенка не дублируется текстом "
           "клиента, сводка печатается текстом ответа (§8); карточка участников "
-          f"(W3c шаг 1): подписей {len(PEER_JS_TEXTS)} сверено со plain-текстом "
+          f"(W3c шаг 1, SAS - шаг 2): подписей {len(PEER_JS_TEXTS)} сверено со plain-текстом "
           "app.js и index.html (разметка канона не печатается), целей 5 под право "
           f"{dart_text_constant(PEERS_FILE.read_text(encoding='utf-8'), 'kPeerScope', 'peers_card.dart')} "
           f"и запись ника под {dart_text_constant(PEERS_FILE.read_text(encoding='utf-8'), 'kPeerSaveScope', 'peers_card.dart')} "
           "через гейт права до запроса (§4), формы тел сверены с app/gui.py, "
           "обе пустые ветки поиска названы отдельно (§8), подтверждения ведут "
-          "вход на «Отклонить», отчёт - на «ОК» (§3.8), остаточки sas/catalogs/"
+          "вход на «Отклонить», отчёт - на «ОК» (§3.8); SAS-сверка сверена с "
+          "app/mesh/sas.py (форматы и подписи, формы/цвета иконок по индексам, "
+          "проводка trust_sas_begin {addr, method} и trust_sas_confirm {pubkey} "
+          "под mesh, отмена не подтверждает); остаточки catalogs/"
           f"wormhole названы капшонами с волной и целей {len(PEER_NOT_BUILT_TARGETS)} "
           "не построенных шагов карточка не проводит (§8)")
     return 0

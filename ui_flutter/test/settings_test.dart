@@ -82,9 +82,10 @@ void main() {
     expect(find.text('Внешний вид'), findsNWidgets(2));
     expect(find.text('Метаданные API'), findsOneWidget);
     // Simple-поля из схемы: bool-флажки, choice-сегменты, text/int-поля.
-    expect(find.byType(Switch), findsNWidgets(20));
+    // Числа измерены после добавления relay_* (1 bool + 3 int): было 20/15/22.
+    expect(find.byType(Switch), findsNWidgets(21));
     expect(segments(), findsNWidgets(15));
-    expect(mirrorFields(), findsNWidgets(22),
+    expect(mirrorFields(), findsNWidgets(25),
         reason: 'Simple-поля зеркала не покрыты: карточка рисует не тот набор');
     // Скрытые поля схемы не рисуются: подпись keep_sidecar не видна.
     expect(find.text('Сохранять post.json рядом с файлом'), findsNothing);

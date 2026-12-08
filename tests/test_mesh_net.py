@@ -1003,6 +1003,23 @@ class TestSasConfirmationSides(MeshNetCase):
                          "пин адреса появился до подтверждения человека - "
                          "устройство запомнилось бы без сверки")
 
+    def test_icon_format_carries_indexes_for_the_painter(self):
+        """Иконки: SVG для сайта + индексы 0..63 для Flutter-рисовальщика.
+
+        Flutter не умеет SVG без новой зависимости, поэтому рисует те же
+        пиктограммы по индексам (sas._ICON_SHAPES/_ICON_COLORS). Контракт:
+        восемь целых индексов рядом с восемью SVG-строками.
+        """
+        self.seed_holder()
+        result = client.sas_begin(f"127.0.0.1:{self.port}", method="icons")
+        self.assertEqual(result["method"], "icons")
+        self.assertEqual(len(result["shown"]), 8)
+        indexes = result.get("shown_indexes")
+        self.assertIsInstance(indexes, list, result)
+        self.assertEqual(len(indexes), 8)
+        self.assertTrue(all(isinstance(i, int) and 0 <= i < 64
+                            for i in indexes), indexes)
+
 
 if __name__ == "__main__":
     unittest.main()

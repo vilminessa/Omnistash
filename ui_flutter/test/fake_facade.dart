@@ -126,6 +126,9 @@ class FakeFacade implements Facade {
     this.probeError,
     this.doctorReport,
     this.doctorRefusal,
+    this.sasBegin,
+    this.sasBeginRefusal,
+    this.sasConfirmRefusal,
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -350,6 +353,11 @@ class FakeFacade implements Facade {
   final String? probeError;
   final String? doctorReport;
   final String? doctorRefusal;
+  /// SAS (W3c шаг 2): готовый ответ trust_sas_begin (иначе строится по
+  /// формату запроса), отказ begin и отказ confirm - текстом бэкенка.
+  final Map<String, Object?>? sasBegin;
+  final String? sasBeginRefusal;
+  final String? sasConfirmRefusal;
   final List<Map<String, Object?>> _devices;
   /// Проводка целей панели: имя + тело (nick_search: query; nick_probe:
   /// addr/pubkey; trust_op: op/pubkey/label; device_doctor: pubkey).
@@ -780,6 +788,58 @@ class FakeFacade implements Facade {
         });
         if (doctorRefusal != null) return <String, Object?>{'error': doctorRefusal!};
         return <String, Object?>{'report': doctorReport ?? ''};
+      }
+      case 'trust_sas_begin': {
+        // Форма app/gui.py trust_sas_begin: addr + method на входе;
+        // ответ - pubkey, fingerprint, method, shown (и shown_indexes
+        // для иконок). Отказ - текст бэкенка в поле error.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': 'trust_sas_begin', 'request': request,
+        });
+        if (sasBeginRefusal != null) {
+          return <String, Object?>{'error': sasBeginRefusal!};
+        }
+        if (sasBegin != null) {
+          return Map<String, Object?>.from(sasBegin!);
+        }
+        final String method = '${request['method'] ?? 'words'}';
+        final String pubkey = _devices.isNotEmpty
+            ? '${_devices.first['pubkey']}'
+            : List<String>.filled(32, 'ab').join();
+        return <String, Object?>{
+          'ok': true,
+          'addr': request['addr'],
+          'pubkey': pubkey,
+          'fingerprint': 'ab12 cd34 e567 890a',
+          'method': method,
+          'shown': switch (method) {
+            'icons' => const <String>['<svg xmlns="http://www.w3.org/2000/svg"/>'],
+            'digits' => '01234567',
+            'emoji' => const <String>[
+              '🍎', '🍌', '🍇', '🍉', '🍓', '🍍', '🥝', '🍑',
+            ],
+            _ => List<String>.generate(12, (int i) => 'слово${i + 1}'),
+          },
+          if (method == 'icons')
+            'shown_indexes': <int>[0, 9, 18, 27, 36, 45, 54, 63],
+        };
+      }
+      case 'trust_sas_confirm': {
+        // Форма app/gui.py trust_sas_confirm: pubkey на входе, device на
+        // выходе; отказ - текст бэкенка.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{
+          'name': 'trust_sas_confirm', 'request': request,
+        });
+        if (sasConfirmRefusal != null) {
+          return <String, Object?>{'error': sasConfirmRefusal!};
+        }
+        return <String, Object?>{
+          'ok': true,
+          'device': <String, Object?>{'pubkey': request['pubkey'],
+                                     'status': 'verified'},
+        };
       }
       case 'oauth_forget': {
         accountRequests.add(<String, Object?>{'name': 'oauth_forget'});

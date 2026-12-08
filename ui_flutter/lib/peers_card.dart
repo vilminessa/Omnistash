@@ -10,8 +10,11 @@
 /// пустые списки, отказ бэкенка и фазы поиска названы текстом канона.
 ///
 /// Секции, которые ещё не построены, названы с волной, а не промолчаны:
-/// SAS-сверка (W3c шаг 2), каталоги участников (W3c шаг 3) и разовая
-/// передача wormhole (W3c шаг 4) - их цели в этой карточке не проводятся.
+/// каталоги участников (W3c шаг 3) и разовая передача wormhole (W3c шаг 4) -
+/// их цели в этой карточке не проводятся. SAS-сверка (шаг 2) построена:
+/// формат выбирается рядом с устройством, показ и подтверждение живут в
+/// панели `SasPanel` (без вложенного диалога - форма отличается от
+/// каннонного `confirm()`, названо в отчёте шага).
 /// Подписи кнопок подтверждений канон ведёт через `window.confirm`: тело
 /// диалога канонное, кнопки рисует браузер - Dart держит «ОК»/«Отмена»,
 /// это названо расхождением (страж сверяет тело и вход §3.8).
@@ -22,6 +25,7 @@ import 'package:flutter/material.dart';
 import 'access.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart';
+import 'sas_panel.dart';
 import 'theme.dart';
 
 /// Право панели участников (app/http/scopes.py: peer_profile, nick_search,
@@ -153,11 +157,6 @@ const String kPeerStatusMdnsMissing =
 /// канонные секции живят в app.js, а цели этих шагов карточка не проводит):
 /// молча «диалог полный» выглядел бы обманом (§8).
 const Map<String, String> kPeerBlocksNotBuilt = <String, String>{
-  'sas':
-      'Сверка отпечатка по SAS не построена: волна W3c шаг 2. Должны '
-      'войти trust_sas_begin и trust_sas_confirm с форматами из '
-      'app/mesh/sas.py (12 слов, эмодзи, иконки, цифры) и сверка по '
-      'байтовым индексам ключа.',
   'catalogs':
       'Каталоги участников не построены: волна W3c шаг 3. Должны войти '
       'catalog_refresh, catalog_list, catalog_restore и '
@@ -170,10 +169,10 @@ const Map<String, String> kPeerBlocksNotBuilt = <String, String>{
       'человека (§3.7).',
 };
 
-/// Цели шагов W3c 2-4, которые эта карточка не проводит (§8: остаток
+/// Цели шагов W3c 3-4, которые эта карточка не проводит (§8: остаток
 /// назван, а не молча вызван).
 const List<String> kPeerNotBuiltTargets = <String>[
-  'trust_sas_begin', 'trust_sas_confirm', 'catalog_refresh', 'catalog_list',
+  'catalog_refresh', 'catalog_list',
   'catalog_restore', 'catalog_restore_friend', 'wormhole_status',
   'wormhole_setup', 'wormhole_send', 'wormhole_receive',
 ];
@@ -308,6 +307,12 @@ class _PeersCardState extends State<PeersCard> {
   /// сети нет…», а не молча (канон отличает это от «не искали» - app.js:2096).
   bool _searched = false;
   Map<String, Object?> _probes = <String, Object?>{};
+  /// SAS (шаг 2): выбранный формат на устройство, показ и решения.
+  final Map<String, String> _sasMethods = <String, String>{};
+  Map<String, Object?>? _sasResult;
+  String _sasError = '';
+  String _sasNotice = '';
+  bool _sasBusy = false;
   StateSetter? _setDialog;
   TextEditingController? _nickField;
   TextEditingController? _queryField;
@@ -389,6 +394,11 @@ class _PeersCardState extends State<PeersCard> {
     _found = 0;
     _searched = false;
     _probes = <String, Object?>{};
+    _sasMethods.clear();
+    _sasResult = null;
+    _sasError = '';
+    _sasNotice = '';
+    _sasBusy = false;
     _nickField = TextEditingController();
     _queryField = TextEditingController();
     if (!mounted) return;
@@ -463,10 +473,22 @@ class _PeersCardState extends State<PeersCard> {
                 }
               }
             }
-            // Остаточки названы с волной (§8), а не молча: цели шагов 2-4
+            // SAS-панель: показ и два решения человека (шаг 2). Живёт здесь
+            // же, без вложенного диалога - фокусная ловушка одна (§3.8).
+            if (_sasResult != null || _sasError.isNotEmpty ||
+                _sasNotice.isNotEmpty) {
+              body.add(SasPanel(
+                result: _sasResult,
+                error: _sasError,
+                notice: _sasNotice,
+                busy: _sasBusy,
+                onConfirm: _sasConfirm,
+                onCancel: _sasCancel,
+              ));
+            }
+            // Остаточки названы с волной (§8), а не молча: цели шагов 3-4
             // здесь не проводятся (страж сверяет это отказом).
             for (final String caption in <String>[
-              kPeerBlocksNotBuilt['sas']!,
               kPeerBlocksNotBuilt['catalogs']!,
               kPeerBlocksNotBuilt['wormhole']!,
             ]) {
@@ -580,6 +602,35 @@ class _PeersCardState extends State<PeersCard> {
           OutlinedButton(onPressed: () => _confirmQuestion(
               kPeerForgetButton, kPeerForgetQuestion, 'forget', pubkey),
               child: const Text(kPeerForgetButton)),
+        ],
+      ),
+      // SAS (шаг 2): формат выбирает инициатор, кнопка зовёт trust_sas_begin.
+      // Без адреса устройства сверка не начинается - это сказано текстом,
+      // а не молчанием (канон app.js:7478-7481).
+      Row(
+        children: <Widget>[
+          DropdownButton<String>(
+            key: ValueKey<String>('sas-method-$pubkey'),
+            value: _sasMethods[pubkey] ?? kSasMethods.first,
+            items: <DropdownMenuItem<String>>[
+              for (final String method in kSasMethods)
+                DropdownMenuItem<String>(
+                    value: method, child: Text(kSasMethodLabels[method]!)),
+            ],
+            onChanged: (String? value) {
+              if (value != null) {
+                _updateDialog(() => _sasMethods[pubkey] = value);
+              }
+            },
+          ),
+          SizedBox(width: kMetrics.s2),
+          OutlinedButton(
+              key: ValueKey<String>('sas-begin-$pubkey'),
+              onPressed: _sasBusy
+                  ? null
+                  : () => _sasBegin(
+                      lastAddr is String ? lastAddr : '', pubkey),
+              child: Text(_sasBusy ? kSasBusy : kSasStartButton)),
         ],
       ),
     ];
@@ -752,6 +803,81 @@ class _PeersCardState extends State<PeersCard> {
     } on ApiFailure catch (failure) {
       _updateDialog(() => _dialogNotice = failure.reason);
     }
+  }
+
+  /// SAS (шаг 2): начать сверку с устройством. Пин адреса не пишется -
+  /// устройство подтверждается только решением человека (`_sasConfirm`).
+  /// Формат выбирает инициатор; показ рендерится `SasShow`.
+  Future<void> _sasBegin(String addr, String pubkey) async {
+    if (addr.isEmpty) {
+      _updateDialog(() => _sasNotice = kSasNoAddr);
+      return;
+    }
+    if (!await _gate(kPeerScope)) return;
+    final String method = _sasMethods[pubkey] ?? kSasMethods.first;
+    _updateDialog(() {
+      _sasBusy = true;
+      _sasError = '';
+      _sasNotice = '';
+      _sasResult = null;
+    });
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          'trust_sas_begin',
+          <String, Object?>{'addr': addr, 'method': method});
+      final Object? refusal = res['error'];
+      _updateDialog(() {
+        _sasBusy = false;
+        if (refusal is String && refusal.isNotEmpty) {
+          _sasError = refusal;
+        } else {
+          _sasResult = res;
+        }
+      });
+    } on ApiFailure catch (failure) {
+      _updateDialog(() {
+        _sasBusy = false;
+        _sasError = failure.reason;
+      });
+    }
+  }
+
+  /// Человек сверил показ голосом и подтвердил: только теперь truststore.
+  Future<void> _sasConfirm() async {
+    final String pubkey = '${_sasResult?['pubkey'] ?? ''}';
+    if (pubkey.isEmpty) return;
+    _updateDialog(() => _sasBusy = true);
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          'trust_sas_confirm', <String, Object?>{'pubkey': pubkey});
+      final Object? refusal = res['error'];
+      _updateDialog(() {
+        _sasBusy = false;
+        if (refusal is String && refusal.isNotEmpty) {
+          _sasError = refusal;
+          return;
+        }
+        _sasResult = null;
+        _sasError = '';
+        _sasNotice = kSasConfirmed;
+      });
+      if (refusal == null) await _reloadProfile();
+    } on ApiFailure catch (failure) {
+      _updateDialog(() {
+        _sasBusy = false;
+        _sasError = failure.reason;
+      });
+    }
+  }
+
+  /// «Не совпало»: цель trust_sas_confirm НЕ вызывается - устройство
+  /// остаётся неподтверждённым, и это сказано текстом.
+  void _sasCancel() {
+    _updateDialog(() {
+      _sasResult = null;
+      _sasError = '';
+      _sasNotice = kSasCancelled;
+    });
   }
 
   /// Подтверждение по канону `window.confirm`: тело - канонный вопрос,

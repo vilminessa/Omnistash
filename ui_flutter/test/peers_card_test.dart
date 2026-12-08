@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/peers_card.dart';
+import 'package:omnistash_ui/sas_panel.dart';
 import 'package:omnistash_ui/settings.dart';
 
 import 'fake_facade.dart';
@@ -415,8 +416,6 @@ void main() {
     final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
     await pumpCard(tester, facade);
     await openOverlay(tester);
-    expect(find.textContaining('Сверка отпечатка по SAS не построена: волна W3c шаг 2'),
-        findsOneWidget, reason: 'SAS-сверка не названа остаточком (§8)');
     expect(find.textContaining('Каталоги участников не построены: волна W3c шаг 3'),
         findsOneWidget, reason: 'каталоги не названы остаточком (§8)');
     expect(find.textContaining('Разовая передача по коду не построена: волна W3c шаг 4'),
@@ -426,8 +425,6 @@ void main() {
       expect(names, isNot(contains(target)),
           reason: 'цель $target не построена и не должна молча вызываться (§8)');
     }
-    expect(find.text('Сверить…'), findsNothing,
-        reason: 'кнопка SAS-сверки рисуется до шага W3c шаг 2 (§8)');
   });
 
   testWidgets('карточка встроена в карточку настроек и заглушек виджетов нет',
@@ -446,5 +443,67 @@ void main() {
         reason: 'построенный виджет имеет заглушку - она пряжет карточку');
     expect(kSettingsWidgetsNotBuilt.length, 0,
         reason: 'заглушек transient-виджетов не 0: список схемы потерян молча');
+  });
+
+  testWidgets('SAS: формат уходит в trust_sas_begin, показ и подтверждение',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    const String pubkey = 'ab12cd34e567890a';
+    final Finder begin = find.byKey(const ValueKey<String>('sas-begin-$pubkey'));
+    await tester.ensureVisible(begin);
+    await tester.tap(begin);
+    await _pump(tester);
+    final Map<String, Object?> sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'trust_sas_begin');
+    expect(sent['request'], <String, Object?>{
+      'addr': '192.168.1.5:38574', 'method': 'words',
+    }, reason: 'тело trust_sas_begin не {addr, method} (app/gui.py:3848-3854)');
+    expect(find.byKey(const ValueKey<String>('sas-words')), findsOneWidget,
+        reason: 'показ SAS-слов не отрисован после ответа');
+    await tester.tap(find.byKey(const ValueKey<String>('sas-confirm')));
+    await _pump(tester);
+    final Map<String, Object?> confirmed = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'trust_sas_confirm');
+    expect((confirmed['request'] as Map<String, Object?>)['pubkey'], pubkey,
+        reason: 'подтверждение ушло не тем ключом: сверка без адресата');
+    expect(find.text(kSasConfirmed), findsOneWidget);
+  });
+
+  testWidgets('SAS: «Не совпало» не подтверждает устройство', (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    const String pubkey = 'ab12cd34e567890a';
+    await tester.ensureVisible(
+        find.byKey(const ValueKey<String>('sas-begin-$pubkey')));
+    await tester.tap(find.byKey(const ValueKey<String>('sas-begin-$pubkey')));
+    await _pump(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('sas-cancel')));
+    await _pump(tester);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('trust_sas_confirm')),
+        reason: 'отмена сверки подтвердила устройство - человек решает, а не диалог');
+    expect(find.text(kSasCancelled), findsOneWidget);
+  });
+
+  testWidgets('SAS без адреса устройства назван, запрос не уходит',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes,
+        peerProfile: peerFixture(devices: <Map<String, Object?>>[
+          peerDevice('ab12cd34e567890a'),
+        ]));
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    const String pubkey = 'ab12cd34e567890a';
+    await tester.ensureVisible(
+        find.byKey(const ValueKey<String>('sas-begin-$pubkey')));
+    await tester.tap(find.byKey(const ValueKey<String>('sas-begin-$pubkey')));
+    await _pump(tester);
+    expect(find.text(kSasNoAddr), findsOneWidget,
+        reason: 'без адреса сверка не начинается - это должно быть сказано');
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('trust_sas_begin')));
   });
 }

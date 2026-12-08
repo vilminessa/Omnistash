@@ -1252,3 +1252,29 @@ SDK и `pubspec.lock`.
 **Размер артефакта (измерено на машине человека, прогон 05.11.2026):**
 release-бандл 25.5 МБ, сам exe 0.1 МБ, рабочий набор окна с 2000 строк
 105-132 МБ по дереву процессов.
+
+**W3c, шаг 2 - SAS-сверка (прогон 08.12.2026):**
+
+- `lib/sas_panel.dart` - панель сверки: `kSasMethods`/`kSasMethodLabels` -
+  зеркало `app/mesh/sas.py`; `SasShow` рисует слова и эмодзи чипсами, цифры
+  моноширинной строкой, иконки - `SasIconGrid` из `SasIconPainter` по
+  индексам (`index % 8` - форма из `kSasIconShapes`, `index ~/ 8` - цвет из
+  `kSasIconColors`); `SasPanel` печатает канонный заголовок, отпечаток и два
+  решения - «Совпало»/«Не совпало», отказ и заметка названы текстом.
+- `lib/peers_card.dart` - у устройства выбор формата и «Сверить…»:
+  `trust_sas_begin {addr, method}` под правом mesh, показ в том же диалоге,
+  `trust_sas_confirm {pubkey}` только по «Совпало»; отмена не подтверждает;
+  без адреса - канонная подпись, запрос не уходит.
+- `app/mesh/client.py` - `shown_indexes` для формата иконок (Flutter не
+  рисует SVG без новой зависимости); `shown` (SVG) остаётся каноном сайта.
+- `test/sas_panel_test.dart` - 5 проверок (форматы, иконки по индексам,
+  отсутствие индексов названо, два решения, отказ/заметка).
+- `test/peers_card_test.dart` - +3 (проводка {addr, method}, подтверждение
+  {pubkey}, отмена не подтверждает, без адреса запрос не уходит).
+- Меры: `flutter analyze` - No issues found; `flutter test` - 181 проверка,
+  All tests passed (было 172); `tools/check_flutter_mirror.py` - exit 0
+  (`sas_problems`: форматы/подписи/формы/цвета против sas.py, раскладка
+  индекса, shown_indexes в Dart и client.py, проводка, право mesh, запрет
+  подтверждения из отмены, канонные тексты); `tests/test_flutter_mirror.py`
+  - Ran 218, OK; `tests/test_mesh_net.py::TestSasConfirmationSides` - 3 OK;
+  `python tools/run_tests.py` - Ran 1929, OK (skipped=17).

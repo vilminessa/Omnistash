@@ -241,9 +241,16 @@ def sas_begin(addr: str, method: str = "words",
         conn.close()
     shown = sas_mod.sas_render(eph_priv, peer_eph, my_id, peer_pubkey,
                                method)
-    return {"addr": addr, "pubkey": peer_pubkey,
-            "fingerprint": identity.fingerprint(peer_pubkey),
-            "method": method, "shown": shown}
+    result = {"addr": addr, "pubkey": peer_pubkey,
+              "fingerprint": identity.fingerprint(peer_pubkey),
+              "method": method, "shown": shown}
+    if method == "icons":
+        # Индексы 0..63 рядом с готовыми SVG: Flutter рисует иконки сам
+        # (CustomPainter не умеет SVG), а канон сайта продолжает брать
+        # строки shown. Срез тот же, что в sas.icons - один источник.
+        digest = sas_mod.digest_for(eph_priv, peer_eph, my_id, peer_pubkey)
+        result["shown_indexes"] = sas_mod.icons(digest)
+    return result
 
 
 def fetch(remote_id: str, addr: str, part_path, *, progress=None,
