@@ -109,6 +109,23 @@ class TestInstall(InstallerCase):
         leftovers = sorted(p.name for p in (self.profile / "bin").iterdir())
         self.assertEqual(leftovers, ["ffmpeg.exe", "ffprobe.exe"])
 
+    def test_zip_slip_entry_does_not_escape_profile(self):
+        """S-F8: враждебный путь в архиве не пишется вне профиля.
+
+        _extract строит цель из basename, а не из пути архива: запись
+        «../../evil.exe» обязана быть пропущена целиком.
+        """
+        payload = fake_zip({
+            "ffmpeg-x/bin/ffmpeg.exe": b"MZ-fake-ffmpeg",
+            "ffmpeg-x/bin/ffprobe.exe": b"MZ-fake-ffprobe",
+            "../../evil.exe": b"evil",
+        })
+        self.install(payload)
+        for candidate in (self.profile / "evil.exe",
+                          Path(self._dir) / "evil.exe"):
+            self.assertFalse(candidate.exists(),
+                             f"zip-slip: файл записан вне профиля ({candidate})")
+
     def test_source_is_gyan(self):
         self.install()
         self.assertTrue(any("gyan.dev" in url for url in self.calls))
