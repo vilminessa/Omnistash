@@ -2127,17 +2127,19 @@ class RefreshMirrorTest(unittest.TestCase):
 
 
 class PeersMirrorTest(unittest.TestCase):
-    """Карточка участников (W3c, шаг 1) и SAS-сверка (шаг 2): подписи диалога -
-    plain-текст канона app.js и index.html (разметка `<b>`/`<code>` не
-    печатается), право целей - SCOPE_OF (панель под mesh, запись ника под
-    server_config) и гейт права до запроса (§4), формы тел - app/gui.py, обе
-    пустые ветки поиска названы отдельно (§8), подтверждения - вход на
-    «Отклонить», отчёт - на «ОК» (§3.8); SAS-форматы, иконки по индексам и
-    проводка trust_sas_* сверены с app/mesh/sas.py, отмена не подтверждает;
-    каталоги (шаг 3) проводят catalog_refresh/list/restore/restore_friend под
-    mesh, формы тел сверены с app/api/mesh_catalog.py; остаточок wormhole
-    назван капшоном с волной и не проводится; заглушка участников под
-    построенной карточкой - отказ."""
+    """Карточка участников (W3c, шаг 1), SAS-сверка (шаг 2), каталоги
+    (шаг 3) и wormhole (шаг 4): подписи диалога - plain-текст канона app.js и
+    index.html (разметка `<b>`/`<code>` не печатается), право целей - SCOPE_OF
+    (панель под mesh, запись ника и установка wormhole под server_config,
+    legal_accept под queue) и гейт права до запроса (§4), формы тел -
+    app/gui.py и app/api/*.py, обе пустые ветки поиска названы отдельно (§8),
+    подтверждения - вход на «Отклонить», отчёт - на «ОК» (§3.8); SAS-форматы,
+    иконки по индексам и проводка trust_sas_* сверены с app/mesh/sas.py, отмена
+    не подтверждает; wormhole читает статус при открытии, ставится только по
+    согласию (§3.7), шлёт {path}, принимает {code}, need_confirm ведёт
+    legal_accept и повтор; остатков нет - капшоны и список непостроенных целей
+    пусты и их пустота сверяется; заглушка участников под построенной
+    карточкой - отказ."""
 
     def setUp(self) -> None:
         self.card = mirror.PEERS_FILE.read_text(encoding="utf-8")
@@ -2162,11 +2164,24 @@ class PeersMirrorTest(unittest.TestCase):
         self.assertEqual(scopes.scope_for("save_setting"),
                          mirror.dart_text_constant(self.card, "kPeerSaveScope",
                                                    "peers_card.dart"))
+        self.assertEqual(scopes.scope_for("wormhole_setup"),
+                         mirror.dart_text_constant(self.card, "kPeerSetupScope",
+                                                   "peers_card.dart"))
+        self.assertEqual(scopes.scope_for("legal_accept"),
+                         mirror.dart_text_constant(self.card, "kPeerLegalScope",
+                                                   "peers_card.dart"))
+        for target in mirror.PEER_WORMHOLE_TARGETS:
+            required = scopes.scope_for(target)
+            self.assertEqual(
+                required, "server_config" if target == "wormhole_setup" else scope,
+                target)
         gate_body = mirror._dart_body(self.card, "_gate", "peers_card.dart")
         self.assertIn("access.has(scope)", gate_body,
                       "гейт цели не проверяет право (§4)")
         self.assertIn("_gate(kPeerScope)", self.card)
         self.assertIn("_gate(kPeerSaveScope)", self.card)
+        self.assertIn("_gate(kPeerSetupScope)", self.card)
+        self.assertIn("_gate(kPeerLegalScope)", self.card)
         self.assertIn("exitName: 'close'", self.card)
         self.assertIn("exitName: 'decline'", self.card)
         self.assertIn("exitName: 'ok'", self.card)
@@ -2177,15 +2192,17 @@ class PeersMirrorTest(unittest.TestCase):
         self.assertIn("kPeerNoAddresses", results_body)
         self.assertIn("_searched", self.card,
                       "«не искали» и «адресов нет» не различены (§8)")
+        # Остатков нет: wormhole (шаг 4) - последний, и он построен.
         captions = mirror._dart_map(self.card, "kPeerBlocksNotBuilt",
                                     "peers_card.dart")
-        self.assertEqual(set(captions), {"wormhole"})
-        for caption in captions.values():
-            self.assertTrue(re.search(r"волна W\d", caption),
-                            f"капшон остаточка не называет волну: {caption!r}")
-        for target in mirror.PEER_NOT_BUILT_TARGETS:
-            self.assertNotIn(f"call('{target}'", self.card,
-                             f"цель {target} не построена и вызываться не должна (§8)")
+        self.assertEqual(captions, {}, "wormhole построен - остатков нет (§8)")
+        self.assertEqual(mirror.dart_string_list(self.card,
+                                                 "kPeerNotBuiltTargets",
+                                                 "peers_card.dart"), [])
+        self.assertEqual(mirror.PEER_NOT_BUILT_TARGETS, ())
+        for target in mirror.PEER_WORMHOLE_TARGETS:
+            self.assertIn(f"'{target}'", self.card,
+                          f"цель {target} шага 4 не проведена")
 
     def test_peers_action_label_matches_the_schema(self):
         """Подпись кнопки поля берётся из схемы, а не с головы клиента."""
@@ -2230,20 +2247,81 @@ class PeersMirrorTest(unittest.TestCase):
         self.assertTrue(any("не проверяет право в гейте" in line
                             for line in problems), problems)
 
-    def test_not_built_target_called_is_named(self):
-        """§8: цель шага W3c 4 не построена - карточка не зовёт её молча."""
+    def test_wormhole_status_not_read_on_open_is_named(self):
+        """Статус читается при открытии диалога (канон app.js:1859-1862)."""
         broken = _patch(self.card,
-                        "      final Map<String, Object?> res = await widget.facade.call('trust_op', request);",
-                        "      final Map<String, Object?> res = await widget.facade.call('wormhole_setup', request);")
+                        "    // Канон читает статус wormhole при открытии (app.js:1859-1862).\n"
+                        "    _loadWormhole();\n",
+                        "")
         problems = mirror.peers_problems(broken)
-        self.assertTrue(any("wormhole_setup" in line for line in problems), problems)
+        self.assertTrue(any("wormhole_status при " in line for line in problems),
+                        problems)
+
+    def test_wormhole_setup_without_consent_is_named(self):
+        """§3.7: установка качает пакеты - только по согласию человека."""
+        broken = _patch(self.card,
+                        "    if (!await _ask(kPeerWormholeSetupButton, kPeerWormholeSetupQuestion)) {\n"
+                        "      return;\n"
+                        "    }\n",
+                        "")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("согласи" in line for line in problems), problems)
+
+    def test_wormhole_setup_scope_drift_is_named(self):
+        broken = _patch(self.card,
+                        "const String kPeerSetupScope = 'server_config';",
+                        "const String kPeerSetupScope = 'mesh';")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("установка wormhole" in line for line in problems),
+                        problems)
+
+    def test_wormhole_send_path_drift_is_named(self):
+        """Форма тела wormhole_send - {path} из app/api/wormhole.py."""
+        broken = _patch(self.card,
+                        "      Map<String, Object?> res = await widget.facade.call(\n"
+                        "          'wormhole_send', <String, Object?>{'path': path});",
+                        "      Map<String, Object?> res = await widget.facade.call(\n"
+                        "          'wormhole_send', <String, Object?>{'file': path});")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("file" in line and "вне формы wormhole.py" in line
+                            for line in problems), problems)
+
+    def test_wormhole_receive_code_echo_is_named(self):
+        """Код передачи уходит только телом запроса, не сводкой (§8)."""
+        broken = _patch(self.card,
+                        "          : kPeerWormholeReceiveStarted);",
+                        "          : '$kPeerWormholeReceiveStarted $code');")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("код передачи" in line for line in problems), problems)
+
+    def test_wormhole_busy_branch_lost_is_named(self):
+        broken = _patch(self.card,
+                        "    if (busy) {\n"
+                        "      children.add(Semantics(liveRegion: true, label: kPeerWormholeBusy,\n"
+                        "          child: Text(kPeerWormholeBusy,\n"
+                        "              style: Theme.of(context).textTheme.bodySmall)));\n"
+                        "    } else if (!installed) {",
+                        "    if (!installed) {")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("kPeerWormholeBusy" in line for line in problems),
+                        problems)
+
+    def test_wormhole_target_lost_is_named(self):
+        broken = _patch(self.card,
+                        "await widget.facade.call('wormhole_setup', null);",
+                        "await widget.facade.call('wormhole_setup_v2', null);")
+        problems = mirror.peers_problems(broken)
+        self.assertTrue(any("не проводит wormhole_setup" in line
+                            for line in problems), problems)
 
     def test_caption_without_wave_is_named(self):
+        """Остатков нет - подмена вводит капшон без волны в пустую карту."""
         broken = _patch(self.card,
-                        "'Разовая передача по коду не построена: волна W3c шаг 4. Должны '",
-                        "'Разовая передача по коду не построена: когда-нибудь. Должны '")
+                        "const Map<String, String> kPeerBlocksNotBuilt = <String, String>{};",
+                        "const Map<String, String> kPeerBlocksNotBuilt = "
+                        "<String, String>{'fake': 'не назван волной'};")
         problems = mirror.peers_problems(broken)
-        self.assertTrue(any("не называет " in line and "wormhole" in line
+        self.assertTrue(any("не называет " in line and "fake" in line
                             for line in problems), problems)
 
     def test_catalog_label_drift_is_named(self):
@@ -2285,22 +2363,20 @@ class PeersMirrorTest(unittest.TestCase):
     def test_catalog_caption_return_is_named(self):
         """Построенные каталоги не числятся остаточком (§8)."""
         broken = _patch(self.card,
+                        "const Map<String, String> kPeerBlocksNotBuilt = <String, String>{};",
                         "const Map<String, String> kPeerBlocksNotBuilt = "
-                        "<String, String>{\n  'wormhole':",
-                        "const Map<String, String> kPeerBlocksNotBuilt = "
-                        "<String, String>{\n  'catalogs':\n"
-                        "      'Каталоги участников не построены: волна W3c шаг 3.',\n"
-                        "  'wormhole':")
+                        "<String, String>{\n"
+                        "  'catalogs': 'Каталоги участников не построены: "
+                        "волна W3c шаг 3.',\n};")
         problems = mirror.peers_problems(broken)
         self.assertTrue(any("капшоны остаточков" in line for line in problems), problems)
 
     def test_catalog_built_target_in_not_built_list_is_named(self):
         """Список остаточков не называет построенную цель."""
         broken = _patch(self.card,
-                        "const List<String> kPeerNotBuiltTargets = <String>[\n"
-                        "  'wormhole_status',",
-                        "const List<String> kPeerNotBuiltTargets = <String>[\n"
-                        "  'catalog_refresh', 'wormhole_status',")
+                        "const List<String> kPeerNotBuiltTargets = <String>[];",
+                        "const List<String> kPeerNotBuiltTargets = "
+                        "<String>['catalog_refresh'];")
         problems = mirror.peers_problems(broken)
         self.assertTrue(any("kPeerNotBuiltTargets" in line
                             for line in problems), problems)

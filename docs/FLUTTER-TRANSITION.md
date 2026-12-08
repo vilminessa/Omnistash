@@ -937,6 +937,18 @@ app/api/mesh_catalog.py. Остаточком остался только wormho
 mesh-тестах и вынесен отдельным решением. `tests/test_legal_gates.py::
 TestDartLegalGates` теперь сверяет структуру гейта (а не его отсутствие).
 
+**Сделано (W3c, шаг 4, прогон 08.12.2026):** wormhole в карточке
+«Участники» - секция «Разовая передача по коду» по канону
+`wormholeSectionHtml`: `wormhole_status` при открытии, установка
+`wormhole_setup` только после согласия человека (§3.7), отправка `{path}`
+и приём `{code}`; ответ `need_confirm` печатается текстом сервера,
+фиксируется `legal_accept {first_send}` (право `queue`) и цель
+повторяется; права подписаны до запроса (setup - `server_config`,
+остальные - `mesh`). Остатков W3c нет: `kPeerBlocksNotBuilt` и
+`kPeerNotBuiltTargets` пусты, и страж сверяет их пустоту. Меры:
+`flutter analyze` чисто, `flutter test` 196, `test_flutter_mirror` +
+`test_legal_gates` 251 OK, полный набор 2016 OK (skipped=19).
+
 ### W4 - плеер
 Дефолт: `/watch` в системном браузере. Spike-волна исследует нативные
 кандидаты и меряет их на машинах; лицензионные гейты в разделе 5. Выбор

@@ -19,9 +19,17 @@
 /// формат выбирается рядом с устройством, показ и подтверждение живут в
 /// панели `SasPanel` (без вложенного диалога - форма отличается от
 /// каннонного `confirm()`, названо в отчёте шага).
-/// Секция, которая ещё не построена, названа с волной, а не промолчана:
-/// разовая передача wormhole (W3c шаг 4) - её цели в этой карточке не
-/// проводятся.
+/// Разовая передача по коду (W3c шаг 4) построена по канону
+/// `wormholeSectionHtml` (app.js:2023-2049) и обработчикам `wh-*`
+/// (app.js:7571-7615): `wormhole_status` читается при открытии диалога
+/// (app.js:1859-1862), установка идёт `wormhole_setup` только после явного
+/// согласия человека (§3.7 - она качает пакеты), файл уходит
+/// `wormhole_send {path}`, принимается `wormhole_receive {code}` - формы
+/// тел читаются в app/api/wormhole.py. Право подписано до каждого запроса:
+/// установка правит окружение сервера (`server_config`), передача и
+/// статус - `mesh` (app/http/scopes.py). Остаточков у диалога больше нет:
+/// [kPeerBlocksNotBuilt] и [kPeerNotBuiltTargets] пусты, и страж сверяет
+/// эту пустоту, а не верит комментарию.
 /// Подписи кнопок подтверждений канон ведёт через `window.confirm`: тело
 /// диалога канонное, кнопки рисует браузер - Dart держит «ОК»/«Отмена»,
 /// это названо расхождением (страж сверяет тело и вход §3.8).
@@ -41,6 +49,14 @@ const String kPeerScope = 'mesh';
 
 /// Право записи ника (цель save_setting - app/http/scopes.py: server_config).
 const String kPeerSaveScope = 'server_config';
+
+/// Право установки wormhole (app/http/scopes.py: wormhole_setup -
+/// server_config: установка создаёт venv и качает пакеты в профиль сервера).
+const String kPeerSetupScope = 'server_config';
+
+/// Право предупреждения о правах на передаваемый файл (app/http/scopes.py:
+/// legal_accept - queue; LEG-3 фиксирует согласие человека, а не гейт).
+const String kPeerLegalScope = 'queue';
 
 /// Заголовок оверлея и выход (ui_src/index.html:604-605).
 const String kPeerOverlayTitle = 'Участники';
@@ -195,22 +211,50 @@ const String kPeerCatalogFriendQuestion =
 const String kPeerCatalogRestoreToast = 'Запрос у участника запущен: ';
 const String kPeerCatalogFriendToast = 'Забор у друга запущен: ';
 
-/// Названные остаточки карточки (страж требует «волна W\d» и сверяет, что
-/// канонные секции живят в app.js, а цели этих шагов карточка не проводит):
-/// молча «диалог полный» выглядел бы обманом (§8).
-const Map<String, String> kPeerBlocksNotBuilt = <String, String>{
-  'wormhole':
-      'Разовая передача по коду не построена: волна W3c шаг 4. Должны '
-      'войти wormhole_status, wormhole_setup, wormhole_send и '
-      'wormhole_receive; установка качает пакеты по явном согласии '
-      'человека (§3.7).',
-};
+/// Разовая передача по коду (канон `wormholeSectionHtml` app.js:2023-2049 и
+/// обработчики `wh-*` app.js:7571-7615): magic-wormhole ставится в отдельное
+/// окружение только по явному согласию человека (§3.7 - установка качает
+/// пакеты), файл уходит и принимается по короткому коду. Код живёт только в
+/// теле запроса: карточка не повторяет его в сводках (в журнал сервера тела
+/// не пишутся, §8).
+const String kPeerWormholeLabel = 'Разовая передача по коду';
+const String kPeerWormholeHint =
+    'magic-wormhole: файл уходит по короткому коду (например '
+    '7-кот-слово-дерево) - без адресов, портов и брандмауэра; код сообщают '
+    'собеседнику. Установка отдельная, в изолированное окружение (в exe не '
+    'вшивается). Ход и код - в журнал. ';
+const String kPeerWormholeInstalled = 'Установлен.';
+const String kPeerWormholeNotInstalled = 'Не установлен.';
+const String kPeerWormholeBusy =
+    'Идёт установка или передача - ждите сообщения в журнале…';
+const String kPeerWormholeSetupButton = 'Установить…';
+const String kPeerWormholePathPlaceholder = 'путь к файлу';
+const String kPeerWormholeSendButton = 'Отправить…';
+const String kPeerWormholeCodePlaceholder = '7-кот-слово-дерево';
+const String kPeerWormholeReceiveButton = 'Принять…';
+const String kPeerWormholeSetupQuestion =
+    'Поставить magic-wormhole в отдельное окружение?\n\n'
+    'Первый раз качает пакеты (минуты); ход - в журнал.';
+const String kPeerWormholeSetupStarted = 'Установка запущена - смотрите журнал';
+const String kPeerWormholePathMissing = 'Укажите путь к файлу';
+const String kPeerWormholeSendQuestion =
+    'Отправить файл по коду wormhole?\n\n'
+    'Код появится в журнале - передайте его собеседнику.';
+const String kPeerWormholeSendStarted = 'Отправка запущена - код в журнале';
+const String kPeerWormholeSendCancelled = 'Отправка отменена';
+const String kPeerWormholeCodeMissing = 'Укажите код передачи';
+const String kPeerWormholeReceiveStarted = 'Приём запущен - итог в журнале';
 
-/// Цели шага W3c 4, которые эта карточка не проводит (§8: остаток назван,
-/// а не молча вызван).
-const List<String> kPeerNotBuiltTargets = <String>[
-  'wormhole_status', 'wormhole_setup', 'wormhole_send', 'wormhole_receive',
-];
+/// Названные остаточки карточки: wormhole (W3c шаг 4) был последним, и этот
+/// шаг его построил. Карта пустая ЧЕСТНО - её пустоту сверяет страж
+/// (tools/check_flutter_mirror.py: peers_problems), а не комментарий:
+/// вернувшийся остаток обязан назвать волну (§8).
+const Map<String, String> kPeerBlocksNotBuilt = <String, String>{};
+
+/// Цели шагов W3c, которые эта карточка не проводит: пусто - все цели
+/// диалога проводятся. Пустоту сверяет тот же страж; построенная цель не
+/// может числиться непостроенной, а новая - пропасть молча (§8).
+const List<String> kPeerNotBuiltTargets = <String>[];
 
 /// Отпечаток по канону `meshFp` (app.js:1899-1906): первые 16 hex-символов
 /// ключа, группы по 4; короткий ключ назван «—», а не молча.
@@ -353,10 +397,17 @@ class _PeersCardState extends State<PeersCard> {
   /// поиска) и ход обновления (канон гасит кнопку на время запроса).
   List<Object?>? _catalogRows;
   bool _catalogBusy = false;
+  /// Wormhole (шаг 4): снимок `wormhole_status` (installed, busy) - канон
+  /// читает его при открытии диалога (app.js:1859-1862) и после установки
+  /// или передачи; null - ответа ещё нет, секция не рисуется (канон
+  /// `wormholeSectionHtml` app.js:2024-2025).
+  Map<String, Object?>? _wormhole;
   StateSetter? _setDialog;
   TextEditingController? _nickField;
   TextEditingController? _queryField;
   TextEditingController? _catalogQueryField;
+  TextEditingController? _wormholePathField;
+  TextEditingController? _wormholeCodeField;
   final Map<String, TextEditingController> _labelFields =
       <String, TextEditingController>{};
 
@@ -372,6 +423,10 @@ class _PeersCardState extends State<PeersCard> {
     _queryField = null;
     _catalogQueryField?.dispose();
     _catalogQueryField = null;
+    _wormholePathField?.dispose();
+    _wormholePathField = null;
+    _wormholeCodeField?.dispose();
+    _wormholeCodeField = null;
     super.dispose();
   }
 
@@ -444,14 +499,21 @@ class _PeersCardState extends State<PeersCard> {
     _sasBusy = false;
     _catalogRows = null;
     _catalogBusy = false;
+    _wormhole = null;
     _catalogQueryField?.dispose();
+    _wormholePathField?.dispose();
+    _wormholeCodeField?.dispose();
     _nickField = TextEditingController();
     _queryField = TextEditingController();
     _catalogQueryField = TextEditingController();
+    _wormholePathField = TextEditingController();
+    _wormholeCodeField = TextEditingController();
     if (!mounted) return;
     // Тот же канон: оверлей открывается сразу, профиль читается асинхронно -
     // до ответа сервера тело называет «Читаю профиль…» (app.js:2053-2054).
     _loadProfile();
+    // Канон читает статус wormhole при открытии (app.js:1859-1862).
+    _loadWormhole();
     await showDialog<void>(
       context: context,
       barrierColor: veilColor(themeIdOf(context)),
@@ -523,6 +585,9 @@ class _PeersCardState extends State<PeersCard> {
             // Каталоги участников (шаг 3): канон catalogSectionHtml -
             // секция после устройств, до поиска (app.js:2001-2020).
             body.add(_catalogSection(context));
+            // Разовая передача по коду (шаг 4): канон wormholeSectionHtml -
+            // после каталогов, до поиска (app.js:2023-2049, 2082).
+            body.add(_wormholeSection(context));
             // SAS-панель: показ и два решения человека (шаг 2). Живёт здесь
             // же, без вложенного диалога - фокусная ловушка одна (§3.8).
             if (_sasResult != null || _sasError.isNotEmpty ||
@@ -536,13 +601,8 @@ class _PeersCardState extends State<PeersCard> {
                 onCancel: _sasCancel,
               ));
             }
-            // Остаточки названы с волной (§8), а не молча: цели шага 4
-            // здесь не проводятся (страж сверяет это отказом).
-            for (final String caption in kPeerBlocksNotBuilt.values) {
-              body.add(Semantics(liveRegion: true, label: caption,
-                  child: Text(caption,
-                      style: Theme.of(context).textTheme.bodySmall)));
-            }
+            // Остаточков нет: kPeerBlocksNotBuilt пуст, и цикл по капшонам
+            // снят - пустота честная, страж сверяет её (peers_problems).
             body.add(Text(kPeerFindLabel,
                 style: Theme.of(context).textTheme.titleSmall));
             body.add(dialogHint(context,
@@ -777,6 +837,76 @@ class _PeersCardState extends State<PeersCard> {
           child: Text(own ? kPeerCatalogRestoreButton : kPeerCatalogFriendButton),
         ),
       ]),
+    );
+  }
+
+  /// Секция wormhole по канону `wormholeSectionHtml` (app.js:2023-2049):
+  /// до ответа статуса секции нет (канон), занято - строка хода; не
+  /// установлен - кнопка установки (согласие спрашивает [_wormholeSetup],
+  /// §3.7); установлен - поля пути и кода с двумя целями. Подписи - строки
+  /// канона, состояние названо текстом, а не молчанием (§8).
+  Widget _wormholeSection(BuildContext context) {
+    final Map<String, Object?>? w = _wormhole;
+    if (w == null) return const SizedBox.shrink();
+    final bool installed = w['installed'] == true || w['installed'] == 1;
+    final bool busy = w['busy'] == true || w['busy'] == 1;
+    final List<Widget> children = <Widget>[
+      Text(kPeerWormholeLabel, style: Theme.of(context).textTheme.titleSmall),
+      dialogHint(
+          context,
+          '$kPeerWormholeHint'
+          '${installed ? kPeerWormholeInstalled : kPeerWormholeNotInstalled}'),
+    ];
+    if (busy) {
+      children.add(Semantics(liveRegion: true, label: kPeerWormholeBusy,
+          child: Text(kPeerWormholeBusy,
+              style: Theme.of(context).textTheme.bodySmall)));
+    } else if (!installed) {
+      children.add(OutlinedButton(
+        key: const ValueKey<String>('wormhole-setup'),
+        onPressed: _wormholeSetup,
+        child: const Text(kPeerWormholeSetupButton),
+      ));
+    } else {
+      // Лимиты длины - канон (maxlength 500 и 60), не выдуманы.
+      children.add(Row(children: <Widget>[
+        Expanded(child: TextField(
+          key: const ValueKey<String>('wormhole-path'),
+          controller: _wormholePathField,
+          maxLength: 500,
+          decoration: InputDecoration(
+            hintText: kPeerWormholePathPlaceholder,
+            border: const OutlineInputBorder(),
+          ),
+        )),
+        SizedBox(width: kMetrics.s2),
+        OutlinedButton(
+          key: const ValueKey<String>('wormhole-send'),
+          onPressed: _wormholeSend,
+          child: const Text(kPeerWormholeSendButton),
+        ),
+      ]));
+      children.add(Row(children: <Widget>[
+        Expanded(child: TextField(
+          key: const ValueKey<String>('wormhole-code'),
+          controller: _wormholeCodeField,
+          maxLength: 60,
+          decoration: InputDecoration(
+            hintText: kPeerWormholeCodePlaceholder,
+            border: const OutlineInputBorder(),
+          ),
+        )),
+        SizedBox(width: kMetrics.s2),
+        OutlinedButton(
+          key: const ValueKey<String>('wormhole-receive'),
+          onPressed: _wormholeReceive,
+          child: const Text(kPeerWormholeReceiveButton),
+        ),
+      ]));
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: kMetrics.s2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
 
@@ -1026,6 +1156,137 @@ class _PeersCardState extends State<PeersCard> {
       _updateDialog(() => _dialogNotice = refusal is String && refusal.isNotEmpty
           ? refusal
           : '$kPeerCatalogFriendToast${res['title'] ?? ''}');
+    } on ApiFailure catch (failure) {
+      _updateDialog(() => _dialogNotice = failure.reason);
+    }
+  }
+
+  /// Статус wormhole по канону `openPeerOverlay` (app.js:1859-1862):
+  /// читается при открытии диалога и после установки/передачи, право mesh
+  /// подписано до запроса (§4). Отказ назван причиной: канон глотает его
+  /// (`.catch(function () {})`), но §8 запрещает молчание.
+  Future<void> _loadWormhole() async {
+    if (!await _gate(kPeerScope)) return;
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call('wormhole_status', null);
+      final Object? refusal = res['error'];
+      _updateDialog(() {
+        if (refusal is String && refusal.isNotEmpty) {
+          _dialogNotice = refusal;
+        } else {
+          _wormhole = res;
+        }
+      });
+    } on ApiFailure catch (failure) {
+      _updateDialog(() => _dialogNotice = failure.reason);
+    }
+  }
+
+  /// Установка wormhole по канону `wh-setup` (app.js:7571-7581): согласие
+  /// человека обязательно (§3.7 - установка качает пакеты в отдельное
+  /// окружение), право `server_config` подписано до запроса (§4). Успех
+  /// назван сводкой канона, статус перечитывается - ход виден строкой
+  /// «Идёт установка или передача…», а не молчанием.
+  Future<void> _wormholeSetup() async {
+    if (!await _gate(kPeerSetupScope)) return;
+    if (!await _ask(kPeerWormholeSetupButton, kPeerWormholeSetupQuestion)) {
+      return;
+    }
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call('wormhole_setup', null);
+      final Object? refusal = res['error'];
+      _updateDialog(() => _dialogNotice =
+          refusal is String && refusal.isNotEmpty
+              ? refusal
+              : kPeerWormholeSetupStarted);
+      if (refusal == null) await _loadWormhole();
+    } on ApiFailure catch (failure) {
+      _updateDialog(() => _dialogNotice = failure.reason);
+    }
+  }
+
+  /// Отправка файла по канону `wh-send` (app.js:7583-7606): пустой путь
+  /// назван до запроса, вопрос канона - до цели; ответ `need_confirm`
+  /// (LEG-3, первая передача файла другому лицу) показывается текстом
+  /// сервера (app/api/wormhole.py) и после согласия ведёт
+  /// `legal_accept {first_send}` под правом queue, затем цель повторяется.
+  /// Код передачи карточка не печатает: он уходит только телом запроса.
+  Future<void> _wormholeSend() async {
+    final String path = _wormholePathField?.text ?? '';
+    if (path.isEmpty) {
+      _updateDialog(() => _dialogNotice = kPeerWormholePathMissing);
+      return;
+    }
+    if (!await _ask(kPeerWormholeSendButton, kPeerWormholeSendQuestion)) {
+      return;
+    }
+    if (!await _gate(kPeerScope)) return;
+    try {
+      Map<String, Object?> res = await widget.facade.call(
+          'wormhole_send', <String, Object?>{'path': path});
+      final Object? needConfirm = res['need_confirm'];
+      if (needConfirm is String && needConfirm.isNotEmpty) {
+        if (!await _ask(kPeerWormholeSendButton, needConfirm)) {
+          _updateDialog(() => _dialogNotice = kPeerWormholeSendCancelled);
+          return;
+        }
+        if (!await _acceptFirstSend()) return;
+        res = await widget.facade.call(
+            'wormhole_send', <String, Object?>{'path': path});
+      }
+      final Object? refusal = res['error'];
+      final Object? stillNeed = res['need_confirm'];
+      if (refusal is String && refusal.isNotEmpty) {
+        _updateDialog(() => _dialogNotice = refusal);
+      } else if (stillNeed is String && stillNeed.isNotEmpty) {
+        // Повтор после legal_accept снова просит подтверждение - это не
+        // «запущено»: называется текст сервера, а не успех.
+        _updateDialog(() => _dialogNotice = stillNeed);
+      } else {
+        _updateDialog(() => _dialogNotice = kPeerWormholeSendStarted);
+        await _reloadProfile();
+        await _loadWormhole();
+      }
+    } on ApiFailure catch (failure) {
+      _updateDialog(() => _dialogNotice = failure.reason);
+    }
+  }
+
+  /// Согласие LEG-3 принято человеком: фиксируется `legal_accept
+  /// {first_send}` под правом queue (app/http/scopes.py), затем передача
+  /// повторяется (канон `whDoSend`). false - право не выдано, повтор не
+  /// начинается.
+  Future<bool> _acceptFirstSend() async {
+    if (!await _gate(kPeerLegalScope)) return false;
+    await widget.facade.call(
+        'legal_accept', <String, Object?>{'first_send': true});
+    return true;
+  }
+
+  /// Приём файла по канону `wh-receive` (app.js:7607-7615): пустой код
+  /// назван до запроса; тело `{code}` - форма app/api/wormhole.py (папка
+  /// назначения остаётся серверным умолчанием, канон её не шлёт). Введённый
+  /// код в сводку не попадает - только телом запроса.
+  Future<void> _wormholeReceive() async {
+    final String code = _wormholeCodeField?.text ?? '';
+    if (code.isEmpty) {
+      _updateDialog(() => _dialogNotice = kPeerWormholeCodeMissing);
+      return;
+    }
+    if (!await _gate(kPeerScope)) return;
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          'wormhole_receive', <String, Object?>{'code': code});
+      final Object? refusal = res['error'];
+      _updateDialog(() => _dialogNotice = refusal is String && refusal.isNotEmpty
+          ? refusal
+          : kPeerWormholeReceiveStarted);
+      if (refusal == null) {
+        await _reloadProfile();
+        await _loadWormhole();
+      }
     } on ApiFailure catch (failure) {
       _updateDialog(() => _dialogNotice = failure.reason);
     }

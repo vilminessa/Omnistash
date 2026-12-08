@@ -1349,3 +1349,22 @@ tests.test_legal_gates` - Ran 245, OK; `python tools/run_tests.py --jobs 3`
 - Меры: `flutter analyze` - No issues found; `flutter test` - 184, все
   зелёные (было 181); `tests/test_legal_gates.py` - 21 OK;
   `python tools/run_tests.py` - Ran 1929, OK (skipped=17).
+
+**W3c, шаг 4 - wormhole (прогон 08.12.2026):**
+
+- `lib/peers_card.dart` - секция «Разовая передача по коду» по канону
+  `wormholeSectionHtml` (app.js:2023-2049): статус `wormhole_status` читается
+  при открытии (app.js:1859-1862), установка - `wormhole_setup` только после
+  вопроса-согласия (§3.7), отправка `{path}` и приём `{code}`; ответ
+  `need_confirm` называется текстом сервера, фиксируется
+  `legal_accept {first_send}` (право `queue`) и цель повторяется; права
+  подписаны до запроса (setup - `server_config`, send/receive/status - `mesh`).
+- `kPeerBlocksNotBuilt` и `kPeerNotBuiltTargets` пусты - остатков W3c нет.
+- `test/fake_facade.dart` - wormhole_* по формам app/api/wormhole.py с
+  записью проводки; `test/peers_card_test.dart` - тесты статуса, установки
+  по согласию, отказа без права, отказа статуса, отправки, `need_confirm` и
+  приёма.
+- Меры: `flutter analyze` - No issues found; `flutter test` - 196, все
+  зелёные (было 190); `tools/check_flutter_mirror.py` - exit 0;
+  `tests/test_flutter_mirror.py tests/test_legal_gates.py` - Ran 251, OK;
+  `python tools/run_tests.py --jobs 6` - Ran 2016, OK (skipped=19).
