@@ -24,7 +24,11 @@ client_id — не секрет (он публичный), но в журнал 
    loopback; state сверяется (защита от путаницы между запросами);
   4. exchange: code + verifier → refresh-токен;
   5. refresh-токен в google_tokens.bin тем же шифрованием DPAPI, что куки
-   аккаунта (app/google_auth.py): файл бесполезен на другой учётке Windows.
+   аккаунта (app/google_auth.py): файл бесполезен на другой учётке Windows;
+  6. «Забыть вход» сначала отзывает refresh-токен у Google (best effort:
+   отказ сети не мешает локальному удалению), а refresh-токен старше
+   30 дней перепроверяется при использовании (Developer Policies III.E.4):
+   отказ Google удаляет сохранённый вход и честно просит войти заново.
 
 Окно от отказа не падает: каждая причина — FlowError с kind и честной
 подсказкой, она идёт в state и в журнал; при отказе refresh удаляется.
@@ -41,6 +45,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import google_auth
@@ -49,10 +54,17 @@ from .util import atomic_write, clean_text, now_iso, to_text
 
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
 # Только чтение: метаданные и списки канала. Никаких «записать/удалить».
 YOUTUBE_READONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 DEFAULT_TIMEOUT = 300.0     # секунд ожидания возврата из браузера
 TOKEN_TIMEOUT = 20.0        # секунд на запрос к endpoint токенов
+REVOKE_TIMEOUT = 5.0        # секунд на best-effort отзыв токена
+# Developer Policies III.E.4: refresh-токен перепроверяется не реже 30 дней.
+REVALIDATE_AFTER_S = 30 * 24 * 3600
+# Кэш access-токена считается живым с запасом: не отдаём токен на последней
+# секунде срока.
+ACCESS_MARGIN_S = 60
 
 
 class FlowError(Exception):
@@ -244,38 +256,60 @@ def exchange_code(client_id: str, code: str, redirect_uri: str,
             "scope": to_text(tokens.get("scope"))}
 
 
-def refresh_access_token(client_id: str, refresh_token: str) -> str:
-    """Актуальный access-токен по сохранённому refresh (installed-app: client_id
-    в запросе есть, client_secret — нет)."""
+def refresh_tokens(client_id: str, refresh_token: str) -> dict:
+    """Обмен refresh на access тем же flow (installed-app: client_id в
+    запросе есть, client_secret — нет). Возвращает access-токен и срок его
+    жизни в секундах (0 — площадка срок не назвала, кэшировать нельзя)."""
     tokens = _post(TOKEN_ENDPOINT, {"grant_type": "refresh_token",
                                     "client_id": client_id,
                                     "refresh_token": refresh_token})
     access = to_text(tokens.get("access_token"))
     if not access:
         raise FlowError("OAuth не выдал access-токен", kind="empty")
-    return access
+    try:
+        expires_in = float(tokens.get("expires_in") or 0)
+    except (TypeError, ValueError):
+        expires_in = 0.0
+    return {"access_token": access, "expires_in": expires_in}
+
+
+def refresh_access_token(client_id: str, refresh_token: str) -> str:
+    """Актуальный access-токен по сохранённому refresh (см. refresh_tokens)."""
+    return refresh_tokens(client_id, refresh_token)["access_token"]
 
 
 # --------------------------------------------------------------------------- #
 #  Хранение: google_tokens.bin (DPAPI — то же шифрование, что куки аккаунта)
 # --------------------------------------------------------------------------- #
 
-def save_tokens(refresh_token: str, *, scope: str, client_id: str) -> dict:
-    """refresh-токен в профиль шифрованием DPAPI (см. google_auth.encrypt).
-    Значения токенов не пишутся ни в журнал, ни в настройки, ни наружу."""
-    payload = {"refresh_token": refresh_token, "scope": scope,
-               "client_id": client_id, "since": now_iso()}
-    blob = google_auth.encrypt(json.dumps(payload, ensure_ascii=False)
-                                .encode("utf-8"))
+def _write_payload(payload: dict) -> None:
+    """Зашифровать и атомарно положить вход в google_tokens.bin (DPAPI)."""
+    blob = google_auth.encrypt(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"))
     path = google_tokens_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, blob)
-    return {"since": payload["since"], "scope": scope}
+
+
+def save_tokens(refresh_token: str, *, scope: str, client_id: str) -> dict:
+    """refresh-токен в профиль шифрованием DPAPI (см. google_auth.encrypt).
+    Значения токенов не пишутся ни в журнал, ни в настройки, ни наружу.
+    checked_at — дата получения/последней проверки (30-дневная ревалидация)."""
+    stamp = now_iso()
+    _write_payload({"refresh_token": refresh_token, "scope": scope,
+                    "client_id": client_id, "since": stamp,
+                    "checked_at": stamp, "access_token": "",
+                    "expires_at": ""})
+    return {"since": stamp, "scope": scope}
 
 
 def load_tokens() -> dict | None:
     """Сохранённый вход: None — файла нет; {"broken": True} — файл не читается
-    (не наша учётка Windows или повреждение): секреты оттуда не достать."""
+    (не наша учётка Windows или повреждение): секреты оттуда не достать.
+
+    since/checked_at — когда получен и когда последний раз проверен
+    refresh-токен; access_token/expires_at — короткоживущий кэш access-токена.
+    """
     path = google_tokens_path()
     if not path.is_file():
         return None
@@ -290,11 +324,51 @@ def load_tokens() -> dict | None:
             "refresh_token": to_text(data.get("refresh_token")),
             "scope": to_text(data.get("scope")),
             "client_id": to_text(data.get("client_id")),
-            "since": to_text(data.get("since"))}
+            "since": to_text(data.get("since")),
+            "checked_at": to_text(data.get("checked_at")),
+            "access_token": to_text(data.get("access_token")),
+            "expires_at": to_text(data.get("expires_at"))}
 
 
-def forget() -> dict:
-    """Удалить сохранённые токены («Забыть вход» и отказ invalid_grant)."""
+def revoke_token(refresh_token: str, *, timeout: float = REVOKE_TIMEOUT) -> dict:
+    """Best effort отзыв refresh-токена у Google (oauth2.googleapis.com/revoke).
+
+    Отказ сети или площадки не бросается: {"revoked": False, "reason": ...}.
+    Значение токена не попадает ни в reason, ни в журнал.
+    """
+    if not refresh_token:
+        return {"revoked": False, "reason": "нечего отзывать"}
+    body = urllib.parse.urlencode({"token": refresh_token}).encode("utf-8")
+    request = urllib.request.Request(
+        REVOKE_ENDPOINT, data=body, method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout):
+            return {"revoked": True, "reason": ""}
+    except urllib.error.HTTPError as exc:   # subclass OSError — ветка раньше
+        return {"revoked": False,
+                "reason": f"Google не принял отзыв (HTTP {exc.code})"}
+    except OSError as exc:
+        return {"revoked": False,
+                "reason": f"сеть не ответила при отзыве: {clean_text(exc)}"}
+
+
+def forget(*, revoke: bool = True) -> dict:
+    """Удалить сохранённые токены («Забыть вход» и отказ invalid_grant).
+
+    По умолчанию сначала отзываем refresh-токен у Google: «забыть вход»
+    должно гасить его и на стороне площадки. Отказ сети/площадки локальное
+    удаление не отменяет — причина остаётся в результате (revoke=False:
+    токен уже отвергнут Google, отзывать нечего).
+    """
+    outcome = {"revoked": False, "reason": "отзыв не запрашивался"}
+    if revoke:
+        tokens = load_tokens()
+        if tokens and not tokens.get("broken") and tokens.get("refresh_token"):
+            outcome = revoke_token(tokens["refresh_token"])
+        else:
+            outcome = {"revoked": False,
+                       "reason": "сохранённого входа нет — отзывать нечего"}
     path = google_tokens_path()
     removed = False
     try:
@@ -302,13 +376,80 @@ def forget() -> dict:
         removed = True
     except FileNotFoundError:
         pass
-    return {"removed": removed}
+    return {"removed": removed, "revoked": bool(outcome.get("revoked")),
+            "reason": outcome.get("reason") or ""}
+
+
+def _parse_iso(value) -> datetime | None:
+    """ISO-время из профиля -> datetime (None — пусто/мусор)."""
+    text = to_text(value)
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _age_seconds(stamp, now: datetime) -> float | None:
+    moment = _parse_iso(stamp)
+    return None if moment is None else (now - moment).total_seconds()
+
+
+def needs_revalidation(tokens: dict | None, *, now: datetime | None = None) -> bool:
+    """Пора ли перепроверить refresh-токен у Google (Developer Policies III.E.4).
+
+    Дата последней проверки старше 30 дней → True. Нет checked_at (профиль
+    старой версии) → берётся since; нет и её → True: свежесть не доказана.
+    """
+    if not tokens or tokens.get("broken") or not tokens.get("refresh_token"):
+        return False
+    current = now or datetime.now()
+    age = _age_seconds(tokens.get("checked_at"), current)
+    if age is None:
+        age = _age_seconds(tokens.get("since"), current)
+    if age is None:
+        return True
+    return age >= REVALIDATE_AFTER_S
+
+
+def _cached_access(tokens: dict, *, now: datetime | None = None) -> str | None:
+    """Живой access-токен из профиля (None — кэша нет или истёк)."""
+    access = to_text(tokens.get("access_token"))
+    expires = _parse_iso(tokens.get("expires_at"))
+    if not access or expires is None:
+        return None
+    if expires <= (now or datetime.now()):
+        return None
+    return access
+
+
+def _remember_access(tokens: dict, access: str, expires_in: float) -> None:
+    """После успешного refresh: дата проверки и кэш access-токена обновлены."""
+    payload = {"refresh_token": tokens.get("refresh_token"),
+               "scope": tokens.get("scope"),
+               "client_id": tokens.get("client_id"),
+               "since": tokens.get("since"),
+               "checked_at": now_iso(),
+               "access_token": "",
+               "expires_at": ""}
+    if access and expires_in > 0:
+        lifetime = max(0.0, expires_in - ACCESS_MARGIN_S)
+        payload["access_token"] = access
+        payload["expires_at"] = (datetime.now()
+                                 + timedelta(seconds=lifetime)
+                                 ).replace(microsecond=0).isoformat()
+    _write_payload(payload)
 
 
 def access_token(settings: dict) -> str | None:
     """Актуальный access-токен по сохранённому refresh; None — входа нет.
-    invalid_grant: сохранённый токен удаляем — повтор его каждый раз молча
-    гнил бы, а честнее «войдите заново»."""
+
+    Живой кэш access-токена не дёргает сеть; refresh-токен старше 30 дней
+    перепроверяется у Google даже при живом кэше (Developer Policies
+    III.E.4), дата проверки обновляется. invalid_grant: сохранённые
+    Authorized Data удаляются, наружу — честное «войдите заново».
+    """
     tokens = load_tokens()
     if not tokens:
         return None
@@ -321,15 +462,21 @@ def access_token(settings: dict) -> str | None:
     if not client_id:
         raise FlowError("OAuth client_id не задан (настройка «OAuth client_id»)",
                         kind="unsupported")
+    if not needs_revalidation(tokens):
+        cached = _cached_access(tokens)
+        if cached:
+            return cached
     try:
-        return refresh_access_token(client_id, tokens["refresh_token"])
+        fresh = refresh_tokens(client_id, tokens["refresh_token"])
     except FlowError as exc:
         if exc.kind == "invalid_grant":
-            forget()
+            forget(revoke=False)   # Google уже отверг токен: отзывать нечего
             raise FlowError("Площадка не приняла сохранённый refresh-токен: "
                             "вход удалён из профиля, войдите заново",
                             kind="invalid_grant") from exc
         raise
+    _remember_access(tokens, fresh["access_token"], fresh["expires_in"])
+    return fresh["access_token"]
 
 
 def status(settings: dict) -> dict:

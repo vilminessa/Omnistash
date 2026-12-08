@@ -8,15 +8,19 @@ Netscape; OAuth-цикл в тесте не поднимается. Провер
 import atexit
 import http.cookiejar
 import importlib
+import io
 import os
 import tempfile
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
 from app import downloader
 from app import google_auth
+from app import oauth
+from app import paths
 from app import repo
 from app import settings as settings_mod
 from tests.test_gui import GuiCase
@@ -263,6 +267,37 @@ class TestAccountApi(GuiCase):
         self.assertFalse(google_auth.has_account_cookies(account["id"]))
         self.assertEqual(google_auth.load_registry(), [])
         self.assertIn("error", self.api.account_forget({}))
+
+    def test_oauth_forget_revokes_and_removes(self):
+        oauth.save_tokens("rt-api-1", scope="s", client_id="cid")
+        calls = []
+
+        def fake(request, timeout=None):
+            calls.append(request)
+            return io.BytesIO(b"")
+
+        with mock.patch("urllib.request.urlopen", fake):
+            result = self.api.oauth_forget()
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["removed"])
+        self.assertTrue(result["revoked"], result)
+        self.assertEqual(calls[0].full_url, oauth.REVOKE_ENDPOINT)
+        self.assertFalse(paths.google_tokens_path().exists())
+        self.assertNotIn("rt-api-1", "\n".join(self.api._logs),
+                         "значение токена не должно попасть в журнал")
+
+    def test_oauth_forget_network_failure_keeps_local_removal(self):
+        oauth.save_tokens("rt-api-2", scope="s", client_id="cid")
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=urllib.error.URLError("нет сети")):
+            result = self.api.oauth_forget()
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["removed"], "сеть не отменяет локальное удаление")
+        self.assertFalse(result["revoked"])
+        self.assertFalse(paths.google_tokens_path().exists())
+        logs = "\n".join(self.api._logs)
+        self.assertIn("не выполнен", logs, "причина отказа обязана быть в журнале")
+        self.assertNotIn("rt-api-2", logs)
 
 
 class TestSchema(unittest.TestCase):

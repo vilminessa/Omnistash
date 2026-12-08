@@ -122,12 +122,22 @@ class AccountsMixin:
                 "error": state.get("error"), **info}
 
     def oauth_forget(self) -> dict:
-        """Забыть OAuth-вход: удалить refresh-токен из профиля."""
+        """Забыть OAuth-вход: best effort отзыв refresh-токена у Google, затем
+        удаление из профиля. Отказ сети не мешает локальному удалению: причина
+        честно видна в ответе и журнале (значения токенов не пишутся)."""
         result = oauth.forget()
         state = self._oauth_state()
-        state.update({"phase": "idle", "error": None, "reason": "Вход забыт"})
-        self._log("OAuth: вход забыт (сохранённые токены удалены из профиля)")
-        return {"ok": True, "removed": bool(result.get("removed"))}
+        state.update({"phase": "idle", "error": None,
+                      "reason": "Вход забыт (токены удалены из профиля)"})
+        if result.get("revoked"):
+            self._log("OAuth: вход забыт, refresh-токен отозван у Google, "
+                      "сохранённые токены удалены из профиля")
+        else:
+            self._log("OAuth: вход забыт локально; отзыв у Google не выполнен "
+                      f"({result.get('reason') or 'причина неизвестна'})")
+        return {"ok": True, "removed": bool(result.get("removed")),
+                "revoked": bool(result.get("revoked")),
+                "reason": result.get("reason") or ""}
 
     def data_api_status(self) -> dict:
         """Состояние Data API: флаги наличия ключа/входа, значения молчат."""
