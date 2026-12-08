@@ -68,7 +68,12 @@ def _decode(data: bytes, pos: int) -> tuple:
         body = data[pos + 1:end]
         if not body or body == b"-":
             raise BencodeError("пустой integer")
-        return int(body), end + 1
+        try:
+            return int(body), end + 1
+        except ValueError:
+            # Враждебный пир шлёт «i-&39116e»: голый ValueError пробил бы
+            # контракт приёма (он ловит только BencodeError).
+            raise BencodeError("integer не число") from None
     if head == b"l":
         items = []
         pos += 1
@@ -95,8 +100,8 @@ def _decode(data: bytes, pos: int) -> tuple:
         if end < 0:
             raise BencodeError("нет разделителя длины")
         length_text = data[pos:end]
-        if not length_text or (len(length_text) > 1
-                               and length_text.startswith(b"0")):
+        if (not length_text.isdigit()
+                or (len(length_text) > 1 and length_text.startswith(b"0"))):
             raise BencodeError("недопустимая длина строки")
         length = int(length_text)
         start = end + 1
