@@ -153,10 +153,13 @@ def dart_legal_problems(sources: dict[Path, str]) -> list[str]:
                 f"{rel}: show_adult_tab без adult_ok - флаг показа не "
                 "заменяет подтверждение 18+ (S-E1)")
         if dart_call_sites(text, "wormhole_send"):
+            # Правило файловое (слабее идеального «на каждый вызов»): файл,
+            # который передаёт файл, обязан иметь И обработку need_confirm,
+            # И принятие first_send - одного из двух мало.
             first_send = any(
                 passes_flag(args, "first_send")
                 for _line, args in dart_call_sites(text, "legal_accept"))
-            if not first_send and "need_confirm" not in text:
+            if not first_send or "need_confirm" not in text:
                 problems.append(
                     f"{rel}: wormhole_send без first_send/need_confirm - "
                     "первая передача уйдёт без предупреждения (S-G2)")
@@ -545,11 +548,16 @@ class TestDartLegalGates(unittest.TestCase):
                         f"ослабление не названо: {problems}")
 
     def test_scan_catches_wormhole_send_without_first_send(self):
-        """Образец «передача файла без first_send» валит скан (S-G2)."""
-        base = self.PEERS.read_text(encoding="utf-8")
-        weakened = base + (
-            "\nFuture<void> sendIt(Facade facade, String path) async {\n"
-            "  await facade.call('wormhole_send', <String, Object?>{'path': path});\n"
+        """Образец «передача файла без first_send» валит скан (S-G2).
+
+        Файл синтетический: настоящая карточка содержит и need_confirm, и
+        legal_accept(first_send), а правило файловое - на фоне настоящей
+        карточки плохой вызов был бы неотличим от защищённого.
+        """
+        weakened = (
+            "Future<void> sendIt(Facade facade, String path) async {\n"
+            "  await facade.call('wormhole_send', "
+            "<String, Object?>{'path': path});\n"
             "}\n")
         problems = dart_legal_problems({self.PEERS: weakened})
         self.assertTrue(any("wormhole_send" in line and "first_send" in line

@@ -143,6 +143,13 @@ class FakeFacade implements Facade {
     this.catalogOrigins = const <Map<String, Object?>>[],
     this.catalogRefreshFetched = 1,
     this.catalogRefusal,
+    this.wormholeInstalled = false,
+    this.wormholeBusy = false,
+    this.wormholeStatusRefusal,
+    this.wormholeSetupRefusal,
+    this.wormholeSendRefusal,
+    this.wormholeReceiveRefusal,
+    this.firstSendAccepted = false,
     this.aupAcceptedAt = '',
     this.serveState,
     this.serveStateRefusal,
@@ -382,6 +389,20 @@ class FakeFacade implements Facade {
   final List<Map<String, Object?>> catalogOrigins;
   final int catalogRefreshFetched;
   final String? catalogRefusal;
+  /// Wormhole (W3c шаг 4): снимок `wormhole_status` (installed/busy - форма
+  /// app/api/wormhole.py: status() + busy), отказ каждой из четырёх целей
+  /// текстом в поле error (тот же канон фасада) и принято ли уже
+  /// предупреждение LEG-3 о передаче файла другому лицу: `wormhole_send` до
+  /// него отвечает `need_confirm`, `legal_accept {first_send}` его ставит
+  /// (app/api/wormhole.py:60-78). installed/busy живые: setup и передача
+  /// выставляют busy, как фоновый поток сервера.
+  bool wormholeInstalled;
+  bool wormholeBusy;
+  final String? wormholeStatusRefusal;
+  final String? wormholeSetupRefusal;
+  final String? wormholeSendRefusal;
+  final String? wormholeReceiveRefusal;
+  bool firstSendAccepted;
   /// Юр-согласия: дата принятия AUP в legal_state ('' = не приняты) и
   /// проводка legal_accept - тест сверяет флаги, а не «по ощущению».
   final String aupAcceptedAt;
@@ -732,10 +753,13 @@ class FakeFacade implements Facade {
         legalRequests.add(<String, Object?>{
           'name': 'legal_accept', 'request': request,
         });
+        // Предупреждение LEG-3 принято - следующая передача пройдёт без
+        // need_confirm (app/api/wormhole.py:68 читает тот же факт).
+        if (request['first_send'] == true) firstSendAccepted = true;
         return <String, Object?>{
           'ok': true,
           'aup_accepted_at': '2026-12-08T12:00:00',
-          'first_send_accepted': true,
+          'first_send_accepted': firstSendAccepted,
           'adult_ok': '',
         };
       }
@@ -975,6 +999,70 @@ class FakeFacade implements Facade {
               'пользуйтесь обычным восстановлением'};
         }
         return <String, Object?>{'ok': true, 'title': request['title']};
+      }
+      case 'wormhole_status': {
+        // Форма app/api/wormhole.py:wormhole_status: status() (installed,
+        // venv, python) + busy.
+        peerRequests.add(<String, Object?>{'name': name});
+        if (wormholeStatusRefusal != null) {
+          return <String, Object?>{'error': wormholeStatusRefusal!};
+        }
+        return <String, Object?>{
+          'installed': wormholeInstalled,
+          'venv': 'мок/wormhole-venv',
+          'python': 'мок/wormhole-venv/Scripts/python.exe',
+          'busy': wormholeBusy,
+        };
+      }
+      case 'wormhole_setup': {
+        // Форма app/api/wormhole.py:wormhole_setup: занято - отказ, уже
+        // стоит - installed, иначе фоновый запуск и busy до ответа.
+        peerRequests.add(<String, Object?>{'name': name});
+        if (wormholeSetupRefusal != null) {
+          return <String, Object?>{'error': wormholeSetupRefusal!};
+        }
+        if (wormholeBusy) {
+          return <String, Object?>{'error': 'Передача или установка уже идёт'};
+        }
+        if (wormholeInstalled) {
+          return <String, Object?>{'ok': true, 'installed': true};
+        }
+        wormholeBusy = true;
+        return <String, Object?>{'ok': true, 'started': true};
+      }
+      case 'wormhole_send': {
+        // Форма app/api/wormhole.py:wormhole_send: {path}; пустой путь -
+        // отказ, первая передача без LEG-3 - need_confirm текстом сервера.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (wormholeSendRefusal != null) {
+          return <String, Object?>{'error': wormholeSendRefusal!};
+        }
+        if ('${request['path'] ?? ''}'.trim().isEmpty) {
+          return <String, Object?>{'error': 'Укажите путь к файлу'};
+        }
+        if (!firstSendAccepted) {
+          return <String, Object?>{
+            'need_confirm': 'Вы передаёте файл ДРУГОМУ ЛИЦУ - убедитесь, что '
+                'имеете права на этот файл. Продолжить?',
+          };
+        }
+        wormholeBusy = true;
+        return <String, Object?>{'ok': true, 'started': true};
+      }
+      case 'wormhole_receive': {
+        // Форма app/api/wormhole.py:wormhole_receive: {code} (папка
+        // назначения - серверное умолчание, канон её не шлёт).
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        peerRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (wormholeReceiveRefusal != null) {
+          return <String, Object?>{'error': wormholeReceiveRefusal!};
+        }
+        if ('${request['code'] ?? ''}'.trim().isEmpty) {
+          return <String, Object?>{'error': 'Код не указан'};
+        }
+        wormholeBusy = true;
+        return <String, Object?>{'ok': true, 'started': true};
       }
       case 'oauth_forget': {
         accountRequests.add(<String, Object?>{'name': 'oauth_forget'});

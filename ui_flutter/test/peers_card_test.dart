@@ -5,8 +5,10 @@
 /// «Отклонить» (§3.8); поиск и проверка адреса называют обе разные болезни
 /// отдельно (канон app.js:2097-2112); каталоги участников (шаг 3) проводят
 /// catalog_refresh/list/restore/restore_friend под правом mesh и называют
-/// отказ и пустоту канонными подписями; остаточки wormhole названы с волной
-/// и их цели не проводятся (§8).
+/// отказ и пустоту канонными подписями; wormhole (шаг 4) читает статус при
+/// открытии, ставится только по согласию (§3.7), отправляет {path} и
+/// принимает {code} под mesh, а need_confirm ведёт legal_accept и повтор;
+/// остаточков нет - капшоны и список непостроенных целей пусты (§8).
 library;
 
 import 'package:flutter/material.dart';
@@ -429,21 +431,80 @@ void main() {
         reason: 'ветка «адресов нет» канона не названа (§8)');
   });
 
-  testWidgets('остаточки диалога названы с волной, цели шагов не проводятся',
+  testWidgets('остаточков нет: капшоны пусты, статус wormhole читается при открытии',
       (tester) async {
     final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
     await pumpCard(tester, facade);
     await openOverlay(tester);
-    expect(find.textContaining('Каталоги участников не построены'),
-        findsNothing,
-        reason: 'каталоги построены (шаг 3) - капшон остаточка лгал бы (§8)');
-    expect(find.textContaining('Разовая передача по коду не построена: волна W3c шаг 4'),
-        findsOneWidget, reason: 'wormhole не назван остаточком (§8)');
-    final names = facade.peerRequests.map((Map<String, Object?> r) => r['name']);
-    for (final String target in kPeerNotBuiltTargets) {
-      expect(names, isNot(contains(target)),
-          reason: 'цель $target не построена и не должна молча вызываться (§8)');
-    }
+    expect(kPeerBlocksNotBuilt, isEmpty,
+        reason: 'wormhole построен (шаг 4) - капшон остаточка лгал бы (§8)');
+    expect(kPeerNotBuiltTargets, isEmpty,
+        reason: 'все цели диалога проводятся - список остаточков не пуст');
+    expect(find.textContaining('не построена: волна W3c шаг 4'), findsNothing,
+        reason: 'секция wormhole построена, а капшон остался бы (§8)');
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        contains('wormhole_status'),
+        reason: 'статус не прочитан при открытии (канон app.js:1859-1862)');
+    expect(find.text(kPeerWormholeLabel), findsOneWidget,
+        reason: 'секция канона «Разовая передача по коду» не названа (§8)');
+    expect(find.textContaining(kPeerWormholeNotInstalled), findsOneWidget,
+        reason: 'не установленный wormhole не назван канонной подписью (§8)');
+    expect(find.text(kPeerWormholeSetupButton), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('wormhole-path')), findsNothing,
+        reason: 'поля передачи нарисованы без установленного wormhole');
+  });
+
+  testWidgets('wormhole: установка только по согласию (§3.7), право server_config',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    final Finder setup = find.byKey(const ValueKey<String>('wormhole-setup'));
+    await tester.ensureVisible(setup);
+    await tester.tap(setup);
+    await tester.pumpAndSettle();
+    expect(find.text(kPeerWormholeSetupQuestion), findsOneWidget,
+        reason: 'вопрос согласия на установку пакетов не назван (§3.7)');
+    await tapInDialog(tester, kPeerCancel);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('wormhole_setup')),
+        reason: 'установка ушла без согласия человека (§3.7)');
+    await tester.tap(setup);
+    await tester.pumpAndSettle();
+    await tapInDialog(tester, kPeerOk);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        contains('wormhole_setup'));
+    expect(find.text(kPeerWormholeSetupStarted), findsOneWidget,
+        reason: 'успех установки не назван сводкой канона (§8)');
+    expect(find.text(kPeerWormholeBusy), findsOneWidget,
+        reason: 'ход установки не назван строкой канона (§8)');
+  });
+
+  testWidgets('wormhole: без права server_config установка не уходит (§4)',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    final Finder setup = find.byKey(const ValueKey<String>('wormhole-setup'));
+    await tester.ensureVisible(setup);
+    await tester.tap(setup);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('право не выдано сервером'), findsOneWidget,
+        reason: 'отказ права server_config не назван текстом i18n http.scope');
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('wormhole_setup')));
+  });
+
+  testWidgets('wormhole: отказ статуса назван причиной, а не молчанием',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        wormholeStatusRefusal: 'сеть недоступна');
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.text('сеть недоступна'), findsOneWidget,
+        reason: 'канон глотает отказ статуса, но §8 запрещает молчание');
+    expect(find.text(kPeerWormholeLabel), findsNothing,
+        reason: 'секция нарисована без статуса - состояние выдумано');
   });
 
   testWidgets('карточка встроена в карточку настроек и заглушек виджетов нет',
@@ -650,5 +711,100 @@ void main() {
     await tapInDialog(tester, kPeerCatalogSearchButton);
     expect(find.text(kPeerCatalogEmptyRows), findsOneWidget,
         reason: 'пустой ответ catalog_list молчит: канон называет пустоту (§8)');
+  });
+
+  testWidgets('wormhole установлен: отправка {path} под mesh и вопрос канона',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshScopes, peerProfile: kProfileTofu,
+        wormholeInstalled: true, firstSendAccepted: true);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.textContaining(kPeerWormholeInstalled), findsOneWidget,
+        reason: 'установленный wormhole не назван канонной подписью (§8)');
+    // Пустой путь назван до запроса (канон app.js:7585).
+    await tester.ensureVisible(find.byKey(const ValueKey<String>('wormhole-send')));
+    await tapInDialog(tester, kPeerWormholeSendButton);
+    expect(find.text(kPeerWormholePathMissing), findsOneWidget);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('wormhole_send')),
+        reason: 'пустой путь ушёл на сервер - канон отказывает до запроса');
+    final Finder path = find.byKey(const ValueKey<String>('wormhole-path'));
+    await tester.ensureVisible(path);
+    await tester.enterText(path, r'D:\видео\клип.mp4');
+    await tapInDialog(tester, kPeerWormholeSendButton);
+    expect(find.text(kPeerWormholeSendQuestion), findsOneWidget,
+        reason: 'вопрос отправки канона не назван (§3.8)');
+    await tapInDialog(tester, kPeerCancel);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('wormhole_send')),
+        reason: 'wormhole_send ушёл после отклонения вопроса');
+    await tapInDialog(tester, kPeerWormholeSendButton);
+    await tapInDialog(tester, kPeerOk);
+    final sent = facade.peerRequests.firstWhere(
+        (Map<String, Object?> r) => r['name'] == 'wormhole_send');
+    expect(sent['request'], <String, Object?>{'path': r'D:\видео\клип.mp4'},
+        reason: 'тело wormhole_send не {path} (app/api/wormhole.py)');
+    expect(find.text(kPeerWormholeSendStarted), findsOneWidget,
+        reason: 'успех отправки не назван сводкой канона (§8)');
+  });
+
+  testWidgets('wormhole: need_confirm - текст сервера, legal_accept и повтор',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshScopes, peerProfile: kProfileTofu,
+        wormholeInstalled: true);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    final Finder path = find.byKey(const ValueKey<String>('wormhole-path'));
+    await tester.ensureVisible(path);
+    await tester.enterText(path, r'D:\видео\клип.mp4');
+    await tapInDialog(tester, kPeerWormholeSendButton);
+    await tapInDialog(tester, kPeerOk);
+    expect(find.textContaining('Вы передаёте файл ДРУГОМУ ЛИЦУ'),
+        findsOneWidget,
+        reason: 'текст сервера о правах на файл не показан (LEG-3, §8)');
+    await tapInDialog(tester, kPeerCancel);
+    expect(find.text(kPeerWormholeSendCancelled), findsOneWidget);
+    expect(facade.legalRequests, isEmpty,
+        reason: 'отказ от предупреждения не должен фиксировать согласие');
+    // Согласие: legal_accept {first_send} под queue, затем повтор цели.
+    await tapInDialog(tester, kPeerWormholeSendButton);
+    await tapInDialog(tester, kPeerOk);
+    await tapInDialog(tester, kPeerOk);
+    expect(facade.legalRequests.single['request'],
+        <String, Object?>{'first_send': true},
+        reason: 'согласие LEG-3 не отправлено канонной формой {first_send}');
+    expect(facade.peerRequests
+        .where((Map<String, Object?> r) => r['name'] == 'wormhole_send').length,
+        3,
+        reason: 'после legal_accept отправка не повторена (канон whDoSend)');
+    expect(find.text(kPeerWormholeSendStarted), findsOneWidget);
+  });
+
+  testWidgets('wormhole: приём {code} под mesh, код не повторяется сводкой',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        wormholeInstalled: true);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tester.ensureVisible(
+        find.byKey(const ValueKey<String>('wormhole-receive')));
+    await tapInDialog(tester, kPeerWormholeReceiveButton);
+    expect(find.text(kPeerWormholeCodeMissing), findsOneWidget);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('wormhole_receive')));
+    const String code = '3-сова-мост';
+    await tester.enterText(
+        find.byKey(const ValueKey<String>('wormhole-code')), code);
+    await tapInDialog(tester, kPeerWormholeReceiveButton);
+    final sent = facade.peerRequests.firstWhere(
+        (Map<String, Object?> r) => r['name'] == 'wormhole_receive');
+    expect(sent['request'], <String, Object?>{'code': code},
+        reason: 'тело wormhole_receive не {code} (app/api/wormhole.py)');
+    expect(find.text(kPeerWormholeReceiveStarted), findsOneWidget);
+    final Iterable<String> texts = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((Text widget) => widget.data ?? '');
+    expect(texts.any((String text) => text.contains(code)), false,
+        reason: 'код передачи повторён текстом - он уходит только телом запроса');
   });
 }
