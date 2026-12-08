@@ -265,7 +265,7 @@ class MeshMixin:
     def _health_apply(self, config: dict) -> None:
         """Поднять health-check при включённом участии (идемпотентно)."""
         if self._health is None:
-            from .mesh import health as mesh_health
+            from ..mesh import health as mesh_health
             self._health = mesh_health.HealthChecker(
                 probe_fn=self._health_probe,
                 devices_fn=self._health_devices,
