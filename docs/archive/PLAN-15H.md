@@ -1,3 +1,5 @@
+Перенесено в архив (08.12.2026); актуальное: docs/STATUS.md
+
 # План окна: 15 часов разработки (2026-10-27, от 2ce35b8)
 
 Один общий принцип: параллельные трки живут в отдельных git-worktree
@@ -35,7 +37,7 @@
 | `bypass-po` | `wt-bypass` | M13 устойчивость к отказам площадки (Bypass из Synfronia + PO-токены) | `app/bypass.py` (новый), `app/downloader.py`, `app/sources.py`, `app/queue.py`, `app/settings_schema.py`, `tests/test_bypass.py`, `tests/test_po_tokens.py` |
 
 Мои дела в этой волне (не пересекаются с трками): сводки по мере прихода,
-`docs/PLAN-15H.md` (этот файл), запись стадии в канал пары машин.
+`docs/archive/PLAN-15H.md` (этот файл), запись стадии в канал пары машин.
 
 ### Сводка 1 — 3:30 … 4:30
 

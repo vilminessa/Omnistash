@@ -46,12 +46,12 @@
 
 ### 1.5 Взрослый контент и возрастные гейты — **высокий** (и требует усиления текстов, не ослабления гейтов)
 
-- Гейты в коде: `app/legal.py` (`adult_ok` — датированный факт, `aup_accepted_at`, `first_send_accepted`); `app/platforms.py` (`adult: True`, `adult_ids()` — скрытие из общих вкладок); вкладка скрыта до подтверждения 18+ (docs/PLAN-15H.md, M-этапы).
+- Гейты в коде: `app/legal.py` (`adult_ok` — датированный факт, `aup_accepted_at`, `first_send_accepted`); `app/platforms.py` (`adult: True`, `adult_ids()` — скрытие из общих вкладок); вкладка скрыта до подтверждения 18+ (docs/archive/PLAN-15H.md, M-этапы).
 - 18 U.S.C. § 2257 (записи для «produced» материалов с actual sexually explicit conduct; «distributor» в определении § 2257(6)) — https://www.law.cornell.edu/uscode/text/18/2257
 - 18 U.S.C. § 2257A и § 2257F для «simulated» — https://www.law.cornell.edu/uscode/text/18/2257A
 - CSAM: абсолютно запретный контент, никакой юрисдикции «личной копии» — 18 U.S.C. § 2256 — https://www.law.cornell.edu/uscode/text/18/2256 ; AUP уже прямо запрещает его (docs/ACCEPTABLE_USE.md, п.5).
 
-Оценка: **высокий**. Причина не в самом гейте (он датированный и корректный), а в публичных текстах: имя взрослой площадки и её домены сейчас живут в `ui_src/app.js` (в т.ч. mock-данные, собранные в `preview.html`) и в `app/platforms.py`. Публичный репозиторий/сборка, называющая взрослую площадку, даёт риск (a) trademark, (b) «этот проект — клиент порно-площадки», (c) усложняет защиту в copyright/inducement-споре (инструмент, «цель которого» — adult distribution, хуже защищается под Grokster). docs/REVIEW-WAVE1.md уже зафиксировал этот контракт — его надо довести до конца.
+Оценка: **высокий**. Причина не в самом гейте (он датированный и корректный), а в публичных текстах: имя взрослой площадки и её домены сейчас живут в `ui_src/app.js` (в т.ч. mock-данные, собранные в `preview.html`) и в `app/platforms.py`. Публичный репозиторий/сборка, называющая взрослую площадку, даёт риск (a) trademark, (b) «этот проект — клиент порно-площадки», (c) усложняет защиту в copyright/inducement-споре (инструмент, «цель которого» — adult distribution, хуже защищается под Grokster). docs/archive/REVIEW-WAVE1.md уже зафиксировал этот контракт — его надо довести до конца.
 
 ### 1.6 Mesh-обмен между машинами участников — **высокий**
 
@@ -76,7 +76,7 @@
 - YouTube API Services ToS §13 «Publicity»: «You must not make any public statements … that suggests partnership with, or sponsorship or endorsement by, YouTube without YouTube's prior review and written approval» — https://developers.google.com/youtube/terms/api-services-terms-of-service ; §10 Brand Features and Attribution; §11 Proprietary Rights Notices (не удалять/менять notices и ссылки на terms) — тот же документ.
 - YouTube Branding Guidelines для API clients — https://developers.google.com/youtube/terms/branding-guidelines
 - UPX «All trademarks, brands, and names are the property of their respective owners» — https://upx.github.io/
-- Текущее состояние проекта: README содержит «не аффилирован, не одобрен и не спонсируется YouTube и Google» (хорошо). Имя и домены взрослой площадки в публичных текстах и в собранных артефактах **не** используются: `ui_src/app.js` называет вкладку нейтрально («Взрослая площадка», `ADULT_LABEL_RU`), mock-данные идут с placeholder-адресом `adult-site.invalid`, собранный `preview.html` сверяется со стражем `tests/test_public_texts.py` (имя и домены + актуальность сборки). Внутренние id и домены реестра (`app/platforms.py`, `"label": "PornHub"`) остаются и не являются публичным текстом: для взрослой площадки окно подставляет нейтральную подпись, а реестровая label нужна классификатору ссылок и списку источников. Внутренние id/домены для классификации ссылок допустимы, **имя в пользовательском и публичном тексте — нет** (контракт из docs/REVIEW-WAVE1.md, п.4 — закрыт).
+- Текущее состояние проекта: README содержит «не аффилирован, не одобрен и не спонсируется YouTube и Google» (хорошо). Имя и домены взрослой площадки в публичных текстах и в собранных артефактах **не** используются: `ui_src/app.js` называет вкладку нейтрально («Взрослая площадка», `ADULT_LABEL_RU`), mock-данные идут с placeholder-адресом `adult-site.invalid`, собранный `preview.html` сверяется со стражем `tests/test_public_texts.py` (имя и домены + актуальность сборки). Внутренние id и домены реестра (`app/platforms.py`, `"label": "PornHub"`) остаются и не являются публичным текстом: для взрослой площадки окно подставляет нейтральную подпись, а реестровая label нужна классификатору ссылок и списку источников. Внутренние id/домены для классификации ссылок допустимы, **имя в пользовательском и публичном тексте — нет** (контракт из docs/archive/REVIEW-WAVE1.md, п.4 — закрыт).
 
 Оценка: **высокий** по природе риска (trademark + «проект = клиент порно-площадки»), но правка выполнена: публичные тексты и артефакты нейтральны, сверка автоматическая — `tests/test_public_texts.py` для окна/превью и `tools/build_legal_pack.py --check` для текстов релизного пакета.
 
@@ -218,7 +218,7 @@
 *(Важно: в публичных текстах — только «взрослая площадка». Имя и домены взрослой
 площадки в пользовательских текстах, mock-данных и собранных артефактах
 (preview.html) недопустимы; внутренние id/домены классификатора остаются.
-Это тот же контракт, что зафиксирован в docs/REVIEW-WAVE1.md, п.4.)*
+Это тот же контракт, что зафиксирован в docs/archive/REVIEW-WAVE1.md, п.4.)*
 
 ### 3.5 Куки и приватность
 
@@ -586,7 +586,7 @@
       UI регистрирует `aup` и `first_send` одним явным принятием правил.
 - [x] Строки/вкладка взрослой площадки: `adult_ok` с датой обязателен; без него
       вкладка скрыта, фильтры общих списков исключают `adult_ids()`, массовые
-      эндпоинты держат 18+ гейт одинаково — как в docs/REVIEW-WAVE1.md.
+      эндпоинты держат 18+ гейт одинаково — как в docs/archive/REVIEW-WAVE1.md.
       Покрыто dedicated-тестом `tests/test_adult_gate.py` (16 проверок) и
       стражем: массовый гейт — один помощник `_bulk_adult`, его вызывают
       ровно пять массовых эндпоинтов (`bulk_*`), помощник читает факт и не
@@ -608,7 +608,7 @@
 - [x] Тесты: `test_gui.py` (LEG-3 факт согласия, датированность),
       `test_bulk_ops.py`, `test_catalog_add.py`, `test_site_catalog.py`,
       `test_add_flow.py` и `tests/test_adult_gate.py` (16 проверок, из
-      docs/PLAN-15H.md, волна 2) — прогон перед релизом сделан: dedicated-тест
+      docs/archive/PLAN-15H.md, волна 2) — прогон перед релизом сделан: dedicated-тест
       возрационного гейта есть и не сокращён, офлайн-набор прогоняется до
       сборки exe в CI (джоб «Офлайн-тесты» на теге `b0.1.12`, run
       41958152063 — все джобы success) и локально полным прогоном
@@ -670,7 +670,7 @@
    инструментами. Юридическая рамка relay в docs/mesh-platform §7 сверяется
    с реализацией отдельным пунктом §5.1 - он остаётся открытым.
 5. Выполнено: dedicated-тест возрационного гейта есть -
-   `tests/test_adult_gate.py` (16 проверок, из docs/PLAN-15H.md, волна 2):
+   `tests/test_adult_gate.py` (16 проверок, из docs/archive/PLAN-15H.md, волна 2):
    вкладка скрыта без `adult_ok` с датой, фильтры общих списков исключают
    `adult_ids()`, массовые эндпоинты держат 18+ гейт одинаково; те же гейты
    покрываются внутри `test_bulk_ops.py`, `test_catalog_add.py`,
@@ -682,7 +682,7 @@
    нейтрально, mock идёт с placeholder-адресом `adult-site.invalid`,
    собранный `preview.html` сверяется стражем `tests/test_public_texts.py`;
    `app/platforms.py` остаётся внутренним реестром (контракт из
-   docs/REVIEW-WAVE1.md, п.4 закрыт).
+   docs/archive/REVIEW-WAVE1.md, п.4 закрыт).
  7. Выполнено: THIRD_PARTY_NOTICES - имена лицензий сверены с текстами
     файлов: cffi назван «MIT-0 (MIT No Attribution)» по тексту самого пакета
     (прежняя правка «MIT» была ошибкой и возвращена), PySocks - «BSD» с
@@ -846,6 +846,6 @@
   SAS 12 слов, репутация)
 - `docs/mesh-platform.md` §2, §3, §4, §7 (модель угроз, идентичность, доверие,
   юридическая рамка relay), `docs/ACCEPTABLE_USE.md`, `docs/LEGAL_FAQ.md`,
-  `docs/REVIEW-WAVE1.md` (п.4 — контракт нейтральных публичных текстов),
-  `docs/PLAN-15H.md` (гейт 18+ и `tests/test_adult_gate.py`)
+  `docs/archive/REVIEW-WAVE1.md` (п.4 — контракт нейтральных публичных текстов),
+  `docs/archive/PLAN-15H.md` (гейт 18+ и `tests/test_adult_gate.py`)
 - `.github/workflows/release.yml` и `beta.yml` (ассеты релиза: только exe)
