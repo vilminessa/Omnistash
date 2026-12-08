@@ -65,6 +65,37 @@ class TestJsonFiles(unittest.TestCase):
         self.assertEqual(list(self.folder.iterdir()), [],
                          "неудачная запись оставила tmp-файл")
 
+    def test_atomic_write_names_a_busy_destination(self):
+        """S-A14: файл занят другим процессом/потоком - отказ назван, не молчит.
+
+        На Windows os.replace не проходит, пока у файла есть открытый дескриптор
+        без FILE_SHARE_DELETE (второй экземпляр, антивирус): помощник обязан
+        бросить OSError и не оставить tmp, а старое содержимое - целым.
+        """
+        path = self.folder / "data.json"
+        path.write_text("старое", encoding="utf-8")
+        holder = open(path, encoding="utf-8")
+        try:
+            with self.assertRaises(OSError):
+                atomic_write(path, "новое")
+        finally:
+            holder.close()
+        self.assertEqual(path.read_text(encoding="utf-8"), "старое",
+                         "неудачная запись испортила старый файл")
+        self.assertEqual([p.name for p in self.folder.iterdir()],
+                         ["data.json"], "неудачная запись оставила tmp-файл")
+
+    def test_non_utf8_is_not_swallowed(self):
+        """Контракт read_json: «не наш» файл - исключение, а не дефолт.
+
+        Молча вернуть default значило бы: настройки перезапишут чужой файл
+        дефолтами при следующем сохранении.
+        """
+        path = self.folder / "чужой.bin"
+        path.write_bytes(b"\xff\xfe\x00\x01")
+        with self.assertRaises(UnicodeDecodeError):
+            read_json(path)
+
 
 class TestRotateTail(unittest.TestCase):
     def setUp(self):
