@@ -27,7 +27,7 @@
 (`tests/test_gui.py`, `tests/test_ui_watch.py`), TLS всегда и
 порт вне зоны перехвата DPI (тот же приём, что `mesh_port`, `app/settings_schema.py:502`),
 взрослый гейт решается на сервере и не обходится клиентом
-(`docs/PLAN-15H.md:11-14`, `app/legal.py`), русский по умолчанию и английский
+(`docs/archive/PLAN-15H.md:11-14`, `app/legal.py`), русский по умолчанию и английский
 как опция (`app/i18n.py`), ffmpeg не встраивается в UI, новые `@keyframes`
 запрещены кроме `pulse`/`cat-sweep` (`docs/DESIGN-UI.md` §4), переходы только
 из токенов §2.7.

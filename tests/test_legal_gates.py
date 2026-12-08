@@ -412,7 +412,7 @@ class TestBulkAdultGate(LegalFactsCase):
         call_sites = [hit for hit in hits if hit[2].startswith("gate =")]
         self.assertEqual(len(call_sites), 5,
                          f"число массовых эндпоинтов с гейтом изменилось: "
-                         f"{len(call_sites)} - сверка с docs/REVIEW-WAVE1.md "
+                         f"{len(call_sites)} - сверка с docs/archive/REVIEW-WAVE1.md "
                          "нужна вручную")
         lines = gui.read_text(encoding="utf-8").splitlines()
         for _path, index, _line in call_sites:

@@ -176,7 +176,7 @@ STATEMENTS = {
 }
 
 # Название взрослой площадки и её домены: в публичных текстах их быть не должно
-# (контракт из docs/REVIEW-WAVE1.md, п.4). Внутренние id и домены классификатора
+# (контракт из docs/archive/REVIEW-WAVE1.md, п.4). Внутренние id и домены классификатора
 # в пакете нет: пакет - тексты, которые читает человек.
 ADULT_NAME = re.compile(r"PornHub|PORNHUB|Pornhub")
 ADULT_DOMAINS = re.compile(r"pornhub\.(com|org|net)", re.I)
