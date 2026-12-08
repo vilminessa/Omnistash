@@ -3,8 +3,10 @@
 /// статусная строка и подписи устройства - строки канона; подтверждение
 /// сверки, отзыва и забытия ведётся диалогом с канонным телом и входом на
 /// «Отклонить» (§3.8); поиск и проверка адреса называют обе разные болезни
-/// отдельно (канон app.js:2097-2112); остаточки SAS/каталогов/wormhole
-/// названы с волной и их цели не проводятся (§8).
+/// отдельно (канон app.js:2097-2112); каталоги участников (шаг 3) проводят
+/// catalog_refresh/list/restore/restore_friend под правом mesh и называют
+/// отказ и пустоту канонными подписями; остаточки wormhole названы с волной
+/// и их цели не проводятся (§8).
 library;
 
 import 'package:flutter/material.dart';
@@ -40,6 +42,18 @@ final List<Map<String, Object?>> kSearchResults = <Map<String, Object?>>[
     'pinned': false},
 ];
 
+/// Строки зеркала каталогов формы app/repo.py catalog_list: своя строка
+/// (`own_id` есть) и чужая (нет в моём индексе).
+final List<Map<String, Object?>> kCatalogRows = <Map<String, Object?>>[
+  <String, Object?>{'origin': 'ab12cd34e567890a', 'remote_id': 'vid-1',
+    'title': 'Клип А', 'synced_at': '2026-12-01T10:00:00',
+    'addr': '192.168.1.5:38574', 'label': 'ноут друга', 'own_id': 7,
+    'own_status': 'known'},
+  <String, Object?>{'origin': 'cd34e567890aab12', 'remote_id': 'vid-2',
+    'title': 'Клип Б', 'synced_at': '', 'addr': '192.168.1.6:38574',
+    'label': null, 'own_id': null, 'own_status': null},
+];
+
 Future<void> _pump(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 120));
@@ -62,6 +76,10 @@ Future<void> openOverlay(WidgetTester tester) async {
   await tester.ensureVisible(segmentsText('Профиль и поиск участников…'));
   await tester.tap(segmentsText('Профиль и поиск участников…'));
   await _pump(tester);
+  // Диалог открывается анимацией route: до её конца геометрия тела ещё
+  // промежуточная, и ensureVisible кнопок ниже сдвинутой секции промахивался
+  // бы мимо цели (факт шага 3: SAS-кнопка перестала попадать под тап).
+  await tester.pumpAndSettle();
 }
 
 /// Тап по кнопке диалога (любой открытый route: оверлей участников или
@@ -416,8 +434,9 @@ void main() {
     final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
     await pumpCard(tester, facade);
     await openOverlay(tester);
-    expect(find.textContaining('Каталоги участников не построены: волна W3c шаг 3'),
-        findsOneWidget, reason: 'каталоги не названы остаточком (§8)');
+    expect(find.textContaining('Каталоги участников не построены'),
+        findsNothing,
+        reason: 'каталоги построены (шаг 3) - капшон остаточка лгал бы (§8)');
     expect(find.textContaining('Разовая передача по коду не построена: волна W3c шаг 4'),
         findsOneWidget, reason: 'wormhole не назван остаточком (§8)');
     final names = facade.peerRequests.map((Map<String, Object?> r) => r['name']);
@@ -462,6 +481,7 @@ void main() {
     }, reason: 'тело trust_sas_begin не {addr, method} (app/gui.py:3848-3854)');
     expect(find.byKey(const ValueKey<String>('sas-words')), findsOneWidget,
         reason: 'показ SAS-слов не отрисован после ответа');
+    await tester.ensureVisible(find.byKey(const ValueKey<String>('sas-confirm')));
     await tester.tap(find.byKey(const ValueKey<String>('sas-confirm')));
     await _pump(tester);
     final Map<String, Object?> confirmed = facade.peerRequests
@@ -480,6 +500,7 @@ void main() {
         find.byKey(const ValueKey<String>('sas-begin-$pubkey')));
     await tester.tap(find.byKey(const ValueKey<String>('sas-begin-$pubkey')));
     await _pump(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey<String>('sas-cancel')));
     await tester.tap(find.byKey(const ValueKey<String>('sas-cancel')));
     await _pump(tester);
     expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
@@ -505,5 +526,129 @@ void main() {
         reason: 'без адреса сверка не начинается - это должно быть сказано');
     expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
         isNot(contains('trust_sas_begin')));
+  });
+
+  testWidgets('каталоги: «Обновить каталоги» под правом mesh и сводка канона',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        catalogRefreshFetched: 2);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tester.ensureVisible(segmentsText(kPeerCatalogRefreshButton));
+    await tapInDialog(tester, kPeerCatalogRefreshButton);
+    final sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'catalog_refresh');
+    expect(sent['request'], isNull,
+        reason: 'у канона аргумента нет (call("catalog_refresh"), app.js:7521)');
+    expect(find.text('${kPeerCatalogRefreshToast}2'), findsOneWidget,
+        reason: 'сводка канона «Каталогов обновлено: N» не названа (§8)');
+    expect(facade.peerRequests
+        .where((Map<String, Object?> r) => r['name'] == 'peer_profile').length,
+        greaterThan(1),
+        reason: 'профиль не перечитан после обновления (канон openPeerOverlay)');
+  });
+
+  testWidgets('каталоги: поиск {query}, строки зеркала и обе кнопки',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        catalogRows: kCatalogRows,
+        catalogOrigins: <Map<String, Object?>>[
+          <String, Object?>{'origin': 'ab12cd34e567890a', 'entries': 2,
+            'label': 'ноут друга'},
+        ]);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    expect(find.textContaining('Зеркала: ноут друга · 2 строк'), findsOneWidget,
+        reason: 'список зеркал профиля не назван (канон catalogSectionHtml)');
+    final query = find.byKey(const ValueKey<String>('catalog-query'));
+    await tester.ensureVisible(query);
+    await tester.enterText(query, 'Клип');
+    await tapInDialog(tester, kPeerCatalogSearchButton);
+    final sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'catalog_list');
+    expect((sent['request'] as Map<String, Object?>)['query'], 'Клип',
+        reason: 'форма тела catalog_list не {query} (app.js:7535)');
+    expect(find.text('Клип А'), findsOneWidget);
+    expect(find.text('Клип Б'), findsOneWidget);
+    expect(find.text(kPeerCatalogRestoreButton), findsOneWidget,
+        reason: 'у своей строки нет «Восстановить…» (канон own_id)');
+    expect(find.text(kPeerCatalogFriendButton), findsOneWidget,
+        reason: 'у чужой строки нет «Забрать у друга…» (канон без own_id)');
+    expect(find.text('ноут друга · синк 2026-12-01'), findsOneWidget,
+        reason: 'метка автора и дата синка канона не названы (§8)');
+    expect(find.textContaining(kPeerCatalogNotMine), findsOneWidget,
+        reason: 'чужая строка не названа «нет в моём индексе» (§8)');
+  });
+
+  testWidgets('каталоги: восстановление своей строки - вопрос и тело канона',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        catalogRows: kCatalogRows);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tester.ensureVisible(segmentsText(kPeerCatalogSearchButton));
+    await tapInDialog(tester, kPeerCatalogSearchButton);
+    await tester.ensureVisible(segmentsText(kPeerCatalogRestoreButton));
+    await tapInDialog(tester, kPeerCatalogRestoreButton);
+    expect(find.text(kPeerCatalogRestoreQuestion), findsOneWidget,
+        reason: 'вопрос восстановления канона не назван (§3.8)');
+    await tapInDialog(tester, kPeerCancel);
+    expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
+        isNot(contains('catalog_restore')),
+        reason: 'catalog_restore ушёл после отклонения вопроса (§3.8)');
+    await tapInDialog(tester, kPeerCatalogRestoreButton);
+    await tapInDialog(tester, kPeerOk);
+    final sent = facade.peerRequests
+        .firstWhere((Map<String, Object?> r) => r['name'] == 'catalog_restore');
+    expect(sent['request'], <String, Object?>{
+      'remote_id': 'vid-1', 'origin': 'ab12cd34e567890a',
+      'addr': '192.168.1.5:38574',
+    }, reason: 'тело catalog_restore не по форме mesh_catalog.py');
+    expect(find.text('$kPeerCatalogRestoreToastКлип А'), findsOneWidget,
+        reason: 'сводка восстановления не названа (§8)');
+  });
+
+  testWidgets('каталоги: забор у друга - вопрос и {remote_id, origin, addr, title}',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        catalogRows: kCatalogRows);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tester.ensureVisible(segmentsText(kPeerCatalogSearchButton));
+    await tapInDialog(tester, kPeerCatalogSearchButton);
+    await tester.ensureVisible(segmentsText(kPeerCatalogFriendButton));
+    await tapInDialog(tester, kPeerCatalogFriendButton);
+    expect(find.text(kPeerCatalogFriendQuestion), findsOneWidget,
+        reason: 'вопрос забора чужой строки канона не назван (§3.8)');
+    await tapInDialog(tester, kPeerOk);
+    final sent = facade.peerRequests.firstWhere(
+        (Map<String, Object?> r) => r['name'] == 'catalog_restore_friend');
+    expect(sent['request'], <String, Object?>{
+      'remote_id': 'vid-2', 'origin': 'cd34e567890aab12',
+      'addr': '192.168.1.6:38574', 'title': 'Клип Б',
+    }, reason: 'тело catalog_restore_friend не по форме mesh_catalog.py');
+    expect(find.text('$kPeerCatalogFriendToastКлип Б'), findsOneWidget,
+        reason: 'сводка забора у друга не названа (§8)');
+  });
+
+  testWidgets('каталоги: отказ назван текстом бэкенка (§8)', (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu,
+        catalogRefusal: 'Участие в mesh выключено в настройках (секция Mesh)');
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tester.ensureVisible(segmentsText(kPeerCatalogRefreshButton));
+    await tapInDialog(tester, kPeerCatalogRefreshButton);
+    expect(find.textContaining('Участие в mesh выключено'), findsOneWidget,
+        reason: 'отказ catalog_refresh показан молча (§8)');
+  });
+
+  testWidgets('каталоги: пустой список назван подписью канона', (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await tester.ensureVisible(segmentsText(kPeerCatalogSearchButton));
+    await tapInDialog(tester, kPeerCatalogSearchButton);
+    expect(find.text(kPeerCatalogEmptyRows), findsOneWidget,
+        reason: 'пустой ответ catalog_list молчит: канон называет пустоту (§8)');
   });
 }

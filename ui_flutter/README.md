@@ -1279,6 +1279,59 @@ release-бандл 25.5 МБ, сам exe 0.1 МБ, рабочий набор о�
   - Ran 218, OK; `tests/test_mesh_net.py::TestSasConfirmationSides` - 3 OK;
   `python tools/run_tests.py` - Ran 1929, OK (skipped=17).
 
+**W3c, шаг 3 - каталоги участников (прогон 08.12.2026):**
+
+- `lib/peers_card.dart` - секция «Каталоги участников» по канону
+  `catalogSectionHtml`/`catalogRowsHtml` (app.js:1970-2020) и обработчикам
+  `catalog-*` (app.js:7518-7568): зеркала профиля (`catalogs` - метка
+  устройства или отпечаток, число строк) или «Пока пусто.»; «Обновить
+  каталоги» зовёт `catalog_refresh` (кнопка гаснет на время хода, отказ -
+  текстом бэкенка, успех - сводкой «Каталогов обновлено: N» и
+  перечитыванием профиля); поиск зовёт `catalog_list {query}`; строка -
+  название (`title` или `remote_id`), автор, « · синк <дата до 10 символов>»,
+  « · нет в моём индексе»; своя строка восстанавливается
+  `catalog_restore {remote_id, origin, addr}`, чужая забирается
+  `catalog_restore_friend {remote_id, origin, addr, title}` - оба через
+  вопрос канона и вход на «Отклонить» (§3.8). Все цели под правом `mesh`,
+  гейт до запроса (§4); пустой ответ списка назван «В зеркалах ничего не
+  найдено…» (§8). Остаточком остался только wormhole (W3c шаг 4):
+  `kPeerBlocksNotBuilt` без каталогов, `kPeerNotBuiltTargets` без
+  `catalog_*`.
+- `tools/check_flutter_mirror.py` - `peers_problems` расширен: 92 подписи
+  (включая `kPeerCatalog*`) сверены с plain-текстом app.js/index.html;
+  право `catalog_refresh/list/restore/restore_friend` - со `SCOPE_OF`
+  (mesh); формы тел `{query}` / `{remote_id, origin, addr}` /
+  `{remote_id, origin, addr, title}` - с ключами, которые читает
+  app/api/mesh_catalog.py (`_request_keys`: app/gui.py держит только
+  обёртки super()); проводка целей в `_catalogRefresh/List/Restore/Friend`
+  с гейтом права; секция и строка рисуют канонные подписи; список
+  `kPeerNotBuiltTargets` согласован с остатком стража (только wormhole).
+- `tests/test_flutter_mirror.py` - +6 негативных подмен: дрейф подписи
+  секции, потерянный гейт `mesh` у `catalog_refresh`, выдуманный ключ тела
+  (`address`), потерянная проводка `catalog_list`, вернувшийся капшон
+  каталогов, построенная цель в списке остаточков; модуль - 224 проверки.
+- `test/peers_card_test.dart` - +6 widget-тестов через `fake_facade.dart`:
+  обновление каталогов под правом mesh и сводка; поиск `{query}` со строками,
+  обеими кнопками, датой синка и «нет в моём индексе»; восстановление своей
+  строки (вопрос, отказ отмены, тело и сводка); забор у друга (вопрос и
+  `{remote_id, origin, addr, title}`); отказ бэкенка назван; пустой список
+  назван канонной подписью. Поправлены SAS-тесты: панель появляется ниже
+  секции каталогов, поэтому тап по её решениям идёт после `ensureVisible`.
+- `test/fake_facade.dart` - `catalog_refresh` (fetched), `catalog_list`
+  (фильтр подстрокой без регистра, как repo.catalog_list), `catalog_restore`
+  и `catalog_restore_friend` (отказы бэкенка: строки нет в индексе / она уже
+  в индексе), `catalogs` профиля из `catalogOrigins`; каждый вызов пишется в
+  `peerRequests`.
+
+Меры (прогон 08.12.2026): `flutter analyze` - No issues found (5.5 с);
+`flutter test` - 190 проверок, All tests passed (было 184);
+`python tools/check_flutter_mirror.py` - exit 0 (подписей 92, целей 9 под
+mesh через гейт права, остаточки wormhole с волной, целей 4 не построенных
+шагов не проводится); `python -m unittest tests.test_flutter_mirror` -
+Ran 224, OK; `python -m unittest tests.test_flutter_mirror
+tests.test_legal_gates` - Ran 245, OK; `python tools/run_tests.py --jobs 3`
+- Ran 1975, OK (skipped=19, 94 модуля, 113.9 с).
+
 **W3c, юр-гейты - включение mesh через AUP (прогон 08.12.2026):**
 
 - `lib/settings.dart` - `_meshGate`: `legal_state` -> без `aup_accepted_at`

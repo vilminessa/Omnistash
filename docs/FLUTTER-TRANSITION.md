@@ -901,6 +901,29 @@ sas_problems` сверяет форматы, подписи, формы/цвет
 право `mesh`, запрет подтверждения из отмены и канонные тексты отмены,
 успеха и отсутствия адреса.
 
+**Сделано (W3c, шаг 3, прогон 08.12.2026):** каталоги участников построены
+в `ui_flutter/lib/peers_card.dart` по канону `catalogSectionHtml`/
+`catalogRowsHtml` (app.js:1970-2020) и обработчикам `catalog-*`
+(app.js:7518-7568): «Обновить каталоги» зовёт `catalog_refresh` под правом
+`mesh` (кнопка гаснет на время хода, отказ назван текстом бэкенка, успех -
+сводкой «Каталогов обновлено: N» и перечитыванием профиля), поиск -
+`catalog_list {query}`, своя строка - `catalog_restore {remote_id, origin,
+addr}`, чужая - `catalog_restore_friend {remote_id, origin, addr, title}`;
+оба забора идут через вопрос канона и вход на «Отклонить» (§3.8), пустой
+список назван «В зеркалах ничего не найдено…» (§8). Формы тел - из
+app/api/mesh_catalog.py. Остаточком остался только wormhole (W3c шаг 4):
+`kPeerBlocksNotBuilt` больше не держит каталоги, `kPeerNotBuiltTargets` -
+только `wormhole_*`. `tools/check_flutter_mirror.py: peers_problems`
+сверяет 92 подписи с plain-текстом канона, право четырёх catalog-целей со
+`SCOPE_OF` (mesh), формы тел с mesh_catalog.py, проводку и гейт права,
+согласованность списка остаточков; `tests/test_flutter_mirror.py` добавил
+6 негативных подмен. `test/peers_card_test.dart` - +6 widget-тестов через
+`fake_facade.dart` (catalog_* по форме бэкенда с записью проводки). Меры:
+`flutter analyze` - No issues found; `flutter test` - 190, все зелёные
+(было 184); `tools/check_flutter_mirror.py` - exit 0; `tests.test_flutter_mirror`
+- Ran 224, OK; вместе с `tests.test_legal_gates` - Ran 245, OK;
+`python tools/run_tests.py --jobs 3` - Ran 1975, OK (skipped=19).
+
 **Сделано (W3c, юр-гейты, прогон 08.12.2026):** включение `mesh_enabled`
 в Flutter больше не пишется напрямую: `_meshGate` читает `legal_state`;
 без `aup_accepted_at` показывает диалог правил (`docs/ACCEPTABLE_USE.md`,

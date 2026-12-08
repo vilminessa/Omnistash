@@ -74,6 +74,9 @@ JS = ROOT / "ui_src" / "app.js"
 HTML = ROOT / "ui_src" / "index.html"
 REPO = ROOT / "app" / "repo.py"
 GUI = ROOT / "app" / "gui.py"
+# Домен каталогов участников: Api наследует MeshCatalogMixin, формы тел
+# catalog_* читаются здесь (app/gui.py держит только обёртки super()).
+MESH_CATALOG = ROOT / "app" / "api" / "mesh_catalog.py"
 AUDIO = ROOT / "app" / "audio.py"
 SERVER = ROOT / "app" / "http" / "server.py"
 MEDIA = ROOT / "app" / "http" / "media.py"
@@ -2697,6 +2700,35 @@ PEER_JS_TEXTS = {
     "kPeerStatusMdnsOff": "mDNS: выключен",
     "kPeerStatusMdnsMissing":
         "mDNS: zeroconf не установлена (pip install zeroconf)",
+    "kPeerCatalogLabel": "Каталоги участников",
+    "kPeerCatalogHint":
+        "Что лежит сейчас у участников (их подписанные снапшоты, зеркало с "
+        "версиями строк). Восстановление идёт по вашей строке - чужие "
+        "метаданные не принимаются. ",
+    "kPeerCatalogOriginsPrefix": "Зеркала: ",
+    "kPeerCatalogOriginsEmpty": "Пока пусто.",
+    "kPeerCatalogEntriesSuffix": " строк",
+    "kPeerCatalogRefreshButton": "Обновить каталоги",
+    "kPeerCatalogQueryPlaceholder": "поиск по названию/id",
+    "kPeerCatalogSearchButton": "Искать",
+    "kPeerCatalogRestoreButton": "Восстановить…",
+    "kPeerCatalogFriendButton": "Забрать у друга…",
+    "kPeerCatalogEmptyRows":
+        "В зеркалах ничего не найдено (обновите каталоги или измените запрос).",
+    "kPeerCatalogSyncedPrefix": " · синк ",
+    "kPeerCatalogNotMine": " · нет в моём индексе",
+    "kPeerCatalogRefreshToast": "Каталогов обновлено: ",
+    "kPeerCatalogRefreshNetError": "Обновление каталогов не удалось (сеть)",
+    "kPeerCatalogRestoreQuestion":
+        "Восстановить файл у участника?\n\nПуть привычный: манифесты -> "
+        "стоп-лист -> перенос -> sha256 -> структура.",
+    "kPeerCatalogFriendQuestion":
+        "Забрать файл у друга по ЕГО строке?\n\nЭто чужая строка: в ваш "
+        "индекс она НЕ заводится, файл ляжет с пометкой происхождения "
+        "(origin=friend). Хеш берётся из подписанного манифеста друга и "
+        "сверяется по sha256 после переноса.",
+    "kPeerCatalogRestoreToast": "Запрос у участника запущен: ",
+    "kPeerCatalogFriendToast": "Забор у друга запущен: ",
 }
 
 # Не тексты канона: права сверяются со SCOPE_OF; подписи кнопок
@@ -2705,12 +2737,23 @@ PEER_JS_TEXTS = {
 # подписи «ОК»/«Отмена»).
 PEER_NON_TEXT_NAMES = {"kPeerScope", "kPeerSaveScope", "kPeerOk", "kPeerCancel"}
 
-# Цели шагов W3c 2-4: карточка шага 1 не имеет права звать их молча (§8),
-# остаток назван капшоном с волной внутри диалога.
-PEER_NOT_BUILT_TARGETS = ("trust_sas_begin", "trust_sas_confirm",
-                          "catalog_refresh", "catalog_list", "catalog_restore",
-                          "catalog_restore_friend", "wormhole_status",
-                          "wormhole_setup", "wormhole_send", "wormhole_receive")
+# Цели шага W3c 4: карточка не имеет права звать их молча (§8), остаток
+# назван капшоном с волной внутри диалога. SAS и каталоги построены - их
+# цели в списке непостроенных не значатся.
+PEER_NOT_BUILT_TARGETS = ("wormhole_status", "wormhole_setup",
+                          "wormhole_send", "wormhole_receive")
+
+# Каталоги участников (W3c шаг 3): цели, которые карточка проводит, и формы
+# тел канона (ui_src/app.js:7518-7568; ключи читает app/api/mesh_catalog.py).
+PEER_CATALOG_TARGETS = ("catalog_refresh", "catalog_list",
+                        "catalog_restore", "catalog_restore_friend")
+PEER_CATALOG_WIRING = {
+    "_catalogRefresh": ("catalog_refresh", ()),
+    "_catalogList": ("catalog_list", ("query",)),
+    "_catalogRestore": ("catalog_restore", ("remote_id", "origin", "addr")),
+    "_catalogFriend": ("catalog_restore_friend",
+                       ("remote_id", "origin", "addr", "title")),
+}
 
 # Канонные подписи секций, которые остаточки называют (§8: молча «диалог
 # полный» был бы обманом).
@@ -2739,16 +2782,40 @@ def peer_plain(js_text: str) -> str:
     return "".join(parts)
 
 
+def _dart_request_keys(body: str, target: str) -> list[str]:
+    """Ключи тела запроса Dart после литерала цели (`'key':` в карте аргумента):
+    проводка сверяется с ключами, которые читает бэкенк, а не по ощущению."""
+    marker = f"'{target}'"
+    index = body.find(marker)
+    if index < 0:
+        return []
+    return re.findall(r"'([a-z_]+)':", body[index + len(marker):])
+
+
+def _request_keys(name: str, src: str) -> set[str]:
+    """Ключи запроса, которые цель читает: `request.get("k")` и
+    `(request or {}).get("k")` в теле метода домена (та же форма, что
+    _gui_keys, но источник - app/api/*.py: app/gui.py держит только обёртки
+    super())."""
+    m = re.search(rf"    def {name}\(self[^)]*\) -> dict:([\s\S]*?)\n    def ", src)
+    if not m:
+        raise AssertionError(f"в домене нет цели {name} - проводка потеряла источник")
+    body = m.group(1)
+    keys = set(re.findall(r'request\.get\("([a-z_]+)"', body))
+    keys |= set(re.findall(r'\(request or \{\}\)\.get\("([a-z_]+)"', body))
+    return keys
+
+
 def peers_problems(card_text: str | None = None,
                    settings_text: str | None = None) -> list[str]:
-    """Карточка участников (W3c, шаг 1) сверена с каноном: подписи диалога,
-    статусной строки, устройства и поиска - строки ui_src/app.js и
+    """Карточка участников (W3c) сверена с каноном: подписи диалога,
+    статусной строки, устройства, поиска и каталогов - строки ui_src/app.js и
     index.html; право целей - SCOPE_OF (панель под mesh, запись ника под
     server_config), право подписано до запроса (§4); проводка - формы тел
-    app/gui.py; обе пустые ветки поиска названы отдельно (§8); цели
-    не построенных шагов (SAS, каталоги, wormhole) не проводятся и названы
-    капшонами с волной; подтверждения ведёт диалог с канонным телом и
-    входом на «Отклонить» (§3.8)."""
+    app/gui.py и app/api/mesh_catalog.py; обе пустые ветки поиска и пустота
+    каталогов названы отдельно (§8); цели не построенных шагов (wormhole) не
+    проводятся и названы капшонами с волной; подтверждения ведёт диалог с
+    канонным телом и входом на «Отклонить» (§3.8)."""
     if card_text is None:
         if not PEERS_FILE.is_file():
             return ["peers_card.dart не построен: карточка участников "
@@ -2796,6 +2863,14 @@ def peers_problems(card_text: str | None = None,
         problems.append(f"запись ника: право карточки {save_scope!r} != SCOPE_OF "
                         f"save_setting {scopes.scope_for('save_setting')!r} - "
                         "настройка писалась бы без подписанного права")
+    for target in PEER_CATALOG_TARGETS:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - карточка "
+                            "участников шлёт каталог, которого нет на сервере")
+        elif required != scope:
+            problems.append(f"цель {target}: право карточки {scope!r} != SCOPE_OF "
+                            f"{required!r} - каталоги правились бы чужой рукой")
     gate_body = _dart_body(card_text, "_gate", "peers_card.dart")
     if "access.has(scope)" not in gate_body:
         problems.append("карточка участников не проверяет право в гейте целей - "
@@ -2849,6 +2924,33 @@ def peers_problems(card_text: str | None = None,
     if "'save_setting'" not in nick_body or "'mesh_nick'" not in nick_body:
         problems.append("карточка участников не пишет ник целью save_setting с "
                         "ключом mesh_nick (app.js:7392) - ник не объявился бы")
+    # Каталоги участников (шаг 3): каждая цель подписана правом mesh до
+    # запроса, форма тела сверена с app/api/mesh_catalog.py (ключи, которые
+    # сервер читает; app/gui.py держит только обёртки super()).
+    catalog_src = MESH_CATALOG.read_text(encoding="utf-8")
+    for method, (target, canon_keys) in PEER_CATALOG_WIRING.items():
+        catalog_body = _dart_body(card_text, method, "peers_card.dart")
+        if f"'{target}'" not in catalog_body:
+            problems.append(f"карточка участников не проводит {target} - секция "
+                            f"каталогов не работает (канон app.js: {method})")
+            continue
+        if "_gate(kPeerScope)" not in catalog_body:
+            problems.append(f"карточка участников не подписывает право mesh до "
+                            f"{target} (§4)")
+        backend = _request_keys(target, catalog_src)
+        sent = _dart_request_keys(catalog_body, target)
+        for key in canon_keys:
+            if key not in backend:
+                problems.append(f"цель {target}: форма канона шлёт {key!r}, а "
+                                "mesh_catalog.py его не читает - сверка потеряла "
+                                "источник")
+            if key not in sent:
+                problems.append(f"карточка участников не проводит {key!r} в "
+                                f"{target} - форма тела канона потеряна")
+        extra = sorted(set(sent) - backend)
+        if extra:
+            problems.append(f"карточка участников шлёт {target} ключи {extra} вне "
+                            "формы mesh_catalog.py - сервер молча их проигнорирует")
     if "res['error']" not in card_text:
         problems.append("карточка участников не читает отказ цели - refusal "
                         "выглядел бы успехом (§8)")
@@ -2881,6 +2983,30 @@ def peers_problems(card_text: str | None = None,
     if "kPeerDevicesEmpty" not in card_text:
         problems.append("карточка участников не называет пустой реестр устройств "
                         "подписью канона (§8)")
+    # Секция каталогов (шаг 3) рисуется в диалоге и называет всё, что канон:
+    # зеркала профиля, кнопку обновления, поиск и пустой список строк.
+    if "_catalogSection" not in overlay_body:
+        problems.append("карточка участников не рисует секцию каталогов в диалоге - "
+                        "шаг 3 не виден человеку")
+    catalog_section = _dart_body(card_text, "_catalogSection", "peers_card.dart")
+    for needed in ("kPeerCatalogRefreshButton", "kPeerCatalogQueryPlaceholder",
+                   "kPeerCatalogSearchButton", "kPeerCatalogEmptyRows",
+                   "kPeerCatalogOriginsEmpty", "kPeerCatalogEntriesSuffix"):
+        if needed not in catalog_section:
+            problems.append(f"карточка участников не называет {needed} в секции "
+                            "каталогов - канон catalogSectionHtml потерян (§8)")
+    if "['catalogs']" not in catalog_section:
+        problems.append("карточка участников не читает зеркала профиля (catalogs) - "
+                        "origins канона не названы")
+    if "_catalogBusy ? null" not in catalog_section:
+        problems.append("карточка участников не гасит «Обновить каталоги» на время "
+                        "хода (канон peerState.busy disabled)")
+    catalog_row = _dart_body(card_text, "_catalogRow", "peers_card.dart")
+    for needed in ("kPeerCatalogRestoreButton", "kPeerCatalogFriendButton",
+                   "kPeerCatalogNotMine", "kPeerCatalogSyncedPrefix", "own_id"):
+        if needed not in catalog_row:
+            problems.append(f"карточка участников не называет {needed} в строке "
+                            "зеркала - канон catalogRowsHtml потерян (§8)")
 
     # §3.8: оверлей - выход; подтверждения - вход на «Отклонить»; отчёт - ОК.
     if "exitName: 'close'" not in card_text:
@@ -2896,12 +3022,21 @@ def peers_problems(card_text: str | None = None,
         problems.append("карточка участников не live-region - статус и сводки AT "
                         "не прочитает (канон data-peer-status и notice)")
 
-    # Остаточки названы с волной, цели шагов 3-4 не проводятся (§8).
+    # Остаточки названы с волной, цели шага 4 не проводятся (§8). Список
+    # непостроенных целей карточки обязан совпадать с остатком стража:
+    # построенная цель (SAS, каталоги) не числится непостроенной.
     captions = _dart_map(card_text, "kPeerBlocksNotBuilt", "peers_card.dart")
-    if set(captions.keys()) != {"catalogs", "wormhole"}:
+    if set(captions.keys()) != {"wormhole"}:
         problems.append(f"peers_card.dart: капшоны остаточков {sorted(captions.keys())} "
-                        "!= {catalogs, wormhole} - секция канона осталась бы "
-                        "не названной молча (§8)")
+                        "!= {wormhole} - построенная секция названа остатком или "
+                        "секция канона осталась бы не названной молча (§8)")
+    named_not_built = dart_string_list(card_text, "kPeerNotBuiltTargets",
+                                       "peers_card.dart")
+    if set(named_not_built) != set(PEER_NOT_BUILT_TARGETS):
+        problems.append(f"kPeerNotBuiltTargets {named_not_built} != "
+                        f"{list(PEER_NOT_BUILT_TARGETS)} - список остаточков называет "
+                        "не те цели (построенная числится непостроенной или новая "
+                        "не названа)")
     for key, caption in captions.items():
         if not re.search(r"волна W\d", caption):
             problems.append(f"peers_card.dart: капшон остаточка {key!r} не называет "
@@ -2910,7 +3045,7 @@ def peers_problems(card_text: str | None = None,
         if label not in peer_flat:
             problems.append(f"ui_src/app.js не содержит подпись секции {label!r} - "
                             "сверка остаточков потеряла источник канона")
-    # Цели шагов 3-4 не проводятся из карточки: вызов `call('<target>'`
+    # Цели шага 4 не проводятся из карточки: вызов `call('<target>'`
     # не должен жить в теле методов (список kPeerNotBuiltTargets называет
     # их как остаток - это не вызов, §8).
     for target in PEER_NOT_BUILT_TARGETS:
@@ -4280,17 +4415,18 @@ def main(argv: list[str]) -> int:
           "ход читается из poll полем refresh по канонному интервалу, «Остановить» "
           "видна только у идущего обхода, отказ бэкенка не дублируется текстом "
           "клиента, сводка печатается текстом ответа (§8); карточка участников "
-          f"(W3c шаг 1, SAS - шаг 2): подписей {len(PEER_JS_TEXTS)} сверено со plain-текстом "
-          "app.js и index.html (разметка канона не печатается), целей 5 под право "
+          f"(W3c шаг 1, SAS - шаг 2, каталоги - шаг 3): подписей {len(PEER_JS_TEXTS)} сверено со plain-текстом "
+          "app.js и index.html (разметка канона не печатается), целей 9 под право "
           f"{dart_text_constant(PEERS_FILE.read_text(encoding='utf-8'), 'kPeerScope', 'peers_card.dart')} "
           f"и запись ника под {dart_text_constant(PEERS_FILE.read_text(encoding='utf-8'), 'kPeerSaveScope', 'peers_card.dart')} "
-          "через гейт права до запроса (§4), формы тел сверены с app/gui.py, "
-          "обе пустые ветки поиска названы отдельно (§8), подтверждения ведут "
+          "через гейт права до запроса (§4), формы тел сверены с app/gui.py и "
+          "app/api/mesh_catalog.py, обе пустые ветки поиска и пустота каталогов "
+          "названы отдельно (§8), подтверждения ведут "
           "вход на «Отклонить», отчёт - на «ОК» (§3.8); SAS-сверка сверена с "
           "app/mesh/sas.py (форматы и подписи, формы/цвета иконок по индексам, "
           "проводка trust_sas_begin {addr, method} и trust_sas_confirm {pubkey} "
-          "под mesh, отмена не подтверждает); остаточки catalogs/"
-          f"wormhole названы капшонами с волной и целей {len(PEER_NOT_BUILT_TARGETS)} "
+          "под mesh, отмена не подтверждает); остаточки wormhole "
+          f"названы капшонами с волной и целей {len(PEER_NOT_BUILT_TARGETS)} "
           "не построенных шагов карточка не проводит (§8)")
     return 0
 
