@@ -168,6 +168,26 @@ class ServeCase(unittest.TestCase):
     def tearDown(self):
         self.server.stop()
 
+    def test_repeated_start_stop_is_bounded(self):
+        """Стоп слушателя не зависает: 20 стартов/стопов подряд.
+
+        Плавающий отказ 08.12.2026 (модуль прерван по 420 с в полном прогоне,
+        в изолированном - зелёный) не воспроизведён; страж держит инвариант
+        времени, а не «повезёт»: каждый цикл обязан уложиться в срок.
+        """
+        import time
+        for index in range(20):
+            server = serve_http.ServeServer(
+                FakeApi(), bind="127.0.0.1", port=0,
+                tokens=self.store, audit=self.journal,
+                language=lambda: "ru")
+            started = time.monotonic()
+            server.start()
+            server.stop()
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 5.0,
+                            f"цикл {index}: старт+стоп заняли {elapsed:.1f} с")
+
     # -- помощь ------------------------------------------------------------
 
     def request(self, method, path, body=None, token=None, raw=None, headers=None):

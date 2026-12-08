@@ -885,8 +885,12 @@ class ServeServer:
         else:
             self._log("Страница воспроизведения не собрана: ui_src/watch.html "
                       "не найден - /watch/<video_id> ответит причиной")
-        self._thread = threading.Thread(target=httpd.serve_forever,
-                                        daemon=True, name="omnistash-serve")
+        self._thread = threading.Thread(
+            # poll_interval 0.1с вместо штатных 0.5: stop() ждёт, пока
+            # serve_forever заметит флаг, и это ожидание - ровно окно
+            # плавающего зависания; чаще просыпаться дешевле, чем ждать.
+            target=httpd.serve_forever, kwargs={"poll_interval": 0.1},
+            daemon=True, name="omnistash-serve")
         self._thread.start()
         return self.port
 
