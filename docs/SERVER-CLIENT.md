@@ -159,10 +159,10 @@
 ## 4. Модель прав (скоупы)
 
 Скоупы на токене; список скоупов — запись в профиле сервера, выдаётся через
-pairing (§5) и правится в настройках сервера. Публичные методы `Api` — 108
-(измерено по AST 12.11.2026): 89 доступны по HTTP, 16 — удалённые цели
+pairing (§5) и правится в настройках сервера. Публичные методы `Api` — 110
+(измерено по AST 08.12.2026): 91 доступны по HTTP, 16 — удалённые цели
 нативного окна (честный 403 для устаревших клиентов, скоуп `desktop`
-зарезервирован), 3 — локальные предпочтения клиента. Из 89 целей две решает
+зарезервирован), 3 — локальные предпочтения клиента. Из 91 цели две решает
 только человек у сервера (`serve_pair_begin`, `serve_consent_accept`): процесс
 или loopback с `server_config` (`app/http/context.py`) — с чужого адреса они
 подписаны отказом до запроса и отказаны сервером второй раз той же подписью
@@ -170,12 +170,12 @@ pairing (§5) и правится в настройках сервера. Пуб
 
 | Скоуп | Смысл | Методы |
 |---|---|---|
-| `read` | чтение библиотеки и diagnostics, ничего не меняет | `get_initial`, `poll`, `list_videos`, `get_video`, `get_thumb`, `get_thumbs`, `collections_list`, `platforms_list`, `tags_popular`, `duplicates`, `storages_list`, `storage_preview_detach`, `migrate_preview`, `repack_preview`, `adult_tab`, `legal_state`, `theme_list`, `language_list`, `ui_texts`, `data_api_status`, `data_api_meta`, `site_catalog`, `site_catalog_status`, `site_catalog_more`, `site_catalog_cancel`, `site_catalog_channels`, `site_catalog_clear` |
+| `read` | чтение библиотеки и diagnostics, ничего не меняет | `get_initial`, `poll`, `list_videos`, `get_video`, `get_thumb`, `get_thumbs`, `collections_list`, `platforms_list`, `tags_popular`, `duplicates`, `storages_list`, `storage_preview_detach`, `migrate_preview`, `repack_preview`, `adult_tab`, `legal_state`, `theme_list`, `language_list`, `ui_texts`, `data_api_status`, `data_api_meta`, `site_catalog`, `site_catalog_status`, `site_catalog_more`, `site_catalog_cancel`, `site_catalog_channels`, `site_catalog_clear`, `relay_journal` |
 | `watch` | байты медиа и воспроизведение: `/media`, `/subs`, `/hls` (методов `Api` не требует) | — (право только на байтовые маршруты) |
 | `queue` | добавление, очередь, закачка, восстановление в очередь; включает подтверждение 18+ | `add_start`, `add_confirm`, `add_close`, `enqueue`, `bulk_download`, `queue_start`, `queue_stop`, `queue_retry`, `sync_queue_new`, `repair_broken`, `legal_accept` |
 | `mark` | пометки строк: пользовательские поля, рейтинг, локальные теги | `save_fields`, `bulk_rating`, `bulk_tags` |
 | `sources` | хранилища, коллекции, скан, синк, перенос, переупаковка, проверка целостности, удаление строк из индекса | `collection_create`, `collection_rename`, `collection_delete`, `collection_edit`, `bulk_collection`, `bulk_remove_rows`, `dedupe_resolve`, `rebind_file`, `verify_start`, `verify_stop`, `start_scan`, `stop_scan`, `sync_start`, `sync_stop`, `refresh_meta_start`, `refresh_meta_stop`, `migrate_start`, `migrate_stop`, `repack_start`, `repack_stop`, `storage_add`, `storage_check`, `storage_detach`, `storage_enable`, `storage_forget`, `storage_restore`, `storage_set_default`, `storage_set_path` |
-| `mesh` | сеть участников: запросы файлов, зеркала каталогов, доверие, SAS, wormhole, диагностика канала | `mesh_request_video`, `mesh_fetch_video`, `mesh_fetch_stop`, `mesh_reject`, `peer_profile`, `nick_search`, `nick_probe`, `trust_op`, `trust_sas_begin`, `trust_sas_confirm`, `device_doctor`, `catalog_refresh`, `catalog_list`, `catalog_restore`, `catalog_restore_friend`, `catalog_forget`, `wormhole_send`, `wormhole_receive`, `wormhole_status` |
+| `mesh` | сеть участников: запросы файлов, зеркала каталогов, доверие, SAS, wormhole, диагностика канала | `mesh_request_video`, `mesh_fetch_video`, `mesh_fetch_stop`, `mesh_reject`, `peer_profile`, `nick_search`, `nick_probe`, `trust_op`, `trust_sas_begin`, `trust_sas_confirm`, `device_doctor`, `catalog_refresh`, `catalog_list`, `catalog_restore`, `catalog_restore_friend`, `catalog_forget`, `wormhole_send`, `wormhole_receive`, `wormhole_status`, `relay_cancel` |
 | `accounts` | аккаунты и OAuth: вход — браузер машины сервера (PKCE + loopback), куки — содержимое в запросе | `account_import`, `account_forget`, `oauth_start`, `oauth_status`, `oauth_forget` |
 | `server_config` | настройки программы, установка инструментов, состояние доступа, ключи и привязка | `save_setting`, `adult_tab_show`, `adult_tab_hide`, `rotate_log_file`, `ffmpeg_start`, `ffmpeg_stop`, `wormhole_setup`, `serve_state`, `serve_pair_status`, `serve_token_revoke`, `serve_pair_begin`, `serve_consent_accept` |
 | `desktop` | удалённые цели нативного окна (диалог папки, проводник, окно площадки, вход в окне, закрытие) — скоуп зарезервирован, ни один пресет его не выдаёт; список держит честный 403 для устаревших клиентов | `pick_folder`, `open_path`, `open_url`, `open_folder`, `open_file`, `open_log`, `close`, `browser_open`, `browser_open_system_browser`, `browser_address`, `browser_close`, `browser_add_from_address`, `account_login_start`, `account_login_stop`, `account_capture_now`, `account_visible` |
