@@ -9,6 +9,7 @@ unittest discover гоняет модули последовательно: на
     python tools/run_tests.py              # все модули, параллельно по ядрам
     python tools/run_tests.py --jobs 1     # последовательно (для отладки)
     python tools/run_tests.py --only test_i18n test_serve   # выборка
+    python tools/run_tests.py --json       # машинный отчёт (для автономного разбора)
     python tools/run_tests.py --list       # что будет запущено, без прогона
 
 Итог печатается одной строкой в форме unittest (Ran N tests ...), плюс хвост
@@ -20,6 +21,7 @@ unittest discover гоняет модули последовательно: на
 from __future__ import annotations
 
 import concurrent.futures
+import json
 import os
 import re
 import subprocess
@@ -122,11 +124,39 @@ def report(results: list[dict], wall: float) -> tuple[int, list[str]]:
     return (1 if bad else 0), lines
 
 
+def json_report(results: list[dict], wall: float) -> dict:
+    """Машинный отчёт того же прогона: агент разбирает отказы без глаз.
+
+    Форма стабильна: ok/итоги/по модулям (имя, код, таймаут, счётчики,
+    секунды, хвост вывода). Отсутствие модуля в списке - потерянный прогон,
+    поэтому список всегда полный, даже если все зелёные.
+    """
+    ordered = sorted(results, key=lambda item: item["module"])
+    return {
+        "ok": all(item["code"] == 0 for item in ordered),
+        "wall_s": round(wall, 1),
+        "modules": len(ordered),
+        "ran": sum(item["ran"] for item in ordered),
+        "skipped": sum(item["skipped"] for item in ordered),
+        "failures": sum(item["failures"] for item in ordered),
+        "errors": sum(item["errors"] for item in ordered),
+        "results": [
+            {"module": item["module"], "code": item["code"],
+             "timed_out": item["timed_out"], "ran": item["ran"],
+             "skipped": item["skipped"], "failures": item["failures"],
+             "errors": item["errors"], "seconds": item["seconds"],
+             "tail": item["tail"]}
+            for item in ordered
+        ],
+    }
+
+
 def main(argv: list[str]) -> int:
     only: list[str] = []
     requested: int | None = None
     timeout = DEFAULT_TIMEOUT
     list_only = False
+    json_out = False
     index = 0
     while index < len(argv):
         flag = argv[index]
@@ -147,6 +177,8 @@ def main(argv: list[str]) -> int:
             timeout = float(argv[index])
         elif flag == "--list":
             list_only = True
+        elif flag == "--json":
+            json_out = True
         elif flag in ("-h", "--help"):
             print(__doc__)
             return 0
@@ -174,7 +206,12 @@ def main(argv: list[str]) -> int:
         futures = [pool.submit(run_module, name, timeout) for name in wanted]
         for future in concurrent.futures.as_completed(futures):
             results.append(future.result())
-    code, lines = report(results, time.perf_counter() - started)
+    wall = time.perf_counter() - started
+    code, lines = report(results, wall)
+    if json_out:
+        print(json.dumps(json_report(results, wall),
+                         ensure_ascii=False, indent=1))
+        return code
     for line in lines:
         print(line, file=sys.stderr if code else sys.stdout)
     if code:

@@ -110,6 +110,36 @@ class TestRunnerReport(unittest.TestCase):
         self.assertIn("test_slow", joined)
 
 
+class TestRunnerJsonReport(unittest.TestCase):
+    """Машинный отчёт: тот же прогон, но разбор без глаз (автономный цикл)."""
+
+    def test_json_report_names_every_module_and_sums(self):
+        results = [
+            {"module": "test_b", "code": 0, "timed_out": False, "ran": 5,
+             "skipped": 0, "failures": 0, "errors": 0, "seconds": 2.0, "tail": []},
+            {"module": "test_a", "code": 0, "timed_out": False, "ran": 10,
+             "skipped": 2, "failures": 0, "errors": 0, "seconds": 1.0, "tail": []},
+        ]
+        report = RUNNER.json_report(results, 3.5)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["modules"], 2)
+        self.assertEqual(report["ran"], 15)
+        self.assertEqual(report["skipped"], 2)
+        self.assertEqual(report["wall_s"], 3.5)
+        # Список полный и стабильный по имени, даже если всё зелёное.
+        self.assertEqual([row["module"] for row in report["results"]],
+                         ["test_a", "test_b"])
+
+    def test_json_report_names_a_failure_with_its_tail(self):
+        results = [{"module": "test_bad", "code": 1, "timed_out": False,
+                    "ran": 7, "skipped": 0, "failures": 1, "errors": 0,
+                    "seconds": 3.0, "tail": ["FAIL: тест не прошёл"]}]
+        report = RUNNER.json_report(results, 4.0)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["failures"], 1)
+        self.assertEqual(report["results"][0]["tail"], ["FAIL: тест не прошёл"])
+
+
 class TestRunnerRunsModules(unittest.TestCase):
     def test_module_run_reports_counts(self):
         result = RUNNER.run_module("test_stamp", 120.0)
