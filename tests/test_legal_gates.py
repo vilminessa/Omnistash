@@ -20,6 +20,13 @@
     первую дату; first_send_accepted не сбрасывается пустым вызовом;
   * legal.json читают и пишут только через app/legal.py: ни один код-файл
     (включая тесты и инструменты) не открывает файл по имени напрямую;
+  * Dart-исходники ui_flutter/lib сканируются тем же текстовым приёмом
+    (S-G6): legal_accept без aup/adult-флагов, adult-вкладка без adult_ok,
+    wormhole_send без first_send и legal.json мимо app/legal.py валят тест
+    с названной причиной; гейт mesh в Dart, пока не построен (волна W3c),
+    обязан быть назван волной, а построенный сверяется структурой
+    legal_state -> диалог -> legal_accept(aup, first_send), отказ
+    возвращает переключатель выключенным;
   * массовый гейт 18+ - один помощник _bulk_adult, его вызывают пять
     массовых эндпоинтов, помощник читает факт, а не пишет его;
   * ключи согласий не попадают в форму настроек (app/settings_schema.py);
@@ -38,8 +45,10 @@ from tests.test_gui import GuiCase
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 UI_JS = ROOT / "ui_src" / "app.js"
+UI_FLUTTER_LIB = ROOT / "ui_flutter" / "lib"
 
 CONSENT_KEYS = ("aup_accepted_at", "adult_ok", "first_send_accepted")
+CONSENT_FLAGS = ("aup", "adult", "first_send")
 
 
 def enclosing_function(lines: list[str], index: int) -> str:
@@ -77,6 +86,128 @@ def code_files() -> list[Path]:
     return sorted(set(out))
 
 
+def dart_sources() -> dict[Path, str]:
+    """Dart-исходники окна: файл -> текст (тот же текстовый приём, что JS)."""
+    return {path: path.read_text(encoding="utf-8")
+            for path in sorted(UI_FLUTTER_LIB.rglob("*.dart"))}
+
+
+def dart_code_lines(text: str) -> list[tuple[int, str]]:
+    """(номер, строка) без строк-комментариев: вызов в комментарии не считается."""
+    return [(index, line) for index, line in enumerate(text.splitlines(), 1)
+            if not line.lstrip().startswith("//")]
+
+
+def dart_call_sites(text: str, name: str) -> list[tuple[int, str]]:
+    """(строка, аргументы) вызовов фасада call('name', ...) с балансом скобок.
+
+    Имя фасада в Dart приходит строкой (`facade.call('legal_accept', ...)`),
+    поэтому ищется `call(` + имя в кавычках, а не имя как функция.
+    """
+    out: list[tuple[int, str]] = []
+    pattern = re.compile(rf"\bcall\(\s*['\"]{re.escape(name)}['\"]")
+    lines = text.splitlines()
+    for match in pattern.finditer(text):
+        index = text.count("\n", 0, match.start())
+        if lines[index].lstrip().startswith("//"):
+            continue
+        open_paren = text.find("(", match.start())
+        depth = 0
+        end = open_paren
+        while end < len(text):
+            char = text[end]
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            end += 1
+        out.append((index + 1, text[match.end():end]))
+    return out
+
+
+def passes_flag(args: str, flag: str) -> bool:
+    """Флаг согласия передан в аргументах вызова: `flag: true`."""
+    return re.search(rf"\b{re.escape(flag)}['\"]?\s*:\s*true\b",
+                     args) is not None
+
+
+def dart_legal_problems(sources: dict[Path, str]) -> list[str]:
+    """Ослабления юр-гейтов в Dart: пустой список - канон держится (S-G6)."""
+    problems: list[str] = []
+    for path, text in sources.items():
+        rel = path.relative_to(ROOT).as_posix()
+        for line, args in dart_call_sites(text, "legal_accept"):
+            if not any(passes_flag(args, flag) for flag in CONSENT_FLAGS):
+                problems.append(
+                    f"{rel}:{line}: legal_accept без флага согласия - "
+                    "принятие не регистрирует, что именно принято")
+            if passes_flag(args, "adult") and not passes_flag(args, "aup"):
+                problems.append(
+                    f"{rel}:{line}: adult без aup - канон app.js:6784 "
+                    "фиксирует оба факта одним явным принятием")
+        if path.name != "settings.dart" and "show_adult_tab" in text \
+                and "adult_ok" not in text:
+            problems.append(
+                f"{rel}: show_adult_tab без adult_ok - флаг показа не "
+                "заменяет подтверждение 18+ (S-E1)")
+        if dart_call_sites(text, "wormhole_send"):
+            first_send = any(
+                passes_flag(args, "first_send")
+                for _line, args in dart_call_sites(text, "legal_accept"))
+            if not first_send and "need_confirm" not in text:
+                problems.append(
+                    f"{rel}: wormhole_send без first_send/need_confirm - "
+                    "первая передача уйдёт без предупреждения (S-G2)")
+        for index, line in dart_code_lines(text):
+            if "legal.json" in line and re.search(
+                    r"readAs|writeAs|File\(|open\(|read_text|write_text", line):
+                problems.append(
+                    f"{rel}:{index}: legal.json открывается напрямую - "
+                    "факты читает и пишет только app/legal.py")
+    return problems
+
+
+def dart_mesh_gate_problems(sources: dict[Path, str]) -> list[str]:
+    """S-G1 в Dart: включение mesh идёт через AUP-диалог, либо названо волной.
+
+    Построенный гейт сверяется структурой (как JS-скан выше): legal_state ->
+    проверка aup_accepted_at -> диалог правил -> legal_accept(aup,
+    first_send); отказ возвращает переключатель выключенным. Пока гейт не
+    построен (волна W3c), его отсутствие обязано быть названо волной в
+    Dart-тексте: молчаливое отсутствие выглядело бы полным интерфейсом.
+    """
+    settings = sources.get(UI_FLUTTER_LIB / "settings.dart", "")
+    branch = [line for _index, line in dart_code_lines(settings)
+              if "mesh_enabled" in line and "'key': 'mesh_enabled'" not in line]
+    if not branch:
+        named = [path.relative_to(ROOT).as_posix()
+                 for path, text in sources.items()
+                 if re.search(r"волна W\d", text)
+                 and re.search(r"AUP|adult_ok|first_send", text)]
+        if named:
+            return []
+        return ["юр-гейты AUP/adult/first_send не построены в Dart и это "
+                "нигде не названо волной - молчаливое отсутствие гейта "
+                "включения mesh (S-G1)"]
+    problems: list[str] = []
+    missing = [name for name in ("legal_state", "aup_accepted_at")
+               if name not in settings]
+    accepts = dart_call_sites(settings, "legal_accept")
+    if not any(passes_flag(args, "aup") and passes_flag(args, "first_send")
+               for _line, args in accepts):
+        missing.append("legal_accept с aup и first_send")
+    if not re.search(r"value: false|_save\(entry, false\)|"
+                     r"_overrides\[key\] = false", settings):
+        missing.append("возврат переключателя при отказе")
+    if missing:
+        problems.append(
+            "ui_flutter/lib/settings.dart: ветка mesh_enabled есть, но гейт "
+            "AUP ослаблен - нет " + ", ".join(missing))
+    return problems
+
+
 class LegalFactsCase(GuiCase):
     """Факты согласий - в изолированном профиле теста.
 
@@ -87,7 +218,7 @@ class LegalFactsCase(GuiCase):
     def setUp(self):
         super().setUp()
         patcher = mock.patch("app.legal.legal_path",
-                             return_value=self.dir / "legal.json")
+                            return_value=self.dir / "legal.json")
         patcher.start()
         self.addCleanup(patcher.stop)
         self.api = self.make_api()
@@ -100,7 +231,7 @@ class TestAcceptOnlyFromUi(LegalFactsCase):
     def test_accept_called_once_from_facade(self):
         """legal.accept - единственный вызов, из фасада legal_accept."""
         hits = line_hits(sorted(APP.rglob("*.py")),
-                        r"legal(_mod)?\.accept\(")
+                         r"legal(_mod)?\.accept\(")
         self.assertEqual(len(hits), 1,
                          f"авто-accept вне фасада: {hits[1:]}")
         path, index, _line = hits[0]
@@ -115,7 +246,7 @@ class TestAcceptOnlyFromUi(LegalFactsCase):
         """Никакой путь кода не вызывает legal_accept сам (нет авто-accept)."""
         hits = line_hits(sorted(APP.rglob("*.py")), r"self\.legal_accept\(")
         self.assertEqual(hits, [], "gui.py или mesh/wormhole вызывают "
-                                   "принятие сами - авто-accept")
+                                  "принятие сами - авто-accept")
 
     def test_server_setting_change_never_writes_consent(self):
         """Смена mesh_enabled на сервере НЕ пишет юридические факты.
@@ -142,7 +273,7 @@ class TestAcceptOnlyFromUi(LegalFactsCase):
 
 class TestMeshUiGate(LegalFactsCase):
     def test_mesh_enable_requires_aup_and_blocks_refusal(self):
-        """Гейт включения mesh в UI: без принятого AUP включение не состояться.
+        """Гейт включения mesh в UI: без принятого AUP включение не состоится.
 
         Сверяется структура блока, а не слова: вызов legal_state, проверка
         aup_accepted_at, диалог правил, отказ возвращает переключатель
@@ -345,6 +476,104 @@ class TestLegalFileAccess(LegalFactsCase):
         self.assertEqual([w[0].name for w in writers], ["paths.py"],
                          "имя legal.json упомянут вне app/paths.py "
                          "(единственного места, где путь определён)")
+
+
+class TestDartLegalGates(unittest.TestCase):
+    """S-G6: юр-гейты в Dart-исходниках ui_flutter/lib - текстовый скан.
+
+    Flutter SDK на машине может не быть: скан не запускает Dart, а читает
+    исходники как текст - тот же приём, что JS-скан выше. Ослабление гейта
+    (вызов legal_accept без aup, adult-вкладка без adult_ok, передача без
+    first_send, legal.json мимо app/legal.py) валит тест с названной
+    причиной; образцы ниже доказывают, что правила не пустые.
+    """
+
+    SETTINGS = UI_FLUTTER_LIB / "settings.dart"
+    TABS = UI_FLUTTER_LIB / "tabs.dart"
+    PEERS = UI_FLUTTER_LIB / "peers_card.dart"
+
+    def test_dart_sources_are_scanned(self):
+        """Скан читает именно окно Flutter, а не пустой каталог."""
+        sources = dart_sources()
+        self.assertIn(self.SETTINGS, sources,
+                      "карточка настроек Flutter не найдена - скан читает не то")
+        self.assertGreaterEqual(len(sources), 10,
+                                f"Dart-исходников найдено {len(sources)} - "
+                                "скан потерял файлы окна")
+
+    def test_no_weakened_legal_gate_in_dart(self):
+        """S-G6: ни один Dart-файл не ослабляет AUP/adult/first_send."""
+        problems = dart_legal_problems(dart_sources())
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_mesh_gate_matches_canon_or_is_named(self):
+        """S-G1 в Dart: гейт mesh сверяется структурой, отсутствие - волной."""
+        problems = dart_mesh_gate_problems(dart_sources())
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_scan_catches_accept_without_aup(self):
+        """Образец «adult без aup» валит скан с названной причиной."""
+        base = self.SETTINGS.read_text(encoding="utf-8")
+        weakened = base + (
+            "\nFuture<void> weakened(Facade facade) async {\n"
+            "  await facade.call('legal_accept', <String, Object?>{'adult': true});\n"
+            "}\n")
+        problems = dart_legal_problems({self.SETTINGS: weakened})
+        self.assertTrue(any("adult без aup" in line for line in problems),
+                        f"ослабление не названо: {problems}")
+
+    def test_scan_catches_empty_accept(self):
+        """Образец «legal_accept без флагов» валит скан: принятие без факта."""
+        base = self.SETTINGS.read_text(encoding="utf-8")
+        weakened = base + (
+            "\nFuture<void> weakened(Facade facade) async {\n"
+            "  await facade.call('legal_accept', <String, Object?>{});\n"
+            "}\n")
+        problems = dart_legal_problems({self.SETTINGS: weakened})
+        self.assertTrue(any("без флага согласия" in line for line in problems),
+                        f"ослабление не названо: {problems}")
+
+    def test_scan_catches_adult_tab_without_adult_ok(self):
+        """Образец «вкладка 18+ по одному show_adult_tab» валит скан (S-E1)."""
+        base = self.TABS.read_text(encoding="utf-8")
+        weakened = base + (
+            "\nbool adultTabVisible(Map<String, Object?> settings) =>\n"
+            "    settings['show_adult_tab'] == true;\n")
+        problems = dart_legal_problems({self.TABS: weakened})
+        self.assertTrue(any("show_adult_tab без adult_ok" in line
+                            for line in problems),
+                        f"ослабление не названо: {problems}")
+
+    def test_scan_catches_wormhole_send_without_first_send(self):
+        """Образец «передача файла без first_send» валит скан (S-G2)."""
+        base = self.PEERS.read_text(encoding="utf-8")
+        weakened = base + (
+            "\nFuture<void> sendIt(Facade facade, String path) async {\n"
+            "  await facade.call('wormhole_send', <String, Object?>{'path': path});\n"
+            "}\n")
+        problems = dart_legal_problems({self.PEERS: weakened})
+        self.assertTrue(any("wormhole_send" in line and "first_send" in line
+                            for line in problems),
+                        f"ослабление не названо: {problems}")
+
+    def test_scan_catches_direct_legal_json_access(self):
+        """Образец «legal.json напрямую» валит скан: факты только через legal.py."""
+        base = self.SETTINGS.read_text(encoding="utf-8")
+        weakened = base + (
+            "\nFuture<String> readFacts() => File('legal.json').readAsString();\n")
+        problems = dart_legal_problems({self.SETTINGS: weakened})
+        self.assertTrue(any("legal.json" in line for line in problems),
+                        f"ослабление не названо: {problems}")
+
+    def test_canon_accept_is_not_flagged(self):
+        """Канонное принятие (aup + first_send) скан не трогает - правило не пустое."""
+        base = self.SETTINGS.read_text(encoding="utf-8")
+        canon = base + (
+            "\nFuture<void> accept(Facade facade) async {\n"
+            "  await facade.call('legal_accept',\n"
+            "      <String, Object?>{'aup': true, 'first_send': true});\n"
+            "}\n")
+        self.assertEqual(dart_legal_problems({self.SETTINGS: canon}), [])
 
 
 if __name__ == "__main__":

@@ -471,6 +471,32 @@ const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>[
     'min': 0, 'max': 10000, 'default': 10,
   },
   <String, Object?>{
+    'key': 'relay_enabled', 'type': 'bool', 'section': 'Mesh',
+    'label': 'Ретрансляция (relay) включена',
+    'hint': 'Помогать друзьям без доступа к площадке по их запросу. Только '
+        'после принятия правил использования (AUP); запрос можно отклонить, '
+        'квоты ограничивают расход.',
+    'default': false,
+  },
+  <String, Object?>{
+    'key': 'relay_daily_mb', 'type': 'int', 'section': 'Mesh',
+    'label': 'Relay: объём в сутки, МиБ',
+    'hint': 'Максимум одному запросчику за UTC-сутки. 0 - закрыто.',
+    'min': 0, 'max': 102400, 'default': 1024,
+  },
+  <String, Object?>{
+    'key': 'relay_daily_files', 'type': 'int', 'section': 'Mesh',
+    'label': 'Relay: файлов в сутки',
+    'hint': 'Максимум файлов одному запросчику за UTC-сутки. 0 - закрыто.',
+    'min': 0, 'max': 1000, 'default': 10,
+  },
+  <String, Object?>{
+    'key': 'relay_monthly_mb', 'type': 'int', 'section': 'Mesh',
+    'label': 'Relay: месячный потолок, МиБ',
+    'hint': 'Необязательная страховка на месяц. 0 - без месячного потолка.',
+    'min': 0, 'max': 1048576, 'default': 20480,
+  },
+  <String, Object?>{
     'key': '_peers', 'type': 'action', 'section': 'Mesh',
     'label': 'Участники', 'transient': true,
     'action': 'peer-dialog', 'actionLabel': 'Профиль и поиск участников…',

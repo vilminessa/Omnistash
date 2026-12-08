@@ -1,0 +1,190 @@
+"""Relay (S-D1..S-D5): политика ретрансляции - гейт AUP, квоты, журнал.
+
+Сеть здесь не участвует: проверяется ЯДРО политики, которым будущий
+relay-сервер решает «отдать или нет» и что записать. Поэтому тесты
+называют S-ID из docs/TEST-SCENARIOS.md и работают на настоящей базе
+временного профиля (миграция v14 - relay_journal).
+"""
+
+import time
+from unittest import mock
+
+from app import repo
+from app.mesh import relay
+from tests.test_gui import GuiCase
+
+AUP_OK = {"aup_accepted_at": "2026-12-01T10:00:00",
+          "first_send_accepted": False, "adult_ok": ""}
+AUP_EMPTY = {"aup_accepted_at": "", "first_send_accepted": False,
+             "adult_ok": ""}
+MIB = 1024 * 1024
+
+
+class RelayCase(GuiCase):
+    def setUp(self):
+        super().setUp()
+        self.api = self.make_api()
+        self.conn = self.api.db.conn
+        self.patch_aup(AUP_OK)
+        self.config = {"relay_enabled": True, "relay_daily_mb": 2,
+                       "relay_daily_files": 2, "relay_monthly_mb": 0}
+        self.own_id = "vid000000001"
+        self.make_own_file(self.own_id)
+
+    def patch_aup(self, state):
+        patcher = mock.patch("app.legal.state", return_value=state)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_own_file(self, remote_id):
+        """Своя строка библиотеки с известным хешом - то, что можно отдать."""
+        vid, _ = repo.upsert_video(self.conn, {
+            "platform": "youtube", "remote_id": remote_id,
+            "key": f"youtube:{remote_id}", "title": f"Видео {remote_id}",
+            "webpage_url": f"https://youtu.be/{remote_id}",
+            "raw_json": "{}", "origin": "yt-dlp",
+        })
+        path = self.dir / f"{remote_id}.mp4"
+        path.write_bytes(b"x")
+        self.conn.execute(
+            "INSERT INTO files (video_id, kind, path, size, hash) "
+            "VALUES (?, 'video', ?, ?, ?)",
+            (vid, str(path), 1, "sha256:" + "a" * 64))
+        return vid
+
+    def admit(self, *, requester="peer-a", remote_id=None, size=MIB,
+              config=None, now=None):
+        return relay.admit(
+            self.conn, requester=requester,
+            remote_id=remote_id or self.own_id, size=size,
+            config=config if config is not None else self.config,
+            now=now)
+
+
+class TestGate(RelayCase):
+    def test_disabled_by_default(self):
+        """S-D1: без явного включения relay закрыт."""
+        on, reason = relay.enabled({})
+        self.assertFalse(on)
+        self.assertIn("выключена", reason)
+
+        decision = self.admit(config={})
+        self.assertFalse(decision["allowed"])
+        self.assertIn("выключена", decision["reason"])
+
+    def test_enabled_requires_accepted_aup(self):
+        """S-D1: включить relay без принятого AUP нельзя."""
+        self.patch_aup(AUP_EMPTY)
+        on, reason = relay.enabled(self.config)
+        self.assertFalse(on)
+        self.assertIn("правила использования", reason)
+
+        decision = self.admit()
+        self.assertFalse(decision["allowed"])
+        self.assertIn("правила использования", decision["reason"])
+
+    def test_enabled_with_aup(self):
+        on, reason = relay.enabled(self.config)
+        self.assertTrue(on, reason)
+        self.assertEqual(reason, "")
+
+
+class TestOwnFile(RelayCase):
+    def test_relays_only_file_from_own_library(self):
+        """S-D5: чужой/неизвестный файл не ретранслируется."""
+        decision = self.admit(remote_id="vid999999999")
+        self.assertFalse(decision["allowed"])
+        self.assertIn("своей библиотеке", decision["reason"])
+
+    def test_own_file_is_relayed(self):
+        decision = self.admit()
+        self.assertTrue(decision["allowed"], decision)
+        self.assertEqual(decision["files_today"], 1)
+
+
+class TestQuotas(RelayCase):
+    def test_daily_file_quota(self):
+        """S-D2: квота файлов за сутки - третий запрос отказывается."""
+        self.assertTrue(self.admit()["allowed"])
+        self.assertTrue(self.admit()["allowed"])
+        third = self.admit()
+        self.assertFalse(third["allowed"])
+        self.assertIn("квота", third["reason"])
+        self.assertEqual(third["files_today"], 2)
+
+    def test_daily_mb_quota(self):
+        """S-D2: квота объёма - 1.5 МиБ + 1.5 МиБ при лимите 2 МиБ."""
+        config = dict(self.config, relay_daily_files=10, relay_daily_mb=2)
+        big = int(1.5 * MIB)
+        self.assertTrue(self.admit(size=big, config=config)["allowed"])
+        second = self.admit(size=big, config=config)
+        self.assertFalse(second["allowed"])
+        self.assertIn("квота", second["reason"])
+
+    def test_zero_means_closed(self):
+        """S-D2: 0 - сознательно закрыто, а не «без лимита»."""
+        config = dict(self.config, relay_daily_files=0)
+        self.assertFalse(self.admit(config=config)["allowed"])
+
+    def test_quota_is_per_requester(self):
+        """S-D2: исчерпанная квота одного не закрывает второго."""
+        self.assertTrue(self.admit(requester="peer-a")["allowed"])
+        self.assertTrue(self.admit(requester="peer-a")["allowed"])
+        self.assertFalse(self.admit(requester="peer-a")["allowed"])
+        self.assertTrue(self.admit(requester="peer-b")["allowed"])
+
+    def test_utc_day_resets(self):
+        """S-D2: счётчики календарные по UTC - новые сутки начинаются заново."""
+        import calendar
+        base = calendar.timegm(time.strptime("2026-12-08 00:00:00",
+                                            "%Y-%m-%d %H:%M:%S"))
+        first = self.admit(now=base + 60)
+        second = self.admit(now=base + 120)
+        after = self.admit(now=base + 24 * 3600 + 60)
+        self.assertTrue(first["allowed"])
+        self.assertTrue(second["allowed"])
+        self.assertTrue(after["allowed"],
+                        "новые UTC-сутки должны начать счёт заново")
+
+    def test_counters_survive_restart(self):
+        """S-D2: счётчики переживают перезапуск (журнал в базе, не в памяти)."""
+        self.assertTrue(self.admit()["allowed"])
+        self.assertTrue(self.admit()["allowed"])
+        relaunched = self.make_api()   # «рестарт»: новый Api на том же профиле
+        decision = relay.admit(
+            relaunched.db.conn, requester="peer-a", remote_id=self.own_id,
+            size=MIB, config=self.config)
+        self.assertFalse(decision["allowed"])
+        self.assertEqual(decision["files_today"], 2)
+
+
+class TestJournal(RelayCase):
+    def test_journal_records_accepted_and_denied(self):
+        """S-D4: журнал фиксирует и выдачу, и отказ с причиной."""
+        self.admit(requester="peer-a")
+        self.admit(requester="peer-a", remote_id="vid999999999")
+        rows = relay.journal(self.conn)
+        self.assertEqual(len(rows), 2)
+        accepted, denied = rows[1], rows[0]   # новые сверху
+        self.assertEqual(accepted["decision"], "accepted")
+        self.assertEqual(accepted["requester"], "peer-a")
+        self.assertEqual(accepted["remote_id"], self.own_id)
+        self.assertEqual(accepted["size"], MIB)
+        self.assertEqual(denied["decision"], "declined")
+        self.assertIn("своей библиотеке", denied["reason"])
+
+    def test_journal_filters_by_requester(self):
+        self.admit(requester="peer-a")
+        self.admit(requester="peer-b")
+        rows = relay.journal(self.conn, requester="peer-b")
+        self.assertEqual([row["requester"] for row in rows], ["peer-b"])
+
+    def test_journal_keeps_90_days(self):
+        """S-D4: ретеншн - старые записи вычищаются при следующей записи."""
+        old = time.time() - 100 * 24 * 3600
+        self.admit(now=old)
+        self.assertEqual(len(relay.journal(self.conn)), 1)
+        self.admit(now=time.time())
+        rows = relay.journal(self.conn)
+        self.assertEqual(len(rows), 1, "запись старше 90 дней должна уйти")
+        self.assertEqual(rows[0]["decision"], "accepted")

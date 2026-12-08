@@ -696,11 +696,40 @@ def _migrate_v13(conn: sqlite3.Connection) -> None:
                  "ON videos(id) WHERE media_kind='audio'")
 
 
+def _migrate_v14(conn: sqlite3.Connection) -> None:
+    """Журнал relay (S-D4, docs/mesh-platform.md §7).
+
+    Ретранслятор - посредник: он решает, отдать ли файл по чужой просьбе,
+    и обязан уметь показать, что именно решил. Журнал - единственный
+    источник и для квот (счётчики считаются по нему, а не по памяти:
+    перезапуск их не обнуляет), и для ответа на обращения правообладателя.
+    ts - UTC (ISO с Z): календарные сутки и месяц квот считаются по UTC,
+    поэтому локальный часовой пояс машины не должен влиять на решение.
+    decision: accepted (отдано), declined (отказ по правилу),
+    quota (отказ по квоте).
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS relay_journal (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts         TEXT NOT NULL,
+            requester  TEXT NOT NULL,
+            remote_id  TEXT NOT NULL DEFAULT '',
+            size       INTEGER NOT NULL DEFAULT 0,
+            decision   TEXT NOT NULL
+                       CHECK (decision IN ('accepted','declined','quota')),
+            reason     TEXT NOT NULL DEFAULT ''
+        )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS relay_journal_ts_idx "
+                 "ON relay_journal(ts)")
+    conn.execute("CREATE INDEX IF NOT EXISTS relay_journal_req_idx "
+                 "ON relay_journal(requester, ts)")
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
                _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
-              _migrate_v13)
+              _migrate_v13, _migrate_v14)
 
 
 class Database:

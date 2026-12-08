@@ -7879,6 +7879,8 @@
       mesh_enabled: false, mesh_peers: "", mesh_port: 1000, mesh_upnp: true,
       mesh_encrypt: false, mesh_mdns: true, mesh_strict: false, mesh_nick: "",
       mesh_max_mb: 10, mesh_rate_mbit: 10,
+      relay_enabled: false, relay_daily_mb: 1024, relay_daily_files: 10,
+      relay_monthly_mb: 20480,
       // SV-C S1: доступ по HTTPS - те же ключи и значения по умолчанию, что
       // в app/settings_schema.py (слушатель по умолчанию выключен).
       serve_enabled: false, serve_bind: "loopback", serve_port: 1001,
@@ -8429,6 +8431,27 @@
         hint: "Отдача и приём не быстрее этого (по умолчанию 10); " +
               "0 - без ограничения. Каждая сторона сдерживает свою часть.",
         min: 0, max: 10000, default: 10 },
+      { key: "relay_enabled", type: "bool", section: "Mesh",
+        label: "Ретрансляция (relay) включена",
+        hint: "Помогать друзьям без доступа к площадке по их подписанному " +
+              "запросу. Только после принятия правил использования (AUP); " +
+              "запрос можно отклонить, квоты ниже ограничивают расход.",
+        default: false },
+      { key: "relay_daily_mb", type: "int", section: "Mesh",
+        label: "Relay: объём в сутки, МиБ",
+        hint: "Максимум одному запросчику за UTC-сутки (по умолчанию " +
+              "1024 = 1 ГиБ). 0 - закрыто.",
+        min: 0, max: 102400, default: 1024 },
+      { key: "relay_daily_files", type: "int", section: "Mesh",
+        label: "Relay: файлов в сутки",
+        hint: "Максимум файлов одному запросчику за UTC-сутки (по " +
+              "умолчанию 10). 0 - закрыто.",
+        min: 0, max: 1000, default: 10 },
+      { key: "relay_monthly_mb", type: "int", section: "Mesh",
+        label: "Relay: месячный потолок, МиБ",
+        hint: "Необязательная страховка на месяц (по умолчанию 20480 = " +
+              "20 ГиБ). 0 - без месячного потолка.",
+        min: 0, max: 1048576, default: 20480 },
       { key: "_peers", type: "action", section: "Mesh",
         label: "Участники",
         hint: "Мой никнейм и отпечаток ключа, поиск участников по нику " +
