@@ -55,7 +55,7 @@ from urllib.parse import urlparse, urlunparse
 
 from . import google_auth, platforms, settings as settings_mod, settings_schema
 from .paths import bypass_cache_path, platform_tokens_path
-from .util import clean_text, now_iso
+from .util import clean_text, now_iso, read_json, write_json
 
 # Страховка: сколько дорог прогоняем за один запрос (настройка
 # bypass_max_attempts). Конечное число — чтобы отказ не уводил в бесконечный
@@ -654,27 +654,17 @@ _CACHE_LOCK = threading.Lock()
 
 
 def _read_cache() -> dict:
-    try:
-        data = json.loads(bypass_cache_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
+    data = read_json(bypass_cache_path())
     return data if isinstance(data, dict) else {}
 
 
 def _write_cache(data: dict) -> bool:
     path = bypass_cache_path()
-    tmp = path.with_name(path.name + ".tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                       encoding="utf-8")
-        os.replace(tmp, path)
+        write_json(path, data, indent=2)
         return True
     except OSError:
-        try:
-            tmp.unlink()               # профиль забит: мусор не оставляем
-        except OSError:
-            pass
         return False                   # кэш не критичен - загрузка не зависит от него
 
 

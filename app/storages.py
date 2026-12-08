@@ -615,8 +615,6 @@ def resolve_for_row(conn, row: dict, settings: dict):
     Возвращает (storage, error): фон не может спрашивать пользователя,
     поэтому отсутствие выбора - тоже результат, видимый в журнале.
     """
-    import os
-
     target_id = row.get("target_storage_id")
     if target_id:
         storage = get(conn, target_id)

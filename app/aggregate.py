@@ -26,10 +26,9 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 
 from .metadata import PLATFORM, slim_info
-from .util import now_iso
+from .util import now_iso, read_json, write_json
 
 FILENAME = ".omnistash.json"
 
@@ -51,8 +50,8 @@ def _read_file(folder) -> dict:
     перезапишет файл целиком).
     """
     try:
-        data = json.loads(Path(path_for(folder)).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        data = read_json(path_for(folder))
+    except UnicodeDecodeError:
         return {}
     if not isinstance(data, dict) or not isinstance(data.get("videos"), dict):
         return {}
@@ -94,11 +93,7 @@ def _merged(folder, cache: dict | None) -> dict:
 
 def _write(folder, data: dict, cache: dict | None = None) -> None:
     """Атомарная запись файла (tmp -> replace). OSError наружу."""
-    path = path_for(folder)
-    tmp = path + ".tmp"
-    Path(tmp).write_text(json.dumps(data, ensure_ascii=False, indent=1),
-                         encoding="utf-8")
-    os.replace(tmp, path)
+    write_json(path_for(folder), data, indent=1)
     if cache is not None:
         cache[_cache_key(folder)] = data.get("videos") or {}
 

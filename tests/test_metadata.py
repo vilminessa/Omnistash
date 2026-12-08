@@ -5,7 +5,7 @@ import unittest
 
 from app.metadata import (classify_url, flat_entry, normalize_video,
                           playlist_kind, slim_info, video_key)
-from app.util import human_duration, human_size, iso_date, sanitize_name
+from app.util import human_size, iso_date, sanitize_name
 
 
 class TestIsoDate(unittest.TestCase):
@@ -281,11 +281,6 @@ class TestFormats(unittest.TestCase):
     def test_human_size(self):
         self.assertEqual(human_size(512), "512 Б")
         self.assertEqual(human_size(2048), "2.0 КиБ")
-
-    def test_human_duration(self):
-        self.assertEqual(human_duration(90), "1:30")
-        self.assertEqual(human_duration(3725), "1:02:05")
-        self.assertEqual(human_duration(None), "-")
 
     def test_sanitize_windows_names(self):
         self.assertNotIn(":", sanitize_name("a:b/c"))

@@ -15,11 +15,10 @@
 
 from __future__ import annotations
 
-import json
 import time
-from pathlib import Path
 
 from .paths import legal_path
+from .util import read_json, write_json
 
 _DEFAULTS = {"aup_accepted_at": "", "first_send_accepted": False,
              "adult_ok": ""}
@@ -27,11 +26,7 @@ _KEYS = tuple(_DEFAULTS)
 
 
 def _read() -> dict:
-    try:
-        raw = legal_path().read_text(encoding="utf-8")
-        data = json.loads(raw)
-    except (OSError, json.JSONDecodeError):
-        data = None
+    data = read_json(legal_path())
     if not isinstance(data, dict):
         return dict(_DEFAULTS)
     return {key: data.get(key, _DEFAULTS[key]) for key in _KEYS}
@@ -40,10 +35,7 @@ def _read() -> dict:
 def _write(data: dict) -> None:
     path = legal_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(str(path) + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1),
-                   encoding="utf-8")
-    tmp.replace(path)
+    write_json(path, data, indent=1)
 
 
 def state() -> dict:

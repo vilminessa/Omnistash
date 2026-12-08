@@ -28,7 +28,8 @@ from pathlib import Path
 
 from . import aggregate, audio as audio_mod, repo, storages as storages_mod
 from .metadata import PLATFORM, normalize_video, video_key
-from .util import SIDECAR_SUFFIX, norm_title, now_iso, sanitize_name
+from .util import (CHUNK_SIZE, SIDECAR_SUFFIX, chunked, norm_title, now_iso,
+                   sanitize_name)
 
 # Расширения, которые считаем видео (индексируются как kind='video').
 MEDIA_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".flv", ".wmv",
@@ -788,13 +789,8 @@ def _apply_audio_duration(conn, video_id: int, meta: dict | None) -> None:
         " AND duration_s IS NULL", (int(duration), video_id))
 
 
-_MISSING_CHUNK = 400   # меньше лимита SQLite на ?-параметры, с запасом
-
-
-def _chunks(seq: list, size: int = _MISSING_CHUNK):
-    """Часть списка по одному чанку (для IN (...) вместо запроса на файл)."""
-    for start in range(0, len(seq), size):
-        yield seq[start:start + size]
+# Размер пачки для IN (...); имя _MISSING_CHUNK читают тесты.
+_MISSING_CHUNK = CHUNK_SIZE
 
 
 def _mark_missing(conn, root_path: Path, seen: set[str],
@@ -829,13 +825,13 @@ def _mark_missing(conn, root_path: Path, seen: set[str],
     touched = sorted({row["video_id"] for row in rows
                       if row["path"] in lost_paths})
 
-    for chunk in _chunks(lost):
+    for chunk in chunked(lost):
         marks = ",".join("?" * len(chunk))
         conn.execute(f"UPDATE files SET missing=1 WHERE path IN ({marks})", chunk)
 
     # Одно условие на чанк videos вместо COUNT+UPDATE на каждое видео.
     gone: list[int] = []
-    for chunk in _chunks(touched):
+    for chunk in chunked(touched):
         marks = ",".join("?" * len(chunk))
         gone += [row["video_id"] for row in conn.execute(
             f"""SELECT video_id FROM files
@@ -843,7 +839,7 @@ def _mark_missing(conn, root_path: Path, seen: set[str],
                 GROUP BY video_id
                 HAVING SUM(CASE WHEN missing=0 THEN 1 ELSE 0 END) = 0""", chunk)]
     stamp = now_iso()
-    for chunk in _chunks(gone):
+    for chunk in chunked(gone):
         marks = ",".join("?" * len(chunk))
         conn.execute(
             f"UPDATE videos SET status='missing', updated_at=? "

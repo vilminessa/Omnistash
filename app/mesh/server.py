@@ -59,7 +59,7 @@ class _Server(ThreadingHTTPServer):
             tls = self.ctx.wrap_socket(sock, server_side=True)
             tls.settimeout(None)       # раздача файлов - без лимита
             return tls, addr
-        except (OSError, ssl.SSLError) as exc:
+        except (OSError, ssl.SSLError):
             try:
                 sock.close()
             except OSError:

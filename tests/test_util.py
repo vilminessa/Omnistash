@@ -1,0 +1,78 @@
+"""Общие помощники util: JSON-файлы, атомарная запись и чанки."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.util import atomic_write, chunked, read_json, write_json
+
+
+class TestJsonFiles(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_roundtrip(self):
+        path = self.folder / "data.json"
+        data = {"ключ": "значение", "список": [1, 2, 3]}
+        write_json(path, data, indent=1)
+        self.assertEqual(read_json(path), data)
+
+    def test_roundtrip_keeps_default_indent(self):
+        # Без indent - компактная запись, как у кэшей (dht_peers.json).
+        path = self.folder / "compact.json"
+        write_json(path, {"a": 1, "b": "текст"})
+        self.assertEqual(path.read_text(encoding="utf-8"),
+                         '{"a": 1, "b": "текст"}')
+
+    def test_missing_file_gives_default(self):
+        path = self.folder / "нет.json"
+        self.assertIsNone(read_json(path))
+        self.assertEqual(read_json(path, {}), {})
+
+    def test_broken_json_gives_default(self):
+        path = self.folder / "битый.json"
+        path.write_text("{не json", encoding="utf-8")
+        self.assertIsNone(read_json(path))
+        self.assertEqual(read_json(path, []), [])
+
+    def test_atomic_write_leaves_no_tmp(self):
+        path = self.folder / "data.json"
+        write_json(path, {"a": 1})
+        # Временный файл не остаётся: в папке ровно один файл.
+        self.assertEqual([p.name for p in self.folder.iterdir()],
+                         ["data.json"])
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                         {"a": 1})
+
+    def test_atomic_write_bytes(self):
+        path = self.folder / "blob.bin"
+        atomic_write(path, b"\x00\x01\x02")
+        self.assertEqual(path.read_bytes(), b"\x00\x01\x02")
+        self.assertEqual([p.name for p in self.folder.iterdir()],
+                         ["blob.bin"])
+
+
+class TestChunked(unittest.TestCase):
+    def test_empty(self):
+        self.assertEqual(list(chunked([])), [])
+
+    def test_exact_boundary(self):
+        self.assertEqual(list(chunked([1, 2, 3, 4], size=2)),
+                         [[1, 2], [3, 4]])
+
+    def test_tail(self):
+        self.assertEqual(list(chunked([1, 2, 3], size=2)),
+                         [[1, 2], [3]])
+
+    def test_default_size(self):
+        parts = list(chunked(range(401)))
+        self.assertEqual([len(part) for part in parts], [400, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()

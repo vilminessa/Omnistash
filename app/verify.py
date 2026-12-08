@@ -16,11 +16,7 @@ import os
 
 from .indexer import file_hash
 from .repack import selection_rows
-
-
-def _chunked(seq, size: int = 400):
-    for start in range(0, len(seq), size):
-        yield seq[start:start + size]
+from .util import chunked
 
 
 def verify(conn, selection: dict, *, progress=None, stop=None) -> dict:
@@ -31,7 +27,7 @@ def verify(conn, selection: dict, *, progress=None, stop=None) -> dict:
     ids = [int(v["id"]) for v in videos]
 
     files = []
-    for chunk in _chunked(ids):
+    for chunk in chunked(ids):
         marks = ",".join("?" * len(chunk))
         files.extend(dict(row) for row in conn.execute(
             f"""SELECT f.id, f.path, f.hash, f.video_id, v.title

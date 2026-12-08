@@ -371,10 +371,3 @@ def apply_repack(conn, plan: dict, *, stop=None, progress=None) -> dict:
             "dirs_removed": pruned, "skipped_conflicts": len(plan.get("conflicts") or []),
             "skipped_no_meta": len(plan.get("no_meta") or []),
             "total": len(items)}
-
-
-def safe_display(items: list[dict], limit: int = DISPLAY_LIMIT) -> list[dict]:
-    """Список для окна: без служебных полей и с ограничением."""
-    return [{"video_id": i["video_id"], "title": i.get("title"),
-             "from": i["old_path"], "to": i["new_path"]}
-            for i in items[:limit]]

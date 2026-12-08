@@ -7,12 +7,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
 from . import settings_schema
 from .paths import settings_path
+from .util import read_json, write_json
 
 # Переносы старых ключей: (старый, новый, значение по старому ключу).
 # Новый ключ не должен быть уже задан явно - тогда перенос уважает выбор
@@ -33,11 +33,7 @@ def load() -> dict:
     Обычное чтение файл не трогает.
     """
     settings = settings_schema.defaults()
-    try:
-        raw = settings_path().read_text(encoding="utf-8")
-        data = json.loads(raw)
-    except (OSError, json.JSONDecodeError):
-        data = None
+    data = read_json(settings_path())
     if not isinstance(data, dict):
         save(settings)
         return settings
@@ -70,10 +66,7 @@ def read_raw() -> dict:
     dest_dir), уходят из схемы и при обычном load() уже не видны - а
     переносить их надо ровно до первого сохранения.
     """
-    try:
-        data = json.loads(settings_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
+    data = read_json(settings_path())
     return data if isinstance(data, dict) else {}
 
 
@@ -85,10 +78,7 @@ def save(settings: dict) -> None:
             clean[key] = settings_schema.coerce(key, settings[key])
         else:
             clean[key] = default
-    path = settings_path()
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    write_json(settings_path(), clean, indent=2)
 
 
 def purge_transferred() -> dict:
