@@ -107,6 +107,43 @@ polyformproject.org и закреплён по sha256 в `tools/build_legal_pack
 векторный рисунок на 32 бита с AND-маской, не чужий набор иконок и не
 внешний логотип.
 
+## 1b. Входит в окно Omnistash (omnistash_ui.exe)
+
+Окно собирается Flutter'ом (debug.bat [I], CI): в папке релиза рядом с
+`omnistash_ui.exe` лежат рантайм и плагины. Уведомления ниже касаются
+именно этой папки; состав сверяет `tools/check_exe_contents.py` для
+`Omnistash.exe` и этот раздел для окна.
+
+### choreia (MIT) - встраиваемый медиаплеер
+
+- **Что это**: пакет `choreia` (виджет плеера, контроллер, сетевой
+  шлюз с пином TLS, парсеры субтитров) из
+  `vendor/choreia` - копия проекта Choreia (коммит d3853aa, происхождение
+  и патчи - `vendor/choreia/VENDOR.md`). Лицензия MIT:
+  `vendor/choreia/LICENSE`.
+- **Как используется**: встроенная страница воспроизведения
+  (`ui_flutter/lib/embedded_player.dart`); открывает байты `/media/<id>`
+  нашего сервера с заголовком Authorization и пином сертификата.
+
+### libmpv (LGPL-2.1+) - движок choreia
+
+- **Что это**: mpv, собранная с `-Dgpl=false` (LGPL-сборка, текст -
+  `vendor/choreia/notices/`), линкуется **динамически**: `libmpv-2.dll`
+  рядом с окном (`choreia_bundled_libraries` в CMake плагина).
+- **Поставка**: DLL не входит в git (см. `vendor/choreia/VENDOR.md`);
+  для сборки нужен `MPV_ROOT`. LGPL требует возможности замены библиотеки:
+  положите свою совместимую `libmpv-2.dll` рядом с `omnistash_ui.exe` -
+  она будет загружена вместо поставляемой.
+- **Что именно из mpv**: сборка содержит компоненты FFmpeg и прочих
+  библиотек под их собственными лицензиями - тексты в
+  `vendor/choreia/notices/`.
+
+### Flutter engine и Dart SDK (BSD 3-Clause)
+
+- Стандартная сборка Flutter (flutter_windows.dll, Dart-рантайм): текст
+  лицензии - https://github.com/flutter/flutter/blob/master/LICENSE
+  (BSD-3-Clause), Dart SDK - BSD-3-Clause. Пин версии Flutter:
+  `tools/flutter_pin.json`.
 ## 2. Ставится пользователем отдельно (проект не поставляет)
 
 ### ffmpeg (GPL v2+)

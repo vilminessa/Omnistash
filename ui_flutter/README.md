@@ -1395,3 +1395,31 @@ tests.test_legal_gates` - Ran 245, OK; `python tools/run_tests.py --jobs 3`
   `tools/check_flutter_mirror.py` - exit 0; `test_flutter_mirror` +
   `test_legal_gates` - Ran 257, OK; `python tools/run_tests.py --jobs 3` -
   Ran 2024, OK (skipped=19).
+
+**W4 (частично): встроенный плеер Choreia (прогон 10.12.2026):**
+
+- `vendor/choreia` - копия пакета Choreia (MIT, коммит d3853aa; происхождение,
+  патчи и порядок синхронизации - `vendor/choreia/VENDOR.md`). Зависимость
+  `choreia: path: ../vendor/choreia` в pubspec.
+- `lib/embedded_player.dart` - страница воспроизведения поверх
+  `ChoreiaController`/`ChoreiaPlayer`: байты `/media/<id>` того же origin,
+  заголовок только `Authorization`, пин sha256 DER слушателя; первый тик
+  позиции уточняет соотношение сторон (`stats`) для letterbox; отказ
+  движка назван текстом и предлагает фоллбэк в браузер (FR-15).
+- `lib/embedded_player.dart: EmbeddedPlayerOpener` - адрес
+  `https://<host>:<port>/watch/<id>` нашего сервера ведёт на страницу
+  плеера, внешний адрес площадки - в системный браузер, как раньше;
+  подключается в `app.dart`, когда фасад - `ApiClient`.
+- `windows/CMakeLists.txt` (патч): `MPV_ROOT` переносимый (окружение →
+  `vendor/choreia/mpv` → легаси `.deps` → именованный отказ); DLL
+  `libmpv-2.dll` кладётся рядом с окном (LGPL - замена возможна).
+- Меры: `flutter analyze` - No issues found; `flutter test` - 212, все
+  зелёные (+10 `embedded_player_test.dart`: адреса, MediaSource, opener,
+  отказ движка, открытие источника, dispose); `flutter build windows
+  --release` - успешно, `choreia_plugin.dll` и `libmpv-2.dll` в папке;
+  `python tools/run_tests.py --jobs 6` - Ran 2052, OK (skipped=17);
+  `python tools/build_legal_pack.py --check` - exit 0.
+- Названо: для CI (beta/release) сборка окна требует `MPV_ROOT` с mpv -
+  открытый вопрос, откуда его брать на раннере (артетфакт Choreia не
+  опубликован). Правка `_dispose` в контроллере Choreia (broadcast-cancel
+  парковался в fake async) внесена в origin и в вендор.

@@ -39,6 +39,12 @@ dependencies:
   # текст ложится в юр-пак на волне W5.
   crypto: ^3.0.8
 
+  # Встраиваемый медиаплеер (W4): MIT, вендорен в vendor/choreia
+  # (происхождение и патчи - vendor/choreia/VENDOR.md). Нативная часть
+  # линкует libmpv (LGPL) через MPV_ROOT - см. vendor/choreia/VENDOR.md.
+  choreia:
+    path: ../vendor/choreia
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
