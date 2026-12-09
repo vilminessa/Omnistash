@@ -34,6 +34,12 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Линт workflows (пины SHA, permissions)
         run: python tools/check_workflows.py
+      # Манифест упаковки (W5): installer/omnistash.iss генерируется из
+      # tools/build_installer.py и лежит в репозитории; --check ловит
+      # расхождение без Flutter SDK и Inno Setup - поэтому он здесь, а не
+      # только в релизной полосе.
+      - name: Манифест упаковки сверяется с .iss
+        run: python tools/build_installer.py --check
       - name: Синтаксис Python
         run: python -m compileall -q app omnistash.py version.py tests tools
       - name: Синтаксис JS

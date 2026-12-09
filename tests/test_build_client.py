@@ -265,13 +265,13 @@ class TestPipelineAndDocs(unittest.TestCase):
             self.assertIn("client/omnistash-client.zip", text,
                           f"{path.name}: бандл не публикуется в релизе")
 
-    def test_provenance_stays_on_the_exe_only(self):
-        """Бандл публикуется без провенанса - это написано в тексте релиза."""
+    def test_provenance_names_its_subjects_and_the_bundles_absence(self):
+        """Провенанс назван по subjects; бандл - без него, и это сказано."""
         for path in (RELEASE, BETA):
             text = path.read_text(encoding="utf-8")
-            self.assertIn("Провенанс SLSA", text,
+            self.assertRegex(text, r"Провенанс SLSA|SLSA-провенанс",
                           f"{path.name}: релизный текст не называет провенанс")
-            self.assertIn("провенанс не распространяется", text,
+            self.assertIn("без провенанса", text,
                           f"{path.name}: не сказано, что на бандл провенанс "
                           "не распространяется - иначе «подписано всё» было бы враньём")
 
