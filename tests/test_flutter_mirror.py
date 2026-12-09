@@ -345,6 +345,63 @@ class FlutterMirrorTest(unittest.TestCase):
             self.assertRegex(text, r"волна W\d",
                              f"заглушка {label} не называет волну")
 
+    # -- взрослая вкладка (W6-параллель) ----------------------------------------
+
+    def test_adult_tab_matches_canon(self):
+        """Вкладка 18+ сверена с i18n, SCOPE_OF и каноном гейта."""
+        self.assertEqual(mirror.adult_problems(), [], mirror.adult_problems())
+        self.assertEqual(mirror.adult_shell_problems(), [],
+                         mirror.adult_shell_problems())
+        tabs = mirror.TABS_FILE.read_text(encoding="utf-8")
+        for name, key in mirror.ADULT_TEXT_KEYS.items():
+            self.assertEqual(mirror.dart_text_constant(tabs, name, "tabs.dart"),
+                             i18n.t(key, "ru"), f"{name} != i18n {key}")
+        self.assertEqual(scopes.scope_for("legal_state"), "read",
+                         "чтение факта 18+ не под read")
+        self.assertEqual(scopes.scope_for("legal_accept"), "queue",
+                         "подтверждение 18+ не под queue")
+        for target in ("adult_tab_show", "adult_tab_hide"):
+            self.assertEqual(scopes.scope_for(target), "server_config",
+                             f"{target} не под server_config - флаг вкладки "
+                             "менялся бы без права настройки")
+
+    def test_adult_visibility_without_fact_is_named(self):
+        """Флаг один (без adult_ok) в видимости вкладки - названный отказ S-E1."""
+        app = mirror.APP_FILE.read_text(encoding="utf-8")
+        broken = _patch(app, "_adultConfirmedAt.isNotEmpty && _adultShown",
+                        "_adultShown")
+        problems = mirror.adult_shell_problems(broken)
+        self.assertTrue(any("adult_ok" in line for line in problems), problems)
+
+    def test_adult_wrong_scope_is_named(self):
+        tabs = mirror.TABS_FILE.read_text(encoding="utf-8")
+        broken = _patch(tabs, "const String kAdultAcceptScope = 'queue';",
+                        "const String kAdultAcceptScope = 'read';")
+        problems = mirror.adult_problems(broken)
+        self.assertTrue(any("legal_accept" in line and "queue" in line
+                            for line in problems), problems)
+
+    def test_adult_accept_without_aup_is_named(self):
+        app = mirror.APP_FILE.read_text(encoding="utf-8")
+        broken = _patch(app, "{'adult': true, 'aup': true}", "{'adult': true}")
+        problems = mirror.adult_shell_problems(broken)
+        self.assertTrue(any("aup" in line for line in problems), problems)
+
+    def test_adult_lost_hide_is_named(self):
+        app = mirror.APP_FILE.read_text(encoding="utf-8")
+        broken = _patch(app, "await facade.call('adult_tab_hide', null);",
+                        "await facade.call('adult_tab', null);")
+        problems = mirror.adult_shell_problems(broken)
+        self.assertTrue(any("adult_tab_hide" in line or "скрытие" in line
+                            for line in problems), problems)
+
+    def test_adult_unsigned_right_is_named(self):
+        app = mirror.APP_FILE.read_text(encoding="utf-8")
+        broken = _patch(app, "if (!access.has(kAdultConfigScope)) {", "if (false) {")
+        problems = mirror.adult_shell_problems(broken)
+        self.assertTrue(any("kAdultConfigScope" in line for line in problems),
+                        problems)
+
     def test_column_label_drift_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
         broken = view.replace("(label: 'Название', col: 'title', gate: '')",

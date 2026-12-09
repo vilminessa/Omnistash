@@ -1368,3 +1368,30 @@ tests.test_legal_gates` - Ran 245, OK; `python tools/run_tests.py --jobs 3`
   зелёные (было 190); `tools/check_flutter_mirror.py` - exit 0;
   `tests/test_flutter_mirror.py tests/test_legal_gates.py` - Ran 251, OK;
   `python tools/run_tests.py --jobs 6` - Ran 2016, OK (skipped=19).
+
+**Взрослая вкладка 18+ в Flutter-оболочке (параллель W6, прогон 09.12.2026):**
+
+- `lib/app.dart` - оболочка читает `legal_state` под правом `read` (подпись до
+  запроса), флаг `show_adult_tab` из снимка; вкладка видна только при
+  датированном `adult_ok` И флаге. Подтверждение - диалог §3.8 (галка до
+  «Принять», вход на отказ) -> `legal_accept {adult, aup}` (право `queue`) ->
+  `adult_tab_show` (право `server_config`); «скрыть» -> `adult_tab_hide`
+  (факт 18+ остаётся); отказ сервера назван текстом.
+- `lib/tabs.dart` - полоса причины скрытой вкладки (live-region), кнопка
+  «Взрослая площадка 18+» только при обоих условиях, панель с датой и
+  «Скрыть вкладку»; закрытие возвращает на Библиотеку (канон `syncAdultTab`).
+- `test/adult_tab_test.dart` - 6 проверок: скрыта по умолчанию; подтверждение
+  (галка обязательна, проводка `legal_accept {adult, aup}` + `adult_tab_show`);
+  дата показана и не переписывается; скрыть (возврат на Библиотеку, факт 18+
+  цел); отказ сервера назван; без права `read` `legal_state` не вызывается.
+- `tools/check_flutter_mirror.py` - `adult_problems`/`adult_shell_problems`
+  (тексты, права констант по SCOPE_OF, нейтральность подписи, гейты
+  add/catalog/_bulk_adult/adult_confirm, видимость только с adult_ok, диалог
+  §3.8, скрытие выключает флаг); `tests/test_flutter_mirror.py` +6 с
+  негативными подменами.
+- Названный разрыв: `library_view.dart` не шлёт `exclude_adult: true` (канон
+  app.js:3333 шлёт всегда) - файл вне этой волны.
+- Меры: `flutter analyze` - No issues found; `flutter test` - 202 (было 196);
+  `tools/check_flutter_mirror.py` - exit 0; `test_flutter_mirror` +
+  `test_legal_gates` - Ran 257, OK; `python tools/run_tests.py --jobs 3` -
+  Ran 2024, OK (skipped=19).

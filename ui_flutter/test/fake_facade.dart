@@ -408,6 +408,15 @@ class FakeFacade implements Facade {
   final String aupAcceptedAt;
   final List<Map<String, Object?>> legalRequests =
       <Map<String, Object?>>[];
+
+  /// Взрослая вкладка (M15): факт 18+ (дата, '' = нет) и флаг показа живые,
+  /// как в app/legal.py и в настройке: legal_accept ставит дату (один раз,
+  /// повтор не откатывает), adult_tab_show/hide правят флаг, legal_state
+  /// читает оба. `adultRefusal` тест подставляет после создания - отказ
+  /// сервера, который обязан быть назван текстом, а не молчанием.
+  String adultOk = '';
+  bool adultShown = false;
+  String? adultRefusal;
   final List<Map<String, Object?>> _devices;
   /// Проводка целей панели: имя + тело (nick_search: query; nick_probe:
   /// addr/pubkey; trust_op: op/pubkey/label; device_doctor: pubkey).
@@ -738,30 +747,67 @@ class FakeFacade implements Facade {
         };
       }
       case 'legal_state': {
-        // Форма app/gui.py legal_state: три факта согласий.
+        // Форма app/gui.py legal_state: три факта согласий; adult_ok -
+        // дата подтверждения 18+ ('' = нет), живая как app/legal.py.
         return <String, Object?>{
           'ok': true,
           'aup_accepted_at': aupAcceptedAt,
-          'first_send_accepted': false,
-          'adult_ok': '',
+          'first_send_accepted': firstSendAccepted,
+          'adult_ok': adultOk,
         };
       }
       case 'legal_accept': {
         // Форма app/gui.py legal_accept: флаги принятия; значения не
-        // выдумываются - тест сверяет проводку.
+        // выдумываются - тест сверяет проводку. Дата 18+ пишется один раз
+        // (app/legal.py: повтор не откатывает первый момент).
         final Map<String, Object?> request = arg as Map<String, Object?>;
         legalRequests.add(<String, Object?>{
           'name': 'legal_accept', 'request': request,
         });
+        if (adultRefusal != null) {
+          return <String, Object?>{'error': adultRefusal!};
+        }
         // Предупреждение LEG-3 принято - следующая передача пройдёт без
         // need_confirm (app/api/wormhole.py:68 читает тот же факт).
         if (request['first_send'] == true) firstSendAccepted = true;
+        if (request['adult'] == true && adultOk.isEmpty) {
+          adultOk = '2026-12-08T12:00:00';
+        }
         return <String, Object?>{
           'ok': true,
           'aup_accepted_at': '2026-12-08T12:00:00',
           'first_send_accepted': firstSendAccepted,
-          'adult_ok': '',
+          'adult_ok': adultOk,
         };
+      }
+      case 'adult_tab_show': {
+        // Форма app/api/legal.py: adult_tab_show - без факта 18+ отказ
+        // («Нужно подтверждение 18+»), флаг гейт не обходит; с фактом -
+        // флаг включается.
+        legalRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (adultRefusal != null) {
+          return <String, Object?>{'error': adultRefusal!};
+        }
+        if (adultOk.isEmpty) {
+          return <String, Object?>{'ok': false,
+            'error': 'Нужно подтверждение 18+',
+            'confirmed': false, 'visible': false};
+        }
+        adultShown = true;
+        return <String, Object?>{'ok': true, 'confirmed': true,
+          'shown': true, 'visible': true, 'label': 'Взрослая площадка',
+          'settings_rev': 1};
+      }
+      case 'adult_tab_hide': {
+        // Форма app/api/legal.py: adult_tab_hide - флаг выключается,
+        // подтверждение 18+ остаётся фактом.
+        legalRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (adultRefusal != null) {
+          return <String, Object?>{'error': adultRefusal!};
+        }
+        adultShown = false;
+        return <String, Object?>{'ok': true,
+          'confirmed': adultOk.isNotEmpty, 'shown': false, 'visible': false};
       }
       case 'peer_profile': {
         peerRequests.add(<String, Object?>{'name': 'peer_profile'});

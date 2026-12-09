@@ -1,10 +1,24 @@
-/// Табы окна (W2, шаг 2; W3, шаг 1): Библиотека, Настройки + честные
-/// заглушки остальных экранов.
+/// Табы окна (W2, шаг 2; W3, шаг 1; W6-параллель - взрослая вкладка):
+/// Библиотека, Настройки + честные заглушки остальных экранов.
 ///
-/// Порядок и подписи - тот же `TAB_RU` в ui_src/app.js:5739 (library, sync,
+/// Порядок и подписи - тот же `TAB_RU` в ui_src/app.js:5770 (library, sync,
 /// queue, settings). `platform` из того словаря - динамические вкладки
-/// площадок (app.js:5955), не часть основной панели; сверку порядка ведёт
+/// площадок (app.js:5958), не часть основной панели; сверку порядка ведёт
 /// `tools/check_flutter_mirror.py`, который читает и Dart, и JS.
+///
+/// Взрослая вкладка (M15, параллель W6): канон держит вкладки площадок
+/// отдельной строкой `platform-tabs` рядом с основной панелью
+/// (`ui_src/index.html:50`), и `renderPlatformTabs` (app.js:5958-6012)
+/// добавляет вкладку площадки только при `!p.adult || state.adultVisible`,
+/// где `visible = confirmed && shown` (app/api/legal.py: adult_tab): дата
+/// подтверждения «мне есть 18» И флаг показа. Флаг сам по себе доступа не
+/// даёт - без даты вкладки нет, а причина названа полосой гейта, а не
+/// молчанием. Факт читает и действия проводит оболочка (`app.dart`) под
+/// подписанными правами read/queue/server_config (app/http/scopes.py);
+/// здесь - только вид: кнопка вкладки, панель с датой и скрытием, диалог не
+/// здесь. Скрытие возвращает на Библиотеку, как `syncAdultTab` канона
+/// (app.js:276-298). Гейты 18+ контентных входов (добавление, каталог
+/// площадки, массовая группа) этой вкладкой не ослабляются.
 ///
 /// Заглушки называют, какой экран не построен и на какой волне он ложится,
 /// а не показывают пустой контент: «журнал пуст» или «очередь пуста» без
@@ -55,9 +69,57 @@ const Map<String, String> kTabStubs = <String, String>{
 /// Вкладки, экраны которых построены: заглушки для них были бы ложью.
 const List<String> kTabsBuilt = <String>['Библиотека', 'Настройки'];
 
+// -- взрослая вкладка (W6-параллель): вид гейта 18+ ---------------------------
+
+/// Нейтральная подпись взрослой площадки - значение словаря
+/// (app/i18n.py: adult.site): ни имени площадки, ни её доменов.
+const String kAdultTabLabel = 'Взрослая площадка';
+
+/// Пометка вкладки - канон `esc(name + " 18+")` (ui_src/app.js:5995).
+const String kAdultTabSuffix = ' 18+';
+
+/// Короткая пометка панели (app/i18n.py: adult.tab_note).
+const String kAdultNote = 'Возрастной контент';
+
+/// Тексты диалога подтверждения - значения словаря (app/i18n.py:
+/// dlg.adult.title, dlg.add_adult.text, dlg.adult.check).
+const String kAdultDialogTitle = 'Возрастной контент';
+const String kAdultDialogText =
+    'Эта площадка содержит материалы для взрослых. Подтвердите, '
+    'что вам есть 18 лет, вы применяете эти материалы только для '
+    'личного пользования и несёте ответственность за скачиваемое '
+    '(docs/ACCEPTABLE_USE.md).';
+const String kAdultDialogCheck = 'Мне есть 18 лет - подтверждаю';
+
+/// Отказ и причина скрытой вкладки - значения словаря
+/// (app/i18n.py: toast.adult_denied, toast.adult_hidden).
+const String kAdultDenied = 'Подтверждение 18+ не получено';
+const String kAdultHiddenNote = 'Вкладка взрослой площадки скрыта: подтвердите 18+';
+
+/// Кнопки входа в гейт и скрытия: канон прячет вкладку флагом настройки и
+/// спрашивает 18+ только из контентных сценариев (add/catalog/bulk) - здесь
+/// это единственный вход оболочки, подписи минимальные и нейтральные,
+/// названы клиентскими (страж держит их список, §8).
+const String kAdultConfirmLabel = 'Подтвердить 18+';
+const String kAdultHideLabel = 'Скрыть вкладку';
+
+/// Честная подпись панели: экрана площадки в Flutter-окне ещё нет, и он
+/// назван, а не притворяется пустым списком.
+const String kAdultScreenNotBuilt =
+    'Экран взрослой площадки (поиск, каталог, список) не построен: волна '
+    'W6. Вкладка называет доступ и хранит датированное подтверждение 18+.';
+
+/// Права целей - из app/http/scopes.py SCOPE_OF: чтение факта и вкладки -
+/// read, подтверждение 18+ - queue, показ/скрытие флага вкладки -
+/// server_config. Подписываются до запроса (§4) там, где цель вызывается
+/// (app.dart).
+const String kAdultReadScope = 'read';
+const String kAdultAcceptScope = 'queue';
+const String kAdultConfigScope = 'server_config';
+
 /// Таб-панель окна поверх фасада: первая вкладка - библиотека (W2 шаг 1),
 /// «Настройки» - карточка зеркала схемы (W3 шаг 1), остальные - заглушки,
-/// называющие волну.
+/// называющие волну; взрослая вкладка - только при подтверждении 18+ и флаге.
 class OmnistashTabs extends StatefulWidget {
   const OmnistashTabs({
     super.key,
@@ -65,6 +127,13 @@ class OmnistashTabs extends StatefulWidget {
     this.settings = const <String, Object?>{},
     this.opener,
     this.onReload,
+    this.adultShown = false,
+    this.adultVisible = false,
+    this.adultConfirmedAt = '',
+    this.adultProblem,
+    this.adultNotice = '',
+    this.onAdultConfirm,
+    this.onAdultHide,
   });
 
   final Facade facade;
@@ -82,6 +151,18 @@ class OmnistashTabs extends StatefulWidget {
   /// текста и значения карточки обновляются из снимка сервера.
   final VoidCallback? onReload;
 
+  /// Взрослая вкладка (M15): флаг показа, видимость (оба условия канона),
+  /// дата подтверждения, названные причина и отказ, действия подтверждения
+  /// и скрытия. Решает и проводит их оболочка (`app.dart`): здесь только
+  /// вид, поэтому гейт 18+ не обойти одним флагом.
+  final bool adultShown;
+  final bool adultVisible;
+  final String adultConfirmedAt;
+  final String? adultProblem;
+  final String adultNotice;
+  final Future<void> Function()? onAdultConfirm;
+  final Future<void> Function()? onAdultHide;
+
   @override
   State<OmnistashTabs> createState() => _OmnistashTabsState();
 }
@@ -90,10 +171,26 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
 
+  /// Вкладка площадки выбрана: панель взрослой площадки видна вместо
+  /// TabBarView (канон `switchTab("platform")` прячет прочие панели).
+  bool _adultOpen = false;
+
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: kTabLabels.length, vsync: this);
+  }
+
+  @override
+  void didUpdateWidget(OmnistashTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.adultVisible && _adultOpen) {
+      // Вкладка закрылась (скрытие или снятый флаг) - окно возвращается на
+      // Библиотеку, а не висит на закрытой панели (канон syncAdultTab,
+      // app.js:287-295).
+      _adultOpen = false;
+      _tabs.index = 0;
+    }
   }
 
   @override
@@ -105,6 +202,17 @@ class _OmnistashTabsState extends State<OmnistashTabs>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // Причина скрытой вкладки и отказы называются полосой гейта, а не молча.
+    // Полоса живёт только когда человек действительно просил вкладку (флаг):
+    // иначе отказ прав читает уже библиотека, и текст не двоится.
+    final bool gate = widget.adultShown &&
+        (widget.adultProblem != null ||
+            widget.adultNotice.isNotEmpty ||
+            widget.adultConfirmedAt.isEmpty);
+    final String gateText = widget.adultProblem ??
+        (widget.adultNotice.isNotEmpty
+            ? widget.adultNotice
+            : kAdultHiddenNote);
     final panels = <Widget>[
       for (final label in kTabLabels)
         switch (label) {
@@ -124,17 +232,110 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: Column(
-        children: [
-          TabBar(
-            controller: _tabs,
-            tabs: <Widget>[
-              for (final label in kTabLabels) Tab(text: label),
+        children: <Widget>[
+          if (gate)
+            Padding(
+              padding: EdgeInsets.symmetric(
+                  horizontal: kMetrics.s4, vertical: kMetrics.s2),
+              child: Semantics(
+                liveRegion: true,
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(gateText,
+                          style: theme.textTheme.bodySmall),
+                    ),
+                    if (widget.adultShown && widget.adultConfirmedAt.isEmpty)
+                      TextButton(
+                        onPressed: widget.onAdultConfirm,
+                        child: const Text(kAdultConfirmLabel),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TabBar(
+                  controller: _tabs,
+                  onTap: (_) {
+                    if (_adultOpen) setState(() => _adultOpen = false);
+                  },
+                  tabs: <Widget>[
+                    for (final String label in kTabLabels) Tab(text: label),
+                  ],
+                ),
+              ),
+              // Вкладка площадки - отдельная строка канона (platform-tabs),
+              // не часть основной панели TabBar: кнопка названа табом.
+              if (widget.adultVisible)
+                Padding(
+                  padding: EdgeInsets.only(right: kMetrics.s2),
+                  child: TextButton(
+                    onPressed: () => setState(() => _adultOpen = true),
+                    child: Text('$kAdultTabLabel$kAdultTabSuffix'),
+                  ),
+                ),
             ],
           ),
           Expanded(
-            child: TabBarView(controller: _tabs, children: panels),
+            child: _adultOpen && widget.adultVisible
+                ? AdultSitePanel(
+                    confirmedAt: widget.adultConfirmedAt,
+                    problem: widget.adultProblem,
+                    onHide: widget.onAdultHide,
+                  )
+                : TabBarView(controller: _tabs, children: panels),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Панель взрослой площадки: доступ (оба условия) уже решён гейтом выше;
+/// здесь названы дата подтверждения и то, что экран площадки не построен, -
+/// плюс скрытие вкладки (флаг выключается, факт 18+ остаётся).
+class AdultSitePanel extends StatelessWidget {
+  const AdultSitePanel({
+    super.key,
+    required this.confirmedAt,
+    this.onHide,
+    this.problem,
+  });
+
+  final String confirmedAt;
+  final Future<void> Function()? onHide;
+  final String? problem;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SingleChildScrollView(
+      child: Padding(
+        padding: EdgeInsets.all(kMetrics.s5),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(kAdultTabLabel,
+                style: theme.textTheme.headlineSmall),
+            SizedBox(height: kMetrics.s4),
+            Text('$kAdultNote · $confirmedAt',
+                style: theme.textTheme.bodyMedium),
+            SizedBox(height: kMetrics.s3),
+            Text(kAdultScreenNotBuilt, style: theme.textTheme.bodyMedium),
+            if (problem != null) ...<Widget>[
+              SizedBox(height: kMetrics.s3),
+              Text(problem!, style: theme.textTheme.bodySmall),
+            ],
+            SizedBox(height: kMetrics.s4),
+            OutlinedButton(
+              onPressed: onHide,
+              child: const Text(kAdultHideLabel),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -565,6 +565,179 @@ def tabs_problems(tabs_text: str | None = None) -> list[str]:
         if not re.search(r"волна W\d", text):
             problems.append(f"заглушка {label} не называет волну: человек не "
                             "знает, когда экран будет построен")
+    problems += adult_problems(tabs_text)
+    return problems
+
+
+# -- взрослая вкладка (W6-параллель): гейт 18+ в Flutter-оболочке ------------------
+
+TABS_FILE = LIB / "tabs.dart"
+
+# Тексты взрослой вкладки - значения словаря бэкенда (app/i18n.py); каждая
+# константа Dart обязана повторить ru-строку источника, а не выдумать свою (§8).
+ADULT_TEXT_KEYS = {
+    "kAdultTabLabel": "adult.site",
+    "kAdultNote": "adult.tab_note",
+    "kAdultDialogTitle": "dlg.adult.title",
+    "kAdultDialogText": "dlg.add_adult.text",
+    "kAdultDialogCheck": "dlg.adult.check",
+    "kAdultDenied": "toast.adult_denied",
+    "kAdultHiddenNote": "toast.adult_hidden",
+}
+
+# Константы без канонного источника: канон прячет вкладку флагом настройки и
+# спрашивает 18+ из контентных сценариев (add/catalog/bulk) - в оболочке это
+# единственный вход в гейт, подписи минимальные и нейтральные. Названы, а не
+# молча (§8).
+ADULT_CLIENT_ONLY = ("kAdultTabSuffix", "kAdultConfirmLabel", "kAdultHideLabel",
+                     "kAdultScreenNotBuilt")
+
+# Константы права: имя сверяется со SCOPE_OF бэкенда.
+ADULT_SCOPE_NAMES = ("kAdultReadScope", "kAdultAcceptScope", "kAdultConfigScope")
+
+
+def adult_problems(tabs_text: str | None = None) -> list[str]:
+    """Взрослая вкладка Flutter сверена с каноном (W6-параллель).
+
+    Видна только при датированном факте 18+ (legal_state, право read) И флаге
+    show_adult_tab - один флаг вкладку не открывает (S-E1). Подтверждение -
+    legal_accept {adult, aup} под queue (оба факта одним принятием, канон),
+    показ/скрытие - adult_tab_show/hide под server_config, права подписаны до
+    запроса (§4); отказ сервера назван текстом, скрытие возвращает на
+    Библиотеку. Гейты 18+ контентных входов (добавление, каталог, массовая
+    группа) обязаны остаться на месте.
+    """
+    if tabs_text is None:
+        if not TABS_FILE.is_file():
+            return ["tabs.dart не построен: взрослая вкладка (W6-параллель) "
+                    "отсутствует - гейт 18+ не виден в Flutter-окне"]
+        tabs_text = TABS_FILE.read_text(encoding="utf-8")
+    problems: list[str] = []
+    for name, key in ADULT_TEXT_KEYS.items():
+        if not i18n.has(key):
+            problems.append(f"i18n не имеет ключа {key} (константа {name}) - "
+                            "сверка текста взрослой вкладки потеряла источник")
+            continue
+        if dart_text_constant(tabs_text, name, "tabs.dart") != i18n.t(key, "ru"):
+            problems.append(f"tabs.dart: {name} != i18n {key} - вкладка называет "
+                            "состояние словами, которых сервер не выдаёт (§8)")
+    if "porn" in tabs_text.lower():
+        problems.append("tabs.dart называет имя или домен взрослой площадки - "
+                        "публичный текст обязан быть нейтральным (i18n adult.site)")
+    # Право целей - из SCOPE_OF бэкенда, не с головы клиента.
+    for target, const in (("legal_state", "kAdultReadScope"),
+                          ("legal_accept", "kAdultAcceptScope"),
+                          ("adult_tab_show", "kAdultConfigScope"),
+                          ("adult_tab_hide", "kAdultConfigScope")):
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - взрослая "
+                            "вкладка шлёт цель, которой нет на сервере")
+            continue
+        got = dart_text_constant(tabs_text, const, "tabs.dart")
+        if got != required:
+            problems.append(f"цель {target}: право вкладки {got!r} != SCOPE_OF "
+                            f"{required!r} - вызов ушёл бы без подписанного права")
+    # Входы в контент сохраняют гейт: серверные гейты на месте, общий список не
+    # открывается флагом вкладки.
+    for path, needle, reason in (
+        (ROOT / "app" / "api" / "add.py", "adult_ok",
+         "гейт 18+ добавления снят - взрослая ссылка прошла бы без подтверждения"),
+        (ROOT / "app" / "api" / "catalog.py", "adult_ok",
+         "гейт 18+ каталога снят - каталог взрослой площадки открылся бы без подтверждения"),
+        (ROOT / "app" / "gui.py", "_bulk_adult",
+         "массовый гейт 18+ потерян"),
+        (LIB / "bulk_bar.dart", "adult_confirm",
+         "массовая группа не читает adult_confirm из отказа сервера"),
+        (JS, "!p.adult || state.adultVisible",
+         "канон фильтра взрослой вкладки потерян - сверка не имеет источника"),
+    ):
+        if needle not in path.read_text(encoding="utf-8"):
+            problems.append(f"{path.name}: {reason}")
+    library = (LIB / "library_view.dart").read_text(encoding="utf-8")
+    if "show_adult_tab" in library or "adult_tab" in library:
+        problems.append("library_view.dart открывает взрослую площадку флагом - "
+                        "общий список не должен зависеть от вкладки")
+    # Ни одна константа строки не стоит без пары в таблицах сверки.
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", tabs_text)
+    known = (set(ADULT_TEXT_KEYS) | set(ADULT_CLIENT_ONLY) | set(ADULT_SCOPE_NAMES))
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"tabs.dart: константы {orphan} не имеют пары в таблицах "
+                        "сверки (i18n, названные клиентские или права) - клиент "
+                        "выдумал текст состояния (§8)")
+    return problems
+
+
+APP_FILE = LIB / "app.dart"
+
+
+def adult_shell_problems(app_text: str | None = None) -> list[str]:
+    """Оболочка (app.dart) сверена с гейтом взрослой вкладки (W6-параллель).
+
+    Факт 18+ читается legal_state под read, флаг показа - из снимка настроек;
+    вкладка видна только при обоих (S-E1: один флаг не открывает).
+    Подтверждение - legal_accept {adult, aup} под queue (оба факта одним
+    принятием, канон), показ/скрытие - adult_tab_show/hide под server_config,
+    права подписаны до запроса (§4), отказ назван текстом (§8), скрытие
+    выключает флаг и окно возвращается на Библиотеку (канон syncAdultTab).
+    Отмены гейтов 18+ входов в контент сверяет adult_problems у источников.
+    """
+    if app_text is None:
+        if not APP_FILE.is_file():
+            return ["app.dart не построен: оболочка взрослой вкладки отсутствует"]
+        app_text = APP_FILE.read_text(encoding="utf-8")
+    problems: list[str] = []
+    if "adult_ok" not in app_text:
+        problems.append("app.dart не читает adult_ok - флаг показа остался бы "
+                        "единственным условием вкладки (S-E1)")
+    if "show_adult_tab" not in app_text:
+        problems.append("app.dart не читает show_adult_tab - вкладка не знала "
+                        "бы флаг")
+    if not re.search(r"_adultConfirmedAt\.isNotEmpty\s*&&\s*_adultShown", app_text):
+        problems.append("app.dart: видимость взрослой вкладки не читает adult_ok "
+                        "И флаг одновременно - один флаг открывает вкладку (S-E1)")
+    for target, const in (("legal_state", "kAdultReadScope"),
+                          ("legal_accept", "kAdultAcceptScope"),
+                          ("adult_tab_show", "kAdultConfigScope"),
+                          ("adult_tab_hide", "kAdultConfigScope")):
+        if scopes.scope_for(target) is None:
+            continue
+        if f"access.has({const})" not in app_text:
+            problems.append(f"цель {target}: право {const} не подписано до "
+                            "запроса - вызов ушёл бы без права (§4)")
+    for needle, reason in (
+        ("call('legal_state'", "факт 18+ не читается из legal_state"),
+        ("call('legal_accept'", "подтверждение не регистрируется legal_accept"),
+        ("call('adult_tab_show'", "вкладка не показывается через adult_tab_show"),
+        ("call('adult_tab_hide'", "скрытие не выключает флаг через adult_tab_hide"),
+        ("{'adult': true, 'aup': true}",
+         "подтверждение 18+ не фиксирует aup - канон принимает оба факта "
+         "одним явным принятием"),
+    ):
+        if needle not in app_text:
+            problems.append(f"app.dart: {reason} (app/api/legal.py)")
+    if "['error']" not in app_text:
+        problems.append("app.dart не читает отказ целей - отказ выглядел бы "
+                        "успехом (§8)")
+    if "exitName: 'decline'" not in app_text:
+        problems.append("app.dart: диалог 18+ не ведёт вход на отказ - Enter "
+                        "принял бы согласие (§3.8)")
+    if not re.search(r"onPressed:\s*checked\s*\?", app_text):
+        problems.append("app.dart: «Принять» не держится disabled до галки - "
+                        "согласие принялось бы молча (§3.8)")
+    hide_body = _dart_body(app_text, "_hideAdult", "app.dart")
+    if "'adult_tab_hide'" not in hide_body or "_adultShownOverride = false" not in hide_body:
+        problems.append("app.dart: скрытие не выключает флаг - вкладка вернулась "
+                        "бы по одному снимку настройки")
+    tabs = TABS_FILE.read_text(encoding="utf-8")
+    if "_tabs.index = 0" not in tabs:
+        problems.append("tabs.dart: закрытие вкладки не возвращает на "
+                        "Библиотеку - окно осталось бы на закрытой панели "
+                        "(канон syncAdultTab)")
+    if "liveRegion: true" not in tabs:
+        problems.append("tabs.dart: причина скрытой вкладки не live-region - "
+                        "AT не прочитает отказ")
     return problems
 
 
@@ -4477,6 +4650,7 @@ def problems() -> list[str]:
     out += refresh_problems()
     out += peers_problems()
     out += sas_problems()
+    out += adult_shell_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     return out
