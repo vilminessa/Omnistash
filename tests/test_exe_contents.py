@@ -380,7 +380,7 @@ class TestPipelineRunsTheCheck(unittest.TestCase):
                           "потерянный текст лицензии уехал бы в релиз молча")
             size_at = text.index("assert s > 20_000_000")
             check_at = text.index("python tools/check_exe_contents.py")
-            hash_at = text.index("digests.b64")
+            hash_at = text.index("build_installer.py --digests")
             self.assertLess(size_at, check_at,
                             f"{path.name}: сверка состава идёт до проверки размера")
             self.assertLess(check_at, hash_at,

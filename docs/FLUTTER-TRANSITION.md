@@ -967,6 +967,38 @@ CI: `flutter build windows` для двух flavor-сборок (`OmnistashUI` �
 копий называются измеренными значениями прогона; нижняя граница 20 МБ
 остражирована как раньше, верхняя граница не закрепляется.
 
+**Сделано (W5, прогон 09.12.2026):** единый манифест упаковки -
+`tools/build_installer.py`: portable ZIP (`Omnistash.exe`, окно
+`omnistash_ui.exe` со своим `data/`, юр-пак `omnistash-notices.zip`,
+README/LICENSE/THIRD_PARTY_NOTICES) и генерация `installer/omnistash.iss` из
+того же манифеста; `.iss` коммитится, `--check` сверяет его с манифестом без
+сборки (поэтому работает и в `ci.yml`, и локально без Flutter SDK и Inno
+Setup). Установщик кладёт файлы в `%ProgramData%\Omnistash`, создаёт ярлыки
+(окно, сервер, удаление) и запись в «Установленные программы» (постоянный
+AppId); деинсталлятор показывает два раздельных чекбокса - профиль
+`%LOCALAPPDATA%\Omnistash` и кеши/скачанные инструменты, оба выключены по
+умолчанию, а хранилища библиотеки (папки-корни человека) не удаляются никогда
+и это сказано в диалоге. Inno Setup 6.7.4 закреплён URL и sha256 в манифесте:
+CI скачивает официальный установщик, сверяет `Get-FileHash` и только потом
+запускает (не choco без пина). Flutter SDK ставится по `tools/flutter_pin.json`
+- архив скачивается, sha256 сверяется, распаковка и PATH; экшен Flutter не
+используется, он не сверяет хеш архива. `release.yml` и `beta.yml`: сборка
+окна (`flutter build windows --release`), PyInstaller exe, юр-пак, бандл
+клиента, затем `build_installer.py`; публикуются `Omnistash-Setup.exe`,
+portable ZIP, юр-пак и бандл клиента; SLSA-провенанс - по `Omnistash.exe`,
+`omnistash_ui.exe` и `Omnistash-Setup.exe` (несколько subjects -
+`multiple.intoto.jsonl`) и `gh attestation verify` по каждому. `ci.yml`
+гоняет лёгкие проверки: `build_installer.py --check` и `check_workflows.py`.
+
+Проверено локально: `--check` (165 строк .iss), компиляция `.iss` настоящим
+Inno Setup 6.7.4 (Successful compile, без предупреждений), юнит-тесты
+`tests/test_installer.py` на временных пустышках (состав ZIP, отказы,
+чекбоксы). Только в CI: скачивание и сверка Flutter SDK, живая
+`flutter build windows --release`, PyInstaller, компиляция `.iss` из
+собранных артефактов, публикация ассетов и SLSA-провенанс - GitHub-раннер
+здесь не гоняется. Остаётся W3d: flavor-сборка `Stashroom` в установщик не
+входит, пока её exe не построен (раздел W3d).
+
 ### W6 - switch и удаление pywebview
 Старое окно живёт до закрытия parity-чеклиста: цели фасада и скоупы,
 юридические гейты, диалоги, доступность под Narrator, тексты на русском и

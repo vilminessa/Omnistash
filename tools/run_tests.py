@@ -209,8 +209,12 @@ def main(argv: list[str]) -> int:
     wall = time.perf_counter() - started
     code, lines = report(results, wall)
     if json_out:
-        print(json.dumps(json_report(results, wall),
-                         ensure_ascii=False, indent=1))
+        text = json.dumps(json_report(results, wall), ensure_ascii=False,
+                          indent=1)
+        # Машинный отчёт - всегда UTF-8: консоль Windows бывает cp1251,
+        # и хвост упавшего модуля с эмодзи ронял бы сам отчёт.
+        sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+        sys.stdout.flush()
         return code
     for line in lines:
         print(line, file=sys.stderr if code else sys.stdout)

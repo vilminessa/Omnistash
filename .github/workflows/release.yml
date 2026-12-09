@@ -1,4 +1,5 @@
-# Релизы по тегам: проверки -> сборка exe -> публикация в релиз -> SLSA-провенанс.
+# Релизы по тегам: проверки -> сборка exe, окна и установщика -> публикация
+# в релиз -> SLSA-провенанс.
 # Пробный запуск: workflow_dispatch (ветка вручную) - пройдут verify и build,
 # публикация и провенанс выполняются только на тегах v*.
 
@@ -62,7 +63,7 @@ jobs:
         run: python tools/build_legal_pack.py
 
   build:
-    name: сборка Omnistash.exe
+    name: сборка exe, окна и установщика
     needs: verify
     runs-on: windows-latest
     outputs:
@@ -75,6 +76,49 @@ jobs:
           cache: pip
       - name: Зависимости
         run: python -m pip install -r requirements.txt
+      # Flutter SDK пинится версией и sha256 архива (tools/flutter_pin.json,
+      # сверено с официальным реестром релизов). Экшен не используется: он не
+      # сверяет sha256 скачанного архива с пином - пин без сверки не пин.
+      - name: Flutter SDK по пину (tools/flutter_pin.json, sha256)
+        shell: pwsh
+        run: |
+          $pin = Get-Content tools/flutter_pin.json -Raw | ConvertFrom-Json
+          $zip = Join-Path $env:RUNNER_TEMP "flutter-$($pin.version).zip"
+          Invoke-WebRequest -Uri $pin.archive_url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $pin.sha256) {
+            Write-Error "sha256 Flutter SDK не совпал: файл $hash, пин $($pin.sha256)"
+            exit 1
+          }
+          $sdk = Join-Path $env:RUNNER_TEMP "flutter-sdk"
+          Expand-Archive -Path $zip -DestinationPath $sdk
+          Join-Path $sdk "flutter" "bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Сборка окна (Flutter release)
+        working-directory: ui_flutter
+        run: |
+          flutter pub get
+          flutter build windows --release
+      # Inno Setup - инструмент сборки, не поставляется с продуктом.
+      # Официальный установщик закреплённой версии, sha256 сверяется до
+      # запуска; не choco: пакет из индекса поставил бы «что там сейчас».
+      - name: Inno Setup 6.7.4 по пину sha256
+        shell: pwsh
+        run: |
+          $url = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe"
+          $sha = "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"
+          $exe = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+          Invoke-WebRequest -Uri $url -OutFile $exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $sha) {
+            Write-Error "sha256 установщика Inno Setup не совпал: файл $hash, пин $sha"
+            exit 1
+          }
+          $proc = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            Write-Error "установка Inno Setup отказала: код $($proc.ExitCode)"
+            exit 1
+          }
+          "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Сборка exe (onefile, версия из version.py в ресурсах)
         run: python -m PyInstaller Omnistash.spec --distpath . --workpath build --noconfirm
       - name: Проверка артефакта
@@ -90,12 +134,6 @@ jobs:
       # видны до публикации ассетов и до SLSA-подписи.
       - name: Сверка состава exe по TOC
         run: python tools/check_exe_contents.py
-      - name: Хеш артефакта (формат sha256sum, base64 - для SLSA)
-        id: hash
-        shell: bash
-        run: |
-          python -c "import hashlib, base64; h = hashlib.sha256(); f = open('Omnistash.exe', 'rb'); [h.update(c) for c in iter(lambda: f.read(1048576), b'')]; open('digests.b64', 'w').write(base64.b64encode((h.hexdigest() + '  Omnistash.exe\n').encode()).decode())"
-          echo "digests=$(cat digests.b64)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: Omnistash-exe
@@ -126,6 +164,33 @@ jobs:
           path: release_pack/omnistash-notices.zip
           if-no-files-found: error
           retention-days: 5
+      # Упаковка из одного манифеста (tools/build_installer.py): portable ZIP
+      # (оба бинаря, юр-пак, README/LICENSE/notices) и Setup.exe. .iss
+      # перегенерируется из манифеста и компилируется ISCC; нет ISCC - отказ
+      # с причиной, а не «собрали без установщика».
+      - name: Portable ZIP и установщик
+        run: python tools/build_installer.py
+      # Subjects SLSA - каждый бинарь, который запускает человек: exe сервера,
+      # окно и установщик. Строки sha256sum в base64 - формат
+      # generator_generic_slsa3; несколько subjects = multiple.intoto.jsonl.
+      - name: Subjects SLSA (sha256 exe, окна и установщика)
+        id: hash
+        shell: bash
+        run: |
+          digests=$(python tools/build_installer.py --digests) || exit 1
+          echo "digests=$digests" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Omnistash-setup
+          path: build/package/Omnistash-Setup.exe
+          if-no-files-found: error
+          retention-days: 5
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Omnistash-portable
+          path: build/package/*-portable.zip
+          if-no-files-found: error
+          retention-days: 5
 
   python-publish:
     name: публикация exe в релиз
@@ -146,15 +211,22 @@ jobs:
         with:
           name: Omnistash-notices
           path: notices
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: Omnistash-setup
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: Omnistash-portable
+          path: portable
       - name: Создать/обновить релиз тега
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Автоматическая сборка (CI). Провенанс SLSA прикладывается отдельным джобом (по exe). Клиентский бандл - тот же состав, что раздаёт --serve; на бандл провенанс не распространяется. Юр-пак (LICENSE с Required Notice, THIRD_PARTY_NOTICES.md, ACCEPTABLE_USE.md, LEGAL_FAQ.md и текст лицензии hls.js) уезжает рядом с exe: так выполняется условие «Notices» PolyForm Noncommercial; на него провенанс тоже не распространяется."
+          notes="Автоматическая сборка (CI). Установщик (Inno Setup) и portable ZIP собираются из одного манифеста (tools/build_installer.py); провенанс SLSA прикладывается отдельным джобом по Omnistash.exe, omnistash_ui.exe (из portable ZIP) и Omnistash-Setup.exe. Клиентский бандл - тот же состав, что раздаёт --serve; на бандл провенанс не распространяется. Юр-пак (LICENSE с Required Notice, THIRD_PARTY_NOTICES.md, ACCEPTABLE_USE.md, LEGAL_FAQ.md и текст лицензии hls.js) уезжает рядом с exe: так выполняется условие «Notices» PolyForm Noncommercial; на него провенанс тоже не распространяется."
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" Omnistash.exe client/omnistash-client.zip notices/omnistash-notices.zip --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$GITHUB_REF_NAME" Omnistash.exe Omnistash-Setup.exe portable/*-portable.zip client/omnistash-client.zip notices/omnistash-notices.zip --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" Omnistash.exe client/omnistash-client.zip notices/omnistash-notices.zip --repo "$GITHUB_REPOSITORY" \
+            gh release create "$GITHUB_REF_NAME" Omnistash.exe Omnistash-Setup.exe portable/*-portable.zip client/omnistash-client.zip notices/omnistash-notices.zip --repo "$GITHUB_REPOSITORY" \
               --title "$GITHUB_REF_NAME" \
               --notes "$notes"
           fi
@@ -180,18 +252,20 @@ jobs:
     name: проверка подписи
     needs: generator-generic-ossf-slsa3-publish
     # интота-бандл подписывается в ассеты релиза (upload-assets) - на теге
-    # сверяем его с exe; на dispatch ассетов релиза нет - пропускаем
+    # сверяем его с бинарями; на dispatch ассетов релиза нет - пропускаем
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - name: Скачать exe и провенанс из релиза
+      - name: Скачать бинари и провенанс из релиза
         env:
           GH_TOKEN: ${{ github.token }}
+        # subjects - exe сервера, окно и установщик; провенанс один на всех,
+        # поэтому файл называется multiple.intoto.jsonl.
         run: |
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            -p Omnistash.exe -p Omnistash.exe.intoto.jsonl --clobber
+            -p Omnistash.exe -p Omnistash-Setup.exe -p multiple.intoto.jsonl --clobber
       - name: Юр-пак скачивается из релиза
         env:
           GH_TOKEN: ${{ github.token }}
@@ -202,14 +276,25 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             -p omnistash-notices.zip --clobber
           python3 -c "import os; s = os.path.getsize('omnistash-notices.zip'); print('omnistash-notices.zip', s, 'bytes'); assert s > 25_000, s"
+      - name: Portable ZIP скачивается, окно из него сверяется
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # окно едет только внутри ZIP: подпись проверяется по распакованному
+        # файлу, иначе проверенным был бы только установщик.
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            -p "Omnistash-*-portable.zip" --clobber
+          unzip -o Omnistash-*-portable.zip omnistash_ui.exe -d portable
       - name: gh attestation verify (bundle из релиза)
         env:
           GH_TOKEN: ${{ github.token }}
         # бандл - sigstore + provenance v0.2, подписант - reusable workflow
         # генератора: без этих флагов gh ищет v1 в реестре и даёт 404
         run: |
-          gh attestation verify Omnistash.exe \
-            --bundle Omnistash.exe.intoto.jsonl \
-            --repo "$GITHUB_REPOSITORY" \
-            --predicate-type https://slsa.dev/provenance/v0.2 \
-            --signer-repo slsa-framework/slsa-github-generator
+          for file in Omnistash.exe Omnistash-Setup.exe portable/omnistash_ui.exe; do
+            gh attestation verify "$file" \
+              --bundle multiple.intoto.jsonl \
+              --repo "$GITHUB_REPOSITORY" \
+              --predicate-type https://slsa.dev/provenance/v0.2 \
+              --signer-repo slsa-framework/slsa-github-generator
+          done
