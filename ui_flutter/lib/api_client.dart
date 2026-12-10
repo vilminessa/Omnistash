@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'access.dart';
+import 'i18n.dart';
 import 'media_access.dart';
 
 /// Транспорт W0: тот же контракт, что у браузерного клиента
@@ -256,7 +257,8 @@ class ApiClient implements Facade, MediaAccess {
       return <String, Object?>{
         'status': response.statusCode,
         'body': <String, Object?>{
-          'error': '$kBadJsonText: ${_clip(text)}', 'code': 'bad_json',
+          'error': '${AppI18n.text((l10n) => l10n.httpBadJson, kBadJsonText)}: '
+              '${_clip(text)}', 'code': 'bad_json',
         },
       };
     } on Object catch (error) {

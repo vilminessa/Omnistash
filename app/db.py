@@ -939,12 +939,34 @@ def _migrate_v17(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v18(conn: sqlite3.Connection) -> None:
+    """Одноразовые nonce relay-запросов (анти-replay канала /request).
+
+    Таблица раньше жила в app/mesh/relay.py и создавалась лениво при
+    первом запросе: схема в двух местах, а «таблицы может не быть» -
+    состояние, которое приходилось помнить каждому читателю. Теперь её
+    создаёт миграция, как и остальные таблицы.
+
+    Схема ровно та, что был у ленивого DDL, - существующие базы с уже
+    созданной таблицей ничего не теряют: nonce - первичный ключ (повтор
+    вставки = повтор запроса), ts - UTC-метка ISO с Z, по ней prune
+    забывает nonce старше окна подписи. Индексов не было и не нужно:
+    выборки идут по PK или полным сканом маленькой таблицы.
+
+    Идемпотентность: IF NOT EXISTS - обрыв на середине лечится повтором.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS relay_nonces (
+            nonce TEXT PRIMARY KEY,
+            ts    TEXT NOT NULL)""")
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
                _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
               _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16,
-              _migrate_v17)
+              _migrate_v17, _migrate_v18)
 
 
 class Database:

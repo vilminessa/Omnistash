@@ -31,6 +31,16 @@ dependencies:
   flutter:
     sdk: flutter
 
+  # Официальная локализация Flutter (gen_l10n, lib/l10n): MaterialApp получает
+  # делегаты и supportedLocales, язык окна - из настройки сервера (settings.dart,
+  # поле language). ru - шаблон ARB и дефолт окна.
+  flutter_localizations:
+    sdk: flutter
+
+  # Зависимость сгенерированных AppLocalizations (intl.canonicalizedLocale в
+  # конструкторе). Версия - из flutter_localizations, не своя.
+  intl: any
+
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8

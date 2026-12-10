@@ -1724,7 +1724,8 @@ class ServeMirrorTest(unittest.TestCase):
         получил бы чужой адрес с правом server_config."""
         broken = _patch(self.serve,
                         "    if (!widget.facade.serverSideUi(access)) {\n"
-                        "      _notify(kExposeConsentRemote);\n"
+                        "      _notify(t(context, (l10n) => l10n.httpExposeConsent,\n"
+                        "          kExposeConsentRemote));\n"
                         "      return;\n    }\n", "")
         problems = mirror.serve_problems(broken)
         self.assertTrue(any("serve_consent_accept" in line and "отказ" in line
@@ -1785,8 +1786,11 @@ class ServeMirrorTest(unittest.TestCase):
         self.assertTrue(any("kLoopbackHosts" in line for line in problems), problems)
 
     def test_caption_order_drift_is_named(self):
-        mode = "  parts.add('$kPairMode ${state['mode'] ?? 'loopback'}');"
-        consent = "  parts.add(state['consent'] == true ? kPairConsentOn : kPairConsentOff);"
+        mode = ("  parts.add('${text((l10n) => l10n.pairMode, kPairMode)} '\n"
+                "      '${state['mode'] ?? 'loopback'}');")
+        consent = ("  parts.add(state['consent'] == true\n"
+                   "      ? text((l10n) => l10n.pairConsentOn, kPairConsentOn)\n"
+                   "      : text((l10n) => l10n.pairConsentOff, kPairConsentOff));")
         broken = self.serve.replace(mode, "@@").replace(consent, mode).replace("@@", consent)
         problems = mirror.serve_problems(broken)
         self.assertTrue(any("порядок подписей" in line for line in problems), problems)
@@ -3049,6 +3053,58 @@ class AddFlowMirrorTest(unittest.TestCase):
         problems = mirror.add_problems(library_text=broken)
         self.assertTrue(any("scan" in line and "пустое" in line
                             for line in problems), problems)
+
+
+class L10nMirrorTest(unittest.TestCase):
+    """Локализация окна (W3, этап 2): ARB сверены со словарём, окно их читает."""
+
+    def setUp(self):
+        self.ru = mirror.arb_data(mirror.L10N_RU)
+        self.en = mirror.arb_data(mirror.L10N_EN)
+
+    def test_arb_matches_dictionary(self):
+        """ARB ru/en - геттеры словаря, карта ключей, плейсхолдеры и перевод."""
+        self.assertEqual(mirror.l10n_problems(), [], mirror.l10n_problems())
+
+    def test_window_consumes_dictionary(self):
+        """Переведённые подписи читаются AppLocalizations, локаль - из настроек."""
+        self.assertEqual(mirror.l10n_usage_problems(),
+                         [], mirror.l10n_usage_problems())
+
+    def test_missing_arb_resource_is_named(self):
+        broken = dict(self.ru)
+        broken.pop("tabLibrary")
+        problems = mirror.l10n_problems(ru=broken, en=self.en)
+        self.assertTrue(any("tabLibrary" in line for line in problems), problems)
+
+    def test_untranslated_en_is_named(self):
+        broken = dict(self.en)
+        broken["tabLibrary"] = "Библиотека"
+        problems = mirror.l10n_problems(ru=self.ru, en=broken)
+        self.assertTrue(any("tabLibrary" in line for line in problems), problems)
+
+    def test_getter_not_read_is_named(self):
+        serve = (mirror.LIB / "serve_card.dart").read_text(encoding="utf-8")
+        broken = _patch(serve, "(l10n) => l10n.pairRevoke",
+                        "(l10n) => l10n.pairKeys")
+        problems = mirror.l10n_usage_problems(
+            files={"serve_card.dart": broken})
+        self.assertTrue(any("pairRevoke" in line for line in problems), problems)
+
+    def test_missing_locale_wiring_is_named(self):
+        app = (mirror.LIB / "app.dart").read_text(encoding="utf-8")
+        broken = _patch(app, "locale: localeOfSettings(_settings),", "")
+        problems = mirror.l10n_usage_problems(files={"app.dart": broken})
+        self.assertTrue(any("локаль" in line for line in problems), problems)
+
+    def test_getter_outside_dictionary_is_named(self):
+        saved = mirror.L10N_CONSUMED["tabs.dart"]
+        mirror.L10N_CONSUMED["tabs.dart"] = saved + ("notAGetter",)
+        try:
+            problems = mirror.l10n_usage_problems()
+        finally:
+            mirror.L10N_CONSUMED["tabs.dart"] = saved
+        self.assertTrue(any("notAGetter" in line for line in problems), problems)
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@ library;
 import 'package:flutter/material.dart';
 
 import 'api_client.dart';
+import 'i18n.dart';
 import 'library_view.dart';
 import 'media_access.dart';
 import 'player.dart';
@@ -52,6 +53,16 @@ import 'theme.dart';
 const List<String> kTabLabels = <String>[
   'Библиотека', 'Синхронизация', 'Очередь', 'Настройки',
 ];
+
+/// Подпись вкладки для показа: kTabLabels - идентификатор канона (порядок и
+/// ключ панели), текст берётся из словаря окна (i18n.dart), ru - fallback.
+String tabLabel(BuildContext context, String label) => switch (label) {
+  'Библиотека' => t(context, (l10n) => l10n.tabLibrary, label),
+  'Синхронизация' => t(context, (l10n) => l10n.tabSync, label),
+  'Очередь' => t(context, (l10n) => l10n.tabQueue, label),
+  'Настройки' => t(context, (l10n) => l10n.tabSettings, label),
+  _ => label,
+};
 
 /// Честные заглушки: каждая называет, какой экран не построен, на какой
 /// волне ложится и что должно в него войти, а не показывает пустой контент:
@@ -236,7 +247,7 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     final String gateText = widget.adultProblem ??
         (widget.adultNotice.isNotEmpty
             ? widget.adultNotice
-            : kAdultHiddenNote);
+            : t(context, (l10n) => l10n.toastAdultHidden, kAdultHiddenNote));
     final panels = <Widget>[
       for (final label in kTabLabels)
         switch (label) {
@@ -314,7 +325,8 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                     if (_adultOpen) setState(() => _adultOpen = false);
                   },
                   tabs: <Widget>[
-                    for (final String label in kTabLabels) Tab(text: label),
+                    for (final String label in kTabLabels)
+                      Tab(text: tabLabel(context, label)),
                   ],
                 ),
               ),
@@ -325,7 +337,8 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                   padding: EdgeInsets.only(right: kMetrics.s2),
                   child: TextButton(
                     onPressed: () => setState(() => _adultOpen = true),
-                    child: Text('$kAdultTabLabel$kAdultTabSuffix'),
+                    child: Text('${t(context, (l10n) => l10n.adultSite,
+                        kAdultTabLabel)}$kAdultTabSuffix'),
                   ),
                 ),
             ],
@@ -369,10 +382,11 @@ class AdultSitePanel extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(kAdultTabLabel,
+            Text(t(context, (l10n) => l10n.adultSite, kAdultTabLabel),
                 style: theme.textTheme.headlineSmall),
             SizedBox(height: kMetrics.s4),
-            Text('$kAdultNote · $confirmedAt',
+            Text('${t(context, (l10n) => l10n.adultTabNote, kAdultNote)} · '
+                '$confirmedAt',
                 style: theme.textTheme.bodyMedium),
             SizedBox(height: kMetrics.s3),
             Text(kAdultScreenNotBuilt, style: theme.textTheme.bodyMedium),

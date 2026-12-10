@@ -87,6 +87,27 @@ Future<void> _closeCard(WidgetTester tester) async {
 }
 
 void main() {
+  test('activeStorages принимает enabled обеих форм: bool и число 1/0', () {
+    // Сервер отдаёт колонку SQLite числом (1/0), снимок-зеркало - bool;
+    // канон app.js:3070 читает истинность, поэтому терять хранилище с
+    // enabled: 1 нельзя (находка рядом из прогона W6).
+    final res = <String, Object?>{
+      'storages': <Map<String, Object?>>[
+        <String, Object?>{'id': 'num-on', 'status': 'active', 'enabled': 1},
+        <String, Object?>{'id': 'bool-on', 'status': 'active', 'enabled': true},
+        <String, Object?>{'id': 'num-off', 'status': 'active', 'enabled': 0},
+        <String, Object?>{'id': 'bool-off', 'status': 'active', 'enabled': false},
+        <String, Object?>{'id': 'detached-on', 'status': 'detached', 'enabled': 1},
+      ],
+    };
+    expect(activeStorages(res).map((storage) => storage['id']),
+        <Object?>['num-on', 'bool-on'],
+        reason: 'фильтр читает одну форму enabled: хранилище с enabled: 1 '
+            'пропадает из списка активных');
+    expect(storageEnabled(null), false,
+        reason: 'непрочитанное значение выдано за включённое хранилище');
+  });
+
   test('audioMetaOf читает media=audio из format_json строки', () {
     final files = <Map<String, Object?>>[
       videoFile('D:\\media\\cover.jpg', kind: 'thumbnail'),

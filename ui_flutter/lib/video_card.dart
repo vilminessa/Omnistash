@@ -379,13 +379,22 @@ String? localVideoPath(Map<String, Object?> data) {
 /// `openDetail` (ui_src/app.js:3677): kind=video и не пропал.
 bool localVideoFile(Map<String, Object?> data) => localVideoPath(data) != null;
 
+/// Хранилище включено: сервер отдаёт колонку SQLite числом 1/0, а снимок
+/// настроек - bool. Канон `activeStorages` (ui_src/app.js:3070) читает
+/// истинность значения, поэтому принимаются обе формы: `true`/1 включают,
+/// `false`/0 выключают. Одна форма молча теряла бы хранилище.
+bool storageEnabled(Object? value) =>
+    value == true || (value is num && value != 0);
+
 /// Хранилища из `storages_list` (app/gui.py: storages_list): активные и
 /// включённые - тот же `activeStorages` (ui_src/app.js:3070).
 List<Map<String, Object?>> activeStorages(Map<String, Object?> res) {
   final storages = (res['storages'] as List?)?.cast<Map<String, Object?>>()
       ?? const <Map<String, Object?>>[];
-  return storages.where((storage) =>
-      storage['status'] == 'active' && storage['enabled'] == true).toList();
+  return storages
+      .where((storage) =>
+          storage['status'] == 'active' && storageEnabled(storage['enabled']))
+      .toList();
 }
 
 /// Выбранное хранилище: default из ответа, иначе первое активное - тот же

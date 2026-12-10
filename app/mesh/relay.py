@@ -74,11 +74,6 @@ def nonce_ok(nonce) -> bool:
             and all(ch in "0123456789abcdef" for ch in text))
 
 
-_NONCE_TABLE = """CREATE TABLE IF NOT EXISTS relay_nonces (
-    nonce TEXT PRIMARY KEY,
-    ts    TEXT NOT NULL)"""
-
-
 def prune_nonces(conn, *, now: float | None = None) -> int:
     """Забыть nonce старше окна: реплей такого запроса режет проверка ts."""
     now = time.time() if now is None else now
@@ -90,11 +85,10 @@ def prune_nonces(conn, *, now: float | None = None) -> int:
 def remember_nonce(conn, nonce: str, *, now: float | None = None) -> bool:
     """Отметить nonce использованным; False - он уже был (повтор запроса).
 
-    Хранилище - таблица relay_nonces в рабочей базе: она общая для потоков
-    сервера, переживает перезапуск и не требует отдельного файла. DDL
-    создаётся лениво: журналу relay_nonces не нужен, пока nonce не пришёл.
+    Хранилище - таблица relay_nonces в рабочей базе (миграция v18): она
+    общая для потоков сервера, переживает перезапуск и не требует
+    отдельного файла. Здесь только запись: схему создаёт миграция.
     """
-    conn.execute(_NONCE_TABLE)
     prune_nonces(conn, now=now)
     try:
         conn.execute("INSERT INTO relay_nonces (nonce, ts) VALUES (?, ?)",

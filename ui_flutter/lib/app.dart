@@ -44,6 +44,7 @@ import 'access.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart';
 import 'first_run.dart';
+import 'i18n.dart';
 import 'media_access.dart';
 import 'player.dart';
 import 'player_screen.dart';
@@ -429,7 +430,8 @@ class _OmnistashAppState extends State<OmnistashApp> {
     }
     final bool? confirmed = await _adultDialog();
     if (confirmed != true) {
-      setState(() => _adultNotice = kAdultDenied);
+      setState(() => _adultNotice =
+          AppI18n.text((l10n) => l10n.toastAdultDenied, kAdultDenied));
       return;
     }
     try {
@@ -521,11 +523,11 @@ class _OmnistashAppState extends State<OmnistashApp> {
       builder: (BuildContext dialogContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter setDialogState) =>
             DialogScaffold(
-          title: kAdultDialogTitle,
+          title: t(context, (l10n) => l10n.dlgAdultTitle, kAdultDialogTitle),
           exitName: 'decline',
           showExitIcon: false,
           body: (BuildContext context, DialogTrap trap) => <Widget>[
-            Text(kAdultDialogText,
+            Text(t(context, (l10n) => l10n.dlgAddAdultText, kAdultDialogText),
                 style: Theme.of(context).textTheme.bodyMedium),
             CheckboxListTile(
               key: const ValueKey<String>('adult-check'),
@@ -534,7 +536,8 @@ class _OmnistashAppState extends State<OmnistashApp> {
               contentPadding: EdgeInsets.zero,
               onChanged: (bool? value) =>
                   setDialogState(() => checked = value ?? false),
-              title: const Text(kAdultDialogCheck),
+              title: Text(t(context, (l10n) => l10n.dlgAdultCheck,
+                  kAdultDialogCheck)),
             ),
           ],
           actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -567,9 +570,16 @@ class _OmnistashAppState extends State<OmnistashApp> {
       navigatorKey: _navigator,
       debugShowCheckedModeBanner: false,
       theme: theme,
-      home: facade == null
-          ? _NoServerHome(themeId: _themeId, error: _error)
-          : OmnistashTabs(
+      // Язык окна - настройка сервера `language` (settings.dart): ru - дефолт,
+      // en - второй язык. Делегаты gen_l10n дают подписи AppLocalizations;
+      // L10nBinder ниже выставляет текущий словарь коду без BuildContext.
+      locale: localeOfSettings(_settings),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: L10nBinder(
+        child: facade == null
+            ? _NoServerHome(themeId: _themeId, error: _error)
+            : OmnistashTabs(
               facade: facade,
               media: media,
               engineFactory: widget.engineFactory,
@@ -592,6 +602,7 @@ class _OmnistashAppState extends State<OmnistashApp> {
               onAdultHide: _hideAdult,
               legalNotice: _legalNotice,
             ),
+      ),
     );
   }
 }

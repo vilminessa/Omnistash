@@ -1731,10 +1731,14 @@ def serve_problems(serve_text: str | None = None, client_text: str | None = None
                         "реализован на клиенте без источника (app/http/context.py)")
     # Отказ окна-только назван в ветке цели: снятый гейт не должен выглядеть
     # как «кнопка работает» (молчания нет ни на чужом адресе, ни на отказе).
+    # Подпись читается из словаря (l10n.dart): константа - fallback в том же
+    # аргументе _notify, поэтому сверка ищет её внутри вызова, а не строкой
+    # `_notify(kX)`.
     for target, reason_key in sorted(scopes.WINDOW_REASON.items()):
         constant = next((name for name, key in SERVE_TEXT_KEYS.items() if key == reason_key),
                         None)
-        if constant is not None and f"_notify({constant})" not in serve_text:
+        if constant is not None and not re.search(
+                rf"_notify\([^;]*?\b{constant}\b", serve_text, flags=re.S):
             problems.append(f"serve_card.dart: цель {target} не называет отказ "
                             f"{constant} - с чужого адреса контрол молчал бы (§5, §7)")
     if "!widget.facade.httpMode || serverSide" not in serve_text:
@@ -6348,6 +6352,12 @@ def l10n_config_problems() -> list[str]:
     if not re.search(r"^flutter:\s*$[\s\S]*?^\s+generate:\s*true\s*$", pubspec, re.M):
         problems.append("ui_flutter/pubspec.yaml: flutter.generate не true - "
                         "gen_l10n не запустится")
+    # Сгенерированные AppLocalizations импортируют этих два пакета: без них
+    # flutter analyze называет ошибки в чужом коде (факт прогона W6).
+    for dep in ("flutter_localizations:", "intl:"):
+        if dep not in pubspec:
+            problems.append(f"ui_flutter/pubspec.yaml: нет зависимости "
+                            f"{dep.rstrip(':')} - AppLocalizations не соберутся")
     return problems
 
 
@@ -6457,6 +6467,85 @@ def l10n_problems(ru: dict | None = None,
         if empty:
             problems.append(f"ARB {name}: пустые значения {empty} - подпись "
                             "потеряна молча")
+    return problems
+
+
+# Подписи, уже показанные окном через AppLocalizations: файл -> геттеры
+# gen_l10n, которые обязаны читаться в тексте файла. Значения констант
+# сверяют таблицы выше (i18n / канон); здесь - что окно читает словарь, а не
+# только русскую константу: перевод не потерян молча.
+L10N_CONSUMED = {
+    "tabs.dart": (
+        "tabLibrary", "tabSync", "tabQueue", "tabSettings",
+        "adultSite", "adultTabNote", "toastAdultHidden",
+    ),
+    "app.dart": (
+        "dlgAdultTitle", "dlgAddAdultText", "dlgAdultCheck", "toastAdultDenied",
+    ),
+    "serve_card.dart": (
+        "serveRefresh", "servePending", "pairBegin", "pairSubmit",
+        "pairCodePh", "pairCodeLabel", "pairNote", "pairRunning", "pairDown",
+        "pairAddress", "pairMode", "pairConsentOn", "pairConsentOff",
+        "pairAllowNone", "pairKeys", "pairKeysNone", "pairRevoke",
+        "pairCodeActive", "pairCodeNone", "pairCodeExpires", "pairCodeDigits",
+        "pairCodeWords", "pairAttempts", "accessGranted", "pairPairing",
+        "httpPairEmpty", "httpTokensRevoked", "exposeTitle",
+        "exposeText", "exposeDpi", "exposeCheck", "exposeDenied",
+        "httpPairCodeLocal", "httpExposeConsent", "accessUnknown",
+        "httpPairing",
+    ),
+    "access.dart": ("httpScope",),
+    "api_client.dart": ("httpBadJson",),
+}
+
+
+def l10n_usage_problems(files: dict[str, str] | None = None) -> list[str]:
+    """Окно действительно читает словарь gen_l10n, а не только объявляет его.
+
+    Каждая подпись, у которой есть i18n-ключ и которая сверяется таблицами
+    выше, обязана читаться в своём файле геттером AppLocalizations
+    (`l10n.<getter>`): русская константа остаётся fallback, но на втором
+    языке окно показывает перевод. app.dart обязан провести локаль из
+    настройки `language` и делегаты gen_l10n - иначе словарь не поднимется
+    вовсе. files - подменённые тексты для guard-тестов.
+    """
+    overrides = files or {}
+    problems: list[str] = []
+
+    def source(name: str) -> str | None:
+        if name in overrides:
+            return overrides[name]
+        path = LIB / name
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    known = set(l10n_gen.getter_map().values())
+    for name, getters in L10N_CONSUMED.items():
+        text = source(name)
+        if text is None:
+            problems.append(f"{name} не построен: перевод окна словарём потерян")
+            continue
+        for getter in getters:
+            if getter not in known:
+                problems.append(f"{name}: геттер {getter} не из getter_map() - "
+                                "сверка перевода потеряла источник словаря")
+            elif not re.search(rf"l10n\.{getter}\b", text):
+                problems.append(f"{name}: {getter} не читается из "
+                                "AppLocalizations - подпись осталась только "
+                                "русской константой")
+    app_text = source("app.dart")
+    if app_text is None:
+        problems.append("app.dart не построен: локаль окна не проведена")
+    else:
+        for needle, reason in (
+            ("locale: localeOfSettings(",
+             "локаль окна не берётся из настройки language (i18n.dart)"),
+            ("localizationsDelegates: AppLocalizations.localizationsDelegates",
+             "делегаты gen_l10n не подключены - AppLocalizations не поднимется"),
+            ("supportedLocales: AppLocalizations.supportedLocales",
+             "supportedLocales не из gen_l10n - язык en не поддержится"),
+        ):
+            if needle not in app_text:
+                problems.append(f"app.dart: {reason}")
     return problems
 
 
@@ -6580,6 +6669,7 @@ def problems() -> list[str]:
     out += token_usage_problems()
     out += veil_problems(parsed)
     out += l10n_problems()
+    out += l10n_usage_problems()
     return out
 
 

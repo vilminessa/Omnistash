@@ -39,6 +39,7 @@ import 'access.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart' show kAcceptLabel, kDeclineLabel;
 import 'dialog_trap.dart';
+import 'i18n.dart';
 import 'theme.dart';
 
 /// Право целей карточки (app/http/scopes.py: SCOPE_OF serve_*).
@@ -116,23 +117,37 @@ int minutesLeft(Object? epochSeconds) {
 }
 
 /// Подпись состояния - тот же `serveCaption` (app.js:4494), части через « · ».
+/// Текст берётся из словаря окна (AppI18n: в тесте без локализации - русская
+/// константа), поэтому подпись переводится вместе с карточкой.
 String serveCaption(Map<String, Object?> state) {
+  String text(String Function(AppLocalizations l10n) pick, String fallback) =>
+      AppI18n.text(pick, fallback);
   final parts = <String>[
-    state['running'] == true ? kPairRunning : kPairDown,
+    state['running'] == true
+        ? text((l10n) => l10n.pairRunning, kPairRunning)
+        : text((l10n) => l10n.pairDown, kPairDown),
   ];
   final Object? url = state['url'];
-  if (url is String && url.isNotEmpty) parts.add('$kPairAddress $url');
-  parts.add('$kPairMode ${state['mode'] ?? 'loopback'}');
-  parts.add(state['consent'] == true ? kPairConsentOn : kPairConsentOff);
+  if (url is String && url.isNotEmpty) {
+    parts.add('${text((l10n) => l10n.pairAddress, kPairAddress)} $url');
+  }
+  parts.add('${text((l10n) => l10n.pairMode, kPairMode)} '
+      '${state['mode'] ?? 'loopback'}');
+  parts.add(state['consent'] == true
+      ? text((l10n) => l10n.pairConsentOn, kPairConsentOn)
+      : text((l10n) => l10n.pairConsentOff, kPairConsentOff));
   if (state['mode'] == 'wildcard') {
     final Object? allow = state['allowlist'];
-    if (allow is! String || allow.isEmpty) parts.add(kPairAllowNone);
+    if (allow is! String || allow.isEmpty) {
+      parts.add(text((l10n) => l10n.pairAllowNone, kPairAllowNone));
+    }
   }
   for (final Object? extra
       in <Object?>[state['note'], state['problem'], state['error']]) {
     if (extra is String && extra.isNotEmpty) parts.add(extra);
   }
-  parts.add('$kPairKeys: ${state['count'] ?? 0}');
+  parts.add('${text((l10n) => l10n.pairKeys, kPairKeys)}: '
+      '${state['count'] ?? 0}');
   final pairing = state['pairing'] is Map
       ? Map<String, Object?>.from(state['pairing'] as Map)
       : <String, Object?>{};
@@ -140,13 +155,16 @@ String serveCaption(Map<String, Object?> state) {
   if (pairingError is String && pairingError.isNotEmpty) parts.add(pairingError);
   final Object? active = pairing['active'];
   if (active is num && active > 0) {
-    parts.add('$kPairCodeActive · $kPairCodeExpires '
+    parts.add('${text((l10n) => l10n.pairCodeActive, kPairCodeActive)} · '
+        '${text((l10n) => l10n.pairCodeExpires, kPairCodeExpires)} '
         '${minutesLeft(pairing['expires_at'])} мин');
   } else {
-    parts.add(kPairCodeNone);
+    parts.add(text((l10n) => l10n.pairCodeNone, kPairCodeNone));
   }
   final Object? attempts = pairing['wrong_attempts'];
-  if (attempts is num && attempts > 0) parts.add('$kPairAttempts $attempts');
+  if (attempts is num && attempts > 0) {
+    parts.add('${text((l10n) => l10n.pairAttempts, kPairAttempts)} $attempts');
+  }
   return parts.join(' · ');
 }
 
@@ -197,7 +215,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
   Future<void> _readState() async {
     final Access? access = _access;
     if (access == null) {
-      _notify(kRightsPending);
+      _notify(t(context, (l10n) => l10n.accessUnknown, kRightsPending));
       return;
     }
     if (!access.has(kServeScope)) {
@@ -229,7 +247,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
   Future<void> _beginCode() async {
     final Access? access = _access;
     if (access == null) {
-      _notify(kRightsPending);
+      _notify(t(context, (l10n) => l10n.accessUnknown, kRightsPending));
       return;
     }
     if (!access.has(kServeScope)) {
@@ -239,7 +257,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
     if (!widget.facade.serverSideUi(access)) {
       // Значение кода - право одного клиента, которое показывает человек у
       // сервера; удалённая рука с server_config не получает его (§5).
-      _notify(kPairCodeLocal);
+      _notify(t(context, (l10n) => l10n.httpPairCodeLocal, kPairCodeLocal));
       return;
     }
     try {
@@ -257,7 +275,8 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
       }
       setState(() {
         _pairShown = res;
-        _notice = '$kPairCodeLabel: ${res['code']}';
+        _notice = '${t(context, (l10n) => l10n.pairCodeLabel, kPairCodeLabel)}: '
+            '${res['code']}';
       });
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
@@ -269,7 +288,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
   Future<void> _consent() async {
     final Access? access = _access;
     if (access == null) {
-      _notify(kRightsPending);
+      _notify(t(context, (l10n) => l10n.accessUnknown, kRightsPending));
       return;
     }
     if (!access.has(kServeScope)) {
@@ -277,7 +296,8 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
       return;
     }
     if (!widget.facade.serverSideUi(access)) {
-      _notify(kExposeConsentRemote);
+      _notify(t(context, (l10n) => l10n.httpExposeConsent,
+          kExposeConsentRemote));
       return;
     }
     bool? accepted;
@@ -290,12 +310,14 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
         builder: (BuildContext context, StateSetter setDialogState) {
           final bool checked = _consentChecked;
           return DialogScaffold(
-            title: kExposeTitle,
+            title: t(context, (l10n) => l10n.exposeTitle, kExposeTitle),
             exitName: 'decline',
             showExitIcon: false,
             body: (BuildContext context, DialogTrap trap) => <Widget>[
-              Text(kExposeText, style: Theme.of(context).textTheme.bodyMedium),
-              dialogHint(context, kExposeDpi),
+              Text(t(context, (l10n) => l10n.exposeText, kExposeText),
+                  style: Theme.of(context).textTheme.bodyMedium),
+              dialogHint(context,
+                  t(context, (l10n) => l10n.exposeDpi, kExposeDpi)),
               CheckboxListTile(
                 // Тот же `legal-check` канона: галка человека; без неё
                 // «Принять» неактивна (legalDialog app.js:4781-4798).
@@ -304,7 +326,8 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
                 value: checked,
                 onChanged: (bool? value) =>
                     setDialogState(() => _consentChecked = value == true),
-                title: Text(kExposeCheck),
+                title: Text(t(context, (l10n) => l10n.exposeCheck,
+                    kExposeCheck)),
               ),
             ],
             actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -341,7 +364,9 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
         if (res['serve'] is Map) {
           _snap = Map<String, Object?>.from(res['serve'] as Map);
         }
-        _notice = accept ? kExposeCheck : kExposeDenied;
+        _notice = accept
+            ? t(context, (l10n) => l10n.exposeCheck, kExposeCheck)
+            : t(context, (l10n) => l10n.exposeDenied, kExposeDenied);
         if (problem is String && problem.isNotEmpty) _notice += ' · $problem';
       });
       widget.onReload?.call();
@@ -355,9 +380,11 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
   /// обработчика keys app.js:4761; после отзыва состояние перечитывается,
   /// список перестроен - делегирование канона).
   Future<void> _revoke(String id) async {
+    final String revokedText =
+        t(context, (l10n) => l10n.httpTokensRevoked, kTokensRevoked);
     final Access? access = _access;
     if (access == null) {
-      _notify(kRightsPending);
+      _notify(t(context, (l10n) => l10n.accessUnknown, kRightsPending));
       return;
     }
     if (!access.has(kServeScope)) {
@@ -377,7 +404,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
       // «отозван» без перечитывания завис бы на старом списке, а перечитывание
       // без сводки выглядел молчанием (канон app.js:4765-4771: цель, подпись, чтение).
       await _readState();
-      _notify('$kTokensRevoked ($revoked)');
+      _notify('$revokedText ($revoked)');
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
     }
@@ -387,9 +414,13 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
   /// успех принимает выданный токен и перечитывает права и состояние
   /// (тот же порядок pairThisBrowser app.js:711-725).
   Future<void> _submitPair() async {
+    final String pairingText =
+        t(context, (l10n) => l10n.pairPairing, kPairPairing);
+    final String unpairedText =
+        t(context, (l10n) => l10n.httpPairing, kUnpairedText);
     final String code = _code.text.trim();
     if (code.isEmpty) {
-      _notify(kPairEmpty);
+      _notify(t(context, (l10n) => l10n.httpPairEmpty, kPairEmpty));
       return;
     }
     try {
@@ -403,7 +434,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
       if (status == 200 && token is String && token.isNotEmpty) {
         widget.facade.adoptToken(token);
         final Object? scopes = body['scopes'];
-        final String summary = '$kPairPairing '
+        final String summary = '$pairingText '
             '${(scopes as List? ?? const <Object?>[]).join(' · ')}';
         // Права перечитаны (GET /whoami), состояние перечитано, сводка
         // привязки остаётся подписью: до привязки карточка была отказана
@@ -416,7 +447,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
         return;
       }
       final Object? refusal = body['error'];
-      _notify(refusal is String && refusal.isNotEmpty ? refusal : kUnpairedText);
+      _notify(refusal is String && refusal.isNotEmpty ? refusal : unpairedText);
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
     }
@@ -438,12 +469,15 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
 
   Widget _codeLine(BuildContext context) {
     final Map<String, Object?> shown = _pairShown!;
-    final String fmt =
-        shown['format'] == 'words' ? kPairCodeWords : kPairCodeDigits;
+    final String fmt = shown['format'] == 'words'
+        ? t(context, (l10n) => l10n.pairCodeWords, kPairCodeWords)
+        : t(context, (l10n) => l10n.pairCodeDigits, kPairCodeDigits);
     final Object? scopes = shown['scopes'];
     final String text = '${shown['code']} · $fmt · '
-        '$kPairCodeExpires ${minutesLeft(shown['expires_at'])} мин · '
-        '$kAccessGranted ${(scopes as List? ?? const <Object?>[]).join(' · ')}';
+        '${t(context, (l10n) => l10n.pairCodeExpires, kPairCodeExpires)} '
+        '${minutesLeft(shown['expires_at'])} мин · '
+        '${t(context, (l10n) => l10n.accessGranted, kAccessGranted)} '
+        '${(scopes as List? ?? const <Object?>[]).join(' · ')}';
     final ThemeData theme = Theme.of(context);
     return Padding(
       padding: EdgeInsets.only(top: kMetrics.s3),
@@ -462,7 +496,8 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
     if (tokens.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: kMetrics.s3),
-        child: Text(kPairKeysNone, style: theme.textTheme.bodySmall),
+        child: Text(t(context, (l10n) => l10n.pairKeysNone, kPairKeysNone),
+            style: theme.textTheme.bodySmall),
       );
     }
     return Column(
@@ -492,7 +527,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
           // Метка и скоупы - Token.public (app/http/tokens.py: public());
           // значение токена не светится нигде (§8).
           TextButton(onPressed: () => _revoke('${token['id']}'),
-              child: Text(kPairRevoke)),
+              child: Text(t(context, (l10n) => l10n.pairRevoke, kPairRevoke))),
         ],
       ),
     );
@@ -503,7 +538,9 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
     final Access? access = _access;
     final bool serverSide = access != null && widget.facade.serverSideUi(access);
     final String caption = _snap == null
-        ? (_notice.isNotEmpty ? _notice : kServePending)
+        ? (_notice.isNotEmpty
+            ? _notice
+            : t(context, (l10n) => l10n.servePending, kServePending))
         : serveCaption(_snap!);
     final rows = <Widget>[
       Semantics(
@@ -511,13 +548,16 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
         label: caption,
         child: Text(caption, style: Theme.of(context).textTheme.bodyMedium),
       ),
-      dialogHint(context, kPairNote),
+      dialogHint(context, t(context, (l10n) => l10n.pairNote, kPairNote)),
       Wrap(
         spacing: kMetrics.gapCta,
         runSpacing: kMetrics.s2,
         alignment: WrapAlignment.start,
         children: <Widget>[
-          OutlinedButton(onPressed: _readState, child: const Text(kServeRefresh)),
+          OutlinedButton(
+              onPressed: _readState,
+              child: Text(
+                  t(context, (l10n) => l10n.serveRefresh, kServeRefresh))),
           // Поле кода живёт у http-клиента (§5): код вводит человек со
           // стороны сервера; mock-окно его не показывает (канон serveWidget).
           if (widget.facade.httpMode)
@@ -527,21 +567,30 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
                 controller: _code,
                 onSubmitted: (String text) => _submitPair(),
                 decoration: InputDecoration(
-                  hintText: kPairCodePh,
-                  labelText: kPairCodeLabel,
+                  hintText:
+                      t(context, (l10n) => l10n.pairCodePh, kPairCodePh),
+                  labelText: t(
+                      context, (l10n) => l10n.pairCodeLabel, kPairCodeLabel),
                 ),
               ),
             ),
           if (widget.facade.httpMode)
-            FilledButton(onPressed: _submitPair, child: const Text(kPairSubmit)),
+            FilledButton(
+                onPressed: _submitPair,
+                child:
+                    Text(t(context, (l10n) => l10n.pairSubmit, kPairSubmit))),
           // Окно-цели (§5, §7): показаны у человека у сервера (или в
           // mock-ветке канона без http); с чужого http-адреса целей нет -
           // их отказ называется текстом в _beginCode/_consent, если
           // подмена называет serverSide=false.
           if (!widget.facade.httpMode || serverSide)
-            OutlinedButton(onPressed: _beginCode, child: const Text(kPairBegin)),
+            OutlinedButton(
+                onPressed: _beginCode,
+                child: Text(t(context, (l10n) => l10n.pairBegin, kPairBegin))),
           if (!widget.facade.httpMode || serverSide)
-            OutlinedButton(onPressed: _consent, child: const Text(kExposeTitle)),
+            OutlinedButton(
+                onPressed: _consent,
+                child: Text(t(context, (l10n) => l10n.exposeTitle, kExposeTitle))),
         ],
       ),
       if (_notice.isNotEmpty && _snap != null) _noticeLine(context, _notice),

@@ -577,10 +577,12 @@ Instrument Sans / Bricolage Grotesque / JetBrains Mono - SIL OFL 1.1) -
 - Выбор значения - `SegmentedButton` (не `DropdownButton`: статический RAM
   dropdown'а 8.1 GB против 618-660 MB ряда сегментов - факт W0, запись в
   `debug.bat [H]`); битое значение choice возвращается дефолтом схемы (тот
-  же приём, что `themes.normalize`). Множитель, семейство шрифта и язык
+  же приём, что `themes.normalize`). Множитель и семейство шрифта
   Flutter-окно ещё не применяет - названо текстом под полем
-  (`kFlutterAppliedNotes`: браузерная страница читает их; Dart-словарь
-  ложится на W3 дальше), молчания нет.
+  (`kFlutterAppliedNotes`: браузерная страница читает их; форма текстов
+  ложится на W3 дальше), молчания нет. Язык применяется и к окну (этап 2,
+  `lib/i18n.dart`): подписи, покрытые словарём gen_l10n, читаются на выбранном
+  языке; непокрытые остаются русскими (названо в записи прогона ниже).
 - Transient-виджеты рисуются заглушками (`kSettingsWidgetsNotBuilt`, 6 шт.),
   каждая называет волну и цели, которые должны войти: хранилища, кнопки
   ffmpeg и метаданных с площадки, аккаунты/OAuth и карточка доступа по
@@ -1834,7 +1836,61 @@ library_view, fake_facade, add_flow_test, library_view_test); полный пр�
 4096 через `tools/run_capped.py`); `python tools/check_flutter_mirror.py` -
 exit 0; `python -m unittest tests.test_flutter_mirror` - Ran 292, OK.
 
-Находка рядом (не исправлена, вне scope): `video_card.dart:activeStorages`
-проверяет `enabled == true`, а сервер отдаёт колонку числом 1/0 - хранилища с
-`enabled: 1` пропадают из списка активных. `add_flow.dart` читает обе формы
-(`true`/1) своим фильтром и называет расхождение.
+**W3, этап 2 - язык окна из настройки сервера (прогон 11.12.2026):**
+
+- `pubspec.yaml` - зависимости `flutter_localizations` (sdk) и `intl`
+  (`any`: версия приходит из flutter_localizations). Без них сгенерированные
+  `lib/l10n/app_localizations*.dart` давали 11 ошибок analyze (факт прошлого
+  прогона W6) - теперь `flutter analyze` чист.
+- `lib/i18n.dart` (новый) - тонкая обёртка над AppLocalizations:
+  `localeOfSettings` читает поле `language` снимка настроек (en - английская
+  локаль, всё прочее и пустое - ru, дефолт); `t(context, pick, fallback)`
+  берёт геттер словаря, а без делегата локализации (многие тесты карточек
+  собирают MaterialApp без них) - русскую константу; `AppI18n` - тот же
+  словарь для кода без BuildContext (`Access.denial`, транспорт
+  `api_client`), его выставляет `L10nBinder` под MaterialApp.
+- `lib/app.dart` - MaterialApp получает `locale` из снимка настроек,
+  `localizationsDelegates` и `supportedLocales` gen_l10n; запись `language`
+  перечитывает снимок (`onReload`), и окно перестраивается без перезапуска.
+  Диалог 18+ и его отказ читают словарь.
+- Переведены подписи, у которых уже есть i18n-ключ и которые сверяет страж:
+  вкладки и взрослая вкладка (`tabs.dart`), карточка «Доступ по HTTPS»
+  включая caption (`serve_card.dart`), отказ прав `Access.denial`
+  (`access.dart`), текст битого JSON (`api_client.dart`).
+- Что осталось русским (честный промежуточный шаг, не «перевод готов»):
+  русские константы - fallback для всего, что словарь пока не заменил;
+  карточки хранилищ, очереди, добавления и прочие подписи ещё не переведены,
+  а тексты, которые присылает сервер (отказы целей), остаются русскими по
+  источнику.
+- `lib/settings.dart` - факт под полем `language` обновлён: язык применяется
+  и к окну Flutter, непокрытые подписи остаются русскими.
+- `lib/video_card.dart` - `activeStorages` читает `enabled` обеих форм
+  (`storageEnabled`: bool и число 1/0): сервер отдаёт колонку SQLite числом,
+  канон app.js:3070 читает истинность; хранилище с `enabled: 1` больше не
+  пропадает из списка активных. Находка прошлого прогона закрыта.
+- `tools/check_flutter_mirror.py` - `l10n_config_problems` требует обе
+  зависимости pubspec (без них AppLocalizations не соберутся);
+  `l10n_usage_problems` (новый) сверяет, что каждая переведённая подпись
+  читается в своём файле геттером `l10n.<getter>` (словарь не только
+  объявлен, но и использован), геттеры - из `getter_map()`, а `app.dart`
+  проводит локаль из настройки и делегаты; сверка отказа окна-только ищет
+  константу внутри `_notify(...)` (подпись теперь из словаря, а не голым
+  литералом).
+- `tests/test_flutter_mirror.py` - `L10nMirrorTest` (+7 проверок): паритет
+  ARB и использования словаря, пропавший ресурс ARB, непереведённая en,
+  геттер не читается, потерянная проводка локали, геттер вне словаря; два
+  tamper-теста прежних волн обновлены под новые строки caption/гейта.
+- `test/i18n_test.dart` (новый) - 6 проверок: `localeOfSettings` (en/ru/
+  пусто/незнакомый), `AppI18n` без словаря - русский fallback, language=en
+  из снимка переводит вкладки окна, ru - дефолт, карточка serve читает
+  словарь (en и ru), `Access.denial` в en называет отказ словарём, а
+  константа остаётся русской.
+- `test/video_card_test.dart` - +1 проверка `activeStorages`/`storageEnabled`:
+  обе формы `enabled` (1/true включают, 0/false выключают, отвязанное
+  хранилище не входит), непрочитанное значение - не включено.
+
+Меры прогона: `flutter analyze` - No issues found; `flutter test` - 323
+проверки, All tests passed (peak 2312 MB под потолком 4096 через
+`tools/run_capped.py`); `python tools/check_flutter_mirror.py` - exit 0
+(сводка называет ARB ru 196 / en 195 ресурсов); `python -m unittest
+tests.test_flutter_mirror tests.test_i18n` - Ran 325, OK.

@@ -12,6 +12,8 @@
 /// tools/check_flutter_mirror.py - текст не выдумывается на стороне клиента.
 library;
 
+import 'i18n.dart';
+
 /// Тексты отказа - значения i18n ru (app/i18n.py); сверка ведётся стражем.
 const String kScopeDeniedText = 'право не выдано сервером';
 const String kUnpairedText = 'ключ доступа не принят - привязка не завершена';
@@ -33,5 +35,6 @@ class Access {
 
   /// Текст отказа для цели, требующей право. Называет причину чтения прав,
   /// если прав не прочитано, и отсутствие права - если прочитано.
-  String denial(String scope) => refusal ?? kScopeDeniedText;
+  String denial(String scope) =>
+      refusal ?? AppI18n.text((l10n) => l10n.httpScope, kScopeDeniedText);
 }

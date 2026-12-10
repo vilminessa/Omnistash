@@ -783,5 +783,95 @@ class TestFacesV17(unittest.TestCase):
             "SELECT COUNT(*) n FROM faces").fetchone()["n"], 1)
 
 
+class TestRelayNoncesV18(unittest.TestCase):
+    """Миграция v18: relay_nonces на старой базе.
+
+    Таблица раньше создавалась лениво из relay.py при первом nonce -
+    шаг переносит её в миграции. Старая база после него обязана видеть
+    всё как раньше (videos/files целы, FTS отвечает, list_videos
+    работает), схема - ровно та, что был у ленивого DDL (nonce - PK,
+    ts NOT NULL), а повтор шага не теряет уже накопленные nonce.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "v17.db"
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        for step in db_mod.MIGRATIONS[:-1]:       # всё до v18
+            step(conn)
+        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        conn.execute(
+            "INSERT INTO videos (key, platform, remote_id, title, status, "
+            "first_seen_at, updated_at) VALUES "
+            "('youtube:old1','youtube','old1','Старое видео','downloaded',"
+            "'t','t')")
+        conn.execute(
+            "INSERT INTO files (video_id, kind, path, size) VALUES "
+            "(1,'video','D:\\\\lib\\\\old.mp4',10)")
+        conn.commit()
+        conn.close()
+
+    def open_db(self):
+        database = db_mod.Database(self.path)
+        self.addCleanup(database.close)
+        return database
+
+    def test_table_appears_with_expected_schema(self):
+        database = self.open_db()
+        conn = database.conn
+        self.assertTrue(db_mod._table_exists(conn, "relay_nonces"))
+        self.assertEqual({"nonce", "ts"}, db_mod._columns(conn, "relay_nonces"))
+        info = {row["name"]: row
+                for row in conn.execute("PRAGMA table_info(relay_nonces)")}
+        self.assertEqual(info["nonce"]["pk"], 1, "nonce - первичный ключ")
+        self.assertEqual(info["ts"]["notnull"], 1, "ts обязателен")
+        self.assertEqual(
+            int(conn.execute("PRAGMA user_version").fetchone()[0]),
+            len(db_mod.MIGRATIONS))
+
+    def test_old_base_sees_everything_as_before(self):
+        database = self.open_db()
+        conn = database.conn
+        row = conn.execute(
+            "SELECT title, status FROM videos WHERE remote_id='old1'"
+        ).fetchone()
+        self.assertEqual(row["title"], "Старое видео")
+        self.assertEqual(row["status"], "downloaded")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM files").fetchone()["n"], 1)
+        # Прежний путь чтения списка работает, как до v18.
+        got = repo.list_videos(conn)
+        self.assertEqual(got["total"], 1)
+        self.assertEqual(got["rows"][0]["title"], "Старое видео")
+        # FTS пережил шаг.
+        hits = conn.execute(
+            "SELECT COUNT(*) n FROM videos_fts "
+            "WHERE videos_fts MATCH 'Старое'").fetchone()["n"]
+        self.assertEqual(hits, 1)
+
+    def test_nonce_is_primary_key_and_ts_required(self):
+        database = self.open_db()
+        conn = database.conn
+        conn.execute("INSERT INTO relay_nonces (nonce, ts) VALUES ('ab', 't')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO relay_nonces (nonce, ts) VALUES ('ab', 't')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO relay_nonces (nonce) VALUES ('cd')")
+
+    def test_second_run_is_safe(self):
+        database = self.open_db()
+        conn = database.conn
+        conn.execute("INSERT INTO relay_nonces (nonce, ts) VALUES ('ab', 't')")
+        db_mod._migrate_v18(conn)                    # повтор не должен мешать
+        self.assertTrue(db_mod._table_exists(conn, "relay_nonces"))
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM relay_nonces").fetchone()["n"], 1,
+            "повтор шага не должен терять накопленные nonce")
+
+
 if __name__ == "__main__":
     unittest.main()
