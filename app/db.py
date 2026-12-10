@@ -725,11 +725,40 @@ def _migrate_v14(conn: sqlite3.Connection) -> None:
                  "ON relay_journal(requester, ts)")
 
 
+def _migrate_v15(conn: sqlite3.Connection) -> None:
+    """Медиатеки (Б3): сохранённые фильтры над videos.
+
+    Медиатека - не копия строк, а именованный набор правил: пресет задаёт
+    вид (фильмы/сериалы/музыка/фото/смешанная), filter_json - спецификация
+    из app/library_filters.py (схема версионируется), sort_json - сортировка,
+    position - порядок вкладок. UNIQUE(name): две вкладки с одним именем -
+    это всегда ошибка, а не feature. Таблица только добавляется: старые
+    данные и запросы видят базу как раньше.
+    """
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS libraries (
+            id          INTEGER PRIMARY KEY,
+            name        TEXT NOT NULL,
+            preset      TEXT NOT NULL DEFAULT 'mixed'
+                        CHECK (preset IN ('movies','shows','music',
+                                          'photos','mixed')),
+            filter_json TEXT NOT NULL,
+            sort_json   TEXT,
+            position    INTEGER NOT NULL DEFAULT 0,
+            created_at  TEXT NOT NULL,
+            updated_at  TEXT NOT NULL,
+            UNIQUE (name)
+        );
+        """
+    )
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
                _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
-              _migrate_v13, _migrate_v14)
+              _migrate_v13, _migrate_v14, _migrate_v15)
 
 
 class Database:

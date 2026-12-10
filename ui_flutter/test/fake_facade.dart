@@ -53,6 +53,23 @@ const List<String> kFakeScopes = <String>['read', 'watch', 'queue'];
 const List<String> kFakeBulkScopes =
     <String>['read', 'watch', 'queue', 'mark', 'sources'];
 
+/// Хранилище по умолчанию подмены: оверлей первого запуска («Где хранить
+/// видео?») не спрашивает там, где тест не про него; тесты оверлея
+/// передают пустой список явно.
+const List<Map<String, Object?>> kFakeStorages = <Map<String, Object?>>[
+  <String, Object?>{
+    'id': 'main', 'label': 'Основное', 'status': 'active', 'enabled': 1,
+    'available': 1, 'path': r'D:\Видео', 'free_bytes': 1073741824,
+  },
+];
+
+/// Расписание простоев (app/schedule.py: интервал 0 - задача выключена):
+/// строка расписания называет обе задачи выключенными, а не молчит.
+const Map<String, Object?> kIdleSchedule = <String, Object?>{
+  'scan': <String, Object?>{'interval': 0, 'next_in': null, 'last': null},
+  'sync': <String, Object?>{'interval': 0, 'next_in': null, 'last': null},
+};
+
 /// Отказ гейта 18+ - тот же текст и поле, что app/gui.py: _bulk_adult
 /// (772-775): бэкенд отказывает, окно (браузер) спрашивает и повторяет.
 const String kAdultGateText =
@@ -80,14 +97,16 @@ class FakeFacade implements Facade, MediaAccess {
     this.video,
     this.videoRefusal,
     this.videoAbsent = false,
-    this.storages = const <Map<String, Object?>>[],
+    this.storages = kFakeStorages,
     this.defaultStorage = '',
     this.storagesRefusal,
+    this.storagesUnread = false,
     this.previewCounts,
     this.detachCounts,
     this.addHint = '',
     this.addStorage,
     this.storageWriteRefusal,
+    this.storageAddPending = false,
     this.checkBusy = false,
     this.queued = 1,
     this.enqueueRefusal,
@@ -96,6 +115,12 @@ class FakeFacade implements Facade, MediaAccess {
     this.dlState,
     this.queueRetried,
     this.queueRefusal,
+    this.sourceRows = const <Map<String, Object?>>[],
+    this.runRows = const <Map<String, Object?>>[],
+    this.syncState,
+    this.scheduleState,
+    this.syncUnread = false,
+    this.syncRefusal,
     this.bulkQueued,
     this.bulkSkipped = 0,
     this.bulkReasons = const <String, Object>{},
@@ -157,7 +182,7 @@ class FakeFacade implements Facade, MediaAccess {
     this.wormholeSendRefusal,
     this.wormholeReceiveRefusal,
     this.firstSendAccepted = false,
-    this.aupAcceptedAt = '',
+    this.aupAcceptedAt = '2026-12-01T10:00:00',
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -199,6 +224,9 @@ class FakeFacade implements Facade, MediaAccess {
        _dl = dlState == null
            ? null
            : Map<String, Object?>.from(dlState),
+       _sync = syncState == null
+           ? null
+           : Map<String, Object?>.from(syncState),
        _devices = <Map<String, Object?>>[
          for (final Object? item in
              (peerProfile?['devices'] as List? ?? const <Object?>[]))
@@ -231,9 +259,12 @@ class FakeFacade implements Facade, MediaAccess {
   final bool videoAbsent;
 
   /// Хранилища (`storages_list`) и выбранное по умолчанию; отказ - текст.
+  /// `storagesUnread` оставляет поле `storages` непрочитанным, как ответ без
+  /// него: пустой список не выдумывается (§8).
   final List<Map<String, Object?>> storages;
   final String defaultStorage;
   final String? storagesRefusal;
+  final bool storagesUnread;
 
   /// Ответ `enqueue`: сколько строк поставлено и отказ (например хранилище
   /// отвязано - app/gui.py: «Хранилище не найдено или отвязано»).
@@ -256,6 +287,21 @@ class FakeFacade implements Facade, MediaAccess {
   /// Проводка целей очереди: имя + тело каждого вызова (attempt_chain флага
   /// «другая дорога» виден в теле) - тест сверяет запросы клиента с каноном.
   final List<Map<String, Object?>> queueRequests = <Map<String, Object?>>[];
+
+  /// Вкладка «Синхронизация» (W6): снимки poll `sources` (repo.sources),
+  /// `runs` (repo.runs), `sync` (ход актуализации) и `schedule` (сроки
+  /// автоскана/автосинка); `syncUnread` оставляет их непрочитанными, как
+  /// ответ без полей. Живой `_sync` правят sync_start/sync_stop, как
+  /// app/api/queue_sync.py: старт ставит running, остановка снимает.
+  final List<Map<String, Object?>> sourceRows;
+  final List<Map<String, Object?>> runRows;
+  final Map<String, Object?>? syncState;
+  final Map<String, Object?>? scheduleState;
+  final bool syncUnread;
+  final String? syncRefusal;
+  Map<String, Object?>? _sync;
+  /// Проводка целей синка: имя + тело (source_id одного источника).
+  final List<Map<String, Object?>> syncRequests = <Map<String, Object?>>[];
 
   /// Сводки массовых целей (ключи ответов app/gui.py: _bulk_apply):
   /// выкачка queued/skipped/reasons, пометки updated/gone, папка
@@ -492,6 +538,12 @@ class FakeFacade implements Facade, MediaAccess {
   final String? storageWriteRefusal;
   final bool checkBusy;
 
+  /// Добавление папки, которое не отвечает (мок «ответ ещё не пришёл»):
+  /// оверлей обязан держать «Добавить папку» неактивной, пока busy.
+  /// Тест завершает `storageAddCompleter` ответом сервера.
+  final bool storageAddPending;
+  Completer<Map<String, Object?>>? storageAddCompleter;
+
   /// Проводка целей хранилищ: тело каждого вызова `storage_*` (кроме
   /// чтения списка, которое видно по `calls`) - тест сверяет форму с
   /// каноном (app/gui.py), а не «по ощущению».
@@ -517,6 +569,10 @@ class FakeFacade implements Facade, MediaAccess {
 
   final List<String> calls = <String>[];
   final List<Map<String, Object?>?> sortRequests = <Map<String, Object?>?>[];
+
+  /// Аргумент каждого poll (курсор журнала): тест сверяет, что следующий тик
+  /// просит записи после курсора, как `state.since` канона (app.js:1038).
+  final List<Object?> pollRequests = <Object?>[];
   final List<Map<String, Object?>> savedSettings = <Map<String, Object?>>[];
   final List<Map<String, Object?>> enqueueRequests = <Map<String, Object?>>[];
   final List<Object?> videoRequests = <Object?>[];
@@ -605,6 +661,31 @@ class FakeFacade implements Facade, MediaAccess {
     };
   }
 
+  /// Снимок `sync` из poll: живой `_sync` (его правят sync_start/stop) или
+  /// покой формы app/api/queue_sync.py - все поля названы, пустых нет.
+  Map<String, Object?> _syncSnapshot() {
+    final Map<String, Object?>? live = _sync;
+    if (live == null) {
+      return <String, Object?>{
+        'running': false, 'index': 0, 'total': 0, 'current': null,
+        'fetch': null, 'stage': null,
+        'results': <Map<String, Object?>>[],
+        'new_total': 0, 'queued': 0, 'error': null,
+        'meta_active': false, 'meta': null,
+      };
+    }
+    return <String, Object?>{
+      ...live,
+      'results': <Map<String, Object?>>[
+        for (final Object? item in (live['results'] as List? ?? const <Object?>[]))
+          if (item is Map) Map<String, Object?>.from(item),
+      ],
+    };
+  }
+
+  bool _syncRunning() =>
+      _sync?['running'] == true || _sync?['running'] == 1;
+
   @override
   Future<Map<String, Object?>> call(String name, Object? arg) async {
     calls.add(name);
@@ -643,6 +724,7 @@ class FakeFacade implements Facade, MediaAccess {
         savedSettings.add(arg as Map<String, Object?>);
         return <String, Object?>{'ok': true};
       case 'poll':
+        pollRequests.add(arg);
         _pollCount += 1;
         final Map<String, Object?> ff =
             (_pollCount > 1 && ffmpegNext != null) ? ffmpegNext! : (_ffmpeg ?? <String, Object?>{});
@@ -651,7 +733,7 @@ class FakeFacade implements Facade, MediaAccess {
                 ? <String, Object?>{..._refresh!, ...refreshNext!}
                 : _refresh;
         return <String, Object?>{
-          'logs': logs, 'rev': logs.length,
+          'logs': logs, 'rev': logs.length, 'log_cursor': logs.length,
           'ffmpeg': ff,
           'account': _accountSnapshot(),
           'refresh': refresh,
@@ -660,6 +742,13 @@ class FakeFacade implements Facade, MediaAccess {
           // queueUnread мок оставляет поле непрочитанным, как ответ без него.
           'dl': _dl,
           if (!queueUnread) 'queue': queueRows,
+          // Вкладка «Синхронизация» (W6) читает те же поля канона
+          // (app/api/core.py: poll -> sources/runs/sync/schedule).
+          // syncUnread оставляет их непрочитанными, как ответ без них.
+          if (!syncUnread) 'sources': sourceRows,
+          if (!syncUnread) 'runs': runRows,
+          if (!syncUnread) 'sync': _syncSnapshot(),
+          if (!syncUnread) 'schedule': scheduleState ?? kIdleSchedule,
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
@@ -1196,6 +1285,10 @@ class FakeFacade implements Facade, MediaAccess {
         if (storagesRefusal != null) {
           return <String, Object?>{'error': storagesRefusal!};
         }
+        if (storagesUnread) {
+          // Ответ без поля storages: непрочитанное не выдумывается пустым.
+          return <String, Object?>{'default_storage_id': _default};
+        }
         return <String, Object?>{
           'storages': _rows,
           'default_storage_id': _default,
@@ -1301,6 +1394,10 @@ class FakeFacade implements Facade, MediaAccess {
       case 'storage_add': {
         final Map<String, Object?> request = arg as Map<String, Object?>;
         storageRequests.add(request);
+        if (storageAddPending) {
+          storageAddCompleter ??= Completer<Map<String, Object?>>();
+          return storageAddCompleter!.future;
+        }
         if (storageWriteRefusal != null) {
           return <String, Object?>{'error': storageWriteRefusal!};
         }
@@ -1383,6 +1480,57 @@ class FakeFacade implements Facade, MediaAccess {
           'ok': true, 'retried': retried,
           'attempt_chain': request['attempt_chain'] == true,
         };
+      }
+      case 'sync_start': {
+        // Форма app/api/queue_sync.py:sync_start: без аргумента - все
+        // источники и второй этап метаданных, {source_id} - один источник.
+        syncRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (syncRefusal != null) {
+          return <String, Object?>{'error': syncRefusal!};
+        }
+        final Map<String, Object?> request = arg is Map
+            ? Map<String, Object?>.from(arg)
+            : const <String, Object?>{};
+        final Object? sourceId = request['source_id'];
+        final List<Map<String, Object?>> list = sourceId == null
+            ? sourceRows
+            : sourceRows
+                .where((Map<String, Object?> s) => s['id'] == sourceId)
+                .toList();
+        if (list.isEmpty) {
+          return <String, Object?>{
+            'error': sourceId == null
+                ? 'Нет источников для синхронизации'
+                : 'Источник не найден',
+          };
+        }
+        if (_syncRunning()) {
+          return <String, Object?>{'error': 'Синхронизация уже идёт'};
+        }
+        _sync = <String, Object?>{
+          'running': true, 'index': 0, 'total': list.length, 'current': null,
+          'fetch': null, 'stage': null,
+          'results': <Map<String, Object?>>[],
+          'new_total': 0, 'queued': 0, 'error': null,
+          'meta_active': false, 'meta': null,
+        };
+        return <String, Object?>{
+          'ok': true, 'sources': list.length, 'meta_after': sourceId == null,
+        };
+      }
+      case 'sync_stop': {
+        // Форма app/api/queue_sync.py:sync_stop: {ok: true} если шло,
+        // {ok: false} в простое - без выдуманного текста.
+        syncRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (syncRefusal != null) {
+          return <String, Object?>{'error': syncRefusal!};
+        }
+        final bool running = _syncRunning();
+        if (running) {
+          _sync = <String, Object?>{...?_sync, 'running': false,
+              'current': null};
+        }
+        return <String, Object?>{'ok': running};
       }
       case 'serve_state':
         serveRequests.add(<String, Object?>{});
@@ -1690,6 +1838,52 @@ Map<String, Object?> storage(String id, {
       'status': active ? 'active' : 'detached',
       'enabled': enabled,
       'available': available,
+    };
+
+/// Строка poll-поля `sources` - форма `repo.sources`: id, title, kind,
+/// kind_label, sync_mode, remote_id, storage_label, account_label и счётчики.
+Map<String, Object?> source(int id, {
+  String title = 'Плейлист',
+  String kind = 'uploads',
+  String? kindLabel,
+  String syncMode = 'partial',
+  String remoteId = 'UC000',
+  String storageLabel = '',
+  String accountLabel = '',
+  Object? total = 10,
+  Object? downloaded = 4,
+  Object? pending = 6,
+  String? lastSyncedAt = '2026-12-01T10:00:00',
+}) =>
+    <String, Object?>{
+      'id': id,
+      'title': title,
+      'kind': kind,
+      'kind_label': kindLabel ?? (kind == 'uploads' ? 'Канал' : 'Плейлист'),
+      'sync_mode': syncMode,
+      'remote_id': remoteId,
+      'storage_label': storageLabel,
+      'account_label': accountLabel,
+      'total': total,
+      'downloaded': downloaded,
+      'pending': pending,
+      'last_synced_at': lastSyncedAt,
+    };
+
+/// Запись журнала запусков - форма `repo.runs`: kind, даты и разобранный
+/// `stats` (json-колонка stats_json).
+Map<String, Object?> run(int id, {
+  String kind = 'sync',
+  String? startedAt = '2026-12-01T10:00:00',
+  String? finishedAt = '2026-12-01T10:02:00',
+  Map<String, Object?> stats = const <String, Object?>{'new': 3},
+}) =>
+    <String, Object?>{
+      'id': id,
+      'kind': kind,
+      'started_at': startedAt,
+      'finished_at': finishedAt,
+      'stats': stats,
     };
 
 /// Запись реестра аккаунтов из poll-поля `account.accounts`

@@ -180,7 +180,7 @@ class MeshMixin:
         if not remote_id or not platform:
             return {"error": "Из ссылки не видно ID видео - сеть не знает, "
                              "что искать"}
-        config = self._current_settings()
+        config = dict(self._current_settings())
         if not config.get("mesh_enabled"):
             return {"error": "Участие в mesh выключено: включите его в "
                              "настройках (секция Mesh), чтобы запрашивать "
@@ -199,7 +199,11 @@ class MeshMixin:
             try:
                 result = mesh_fetch.fetch_from_network(
                     self.db.conn, remote_id, platform=platform,
-                    dest_dir=dest, log=self._log, stop=self._mesh_stop)
+                    dest_dir=dest, log=self._log, stop=self._mesh_stop,
+                    max_bytes=mesh_pacing.mb_to_bytes(
+                        config.get("mesh_max_mb")),
+                    rate_bps=mesh_pacing.mbit_to_bps(
+                        config.get("mesh_rate_mbit")))
             except Exception as exc:  # noqa: BLE001 - воркер не валит
                 self._log(f"Mesh: запрос в сеть упал: {exc}")
                 result = {"ok": False, "reason": str(exc)}

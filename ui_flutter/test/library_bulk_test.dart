@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/bulk_bar.dart';
+import 'package:omnistash_ui/first_run.dart' show kWizardLater;
 
 void main() {
   testWidgets('панель целей: канонный порядок sel-bar; не построенные названы с волной',
@@ -88,10 +89,15 @@ void main() {
   testWidgets('«Скачать» без хранилища назван текстом канона, переход к настройкам назван',
       (tester) async {
     final facade = FakeFacade(total: 1, scopes: kFakeBulkScopes,
+        storages: const <Map<String, Object?>>[],
         pages: <List<Map<String, Object?>>>[
           <Map<String, Object?>>[row(0)],
         ]);
     await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    // Пустой список хранилищ поднимает оверлей первого запуска - он
+    // модальный: сначала «Настроить позже», иначе цели под ним не нажать.
+    await tester.tap(find.text(kWizardLater));
     await pumpFrames(tester);
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);

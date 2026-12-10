@@ -405,7 +405,8 @@ void main() {
 
   testWidgets('включение mesh без AUP: диалог правил, отказ не включает',
       (tester) async {
-    final facade = FakeFacade(scopes: const <String>['read', 'server_config']);
+    final facade = FakeFacade(
+        scopes: const <String>['read', 'server_config'], aupAcceptedAt: '');
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot()))));
     await _pump(tester);
@@ -428,7 +429,8 @@ void main() {
 
   testWidgets('включение mesh: AUP, подтверждение и запись true',
       (tester) async {
-    final facade = FakeFacade(scopes: const <String>['read', 'server_config']);
+    final facade = FakeFacade(
+        scopes: const <String>['read', 'server_config'], aupAcceptedAt: '');
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot()))));
     await _pump(tester);

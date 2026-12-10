@@ -1,5 +1,6 @@
-/// Табы окна (W2, шаг 2; W3, шаг 1; W6 - очередь; W6-параллель - взрослая
-/// вкладка): Библиотека, Очередь, Настройки + честная заглушка синхронизации.
+/// Табы окна (W2, шаг 2; W3, шаг 1; W6 - очередь и синхронизация;
+/// W6-параллель - взрослая вкладка): Библиотека, Синхронизация, Очередь,
+/// Настройки.
 ///
 /// Порядок и подписи - тот же `TAB_RU` в ui_src/app.js:5770 (library, sync,
 /// queue, settings). `platform` из того словаря - динамические вкладки
@@ -42,6 +43,7 @@ import 'player.dart';
 import 'player_screen.dart';
 import 'queue_view.dart';
 import 'settings.dart';
+import 'sync_view.dart';
 import 'theme.dart';
 
 /// Порядок подписей табов - тот же, что значения `TAB_RU` в ui_src/app.js
@@ -53,21 +55,16 @@ const List<String> kTabLabels = <String>[
 
 /// Честные заглушки: каждая называет, какой экран не построен, на какой
 /// волне ложится и что должно в него войти, а не показывает пустой контент:
-/// «журнал пуст» без сервера было бы ложью, и здесь его нет. Библиотека
-/// построена на шаге W2, настройки - на шаге W3 (вкладка «Настройки» рисует
-/// карточку `settings.dart` поверх фасада), очередь - на волне W6
-/// (`queue_view.dart` поверх poll), поэтому заглушки у них нет; каждая из
-/// построенных названа в `kTabsBuilt`.
-const Map<String, String> kTabStubs = <String, String>{
-  'Синхронизация':
-      'Экран синхронизации не построен: волна W3 (источники, расписание, '
-      'участники, mesh, SAS и юр-гейты AUP/adult/first_send). Журнал '
-      'запусков здесь не показан - это не построенный экран, а не пустой '
-      'журнал.',
-};
+/// «журнал пуст» без сервера было бы ложью, и здесь его нет. Все четыре
+/// вкладки построены (Библиотека - W2, Настройки - W3, Очередь и
+/// Синхронизация - W6), поэтому заглушек нет; пустая карта названа, а не
+/// спрятана - страж различает «нет заглушек» и «заглушки потеряны».
+const Map<String, String> kTabStubs = <String, String>{};
 
 /// Вкладки, экраны которых построены: заглушки для них были бы ложью.
-const List<String> kTabsBuilt = <String>['Библиотека', 'Очередь', 'Настройки'];
+const List<String> kTabsBuilt = <String>[
+  'Библиотека', 'Синхронизация', 'Очередь', 'Настройки',
+];
 
 // -- взрослая вкладка (W6-параллель): вид гейта 18+ ---------------------------
 
@@ -118,9 +115,10 @@ const String kAdultAcceptScope = 'queue';
 const String kAdultConfigScope = 'server_config';
 
 /// Таб-панель окна поверх фасада: первая вкладка - библиотека (W2 шаг 1),
-/// «Очередь» - панель загрузки из poll (W6), «Настройки» - карточка зеркала
-/// схемы (W3 шаг 1), «Синхронизация» - заглушка, называющая волну; взрослая
-/// вкладка - только при подтверждении 18+ и флаге.
+/// «Синхронизация» - источники, расписание, ход синка, итог и журнал из
+/// poll (W6), «Очередь» - панель загрузки из poll (W6), «Настройки» -
+/// карточка зеркала схемы (W3 шаг 1); взрослая вкладка - только при
+/// подтверждении 18+ и флаге.
 class OmnistashTabs extends StatefulWidget {
   const OmnistashTabs({
     super.key,
@@ -135,6 +133,7 @@ class OmnistashTabs extends StatefulWidget {
     this.adultConfirmedAt = '',
     this.adultProblem,
     this.adultNotice = '',
+    this.legalNotice = '',
     this.onAdultConfirm,
     this.onAdultHide,
   });
@@ -171,6 +170,11 @@ class OmnistashTabs extends StatefulWidget {
   final String adultConfirmedAt;
   final String? adultProblem;
   final String adultNotice;
+
+  /// Ответ на принятие правил первого запуска (W6): живёт строкой полосы, а
+  /// не тостом, чтобы отказ/благодарность сервера читались и в тесте, и AT.
+  final String legalNotice;
+
   final Future<void> Function()? onAdultConfirm;
   final Future<void> Function()? onAdultHide;
 
@@ -248,6 +252,7 @@ class _OmnistashTabsState extends State<OmnistashTabs>
             onOpenFfmpeg: _openSettings,
             onOpenAccounts: _openSettings,
           ),
+          'Синхронизация' => SyncHome(facade: widget.facade),
           'Настройки' => SettingsHome(
             facade: widget.facade,
             settings: widget.settings,
@@ -260,6 +265,25 @@ class _OmnistashTabsState extends State<OmnistashTabs>
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: Column(
         children: <Widget>[
+          if (widget.legalNotice.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.symmetric(
+                  horizontal: kMetrics.s4, vertical: kMetrics.s2),
+              child: Semantics(
+                // Живой регион: ответ на правила читается без фокуса
+                // (тот же приём, что _noticeLine в queue_view: подпись
+                // снаружи, текст исключён из семантики - иначе AT читал бы
+                // его дважды).
+                liveRegion: true,
+                container: true,
+                label: widget.legalNotice,
+                child: Semantics(
+                  excludeSemantics: true,
+                  child: Text(widget.legalNotice,
+                      style: theme.textTheme.bodySmall),
+                ),
+              ),
+            ),
           if (gate)
             Padding(
               padding: EdgeInsets.symmetric(

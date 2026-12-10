@@ -315,7 +315,7 @@ def restore_friend(conn, catalog_row: dict, addr: str, dest_dir, *,
     from ..util import now_iso
     part = os.path.join(str(dest_dir), f".friend_{remote_id}.part")
     try:
-        client.fetch(remote_id, addr, part, expect=origin,
+        client.fetch(remote_id, addr, part, expect=origin, stop=stop,
                      max_bytes=max_bytes, rate_bps=rate_bps)
         got = file_hash(part)
         if got != digest:

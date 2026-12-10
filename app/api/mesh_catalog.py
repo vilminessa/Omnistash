@@ -13,6 +13,7 @@ from .. import storages as storages_mod
 from ..mesh import client as mesh_client
 from ..mesh import fetch as mesh_fetch
 from ..mesh import identity as mesh_identity
+from ..mesh import pacing as mesh_pacing
 from ..paths import profile_dir
 
 
@@ -200,7 +201,11 @@ class MeshCatalogMixin:
                     self.db.conn,
                     {"remote_id": remote_id, "origin": origin,
                      "title": title}, addr, dest,
-                    log=self._log, stop=self._mesh_stop)
+                    log=self._log, stop=self._mesh_stop,
+                    max_bytes=mesh_pacing.mb_to_bytes(
+                        config.get("mesh_max_mb")),
+                    rate_bps=mesh_pacing.mbit_to_bps(
+                        config.get("mesh_rate_mbit")))
                 summary = ("Файл забран у друга (пометка origin=friend)"
                            if ok else "Забор у друга не удался")
                 with self._lock:

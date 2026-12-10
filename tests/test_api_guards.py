@@ -21,6 +21,10 @@ from app import repack as repack_mod
 from app import sources
 from app import wormhole as wormhole_mod
 from app.http import context as serve_context
+from app.mesh import client as mesh_client
+from app.mesh import fetch as mesh_fetch_mod
+from app.mesh import identity as mesh_identity
+from app.mesh import manifest as mesh_manifest
 from tests.test_add_flow import fixture_snapshot
 from tests.test_google_account import netscape_fixture
 from tests.test_gui import GuiCase, wait_until
@@ -373,6 +377,89 @@ class BadIntGuards(GuiCase):
         renamed = self.api.collection_rename(
             {"id": str(created["id"]), "name": "Новое"})
         self.assertTrue(renamed.get("ok"), renamed)
+
+
+class MeshFetchLimits(GuiCase):
+    """Находка ревью: лимиты переноса из настроек доходят до client.fetch.
+
+    Путь проверяется целиком - API-метод -> app.mesh.fetch -> client.fetch;
+    подменяются только сетевые части (сбор манифестов и сам перенос), а
+    лимиты остаются настоящими: из настроек в аргументы загрузки.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.api = self.make_api()
+        patcher = mock.patch.object(mesh_identity, "profile_dir",
+                                   lambda: self.dir / "profile")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        mesh_identity.reset_cache()
+        self.addCleanup(mesh_identity.reset_cache)
+        self.addr = "127.0.0.1:9"
+        self.digest = "sha256:" + "ab" * 32
+        self.manifest = mesh_manifest.build(
+            "vid000000001", self.digest, 10,
+            synced_at="2026-10-11T09:00:00")
+
+    def _drive(self, start, *, max_mb, rate_mbit):
+        """Настроить лимиты, выполнить start() и вернуть kwargs client.fetch."""
+        self.api._current_settings = lambda: {
+            "mesh_enabled": True,
+            "mesh_max_mb": max_mb,
+            "mesh_rate_mbit": rate_mbit,
+            "dest_dir": str(self.dir / "dest"),
+            "mesh_peers": "",
+        }
+        calls: list = []
+
+        def fake_fetch(remote_id, addr, part_path, **kwargs):
+            calls.append({"remote_id": remote_id, "addr": addr, **kwargs})
+            raise RuntimeError("тест: перенос остановлен")
+
+        with mock.patch.object(mesh_client, "collect_manifests",
+                               return_value=[(self.addr, self.manifest)]), \
+                mock.patch.object(mesh_client, "fetch",
+                                  side_effect=fake_fetch), \
+                mock.patch.object(mesh_fetch_mod, "network_sources",
+                                  return_value=([self.addr], {})):
+            answer = start()
+            thread = self.api._mesh_thread
+            # Ждём воркер, пока подмены живы: иначе поток доработает
+            # уже с настоящей сетью и настоящим client.fetch.
+            thread.join(10)
+        self.assertFalse(thread.is_alive(), "воркер завис")
+        self.assertEqual(len(calls), 1, answer)
+        return calls[0]
+
+    def test_network_fetch_receives_settings_limits(self):
+        call = self._drive(
+            lambda: self.api.mesh_request_video(
+                {"url": "https://youtu.be/dQw4w9WgXcQ"}),
+            max_mb=3, rate_mbit=8)
+        self.assertEqual(call["max_bytes"], 3 * 1024 * 1024)
+        self.assertEqual(call["rate_bps"], 8 * 1_000_000 // 8)
+
+    def test_friend_fetch_receives_settings_limits(self):
+        call = self._drive(
+            lambda: self.api.catalog_restore_friend(
+                {"remote_id": "vid000000001",
+                 "origin": self.manifest["pubkey"],
+                 "addr": self.addr, "title": "Клип"}),
+            max_mb=3, rate_mbit=8)
+        self.assertEqual(call["max_bytes"], 3 * 1024 * 1024)
+        self.assertEqual(call["rate_bps"], 8 * 1_000_000 // 8)
+        # «Стоп» доходит до самой загрузки: restore_friend принимал stop,
+        # но раньше не передавал его в client.fetch.
+        self.assertIs(call["stop"], self.api._mesh_stop)
+
+    def test_zero_limits_mean_unlimited(self):
+        call = self._drive(
+            lambda: self.api.mesh_request_video(
+                {"url": "https://youtu.be/dQw4w9WgXcQ"}),
+            max_mb=0, rate_mbit=0)
+        self.assertEqual(call["max_bytes"], 0)
+        self.assertEqual(call["rate_bps"], 0)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-r"""Mirror-страж токенов темы: Dart-ассет сверяется с реестром и с CSS.
+﻿r"""Mirror-страж токенов темы: Dart-ассет сверяется с реестром и с CSS.
 
     python tools/check_flutter_mirror.py           # сверка, отказ называет причину
     python tools/check_flutter_mirror.py --check   # тот же ответ для CI-строки
@@ -118,7 +118,8 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "tiles.dart", "settings.dart", "serve_card.dart",
                     "storages_card.dart", "ffmpeg_card.dart",
                     "account_card.dart", "refresh_card.dart", "peers_card.dart",
-                    "sas_panel.dart", "queue_view.dart", "native.dart",
+                    "sas_panel.dart", "queue_view.dart", "sync_view.dart",
+                    "first_run.dart", "native.dart",
                     "media_access.dart", "player_screen.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
@@ -3027,6 +3028,550 @@ def queue_problems(view_text: str | None = None,
     return problems
 
 
+# -- вкладка «Синхронизация» (W6): источники, расписание, ход, итог, журнал ------
+
+SYNC_FILE = LIB / "sync_view.dart"
+QUEUE_SYNC = ROOT / "app" / "api" / "queue_sync.py"
+SCHEDULE_SRC = ROOT / "app" / "schedule.py"
+
+# Тексты канона панели синхронизации: renderSources/renderRuns/renderSync/
+# renderSchedule (ui_src/app.js:2389-2411, 3973-4132) и подписи хода.
+SYNC_JS_TEXTS = {
+    "kModeFull": "Полная",
+    "kModePartial": "Частичная",
+    "kModeManual": "Ручная",
+    "kSourceDefaultStorage": "по умолчанию",
+    "kSourceAccountPrefix": "аккаунт: ",
+    "kSyncRow": "Синк",
+    "kSyncRowTip": "Синхронизировать только этот источник",
+    "kSyncFallbackTitle": "…",
+    "kSyncStageOne": "этап 1/2 · источник ",
+    "kSyncStageTwo": "этап 2/2 · ",
+    "kSyncFetchPrefix": " · записей ",
+    "kSyncMetaTitle": "Актуализация: метаданные",
+    "kSyncErrorsPrefix": "ошибок ",
+    "kSyncNewPrefix": "новых ",
+    "kSyncDone": "Синхронизация завершена",
+    "kSyncAborted": "Синхронизация прервана",
+    "kSyncSummarySources": "источников ",
+    "kSyncSummaryNew": " · новых ",
+    "kRunsStatsDash": "—",
+    "kScheduleScan": "Автоскан",
+    "kScheduleSync": "Автосинк",
+    "kScheduleOff": "выключен",
+    "kScheduleEvery": "каждые ",
+    "kScheduleMinutes": " мин",
+    "kScheduleNext": " · следующий через ",
+    "kScheduleLast": " · последний ",
+    "kScheduleNote": "(работает, пока открыто окно; без окна — omnistash.py --sync)",
+}
+
+# Тексты разметки панели - ui_src/index.html:238-298.
+SYNC_HTML_TEXTS = {
+    "kSyncTitle": "Источники",
+    "kSyncAll": "Актуализировать",
+    "kSyncAllTip": "Синк всех источников, затем метаданные видео вне источников",
+    "kSyncStop": "Остановить",
+    "kSyncColSource": "Источник",
+    "kSyncColKind": "Тип",
+    "kSyncColMode": "Режим",
+    "kSyncColWhere": "Куда",
+    "kSyncColTotal": "Всего",
+    "kSyncColDownloaded": "Скачано",
+    "kSyncColPending": "Ожидает",
+    "kSyncColLast": "Последний синк",
+    "kSourcesEmpty": "Источников пока нет.",
+    "kSourcesEmptyHint": "Добавьте плейлист или канал кнопкой «Добавить» в шапке.",
+    "kSyncResultsTitle": "Итог синхронизации",
+    "kSyncColNew": "Новых",
+    "kSyncColKnown": "Уже было",
+    "kSyncColRemoved": "Убрано",
+    "kSyncColQueued": "В очередь",
+    "kSyncColError": "Ошибка",
+    "kRunsTitle": "Журнал запусков",
+    "kRunsColKind": "Запуск",
+    "kRunsColStarted": "Начат",
+    "kRunsColFinished": "Завершён",
+    "kRunsColSummary": "Итог",
+    "kRunsEmpty": "Журнал пуст.",
+}
+
+# Не тексты состояния: право сверяется со SCOPE_OF, разделители - строки канона,
+# подписи непрочитанного - факт панели (сверяются отдельно), капшон называет
+# волну непостроенной цели.
+SYNC_NON_TEXT_NAMES = {
+    "kSyncScope", "kSyncDot", "kSyncSlash", "kScheduleColon", "kScheduleJoin",
+    "kSyncPending", "kSourcesPending", "kRunsPending", "kSyncQueueNotBuilt",
+}
+
+# Цели вкладки из app/api/queue_sync.py - обе под sources (app/http/scopes.py).
+SYNC_TARGETS = ("sync_start", "sync_stop")
+
+
+def _split_top(text: str) -> list[str]:
+    """Части SELECT по запятым верхнего уровня: запятая внутри IN (...) не режет."""
+    parts: list[str] = []
+    depth = 0
+    buf = ""
+    for char in text:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == "," and depth == 0:
+            parts.append(buf)
+            buf = ""
+        else:
+            buf += char
+    if buf.strip():
+        parts.append(buf)
+    return parts
+
+
+def _select_names(select: str) -> set[str]:
+    """Имена колонок и алиасов SELECT: `p.title`, `s.label AS storage_label`,
+    `SUM(...) total` - хвост после закрывающей скобки."""
+    names: set[str] = set()
+    for part in _split_top(select):
+        part = " ".join(part.split())
+        if not part:
+            continue
+        alias = re.search(r"\bAS\s+([a-z_]+)$", part, flags=re.I)
+        if alias:
+            names.add(alias.group(1))
+            continue
+        tail = re.search(r"\)\s+([a-z_]+)$", part)
+        if tail:
+            names.add(tail.group(1))
+            continue
+        plain = re.match(r"(?:[a-z_]+\.)?([a-z_]+)$", part)
+        if plain:
+            names.add(plain.group(1))
+    return names
+
+
+def repo_source_fields() -> set[str]:
+    """Поля строки sources: SELECT repo.sources плюс подпись аккаунта."""
+    src = REPO.read_text(encoding="utf-8")
+    match = re.search(r"def sources\([\s\S]*?SELECT ([\s\S]*?) FROM playlists p", src)
+    if not match:
+        raise AssertionError("в app/repo.py нет SELECT sources - сверка полей "
+                             "строки источников потеряла источник")
+    return _select_names(match.group(1)) | {"kind_label", "account_label"}
+
+
+def repo_run_fields() -> set[str]:
+    """Поля записи журнала: колонки таблицы runs (app/db.py) плюс stats."""
+    return _table_columns(DB.read_text(encoding="utf-8"), "runs") | {"stats"}
+
+
+def sync_state_fields() -> dict[str, set[str]]:
+    """Поля снимка синка из app/api/queue_sync.py: ход и вложенные
+    meta/fetch/stage - источник полей, которые читает вкладка."""
+    src = QUEUE_SYNC.read_text(encoding="utf-8")
+    initial = re.search(r"self\._sync = \{(.*?)\}", src, flags=re.S)
+    if not initial:
+        raise AssertionError("в app/api/queue_sync.py нет снимка _sync - сверка "
+                             "хода синка потеряла источник")
+    top = set(re.findall(r'"([a-z_]+)":', initial.group(1)))
+    top |= set(re.findall(r'self\._sync\["([a-z_]+)"\]', src))
+    top |= set(re.findall(r'self\._sync\.get\("([a-z_]+)"', src))
+    for block in re.findall(r"self\._sync\.update\(([\s\S]*?)\)\s*\n", src):
+        top |= set(re.findall(r"([a-z_]+)=", block))
+    nested: dict[str, set[str]] = {}
+    for name in ("meta", "fetch", "stage"):
+        block = re.search(rf'self\._sync\["{name}"\] = \{{(.*?)\}}', src, flags=re.S)
+        nested[name] = (set(re.findall(r'"([a-z_]+)":', block.group(1)))
+                        if block else set())
+    return {"top": top, **nested}
+
+
+def schedule_slot_fields() -> set[str]:
+    """Поля записи расписания: interval, next_in, last (schedule.state)."""
+    src = SCHEDULE_SRC.read_text(encoding="utf-8")
+    block = re.search(r"out\[key\] = \{(.*?)\}", src, flags=re.S)
+    if not block:
+        raise AssertionError("в app/schedule.py нет снимка state - сверка "
+                             "расписания потеряла источник")
+    return set(re.findall(r'"([a-z_]+)":', block.group(1)))
+
+
+def sync_problems(view_text: str | None = None,
+                  tabs_text: str | None = None) -> list[str]:
+    """Вкладка «Синхронизация» (W6) сверена с каноном и бэкендом.
+
+    Строки источников, расписание, ход, итог и журнал читаются из того же
+    poll, что у браузера (app/api/core.py: sources/runs/sync/schedule), цели
+    sync_start/sync_stop подписаны правом sources до запроса (§4), синк
+    строки шлёт `{source_id}`, поля строки/хода/журнала существуют у бэкенда,
+    непрочитанные снимки названы источником, а не пустым списком (§8), и
+    вкладка встроена в табы вместо заглушки."""
+    if view_text is None:
+        if not SYNC_FILE.is_file():
+            return ["sync_view.dart не построен: вкладка «Синхронизация» (W6) "
+                    "отсутствует - источники, расписание, ход и журнал не видны"]
+        view_text = SYNC_FILE.read_text(encoding="utf-8")
+    tabs = (tabs_text if tabs_text is not None
+            else TABS_FILE.read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    html_flat = re.sub(r"\s+", " ", HTML.read_text(encoding="utf-8"))
+    problems: list[str] = []
+
+    for name, needle in SYNC_JS_TEXTS.items():
+        if needle not in flat:
+            problems.append(f"ui_src/app.js не содержит текст {needle!r} "
+                            f"(константа {name}) - сверка вкладки синхронизации "
+                            "потеряла источник канона")
+            continue
+        if dart_text_constant(view_text, name, "sync_view.dart") != needle:
+            problems.append(f"sync_view.dart: {name} != канон ({needle!r}) - два "
+                            "клиента называют синхронизацию разными словами")
+
+    for name, needle in SYNC_HTML_TEXTS.items():
+        if needle not in html_flat:
+            problems.append(f"ui_src/index.html не содержит текст {needle!r} "
+                            f"(константа {name}) - сверка панели синхронизации "
+                            "потеряла источник канона")
+            continue
+        if dart_text_constant(view_text, name, "sync_view.dart") != needle:
+            problems.append(f"sync_view.dart: {name} != канон index.html "
+                            f"({needle!r}) - панель названа другими словами")
+
+    # Этапы записи - тот же словарь STAGE_TITLES канона.
+    stages = _dart_map(view_text, "kSyncStages", "sync_view.dart")
+    js_stages = re.search(r"var STAGE_TITLES = \{(.*?)\};", js_text, flags=re.S)
+    if not js_stages:
+        problems.append("ui_src/app.js не имеет STAGE_TITLES - сверка этапов "
+                        "записи потеряла источник")
+    else:
+        canon_stages = dict(re.findall(r'([a-z_]+):\s*"([^"]*)"',
+                                       js_stages.group(1)))
+        if stages != canon_stages:
+            problems.append(f"sync_view.dart: этапы записи {stages} != "
+                            f"STAGE_TITLES канона {canon_stages}")
+
+    # Право целей - из карты бэкенда (§4), не с головы клиента.
+    scope = dart_text_constant(view_text, "kSyncScope", "sync_view.dart")
+    for target in SYNC_TARGETS:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - вкладка "
+                            "синхронизации шлёт цель, которой нет на сервере")
+            continue
+        if required != scope:
+            problems.append(f"цель {target}: право вкладки {scope!r} != SCOPE_OF "
+                            f"{required!r} - вызов ушёл бы без подписанного права")
+    if "access.has(kSyncScope)" not in _dart_body(view_text, "_gate",
+                                                  "sync_view.dart"):
+        problems.append("sync_view.dart: _gate не подписывает право sources - "
+                        "синк правил бы источники чужой рукой (§4)")
+    for body in ("_start", "_stop", "_startSource"):
+        if "_gate()" not in _dart_body(view_text, body, "sync_view.dart"):
+            problems.append(f"sync_view.dart: {body} не спрашивает _gate до "
+                            "цели - вызов ушёл бы без подписанного права (§4)")
+
+    # Проводка целей: старт/стоп и source_id одного источника.
+    if "'sync_start'" not in _dart_body(view_text, "_start", "sync_view.dart"):
+        problems.append("sync_view.dart: _start не проводит sync_start - кнопка "
+                        "«Актуализировать» ничего не сделала бы")
+    source_body = _dart_body(view_text, "_startSource", "sync_view.dart")
+    if "'sync_start'" not in source_body or "'source_id'" not in source_body:
+        problems.append("sync_view.dart: синк строки не шлёт sync_start "
+                        "{source_id} - кнопка строки потеряла адрес источника")
+    if "'sync_stop'" not in _dart_body(view_text, "_stop", "sync_view.dart"):
+        problems.append("sync_view.dart: _stop не проводит sync_stop - "
+                        "«Остановить» ничего не сделала бы")
+    if "res['error']" not in view_text:
+        problems.append("sync_view.dart не читает отказ целей - отказ выглядел "
+                        "бы успехом (§8)")
+
+    # Снимок читается тем же poll, что у канона, и перечитывается всегда.
+    state_body = _dart_body(view_text, "_readState", "sync_view.dart")
+    for needle, reason in (
+        ("'poll'", "состояние не читается из poll"),
+        ("res['sources']", "источники (поле sources) не прочитаны"),
+        ("res['runs']", "журнал запусков (поле runs) не прочитан"),
+        ("res['sync']", "ход синка (поле sync) не прочитан"),
+        ("res['schedule']", "расписание (поле schedule) не прочитано"),
+    ):
+        if needle not in state_body:
+            problems.append(f"sync_view.dart: {reason} - поле канона потеряно")
+    if "Duration(milliseconds: kPollIntervalMs)" not in view_text:
+        problems.append("sync_view.dart не перечитывает снимок по канонному "
+                        "интервалу опроса (kPollIntervalMs)")
+
+    # Поля строки источников - только те, что отдаёт repo.sources.
+    src_fields = set(re.findall(r"\bsrc\['([a-z_]+)'\]", view_text))
+    unknown = sorted(src_fields - repo_source_fields())
+    if unknown:
+        problems.append(f"sync_view.dart читает поля источника {unknown}, "
+                        "которых нет в repo.sources - поле выдумано клиентом")
+
+    # Поля журнала - только колонки runs и разобранный stats.
+    run_fields = set(re.findall(r"\brun\['([a-z_]+)'\]", view_text))
+    unknown = sorted(run_fields - repo_run_fields())
+    if unknown:
+        problems.append(f"sync_view.dart читает поля запуска {unknown}, которых "
+                        "нет в repo.runs - запись журнала выдумана")
+
+    # Поля хода синка и вложенных снимков.
+    state = sync_state_fields()
+    sync_fields = set(re.findall(r"\bsync\['([a-z_]+)'\]", view_text))
+    unknown = sorted(sync_fields - state["top"])
+    if unknown:
+        problems.append(f"sync_view.dart читает поля sync {unknown}, которых "
+                        "нет в снимке queue_sync - ход выдуман")
+    for nested, pattern in (("meta", r"\bm\['([a-z_]+)'\]"),
+                            ("fetch", r"\bfetch\['([a-z_]+)'\]"),
+                            ("stage", r"\bstage\['([a-z_]+)'\]")):
+        got = set(re.findall(pattern, view_text))
+        unknown = sorted(got - state[nested])
+        if unknown:
+            problems.append(f"sync_view.dart читает поля {nested} {unknown}, "
+                            "которых нет в снимке queue_sync - ход выдуман")
+
+    # Расписание: задачи из schedule.KEYS, поля записи - из schedule.state.
+    sched_fields = set(re.findall(r"\bsched\['([a-z_]+)'\]", view_text))
+    keys_block = re.search(r"KEYS = \(([^)]*)\)",
+                           SCHEDULE_SRC.read_text(encoding="utf-8"))
+    keys = (set(re.findall(r'"([a-z_]+)"', keys_block.group(1)))
+            if keys_block else set())
+    if not keys:
+        problems.append("app/schedule.py не имеет KEYS - сверка расписания "
+                        "потеряла источник")
+    unknown = sorted(sched_fields - keys)
+    if unknown:
+        problems.append(f"sync_view.dart читает задачи расписания {unknown}, "
+                        "которых нет в schedule.KEYS")
+    slot_fields = set(re.findall(r"\bslot\['([a-z_]+)'\]", view_text))
+    unknown = sorted(slot_fields - schedule_slot_fields())
+    if unknown:
+        problems.append(f"sync_view.dart читает поля расписания {unknown}, "
+                        "которых нет в schedule.state")
+
+    # Непрочитанное названо источником и не притворяется пустым.
+    pending = {
+        "kSyncPending": ("sync", None),
+        "kSourcesPending": ("sources", "kSourcesEmpty"),
+        "kRunsPending": ("runs", "kRunsEmpty"),
+    }
+    for name, (field_name, empty_name) in pending.items():
+        text = dart_text_constant(view_text, name, "sync_view.dart")
+        if field_name not in text:
+            problems.append(f"sync_view.dart: подпись «не прочитано» ({name}) не "
+                            f"называет poll поле {field_name} - пустота выглядела "
+                            "бы ответом (§8)")
+        if empty_name is not None:
+            empty = dart_text_constant(view_text, empty_name, "sync_view.dart")
+            if empty in text:
+                problems.append(f"sync_view.dart: {name} обещает {empty!r} - "
+                                "молчание прочиталось бы пустым списком")
+
+    # Капшон непостроенной постановки в очередь называет волну.
+    if not re.search(r"волна W\d",
+                     dart_text_constant(view_text, "kSyncQueueNotBuilt",
+                                        "sync_view.dart")):
+        problems.append("sync_view.dart: kSyncQueueNotBuilt не называет волну - "
+                        "человек не знает, когда кнопка появится")
+
+    # Встройка в табы: вкладка не заглушка.
+    if "import 'sync_view.dart'" not in tabs:
+        problems.append("tabs.dart не импортирует sync_view.dart - панель "
+                        "синхронизации не встроена")
+    if "SyncHome(" not in tabs:
+        problems.append("tabs.dart не встраивает SyncHome - вкладка "
+                        "«Синхронизация» осталась бы заглушкой")
+
+    # Константы без пары в таблицах сверки - выдуманный текст (§8).
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", view_text)
+    known = (set(SYNC_JS_TEXTS) | set(SYNC_HTML_TEXTS) | SYNC_NON_TEXT_NAMES)
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"sync_view.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (канон app.js/index.html) - клиент "
+                        "выдумал текст синхронизации (§8)")
+    return problems
+
+
+# -- первый запуск (W6): AUP-диалог и оверлей первого хранилища -------------------
+
+FIRST_RUN_FILE = LIB / "first_run.dart"
+
+# Тексты канона из ui_src/app.js: boot-диалог правил (4911-4923) и его отклики.
+AUP_JS_TEXTS = {
+    "kAupTitle": "Правила использования",
+    "kAupText": (
+        "Участие в mesh и функция relay работают в рамках документа\n"
+        "docs/ACCEPTABLE_USE.md (лежит рядом с программой): контент - "
+        "только ваши права, передача - другим лицам, relay - opt-in "
+        "с квотами.\n\nБез принятия правил функции mesh/relay не включаются."
+    ),
+    "kAupAccepted": "Правила приняты - спасибо",
+    "kAupDenied": "Правила не приняты - mesh/relay остаются выключенными",
+}
+
+# Тексты разметки диалога правил (ui_src/index.html:611-629).
+AUP_HTML_TEXTS = {
+    "kAupTitle": "Правила использования",
+    "kAupCheck": "Правила использования приняты",
+    "kAupAccept": "Принять",
+    "kAupDecline": "Отклонить",
+}
+
+# Тексты оверлея первого хранилища (ui_src/index.html:645-669); разметка
+# <b> снимается перед сверкой - канон несёт её только для выделения.
+WIZARD_HTML_TEXTS = {
+    "kWizardTitle": "Где хранить видео?",
+    "kWizardText": (
+        "Omnistash индексирует и скачивает в папки-хранилища. Укажите первую: "
+        "позже можно добавить ещё (внешний диск, сетевой шар) и выбрать, куда "
+        "качать, при каждой загрузке."
+    ),
+    "kWizardMuted": (
+        "Папку можно сменить в любой момент в настройках; смена пути не "
+        "перекачивает файлы."
+    ),
+    "kWizardAdd": "Добавить папку",
+    "kWizardLater": "Настроить позже",
+}
+
+# Подписи поля пути живут атрибутами (placeholder/aria-label), поэтому
+# сверяются с разметкой как есть, а не со снятыми тегами.
+WIZARD_HTML_ATTRS = {
+    "kWizardPathLabel": "Путь папки хранилища",
+    "kWizardPathHint": "путь папки хранилища…",
+}
+
+
+def first_run_problems(first_run_text: str | None = None,
+                       app_text: str | None = None) -> list[str]:
+    """Первый запуск (W6) сверен с каноном: AUP-диалог и оверлей хранилища.
+
+    Диалог правил спрашивается по legal_state (aup_accepted_at пуст), галка
+    обязательна, вход ведёт на отказ (§3.8: Escape/крестик ничего не пишут),
+    принятие - `legal_accept {aup, first_send}` под queue (app/http/scopes.py)
+    и больше не повторяется; оверлей хранилища спрашивается только по
+    прочитанному пустому storages_list, путь пишется текстом, добавление -
+    `storage_add {path}` под sources, «Настроить позже» скрывает его на сессию.
+    Тексты - строки app.js и index.html, не выдуманные клиентом."""
+    if first_run_text is None:
+        if not FIRST_RUN_FILE.is_file():
+            return ["first_run.dart не построен: первый запуск (W6) "
+                    "отсутствует - правила и первое хранилище не спрашиваются"]
+        first_run_text = FIRST_RUN_FILE.read_text(encoding="utf-8")
+    if app_text is None:
+        app_text = APP_FILE.read_text(encoding="utf-8")
+    js_text = JS.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    html_flat = re.sub(r"\s+", " ", HTML.read_text(encoding="utf-8"))
+    html_plain = re.sub(r"<[^>]+>", "", html_flat)
+    problems: list[str] = []
+
+    for name, needle in AUP_JS_TEXTS.items():
+        if needle not in flat:
+            problems.append(f"ui_src/app.js не содержит текст {needle!r} "
+                            f"(константа {name}) - сверка AUP-диалога потеряла "
+                            "источник канона")
+            continue
+        if dart_text_constant(first_run_text, name, "first_run.dart") != needle:
+            problems.append(f"first_run.dart: {name} != канон app.js ({needle!r}) "
+                            "- правила названы словами, которых канон не знает")
+
+    for table, source in ((AUP_HTML_TEXTS, html_flat),
+                          (WIZARD_HTML_TEXTS, html_plain),
+                          (WIZARD_HTML_ATTRS, html_flat)):
+        for name, needle in table.items():
+            if needle not in source:
+                problems.append(f"ui_src/index.html не содержит текст {needle!r} "
+                                f"(константа {name}) - сверка первого запуска "
+                                "потеряла источник канона")
+                continue
+            if dart_text_constant(first_run_text, name, "first_run.dart") != needle:
+                problems.append(f"first_run.dart: {name} != канон index.html "
+                                f"({needle!r}) - оверлей назван другими словами")
+
+    # Права целей: legal_accept, storage_add и чтение списка хранилищ.
+    for target, const in (("legal_accept", "kAupScope"),
+                          ("storage_add", "kWizardScope"),
+                          ("storages_list", "kWizardReadScope")):
+        required = scopes.scope_for(target)
+        got = dart_text_constant(first_run_text, const, "first_run.dart")
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - первый "
+                            "запуск шлёт цель, которой нет на сервере")
+        elif required != got:
+            problems.append(f"цель {target}: право {got!r} != SCOPE_OF "
+                            f"{required!r} - вызов ушёл бы без подписанного права")
+
+    # Механизм диалога §3.8: вход на отказ, галка до принятия, без крестика.
+    if "exitName: 'decline'" not in first_run_text:
+        problems.append("first_run.dart: диалог правил не ведёт вход на отказ - "
+                        "Enter принял бы согласие (§3.8)")
+    if not re.search(r"onPressed:\s*checked\s*\?", first_run_text):
+        problems.append("first_run.dart: «Принять» не держится disabled до "
+                        "галки - согласие принялось бы молча (§3.8)")
+    if "showExitIcon: false" not in first_run_text:
+        problems.append("first_run.dart: у диалога правил есть крестик, а канон "
+                        "legalDialog его не рисует - выход один, «Отклонить»")
+    if "exitName: 'later'" not in first_run_text:
+        problems.append("first_run.dart: оверлей хранилища не ведёт вход на "
+                        "«Настроить позже» - Escape не закрыл бы его (§3.8)")
+
+    # Оболочка: чтение legal_state, отказ ничего не пишет, принятие - под
+    # правом queue и один раз.
+    if "call('legal_state'" not in app_text:
+        problems.append("app.dart не читает legal_state - правила спрашивались "
+                        "бы из локальной памяти, а не факта сервера")
+    ask_body = _dart_body(app_text, "_askAup", "app.dart")
+    if "if (_aupAsked) return;" not in ask_body:
+        problems.append("app.dart: _askAup не помнит, что вопрос задан - диалог "
+                        "правил повторялся бы")
+    denied_at = ask_body.find("kAupDenied")
+    accept_at = ask_body.find("_acceptAup()")
+    if ("accepted != true" not in ask_body or denied_at < 0 or accept_at < 0
+            or denied_at > accept_at):
+        problems.append("app.dart: отказ не отделён от принятия - Escape/крестик "
+                        "могли бы записать согласие (§3.8)")
+    accept_body = _dart_body(app_text, "_acceptAup", "app.dart")
+    if "'legal_accept'" not in accept_body:
+        problems.append("app.dart: принятие не регистрируется legal_accept")
+    if "{'aup': true, 'first_send': true}" not in accept_body:
+        problems.append("app.dart: legal_accept не той формы - канон фиксирует "
+                        "{aup, first_send} (app/legal.py)")
+    if "access.has(kAupScope)" not in accept_body:
+        problems.append("app.dart: право queue не подписано до legal_accept (§4)")
+
+    # Оболочка: список хранилищ, оверлей только по прочитанному пустому,
+    # путь текстом и storage_add {path} под sources.
+    if "call('storages_list'" not in app_text:
+        problems.append("app.dart не читает storages_list - оверлей первого "
+                        "хранилища решался бы без списка")
+    wizard_body = _dart_body(app_text, "_maybeWizard", "app.dart")
+    if "_storagesDismissed = true" not in wizard_body:
+        problems.append("app.dart: «Настроить позже» не скрывает оверлей на "
+                        "сессию - он возвращался бы каждым тиком")
+    add_body = _dart_body(app_text, "_addStorage", "app.dart")
+    if "'storage_add'" not in add_body or "{'path': path}" not in add_body:
+        problems.append("app.dart: добавление папки не шлёт storage_add {path} - "
+                        "сервер не понял бы, что добавить")
+    if "access.has(kWizardScope)" not in add_body:
+        problems.append("app.dart: право sources не подписано до storage_add (§4)")
+
+    # Константы без пары в таблицах сверки - выдуманный текст (§8).
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", first_run_text)
+    known = (set(AUP_JS_TEXTS) | set(AUP_HTML_TEXTS) | set(WIZARD_HTML_TEXTS)
+             | set(WIZARD_HTML_ATTRS)
+             | {"kAupScope", "kWizardScope", "kWizardReadScope",
+                "kAupRightsPending"})
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"first_run.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (канон app.js/index.html) - клиент "
+                        "выдумал текст первого запуска (§8)")
+    return problems
+
+
 # -- нативные цели окна (W6): путь журнала и запрет HTTP ------------------------
 
 NATIVE_FILE = LIB / "native.dart"
@@ -5011,6 +5556,8 @@ def problems() -> list[str]:
     out += account_problems()
     out += refresh_problems()
     out += queue_problems()
+    out += sync_problems()
+    out += first_run_problems()
     out += native_problems()
     out += peers_problems()
     out += sas_problems()
@@ -5115,7 +5662,13 @@ def main(argv: list[str]) -> int:
           "app/mesh/sas.py (форматы и подписи, формы/цвета иконок по индексам, "
           "проводка trust_sas_begin {addr, method} и trust_sas_confirm {pubkey} "
           "под mesh, отмена не подтверждает); остатков нет: капшоны и список "
-          "непостроенных целей пусты (§8)")
+          "непостроенных целей пусты (§8); вкладка синхронизации (W6): подписей "
+          f"{len(SYNC_JS_TEXTS) + len(SYNC_HTML_TEXTS)} сверено с каноном, целей "
+          f"{len(SYNC_TARGETS)} под sources, поля источников/хода/журнала/"
+          "расписания сверены с app/api/queue_sync.py, app/repo.py и "
+          "app/schedule.py, непрочитанное названо; первый запуск (W6): диалог "
+          "AUP и оверлей хранилища сверены с app.js/index.html, legal_accept "
+          "под queue, storage_add под sources")
     return 0
 
 

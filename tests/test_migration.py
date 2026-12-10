@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 from app import db as db_mod
+from app import repo
 
 
 class MigrationCase(unittest.TestCase):
@@ -301,6 +302,106 @@ class TestAudioIndexV13(unittest.TestCase):
         db_mod._migrate_v13(database.conn)        # повтор не должен мешать
         self.assertIsNotNone(self.index_sql(database.conn, "videos_audio_idx"))
         self.assertIsNone(self.index_sql(database.conn, "videos_media_idx"))
+
+
+class TestLibrariesV15(unittest.TestCase):
+    """Миграция v15: таблица медиатек на старой базе.
+
+    Шаг только добавляет таблицу - старая база после него обязана видеть
+    всё как раньше: строки videos/files целы, FTS отвечает, список
+    библиотеки читается тем же list_videos. Плюс ограничения самой
+    libraries (preset CHECK, UNIQUE(name)) и идемпотентность повтора.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "v14.db"
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        for step in db_mod.MIGRATIONS[:-1]:       # всё до v15
+            step(conn)
+        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        conn.execute(
+            "INSERT INTO videos (key, platform, remote_id, title, status, "
+            "first_seen_at, updated_at) VALUES "
+            "('youtube:old1','youtube','old1','Старое видео','downloaded',"
+            "'t','t')")
+        conn.execute(
+            "INSERT INTO files (video_id, kind, path, size) VALUES "
+            "(1,'video','D:\\\\lib\\\\old.mp4',10)")
+        conn.commit()
+        conn.close()
+
+    def open_db(self):
+        database = db_mod.Database(self.path)
+        self.addCleanup(database.close)
+        return database
+
+    def test_libraries_table_appears(self):
+        database = self.open_db()
+        self.assertTrue(db_mod._table_exists(database.conn, "libraries"))
+        self.assertEqual(
+            {"id", "name", "preset", "filter_json", "sort_json", "position",
+             "created_at", "updated_at"},
+            db_mod._columns(database.conn, "libraries"))
+        self.assertEqual(
+            int(database.conn.execute("PRAGMA user_version").fetchone()[0]),
+            len(db_mod.MIGRATIONS))
+
+    def test_old_base_sees_everything_as_before(self):
+        database = self.open_db()
+        conn = database.conn
+        row = conn.execute(
+            "SELECT title, status FROM videos WHERE remote_id='old1'"
+        ).fetchone()
+        self.assertEqual(row["title"], "Старое видео")
+        self.assertEqual(row["status"], "downloaded")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM files").fetchone()["n"], 1)
+        # Прежний путь чтения списка работает, как до v15.
+        got = repo.list_videos(conn)
+        self.assertEqual(got["total"], 1)
+        self.assertEqual(got["rows"][0]["title"], "Старое видео")
+        # FTS пережил шаг.
+        hits = conn.execute(
+            "SELECT COUNT(*) n FROM videos_fts "
+            "WHERE videos_fts MATCH 'Старое'").fetchone()["n"]
+        self.assertEqual(hits, 1)
+
+    def test_library_row_defaults_and_constraints(self):
+        database = self.open_db()
+        conn = database.conn
+        conn.execute(
+            "INSERT INTO libraries (name, filter_json, created_at, updated_at) "
+            "VALUES ('Музыка', '{\"version\":1,\"rules\":[]}', 't', 't')")
+        row = conn.execute(
+            "SELECT preset, position, sort_json FROM libraries").fetchone()
+        self.assertEqual(row["preset"], "mixed")     # DEFAULT
+        self.assertEqual(row["position"], 0)
+        self.assertIsNone(row["sort_json"])
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO libraries (name, filter_json, created_at, "
+                "updated_at) VALUES ('Музыка', '{}', 't', 't')")  # UNIQUE(name)
+        # Принятое решение, не случайность: 'movies' - канон пресета
+        # (конвенция Jellyfin), 'films' CHECK отвергает осознанно.
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO libraries (name, preset, filter_json, created_at, "
+                "updated_at) VALUES ('Кино', 'films', '{}', 't', 't')")  # CHECK
+        conn.execute(
+            "INSERT INTO libraries (name, preset, filter_json, created_at, "
+            "updated_at) VALUES ('Кино', 'movies', '{}', 't', 't')")
+
+    def test_second_run_is_safe(self):
+        db_mod.Database(self.path).close()
+        database = self.open_db()
+        db_mod._migrate_v15(database.conn)        # повтор не должен мешать
+        self.assertTrue(db_mod._table_exists(database.conn, "libraries"))
+        self.assertEqual(database.conn.execute(
+            "SELECT COUNT(*) n FROM libraries").fetchone()["n"], 0)
 
 
 if __name__ == "__main__":

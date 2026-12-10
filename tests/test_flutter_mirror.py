@@ -323,8 +323,7 @@ class FlutterMirrorTest(unittest.TestCase):
                       "схема не имеет sort_dir - сохранение порядка пишет в никуда")
 
     def test_tabs_match_js_and_stubs_name_the_wave(self):
-        """Порядок табов - TAB_RU; заглушки покрывают unbuilt вкладки и
-        называют волну; построенная Библиотека заглушки не имеет."""
+        """Порядок табов - TAB_RU; все вкладки построены, заглушек нет."""
         tabs_text = (mirror.LIB / "tabs.dart").read_text(encoding="utf-8")
         self.assertEqual(mirror.dart_tab_labels(tabs_text),
                          mirror.js_tab_labels(),
@@ -333,20 +332,13 @@ class FlutterMirrorTest(unittest.TestCase):
         stubs = mirror.dart_tab_stubs(tabs_text)
         labels = mirror.dart_tab_labels(tabs_text)
         built = mirror.dart_tab_built(tabs_text)
-        self.assertEqual(built, ["Библиотека", "Очередь", "Настройки"],
-                         "построенные вкладки не названы: Библиотека (W2), "
-                         "Очередь (W6) и Настройки (W3 шаг 1)")
-        self.assertEqual(sorted(stubs), sorted(set(labels) - set(built)),
-                         "заглушки не покрывают все не построенные вкладки")
+        self.assertEqual(built, labels,
+                         "не все вкладки названы построенными: Библиотека (W2), "
+                         "Синхронизация и Очередь (W6), Настройки (W3 шаг 1)")
+        self.assertEqual(stubs, {},
+                         "заглушки остались под построенными вкладками")
         self.assertNotIn(labels[0], stubs,
                          "построенная Библиотека (W2) имеет заглушку - она прячет экран")
-        self.assertNotIn("Очередь", stubs,
-                         "построенная очередь (W6) имеет заглушку - она прячет панель")
-        self.assertNotIn("Настройки", stubs,
-                         "построенные настройки (W3 шаг 1) имеют заглушку")
-        for label, text in stubs.items():
-            self.assertRegex(text, r"волна W\d",
-                             f"заглушка {label} не называет волну")
 
     # -- взрослая вкладка (W6-параллель) ----------------------------------------
 
@@ -534,8 +526,11 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_stub_without_wave_is_named(self):
         tabs_text = (mirror.LIB / "tabs.dart").read_text(encoding="utf-8")
-        broken = tabs_text.replace("не построен: волна W3",
-                                   "не построен: когда-нибудь")
+        broken = tabs_text.replace(
+            "const Map<String, String> kTabStubs = <String, String>{};",
+            "const Map<String, String> kTabStubs = <String, String>{\n"
+            "  'Синхронизация': 'Экран синхронизации не построен: когда-нибудь',\n"
+            "};")
         problems = mirror.tabs_problems(broken)
         self.assertTrue(any("не называет волну" in line for line in problems),
                         f"заглушка без волны не названа: {problems}")
@@ -543,11 +538,10 @@ class FlutterMirrorTest(unittest.TestCase):
     def test_built_tab_with_stub_is_named(self):
         tabs_text = (mirror.LIB / "tabs.dart").read_text(encoding="utf-8")
         broken = tabs_text.replace(
-            "const Map<String, String> kTabStubs = <String, String>{\n"
-            "  'Синхронизация':",
+            "const Map<String, String> kTabStubs = <String, String>{};",
             "const Map<String, String> kTabStubs = <String, String>{\n"
             "  'Библиотека': 'Экран библиотеки не построен: волна W2',\n"
-            "  'Синхронизация':")
+            "};")
         problems = mirror.tabs_problems(broken)
         self.assertTrue(any("Библиотека" in line and "заглушку" in line
                             for line in problems),
@@ -680,6 +674,7 @@ class FlutterMirrorTest(unittest.TestCase):
                      "storages_card.dart", "ffmpeg_card.dart",
                      "account_card.dart", "refresh_card.dart",
                      "peers_card.dart", "sas_panel.dart", "queue_view.dart",
+                     "sync_view.dart", "first_run.dart",
                      "native.dart", "media_access.dart", "player_screen.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
@@ -2656,6 +2651,192 @@ class PeersMirrorTest(unittest.TestCase):
                             for line in problems), problems)
         self.assertTrue(any("одновременно" in line
                             for line in mirror.settings_problems(broken)), problems)
+
+
+class SyncMirrorTest(unittest.TestCase):
+    """Вкладка «Синхронизация» (W6): строки источников, расписание, ход, итог
+    и журнал - из poll; цели sync_start/sync_stop под sources (SCOPE_OF),
+    право подписано до запроса, поля существуют у бэкенда, непрочитанное
+    названо источником, вкладка встроена в табы вместо заглушки."""
+
+    def setUp(self) -> None:
+        self.view = mirror.SYNC_FILE.read_text(encoding="utf-8")
+        self.tabs = mirror.TABS_FILE.read_text(encoding="utf-8")
+
+    def test_sync_view_matches_canonical(self):
+        self.assertEqual(mirror.sync_problems(), [], mirror.sync_problems())
+        flat = mirror.js_flat(mirror.JS.read_text(encoding="utf-8"))
+        html = re.sub(r"\s+", " ", mirror.HTML.read_text(encoding="utf-8"))
+        for name, needle in mirror.SYNC_JS_TEXTS.items():
+            self.assertIn(needle, flat, f"канон app.js потерял текст {needle!r}")
+            self.assertEqual(mirror.dart_text_constant(self.view, name, "sync_view.dart"),
+                             needle, f"{name} != канон app.js")
+        for name, needle in mirror.SYNC_HTML_TEXTS.items():
+            self.assertIn(needle, html, f"канон index.html потерял текст {needle!r}")
+            self.assertEqual(mirror.dart_text_constant(self.view, name, "sync_view.dart"),
+                             needle, f"{name} != канон index.html")
+        scope = mirror.dart_text_constant(self.view, "kSyncScope", "sync_view.dart")
+        for target in mirror.SYNC_TARGETS:
+            self.assertEqual(scopes.scope_for(target), scope, target)
+        state_body = mirror._dart_body(self.view, "_readState", "sync_view.dart")
+        for needle in ("'poll'", "res['sources']", "res['runs']", "res['sync']",
+                       "res['schedule']"):
+            self.assertIn(needle, state_body, "поле канона не читается из poll")
+        self.assertIn("Duration(milliseconds: kPollIntervalMs)", self.view)
+        self.assertIn("import 'sync_view.dart'", self.tabs)
+        self.assertIn("SyncHome(", self.tabs)
+
+    def test_sync_stage_titles_match_canon(self):
+        stages = mirror._dart_map(self.view, "kSyncStages", "sync_view.dart")
+        block = re.search(r"var STAGE_TITLES = \{(.*?)\};",
+                          mirror.JS.read_text(encoding="utf-8"), flags=re.S)
+        self.assertIsNotNone(block, "канон потерял STAGE_TITLES")
+        self.assertEqual(stages, dict(re.findall(r'([a-z_]+):\s*"([^"]*)"',
+                                                block.group(1))),
+                         "этапы записи разошлись со словарём канона")
+
+    def test_sync_text_drift_is_named(self):
+        broken = _patch(self.view, "const String kSyncAll = 'Актуализировать';",
+                        "const String kSyncAll = 'Синхронизировать';")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("kSyncAll" in line for line in problems), problems)
+
+    def test_invented_sync_text_is_named(self):
+        broken = self.view + ("\nconst String kSyncWaitingNote = "
+                              "'ждём ответа площадки';\n")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("kSyncWaitingNote" in line and "пары" in line
+                            for line in problems), problems)
+
+    def test_sync_scope_drift_is_named(self):
+        broken = _patch(self.view, "const String kSyncScope = 'sources';",
+                        "const String kSyncScope = 'server_config';")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("SCOPE_OF" in line for line in problems), problems)
+
+    def test_gate_missing_before_target_is_named(self):
+        broken = _patch(self.view,
+                        "  Future<void> _start() async {\n"
+                        "    if (!await _gate()) return;",
+                        "  Future<void> _start() async {")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("_start" in line and "_gate" in line
+                            for line in problems), problems)
+
+    def test_source_id_lost_is_named(self):
+        broken = _patch(self.view,
+                        "'sync_start', <String, Object?>{'source_id': id});",
+                        "'sync_start', null);")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("source_id" in line for line in problems), problems)
+
+    def test_invented_sync_field_is_named(self):
+        broken = _patch(self.view, "sync['meta_active']", "sync['meta_phase']")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("поля sync" in line for line in problems), problems)
+
+    def test_invented_fetch_field_is_named(self):
+        broken = _patch(self.view, "fetch['got']", "fetch['received']")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("поля fetch" in line for line in problems), problems)
+
+    def test_invented_stage_field_is_named(self):
+        broken = _patch(self.view, "stage['current']", "stage['position']")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("поля stage" in line for line in problems), problems)
+
+    def test_invented_meta_field_is_named(self):
+        broken = _patch(self.view, "m['done']", "m['processed']")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("поля meta" in line for line in problems), problems)
+
+    def test_unknown_schedule_task_is_named(self):
+        broken = _patch(self.view, "sched['scan']", "sched['rescan']")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("задачи расписания" in line for line in problems),
+                        problems)
+
+    def test_pending_promises_empty_is_named(self):
+        broken = _patch(self.view,
+                        "const String kSourcesPending =\n"
+                        "    'источники не прочитаны - список пуст до ответа сервера "
+                        "(poll поле sources)';",
+                        "const String kSourcesPending = 'Источников пока нет.';")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("обещает" in line for line in problems), problems)
+
+    def test_tabs_embedding_missing_is_named(self):
+        broken = _patch(self.tabs, "import 'sync_view.dart';", "")
+        problems = mirror.sync_problems(tabs_text=broken)
+        self.assertTrue(any("не импортирует sync_view.dart" in line
+                            for line in problems), problems)
+
+
+class FirstRunMirrorTest(unittest.TestCase):
+    """Первый запуск (W6): AUP-диалог по legal_state с обязательной галкой и
+    входом на отказ (§3.8), принятие legal_accept {aup, first_send} под queue;
+    оверлей хранилища по прочитанному пустому storages_list, path текстом,
+    storage_add {path} под sources, «Настроить позже» - на сессию."""
+
+    def setUp(self) -> None:
+        self.view = mirror.FIRST_RUN_FILE.read_text(encoding="utf-8")
+        self.app = mirror.APP_FILE.read_text(encoding="utf-8")
+
+    def test_first_run_matches_canonical(self):
+        self.assertEqual(mirror.first_run_problems(), [],
+                         mirror.first_run_problems())
+        flat = mirror.js_flat(mirror.JS.read_text(encoding="utf-8"))
+        for name, needle in mirror.AUP_JS_TEXTS.items():
+            self.assertIn(needle, flat, f"канон app.js потерял текст {needle!r}")
+            self.assertEqual(mirror.dart_text_constant(self.view, name,
+                                                       "first_run.dart"),
+                             needle, f"{name} != канон")
+        for target, const in (("legal_accept", "kAupScope"),
+                              ("storage_add", "kWizardScope"),
+                              ("storages_list", "kWizardReadScope")):
+            self.assertEqual(scopes.scope_for(target),
+                             mirror.dart_text_constant(self.view, const,
+                                                       "first_run.dart"), target)
+        accept_body = mirror._dart_body(self.app, "_acceptAup", "app.dart")
+        self.assertIn("{'aup': true, 'first_send': true}", accept_body)
+        self.assertIn("access.has(kAupScope)", accept_body)
+
+    def test_aup_accept_without_check_is_named(self):
+        broken = _patch(
+            self.view,
+            "onPressed: checked ? () => Navigator.pop(context, true) : null,",
+            "onPressed: () => Navigator.pop(context, true),")
+        problems = mirror.first_run_problems(first_run_text=broken)
+        self.assertTrue(any("disabled до" in line for line in problems), problems)
+
+    def test_aup_decline_branch_lost_is_named(self):
+        broken = _patch(self.app, "if (accepted != true) {", "if (false) {")
+        problems = mirror.first_run_problems(app_text=broken)
+        self.assertTrue(any("отказ не отделён" in line for line in problems), problems)
+
+    def test_aup_accept_form_drift_is_named(self):
+        broken = _patch(self.app, "{'aup': true, 'first_send': true}",
+                        "{'aup': true}")
+        problems = mirror.first_run_problems(app_text=broken)
+        self.assertTrue(any("legal_accept" in line for line in problems), problems)
+
+    def test_wizard_add_form_drift_is_named(self):
+        broken = _patch(self.app, "{'path': path}", "{'folder': path}")
+        problems = mirror.first_run_problems(app_text=broken)
+        self.assertTrue(any("storage_add" in line for line in problems), problems)
+
+    def test_wizard_later_not_dismissing_is_named(self):
+        broken = _patch(self.app, "_storagesDismissed = true",
+                        "_storagesDismissed = false")
+        problems = mirror.first_run_problems(app_text=broken)
+        self.assertTrue(any("Настроить позже" in line for line in problems),
+                        problems)
+
+    def test_aup_text_drift_is_named(self):
+        broken = _patch(self.view, "const String kAupAccept = 'Принять';",
+                        "const String kAupAccept = 'Согласен';")
+        problems = mirror.first_run_problems(first_run_text=broken)
+        self.assertTrue(any("kAupAccept" in line for line in problems), problems)
 
 
 if __name__ == "__main__":

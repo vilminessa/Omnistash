@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
+import 'package:omnistash_ui/first_run.dart' show kWizardLater;
 import 'package:omnistash_ui/library_view.dart';
 import 'package:omnistash_ui/player_screen.dart';
 import 'package:omnistash_ui/video_card.dart';
@@ -61,6 +62,13 @@ Future<void> _openCard(WidgetTester tester, FakeFacade facade, FakeOpener opener
         : () async => (engine: engine, textureId: null),
   ));
   await _pump(tester);
+  // Пустой список хранилищ поднимает оверлей первого запуска («Где хранить
+  // видео?») - он модальный, поэтому список под ним не нажать: сначала
+  // «Настроить позже» (тест про карточку, а не про оверлей).
+  if (find.text(kWizardLater).evaluate().isNotEmpty) {
+    await tester.tap(find.text(kWizardLater));
+    await _pump(tester);
+  }
   await tester.tap(find.text('Клип 7'));
   await tester.pump();
   await tester.pump(kDoubleTapTimeout);
@@ -412,6 +420,9 @@ void main() {
 
     final noStorages = FakeFacade(
       total: 1,
+      // Пустой список хранилищ - предмет проверки: оверлей первого запуска
+      // закрывает helper, карточка называет канонный текст.
+      storages: const <Map<String, Object?>>[],
       video: videoFixture(7, status: 'known', label: 'в индексе'),
       pages: <List<Map<String, Object?>>>[
         <Map<String, Object?>>[row(7)],

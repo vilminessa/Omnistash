@@ -11,6 +11,7 @@ import 'package:omnistash_ui/refresh_card.dart';
 import 'package:omnistash_ui/settings.dart';
 import 'package:omnistash_ui/serve_card.dart';
 import 'package:omnistash_ui/storages_card.dart';
+import 'package:omnistash_ui/sync_view.dart';
 import 'package:omnistash_ui/tabs.dart';
 
 import 'fake_facade.dart';
@@ -52,7 +53,7 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('заглушки называют волну и не притворяются пустым экраном',
+  testWidgets('вкладки называют построенные экраны и не притворяются пустыми',
       (tester) async {
     final facade = FakeFacade(total: 1, pages: <List<Map<String, Object?>>>[
       <Map<String, Object?>>[row(0)],
@@ -73,11 +74,12 @@ void main() {
 
     await tester.tap(find.text('Синхронизация'));
     await _pump(tester);
-    expect(find.textContaining('не построен: волна W3'), findsOneWidget,
-        reason: 'синхронизация не названа волной W3 (mesh, участники, юр-гейты)');
-    expect(find.textContaining('не построенный экран, а не пустой журнал'),
-        findsOneWidget,
-        reason: 'заглушка синхронизации выглядит как пустой журнал - это ложь');
+    expect(find.byType(SyncHome), findsOneWidget,
+        reason: 'вкладка синхронизации не построена: заглушка вместо панели W6');
+    expect(find.text(kSourcesEmpty), findsOneWidget,
+        reason: 'пустой список источников канона не назван: экран молчит');
+    expect(find.textContaining('не построен'), findsNothing,
+        reason: 'заглушка рисуется на построенной вкладке синхронизации');
 
     await tester.tap(find.text('Настройки'));
     await _pump(tester);
