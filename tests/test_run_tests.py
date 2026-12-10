@@ -54,6 +54,14 @@ class TestRunnerSelection(unittest.TestCase):
         self.assertIn("не найдено", str(ctx.exception),
                       "несуществующий модуль не назван причиной отказа")
 
+    def test_module_timeout_keeps_hangs_catchable(self):
+        self.assertEqual(RUNNER.timeout_for("test_legal_gates"), 900.0,
+                         "медленный модуль снова упрётся в общий дефолт")
+        self.assertEqual(RUNNER.timeout_for("test_i18n"), RUNNER.DEFAULT_TIMEOUT,
+                         "остальные модули должны остаться на строгом пределе")
+        self.assertEqual(RUNNER.timeout_for("test_legal_gates", 60.0), 60.0,
+                         "явный --timeout должен главнее карты")
+
     def test_jobs_are_honest(self):
         self.assertEqual(RUNNER.jobs(1), 1)
         self.assertGreaterEqual(RUNNER.jobs(None), 1)

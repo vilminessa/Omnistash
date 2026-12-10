@@ -103,6 +103,15 @@
     интервал числом, заглушка хода, обещающая «Метаданные обновлены», подпись
     без источника poll, потерянная цель остановки, потерянная встройка и
     вернувшаяся заглушка метаданных - каждый назван отказом.
+  * операции с диском (W6): подписи переупаковки/переноса/сверки и дубликатов
+    сверены со строками app.js/index.html, цели и права - с SCOPE_OF, формы
+    тел - с app/api/transfer.py, verify.py и app/gui.py, поля poll - со
+    снимками gui.py, разрушительные шаги - через подтверждение §3.8,
+    непрочитанное названо источником; переименованный текст, выдуманная
+    константа, сменённое право, потерянная цель или ключ тела, выдуманное
+    поле poll, цель до гейта права, потерянное подтверждение, дублированный
+    отказ бэка, обещающая итог подпись непрочитанного и потерянная встройка
+    дают отказ с текстом.
 """
 
 import pathlib
@@ -855,7 +864,8 @@ class FlutterMirrorTest(unittest.TestCase):
         # на шаге W3b шаг 3, ffmpeg_card.dart - на шаге W3b шаг 4,
         # на шаге W3b шаг 5 (`account_card.dart`), метаданные с площадки -
         # на шаге W3b шаг 6 (`refresh_card.dart`), участники - на шаге
-        # W3c шаг 1 (`peers_card.dart`).
+        # W3c шаг 1 (`peers_card.dart`), операции с диском - на шаге W6
+        # (`repack_dialog.dart`, `migrate_dialog.dart`, `dedupe_dialog.dart`).
         for name in ("video_card.dart", "access.dart", "player.dart",
                      "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
                      "tiles.dart", "settings.dart", "serve_card.dart",
@@ -865,7 +875,8 @@ class FlutterMirrorTest(unittest.TestCase):
                      "sync_view.dart", "first_run.dart",
                      "native.dart", "media_access.dart", "player_screen.dart",
                      "library_tree.dart", "add_flow.dart",
-                     "library_filter.dart"):
+                     "library_filter.dart", "repack_dialog.dart",
+                     "migrate_dialog.dart", "dedupe_dialog.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -3181,6 +3192,127 @@ class L10nMirrorTest(unittest.TestCase):
         finally:
             mirror.L10N_CONSUMED["tabs.dart"] = saved
         self.assertTrue(any("notAGetter" in line for line in problems), problems)
+
+
+class DiskOpsMirrorTest(unittest.TestCase):
+    """Операции с диском (W6): переупаковка, перенос, сверка и дубликаты -
+    подписи из app.js/index.html, цели и права из SCOPE_OF, формы тел из
+    app/api/transfer.py, verify.py и app/gui.py, поля poll из снимков
+    gui.py, разрушительные шаги через подтверждение §3.8, непрочитанное
+    названо источником."""
+
+    def setUp(self) -> None:
+        self.repack = mirror.REPACK_FILE.read_text(encoding="utf-8")
+        self.migrate = mirror.MIGRATE_FILE.read_text(encoding="utf-8")
+        self.dedupe = mirror.DEDUPE_FILE.read_text(encoding="utf-8")
+        self.library = (mirror.LIB / "library_view.dart").read_text(
+            encoding="utf-8")
+
+    def test_disk_ops_match_canonical(self):
+        self.assertEqual(mirror.disk_ops_problems(), [],
+                         mirror.disk_ops_problems())
+
+    def test_renamed_canon_text_is_named(self):
+        broken = _patch(self.migrate, "const String kMigrateStartPrefix = "
+                        "'Начать перенос (';",
+                        "const String kMigrateStartPrefix = "
+                        "'Продолжить перенос (';")
+        problems = mirror.disk_ops_problems(migrate_text=broken)
+        self.assertTrue(any("kMigrateStartPrefix" in line for line in problems),
+                        problems)
+
+    def test_invented_disk_text_is_named(self):
+        broken = self.repack + ("\nconst String kDiskInvented = "
+                                "'новая подпись';\n")
+        problems = mirror.disk_ops_problems(repack_text=broken)
+        self.assertTrue(any("kDiskInvented" in line and "пары" in line
+                            for line in problems), problems)
+
+    def test_disk_scope_drift_is_named(self):
+        broken = _patch(self.repack, "const String kRepackScope = 'sources';",
+                        "const String kRepackScope = 'read';")
+        problems = mirror.disk_ops_problems(repack_text=broken)
+        self.assertTrue(any("SCOPE_OF" in line for line in problems), problems)
+
+    def test_lost_target_is_named(self):
+        broken = _patch(self.migrate, "await _send('migrate_stop', null);",
+                        "await _send('migrate_pause', null);")
+        problems = mirror.disk_ops_problems(migrate_text=broken)
+        self.assertTrue(any("migrate_stop" in line for line in problems),
+                        problems)
+
+    def test_invented_request_key_is_named(self):
+        broken = _patch(self.migrate,
+                        "'target_storage_id': _target,",
+                        "'storage_id': _target,")
+        problems = mirror.disk_ops_problems(migrate_text=broken)
+        self.assertTrue(any("target_storage_id" in line for line in problems),
+                        problems)
+
+    def test_invented_poll_field_is_named(self):
+        broken = _patch(self.dedupe, "verify['broken_total']",
+                        "verify['broken_count']")
+        problems = mirror.disk_ops_problems(dedupe_text=broken)
+        self.assertTrue(any("поля" in line and "broken_count" in line
+                            for line in problems), problems)
+
+    def test_start_before_gate_is_named(self):
+        broken = _patch(self.dedupe,
+                        "  Future<void> _startVerify() async {\n"
+                        "    if (!_gate(kVerifyScope)) return;\n"
+                        "    await _send('verify_start', _request());",
+                        "  Future<void> _startVerify() async {\n"
+                        "    await _send('verify_start', _request());")
+        problems = mirror.disk_ops_problems(dedupe_text=broken)
+        self.assertTrue(any("гейт" in line for line in problems), problems)
+
+    def test_lost_confirm_guard_is_named(self):
+        broken = _patch(self.migrate,
+                        "    if (accepted != true) return;",
+                        "    if (!mounted) return;")
+        problems = mirror.disk_ops_problems(migrate_text=broken)
+        self.assertTrue(any("не отличает отказ" in line for line in problems),
+                        problems)
+
+    def test_duplicated_backend_refusal_is_named(self):
+        broken = self.dedupe + (
+            "\nconst String kDiskDupRefusal = 'Проверка уже идёт';\n")
+        problems = mirror.disk_ops_problems(dedupe_text=broken)
+        self.assertTrue(any("дублирует отказ" in line for line in problems),
+                        problems)
+
+    def test_pending_promising_finish_is_named(self):
+        broken = _patch(self.dedupe,
+                        "const String kVerifyPendingState = 'проверка не "
+                        "прочитана - состояние пусто до '\n    'ответа сервера "
+                        "(poll поле verify)';",
+                        "const String kVerifyPendingState = "
+                        "'проверка завершена - битых нет';")
+        problems = mirror.disk_ops_problems(dedupe_text=broken)
+        self.assertTrue(any("kVerifyPendingState" in line for line in problems),
+                        problems)
+
+    def test_unread_groups_not_named_is_denied(self):
+        broken = _patch(self.dedupe, "if (res['groups'] is! List) {",
+                        "if (res['groups'] == null) {")
+        problems = mirror.disk_ops_problems(dedupe_text=broken)
+        self.assertTrue(any("groups" in line for line in problems), problems)
+
+    def test_lost_library_embedding_is_named(self):
+        broken = _patch(self.library, "import 'repack_dialog.dart';", "")
+        problems = mirror.disk_ops_problems(library_text=broken)
+        self.assertTrue(any("repack_dialog.dart" in line for line in problems),
+                        problems)
+
+    def test_no_selection_text_drift_is_named(self):
+        broken = _patch(self.library,
+                        "const String kDiskNoSelection = 'Сначала выберите "
+                        "строки';",
+                        "const String kDiskNoSelection = "
+                        "'Сначала выберите файлы';")
+        problems = mirror.disk_ops_problems(library_text=broken)
+        self.assertTrue(any("kDiskNoSelection" in line for line in problems),
+                        problems)
 
 
 if __name__ == "__main__":

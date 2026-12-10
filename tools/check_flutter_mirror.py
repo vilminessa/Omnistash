@@ -48,6 +48,14 @@ app/http/server.py. На шаге грида и группы (W2, шаг 4) св
 имена ролей читаются из реестра, барьер диалога читает --veil темы, кольцо
 строки - --focus-ring.
 
+На шаге W6 (операции с диском, `repack_dialog.dart`, `migrate_dialog.dart`,
+`dedupe_dialog.dart`) сверяются подписи переупаковки, переноса, сверки и
+дубликатов со строками app.js/index.html, цели и права - со SCOPE_OF,
+формы тел - с app/api/transfer.py, verify.py, storage.py и app/gui.py,
+поля хода - со снимками poll gui.py:205-223, разрушительные шаги - через
+подтверждение §3.8 (имя+N, галка, вход на отказ), непрочитанное названо
+источником, отказы бэкенда не дублируются текстом клиента.
+
 Это тот же приём, что tests/test_ui_settings_mirror.py для браузерного клиента:
 значение берётся из одного источника, а второй сверяется с ним, иначе два
 клиента на одном бэкенде расходятся незаметно для глаза.
@@ -123,7 +131,8 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "sas_panel.dart", "queue_view.dart", "sync_view.dart",
                     "first_run.dart", "native.dart", "media_access.dart",
                     "player_screen.dart", "library_tree.dart", "add_flow.dart",
-                    "library_filter.dart")
+                    "library_filter.dart", "repack_dialog.dart",
+                    "migrate_dialog.dart", "dedupe_dialog.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -4749,6 +4758,458 @@ def add_problems(add_text: str | None = None,
     return problems
 
 
+# -- операции с диском (W6): переупаковка, перенос, сверка и дубликаты ------------
+
+REPACK_FILE = LIB / "repack_dialog.dart"
+MIGRATE_FILE = LIB / "migrate_dialog.dart"
+DEDUPE_FILE = LIB / "dedupe_dialog.dart"
+TRANSFER_API = ROOT / "app" / "api" / "transfer.py"
+VERIFY_API = ROOT / "app" / "api" / "verify.py"
+STORAGE_API = ROOT / "app" / "api" / "storage.py"
+REPACK_MODULE = ROOT / "app" / "repack.py"
+MIGRATE_MODULE = ROOT / "app" / "migrate.py"
+
+# Подписи диалогов - канонные строки ui_src/app.js и ui_src/index.html.
+# Значение берётся из канона, Dart сверяется с ним; выдуманных текстов нет.
+DISK_TEXTS: dict[str, dict[str, str]] = {
+    "repack_dialog.dart": {
+        "kRepackTitle": "Переупаковка по шаблону",
+        "kRepackToolbarLabel": "Переупаковать…",
+        "kRepackAreaPrefix": "Область: ",
+        "kRepackTemplatePrefix": "шаблон: ",
+        "kRepackPending": "Считаю, что и как переименуется…",
+        "kRepackConflictNote": "Конфликты пропускаются: в целевой папке уже "
+                              "лежит чужой файл с таким именем.",
+        "kRepackNoMetaNote": "Без метаданных: этих файлов касается шаблон, но "
+                            "построить путь не из чего - они остаются как есть.",
+        "kRepackHint": "Переименование идёт внутри того же хранилища: сайдкар, "
+                       "субтитры и обложка меняют имя вместе с видео, папки "
+                       "создаются сами, пустые убираются. Отмена безопасна. "
+                       "Чтобы уехать на другой диск - «Перенести…».",
+        "kRepackFactRename": "Будет переименовано",
+        "kRepackFactUnchanged": "Уже по шаблону",
+        "kRepackFactConflicts": "Конфликтов имён",
+        "kRepackFactNoMeta": "Без метаданных",
+        "kRepackFactBytes": "Объём",
+        "kRepackCancel": "Отмена",
+        "kRepackStartPrefix": "Начать (",
+        "kRepackStop": "Остановить",
+        "kRepackClose": "Закрыть",
+        "kRepackStartedPrefix": "Переименованию: ",
+        "kRepackProgressSuffix": " файл(ов)",
+        "kRepackMorePrefix": "… и ещё ",
+        "kRepackScopeSelectedPrefix": "выделенные строки: ",
+        "kRepackScopeChannelPrefix": "канал «",
+        "kRepackScopePlaylistPrefix": "плейлист «",
+        "kRepackScopeSuffix": "»",
+        "kRepackScopePool": "весь Пул",
+        "kRepackArrow": "→",
+    },
+    "migrate_dialog.dart": {
+        "kMigrateTitle": "Перенос в другое хранилище",
+        "kMigrateToolbarLabel": "Перенести…",
+        "kMigrateTargetLabel": "Перенести в:",
+        "kMigratePending": "Считаю, что и сколько переедет…",
+        "kMigrateFactFiles": "Файлов",
+        "kMigrateFactBytes": "Объём",
+        "kMigrateFactConflicts": "Конфликтов имён",
+        "kMigrateFactAlready": "Уже на месте",
+        "kMigrateFactMissing": "Не найдено на диске",
+        "kMigrateConflictNote": "Конфликты пропускаются: в цели уже лежит "
+                               "файл с тем же именем, но другим содержимым.",
+        "kMigrateMissingNote": "Этих файлов больше нет: их перенести некуда, "
+                              "следующий скан отметит их как пропавшие.",
+        "kMigrateHint": "Копия проверяется контрольной суммой, оригинал "
+                        "удаляется последним - только после успешной проверки. "
+                        "Остановку можно нажать в любой момент.",
+        "kMigrateCancel": "Отмена",
+        "kMigrateStartPrefix": "Начать перенос (",
+        "kMigrateStop": "Остановить",
+        "kMigrateClose": "Закрыть",
+        "kMigrateArrowJoin": "  →  ",
+        "kMigrateProgressFiles": " файл(ов) · ",
+        "kMigrateProgressOf": " из ",
+        "kMigrateConfirmCheck": "Я понимаю и подтверждаю",
+        "kDiskAcceptLabel": "Принять",
+        "kDiskDeclineLabel": "Отклонить",
+    },
+    "dedupe_dialog.dart": {
+        "kDedupeTitle": "Сверка и дубликаты",
+        "kDedupeToolbarLabel": "Дубликаты",
+        "kVerifyButton": "Целостность",
+        "kVerifyStopLabel": "Остановить проверку",
+        "kVerifyProgressPrefix": "Проверка ",
+        "kVerifyProgressDot": " · ",
+        "kVerifyRepairPrefix": "Перекачать битые (",
+        "kVerifyRepairSuffix": ")",
+        "kVerifyHide": "Скрыть",
+        "kVerifyHashMismatch": " - хеш не совпал",
+        "kVerifyQueuedPrefix": "В очередь поставлено: ",
+        "kDedupeMovesPrefix": "Возможные переезды (",
+        "kDedupeMovesHint": "Файл совпал по хешу с записью, которая указывает "
+                           "на недоступное хранилище: проверить нечем, поэтому "
+                           "я не стал гадать. Скажите, что произошло.",
+        "kDedupeMoveKeep": "Переехал",
+        "kDedupeMoveCopy": "Это копия",
+        "kDedupeFromPrefix": "запись была в: ",
+        "kDedupeFromUnknown": "неизвестном месте",
+        "kDedupeGroupsPrefix": "Дубликаты (",
+        "kDedupeGroupsMiddle": " групп, ",
+        "kDedupeGroupsSuffix": " файлов)",
+        "kDedupeHint": "Оставьте одну копию - остальные будут удалены с диска "
+                       "вместе с их сайдкарами.",
+        "kDedupeKeepSelected": "Оставить выбранную",
+        "kDedupeEmpty": "Копий не найдено: у каждого видео на диске лежит "
+                        "одна копия.",
+        "kDedupeKeptPrefix": "Оставлена копия: ",
+        "kDedupePartialSuffix": " (часть не удалилась)",
+        "kDedupeCopyToast": "Принято: пара остаётся в разделе «Дубликаты»",
+        "kDedupeChooseKeep": "Выберите, какую копию оставить",
+        "kDedupeSectionTitle": "Дубликаты",
+        "kDedupeConfirmTitle": "Удалить остальные копии с диска?",
+        "kDedupeConfirmCheck": "Я понимаю и подтверждаю",
+    },
+}
+
+# Тексты, которых в каноне нет: клиентские подписи хода/подтверждения.
+# Причина названа - страж не даёт выдать их за строки канона молча.
+DISK_CLIENT_ONLY: dict[str, str] = {
+    "kMigrateNoTarget": "канон держит пустой select и не называет причину; "
+                        "здесь отказ назван до запроса",
+    "kMigrateConfirmHead": "подтверждение migrate_start добавлено Flutter-"
+                           "клиентом по §3.8 (канон стартует прямо)",
+    "kMigrateConfirmTail": "то же подтверждение: N файлов называет клиент",
+    "kMigratePendingState": "непрочитанный ход migrate назван источником "
+                            "(poll), а не пустым прогоном (§8)",
+    "kRepackPendingState": "непрочитанный ход repack назван источником "
+                           "(poll), а не пустым прогоном (§8)",
+    "kVerifyPendingState": "непрочитанный ход verify назван источником "
+                           "(poll), а не пустым итогом (§8)",
+    "kDedupeConfirmHead": "фрагмент канонного confirm (app.js:2789) одной "
+                          "строкой - канон разделяет его переносами",
+    "kDedupeConfirmCountPrefix": "N удаляемых файлов - требование §3.8; канон "
+                                 "называет только оставляемый путь",
+    "kDuplicatesPending": "непрочитанный список duplicates назван источником "
+                          "(цель duplicates), а не пустым списком",
+    "kDuplicatesNoField": "ответ без поля groups - непрочитанное, а не «копий "
+                          "нет» (§8)",
+}
+
+# Право цели - из app/http/scopes.py, не с головы клиента (§4).
+DISK_TARGETS: dict[str, dict[str, str]] = {
+    "repack_dialog.dart": {
+        "repack_preview": "read",
+        "repack_start": "sources",
+        "repack_stop": "sources",
+    },
+    "migrate_dialog.dart": {
+        "migrate_preview": "read",
+        "migrate_start": "sources",
+        "migrate_stop": "sources",
+    },
+    "dedupe_dialog.dart": {
+        "verify_start": "sources",
+        "verify_stop": "sources",
+        "repair_broken": "queue",
+        "duplicates": "read",
+        "dedupe_resolve": "sources",
+    },
+}
+
+# Константы права Dart сверяются с картой бэкенда напрямую.
+DISK_SCOPE_CONSTANTS: tuple[tuple[str, str, str], ...] = (
+    ("repack_dialog.dart", "kRepackScope", "repack_start"),
+    ("repack_dialog.dart", "kRepackReadScope", "repack_preview"),
+    ("migrate_dialog.dart", "kMigrateScope", "migrate_start"),
+    ("migrate_dialog.dart", "kMigrateReadScope", "migrate_preview"),
+    ("dedupe_dialog.dart", "kVerifyScope", "verify_start"),
+    ("dedupe_dialog.dart", "kRepairScope", "repair_broken"),
+    ("dedupe_dialog.dart", "kDedupeReadScope", "duplicates"),
+)
+
+# Ключи тел запросов: те, что читает бэкенд (app/api/transfer.py,
+# app/api/verify.py, app/api/storage.py и app/gui.py).
+DISK_REQUEST_KEYS: dict[str, set[str]] = {
+    "repack_dialog.dart": {"ids", "scope"},
+    "migrate_dialog.dart": {"video_ids", "target_storage_id"},
+    "dedupe_dialog.dart": {"video_id", "keep_file_id", "keep_path"},
+}
+
+# Поля снимков poll, которые диалог обязан читать, и их источник в app/gui.py.
+DISK_STATE_FIELDS: dict[str, tuple[str, set[str]]] = {
+    "repack_dialog.dart": ("repack", {
+        "running", "done", "total", "current", "summary", "errors"}),
+    "migrate_dialog.dart": ("migrate", {
+        "running", "done", "total", "bytes_done", "bytes_total", "current",
+        "summary", "errors"}),
+    "dedupe_dialog.dart": ("verify", {
+        "running", "done", "total", "current", "broken", "broken_total",
+        "summary"}),
+}
+
+# Отказы бэкенда не дублируются текстом клиента (§8): причину называет ответ.
+DISK_BACKEND_REFUSALS: tuple[str, ...] = (
+    "Перенос уже идёт",
+    "Нечего переносить: ",
+    "Переупаковка уже идёт",
+    "Нечего переупаковывать",
+    "Проверка уже идёт",
+    "Ремонтировать нечего",
+    "Не выбран файл, который оставить",
+    "Файл-кандидат не найден в индексе",
+    "Не выбраны видео для переноса",
+    "Хранилище-получатель не найдено",
+    "Шаблон имени пустой",
+)
+
+# Константы без текстовой пары: права (сверяются с scopes.py отдельно).
+DISK_NON_TEXT_NAMES = {
+    "kRepackScope", "kRepackReadScope", "kMigrateScope", "kMigrateReadScope",
+    "kVerifyScope", "kRepairScope", "kDedupeReadScope",
+}
+
+
+def disk_state_fields() -> dict[str, set[str]]:
+    """Поля снимков poll migrate/repack/verify из словарей app/gui.py:205-223."""
+    gui_src = GUI.read_text(encoding="utf-8")
+    out: dict[str, set[str]] = {}
+    for name in ("migrate", "repack", "verify"):
+        match = re.search(rf"self\._{name}: dict = \{{(.*?)\}}", gui_src, flags=re.S)
+        if match:
+            out[name] = set(re.findall(r'"([a-z_]+)":', match.group(1)))
+    return out
+
+
+def disk_backend_request_keys() -> set[str]:
+    """Ключи тел, которые читают цели операций с диском на бэкенде."""
+    src = "\n".join(path.read_text(encoding="utf-8") for path in (
+        TRANSFER_API, VERIFY_API, STORAGE_API, GUI))
+    keys = set(re.findall(r'request\.get\("([a-z_]+)"', src))
+    keys |= set(re.findall(r'\(request or \{\}\)\.get\("([a-z_]+)"', src))
+    return keys
+
+
+def disk_ops_problems(repack_text: str | None = None,
+                      migrate_text: str | None = None,
+                      dedupe_text: str | None = None,
+                      library_text: str | None = None) -> list[str]:
+    """Операции с диском (W6) сверены с каноном: подписи - строки
+    ui_src/app.js и index.html, цели и права - app/http/scopes.py, формы тел -
+    app/api/transfer.py, verify.py, storage.py и app/gui.py, поля хода -
+    снимки poll app/gui.py:205-223, отказы бэкенда не дублируются, право
+    подписано до запроса, разрушительные шаги идут через подтверждение §3.8
+    (имя+N, галка, вход на отказ), непрочитанное названо источником."""
+    texts: dict[str, str] = {}
+    for path, given, name in (
+            (REPACK_FILE, repack_text, "repack_dialog.dart"),
+            (MIGRATE_FILE, migrate_text, "migrate_dialog.dart"),
+            (DEDUPE_FILE, dedupe_text, "dedupe_dialog.dart")):
+        if given is not None:
+            texts[name] = given
+        elif path.is_file():
+            texts[name] = path.read_text(encoding="utf-8")
+        else:
+            return [f"{name} не построен: операции с диском (W6) отсутствуют"]
+    js = JS.read_text(encoding="utf-8")
+    flat = js_flat(js)
+    html = HTML.read_text(encoding="utf-8")
+    library = (library_text if library_text is not None
+               else (LIB / "library_view.dart").read_text(encoding="utf-8"))
+    problems: list[str] = []
+
+    # 1. Подписи - канонные строки, не выдуманные клиентом.
+    known: set[str] = set(DISK_NON_TEXT_NAMES) | set(DISK_CLIENT_ONLY)
+    for source, mapping in DISK_TEXTS.items():
+        known |= set(mapping)
+        for name, needle in mapping.items():
+            if needle not in flat and needle not in html:
+                problems.append(f"ui_src/app.js или ui_src/index.html не "
+                                f"содержит текст {needle!r} - сверка операций "
+                                f"с диском потеряла источник канона ({name})")
+                continue
+            try:
+                got = dart_text_constant(texts[source], name, source)
+            except AssertionError:
+                problems.append(f"{source}: нет константы {name} - текст "
+                                "канона потерян")
+                continue
+            if got != needle:
+                problems.append(f"{source}: {name} != канон ({needle!r}) - два "
+                                "клиента называют одну операцию разными словами")
+    for source, text in texts.items():
+        declared = set(re.findall(r"const String (\w+) =", text))
+        orphan = sorted(declared - known)
+        if orphan:
+            problems.append(f"{source}: константы {orphan} не имеют пары в "
+                            "таблицах сверки (канон или названные клиентские) - "
+                            "клиент выдумал текст (§8)")
+
+    # 2. Цели и права: каждая цель под тем правом, что в app/http/scopes.py.
+    for source, targets in DISK_TARGETS.items():
+        for target, scope in targets.items():
+            required = scopes.scope_for(target)
+            if required is None:
+                problems.append(f"цель {target} не экспортируется по HTTP - "
+                                "диалог шлёт цель, которой нет на сервере")
+            elif required != scope:
+                problems.append(f"цель {target}: право {scope!r} != SCOPE_OF "
+                                f"{required!r}")
+            if f"'{target}'" not in texts[source]:
+                problems.append(f"{source} не проводит {target} - цель канона "
+                                "потеряна")
+    for source, name, target in DISK_SCOPE_CONSTANTS:
+        required = scopes.scope_for(target)
+        try:
+            got = dart_text_constant(texts[source], name, source)
+        except AssertionError:
+            problems.append(f"{source}: нет константы права {name}")
+            continue
+        if got != required:
+            problems.append(f"{source}: {name} = {got!r} != SCOPE_OF({target}) "
+                            f"{required!r} - цель ушла бы без подписанного права")
+
+    # 3. Формы тел - ключи, которые читает бэкенд.
+    backend_keys = disk_backend_request_keys()
+    for source, keys in DISK_REQUEST_KEYS.items():
+        for key in sorted(keys):
+            if key not in backend_keys:
+                problems.append(f"ключ {key!r} ({source}) не читается бэкендом - "
+                                "проводка выдумана клиентом")
+            if f"'{key}'" not in texts[source]:
+                problems.append(f"{source} не передаёт ключ {key!r} - форма "
+                                "тела канона потеряна")
+
+    # 4. Поля хода из poll: те же имена, что в снимках app/gui.py.
+    fields = disk_state_fields()
+    for source, (state_name, required) in DISK_STATE_FIELDS.items():
+        backend = fields.get(state_name)
+        if backend is None:
+            problems.append(f"app/gui.py: нет снимка _{state_name} - ход "
+                            "диалога потерял источник")
+            continue
+        missing = sorted(required - backend)
+        if missing:
+            problems.append(f"app/gui.py: в снимке {state_name} нет полей "
+                            f"{missing} - клиент читал бы выдуманное")
+        text = texts[source]
+        for field_name in sorted(required):
+            if f"['{field_name}']" not in text:
+                problems.append(f"{source}: поле {field_name!r} снимка "
+                                f"{state_name} не читается - часть хода не "
+                                "видна")
+        read = set(re.findall(
+            r"(?:state|verify|repack|migrate)\['([a-z_]+)'\]", text))
+        unknown = sorted(read - backend)
+        if unknown:
+            problems.append(f"{source}: читает поля {unknown}, которых нет в "
+                            f"снимке {state_name} - ход выдуман")
+
+    # 5. Ход читается poll'ом по канонному интервалу, права - из access.
+    for source, text in texts.items():
+        if "'poll'" not in text:
+            problems.append(f"{source} не читает poll - ход был бы выдуман")
+        if "Duration(milliseconds: kPollIntervalMs)" not in text:
+            problems.append(f"{source} не перечитывает ход по канонному "
+                            "интервалу опроса (kPollIntervalMs)")
+        if "widget.access.has(" not in text:
+            problems.append(f"{source} не подписывает право до запроса (§4)")
+        if "widget.access.denial(" not in text:
+            problems.append(f"{source} не называет отказ права текстом i18n")
+
+    # 6. Право подписано ДО цели (порядок в файле: гейт выше вызова).
+    for source, gate, target in (
+            ("repack_dialog.dart", "_gate(kRepackScope)", "'repack_start'"),
+            ("migrate_dialog.dart", "_gate(kMigrateScope)", "'migrate_start'"),
+            ("dedupe_dialog.dart", "_gate(kVerifyScope)", "'verify_start'"),
+            ("dedupe_dialog.dart", "_gate(kRepairScope)", "'repair_broken'")):
+        text = texts[source]
+        if gate not in text:
+            problems.append(f"{source}: нет гейта {gate} - цель без права")
+        elif text.index(gate) > text.index(target):
+            problems.append(f"{source}: {target} отправляется до гейта права")
+
+    # 7. Разрушительные шаги - только после подтверждения §3.8 с N и галкой.
+    for source, body_name, target in (
+            ("migrate_dialog.dart", "_start", "'migrate_start'"),
+            ("dedupe_dialog.dart", "_resolveGroup", "'dedupe_resolve'")):
+        try:
+            body = _dart_body(texts[source], body_name, source)
+        except AssertionError as exc:
+            problems.append(str(exc))
+            continue
+        if "DiskConfirmDialog(" not in body:
+            problems.append(f"{source}:{body_name} выполняет {target} без "
+                            "диалога подтверждения §3.8")
+        elif body.index("DiskConfirmDialog(") > body.index(target):
+            problems.append(f"{source}:{body_name} шлёт {target} до "
+                            "подтверждения")
+        if "accepted != true" not in body:
+            problems.append(f"{source}:{body_name} не отличает отказ "
+                            "подтверждения от согласия")
+    migrate = texts["migrate_dialog.dart"]
+    for needle, why in (
+            ("exitName: 'decline'", "вход подтверждения не на отказ §3.8"),
+            ("onExit: () => Navigator.of(context).pop(false)",
+             "Escape не ведёт отказ"),
+            ("onPressed: _checked ?", "«Принять» не включается галкой"),
+            ("Checkbox(", "подтверждение без галки")):
+        if needle not in migrate:
+            problems.append(f"migrate_dialog.dart: {needle!r} не найден - {why}")
+    for source in ("migrate_dialog.dart", "dedupe_dialog.dart"):
+        if "barrierColor: veilColor(" not in texts[source]:
+            problems.append(f"{source}: барьер подтверждения не читает "
+                            "veilColor темы")
+
+    # 8. Отказы бэкенда не дублируются текстом клиента (§8).
+    backend_text = "\n".join(path.read_text(encoding="utf-8") for path in (
+        TRANSFER_API, VERIFY_API, STORAGE_API, GUI, REPACK_MODULE,
+        MIGRATE_MODULE))
+    code = {name: _strip_comments(text) for name, text in texts.items()}
+    for refusal in DISK_BACKEND_REFUSALS:
+        if refusal not in backend_text:
+            problems.append(f"бэкенд не содержит отказ {refusal!r} - сверка "
+                            "потеряла источник")
+            continue
+        for name, text in code.items():
+            if refusal in text:
+                problems.append(f"{name} дублирует отказ бэкенда {refusal!r} "
+                                "текстом клиента - причину называет сервер (§8)")
+
+    # 9. Непрочитанное названо источником и не обещает итог (§8).
+    pending_sources = {
+        "kRepackPendingState": ("repack", "repack_dialog.dart"),
+        "kMigratePendingState": ("migrate", "migrate_dialog.dart"),
+        "kVerifyPendingState": ("verify", "dedupe_dialog.dart"),
+        "kDuplicatesPending": ("duplicates", "dedupe_dialog.dart"),
+    }
+    for name, (field_name, source) in pending_sources.items():
+        value = dart_text_constant(texts[source], name, source)
+        if field_name not in value or "не прочитан" not in value:
+            problems.append(f"{source}: {name} не называет непрочитанный "
+                            f"источник {field_name} - пустота выглядела бы "
+                            "ответом сервера (§8)")
+    if "res['groups'] is! List" not in texts["dedupe_dialog.dart"]:
+        problems.append("dedupe_dialog.dart не отличает ответ без groups от "
+                        "пустого списка - молчание выдано за «копий нет» (§8)")
+
+    # 10. Диалоги встроены в экран библиотеки, кнопки ведут к ним.
+    for needle, why in (
+            ("import 'repack_dialog.dart'", "переупаковка не встроена"),
+            ("RepackDialog(", "кнопка переупаковки не открывает диалог"),
+            ("import 'migrate_dialog.dart'", "перенос не встроен"),
+            ("MigrateDialog(", "кнопка переноса не открывает диалог"),
+            ("import 'dedupe_dialog.dart'", "сверка не встроена"),
+            ("DedupeDialog(", "кнопка сверки не открывает диалог")):
+        if needle not in library:
+            problems.append(f"library_view.dart: {needle!r} не найден - {why}")
+    if dart_text_constant(library, "kDiskNoSelection",
+                          "library_view.dart") not in flat:
+        problems.append("library_view.dart: kDiskNoSelection != канон "
+                        "«Сначала выберите строки» (app.js:2363)")
+    return problems
+
+
+
 # -- нативные цели окна (W6): путь журнала и запрет HTTP ------------------------
 
 NATIVE_FILE = LIB / "native.dart"
@@ -6983,6 +7444,7 @@ def problems() -> list[str]:
     out += tree_problems()
     out += library_filter_problems()
     out += add_problems()
+    out += disk_ops_problems()
     out += native_problems()
     out += peers_problems()
     out += sas_problems()
@@ -7105,6 +7567,11 @@ def main(argv: list[str]) -> int:
           f"{len(ADD_I18N_TEXTS)}, целей добавления {len(ADD_TARGETS)} под queue "
           f"и скана {len(SCAN_TARGETS)} под sources, поля add_flow/scan сверены "
           "с app/api/add.py, scan.py и core.py, непрочитанное названо; "
+          "операции с диском (W6): переупаковка, перенос, сверка и дубликаты "
+          f"сверены с app.js/index.html, целей {sum(len(t) for t in DISK_TARGETS.values())} "
+          "под права app/http/scopes.py, поля poll и формы тел - с "
+          "app/api/transfer.py, verify.py и app/gui.py, разрушительные шаги - "
+          "через подтверждение §3.8; "
           "локализация: ARB ru "
           f"{len(arb_messages(arb_data(L10N_RU)))} / en "
           f"{len(arb_messages(arb_data(L10N_EN)))} ресурсов сверены со словарём "

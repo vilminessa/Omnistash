@@ -67,13 +67,16 @@ import 'access.dart';
 import 'add_flow.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart';
+import 'dedupe_dialog.dart';
 import 'grid_cells.dart';
 import 'library_filter.dart';
 import 'library_tree.dart';
 import 'media_access.dart';
+import 'migrate_dialog.dart';
 import 'native.dart';
 import 'player.dart';
 import 'player_screen.dart';
+import 'repack_dialog.dart';
 import 'theme.dart';
 import 'tiles.dart';
 import 'video_card.dart';
@@ -114,6 +117,10 @@ const String kScanPathPrefix = ' · ';
 /// клиентский (сервер причины не пишет), поэтому он в списке клиентских
 /// подписей стража.
 const String kScanNotRunning = 'переиндексация уже не идёт';
+
+/// Отказ «Перенести…» без выделения - текст канона `openMigrate`
+/// (ui_src/app.js:2362-2365: «Сначала выберите строки»).
+const String kDiskNoSelection = 'Сначала выберите строки';
 
 /// Пустая медиатека: подпись и сохранённый фильтр, а не пустой экран.
 /// Редактор фильтра - следующий этап, поэтому фильтр назван сырой
@@ -895,20 +902,26 @@ class _LibraryHomeState extends State<LibraryHome> {
     final Object? id = _scope['id'];
     final int libraryId = id is num ? id.toInt() : 0;
     return Center(
-      child: Padding(
-        padding: EdgeInsets.all(kMetrics.s4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(kLibraryEmptyText, style: theme.textTheme.bodyMedium),
-            SizedBox(height: kMetrics.s1),
-            Text(
-                '$kLibraryFilterPrefix'
-                '${_filterSummary(_libraryFilterOf(libraryId))}',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant)),
-          ],
+      // Окно может ужать список до пола kLibraryListMinHeight: две строки
+      // подписи в 28 px не влезают - прокрутка вместо RenderFlex overflow
+      // (факт прогона: ряд целей toolbar вырос, и пустая медиатека
+      // переполнила Column на 11 px).
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.all(kMetrics.s4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(kLibraryEmptyText, style: theme.textTheme.bodyMedium),
+              SizedBox(height: kMetrics.s1),
+              Text(
+                  '$kLibraryFilterPrefix'
+                  '${_filterSummary(_libraryFilterOf(libraryId))}',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant)),
+            ],
+          ),
         ),
       ),
     );
@@ -1338,6 +1351,80 @@ class _LibraryHomeState extends State<LibraryHome> {
       }
       _dropStaleNodes();
     });
+  }
+
+  /// Сводка диалогов операций с диском: у них нет своего результата-строки
+  /// (сводку печатает сам диалог живым регионом), поэтому возврат фокуса на
+  /// инициатора делается здесь без подмены ответа экрана.
+  Future<void> _openDiskDialog(Widget dialog, String opener) async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть диалог операции с диском',
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      requestFocus: false,
+      animationStyle: AnimationStyle(
+        duration: durationExpand(),
+        curve: kMetrics.easeExpressive,
+        reverseCurve: kMetrics.easeExit,
+      ),
+      builder: (BuildContext context) => dialog,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final FocusNode? node = _barNodes[opener];
+      if (node != null && node.parent != null) node.requestFocus();
+    });
+  }
+
+  Access get _dialogAccess =>
+      _access ?? Access(refusal: 'права не прочитаны - цель не подписана');
+
+  /// «Переупаковать…» (канон `repack-btn`, index.html:128-129): область -
+  /// выделение или текущая область дерева, форма запроса - `repackRequest`.
+  Future<void> _openRepack() async {
+    await _openDiskDialog(
+        RepackDialog(
+          facade: widget.facade,
+          access: _dialogAccess,
+          selectedIds: _selected.toList(),
+          scope: _scope,
+          tree: _tree,
+        ),
+        'repack');
+  }
+
+  /// «Перенести…» (канон `sel-move`, index.html:188-189): без выделения
+  /// канон отвечает «Сначала выберите строки» - здесь тем же текстом.
+  Future<void> _openMigrate() async {
+    if (_selected.isEmpty) {
+      setState(() => _notice = kDiskNoSelection);
+      return;
+    }
+    await _openDiskDialog(
+        MigrateDialog(
+          facade: widget.facade,
+          access: _dialogAccess,
+          selectedIds: _selected.toList(),
+          storages: _storages,
+          initialStorageId: _storageId,
+        ),
+        'migrate');
+  }
+
+  /// «Сверка и дубликаты» (канон `dedupe-btn`/`verify-btn`,
+  /// index.html:126-131): кнопка «Целостность» открывает диалог сразу
+  /// на проверке (канон `runVerify`), «Дубликаты» - на списке копий.
+  Future<void> _openDedupe({bool autoVerify = false}) async {
+    await _openDiskDialog(
+        DedupeDialog(
+          facade: widget.facade,
+          access: _dialogAccess,
+          selectedIds: _selected.toList(),
+          scope: _scope,
+          scan: _scan,
+          autoVerify: autoVerify,
+        ),
+        autoVerify ? 'verify' : 'dedupe');
   }
 
   /// Одиночный клик/Enter: карточка строки (диалог §3.8). Двойной жест -
@@ -1877,30 +1964,82 @@ class _LibraryHomeState extends State<LibraryHome> {
               // строка отняла бы видимость у панели целей.
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
-                child: Wrap(
-                  spacing: kMetrics.s2,
-                  runSpacing: kMetrics.s2,
-                  children: <Widget>[
-                    Tooltip(
-                      message: kRescanTip,
-                      child: OutlinedButton(
-                        onPressed: _scanRunning ? null : _startScan,
-                        child: const Text(kRescanLabel),
+                // Канонный toolbar - ОДИН ряд (index.html:126-131: кнопки
+                // стоят в flex-строке без переноса; окно канона держит
+                // минимальную ширину 940). Flutter-окно такой гарантии не
+                // имеет, поэтому ряд прокручивается по горизонтали, а не
+                // переносится: перенос растил шапку на строку и отнимал
+                // высоту у списка (факт прогона: плитка ушла за вьюпорт и
+                // клик мимо). Форма прокрутки названа расхождением.
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      Tooltip(
+                        message: kRescanTip,
+                        child: OutlinedButton(
+                          onPressed: _scanRunning ? null : _startScan,
+                          child: const Text(kRescanLabel),
+                        ),
                       ),
-                    ),
-                    if (_scanRunning)
-                      TextButton(
-                        onPressed: _stopScan,
-                        child: const Text(kScanCancelLabel),
+                      SizedBox(width: kMetrics.s2),
+                      if (_scanRunning)
+                        TextButton(
+                          onPressed: _stopScan,
+                          child: const Text(kScanCancelLabel),
+                        ),
+                      if (_scanRunning) SizedBox(width: kMetrics.s2),
+                      Tooltip(
+                        message: kAddSourceTip,
+                        child: FilledButton(
+                          onPressed: _openAdd,
+                          child: const Text(kAddSourceLabel),
+                        ),
                       ),
-                    Tooltip(
-                      message: kAddSourceTip,
-                      child: FilledButton(
-                        onPressed: _openAdd,
-                        child: const Text(kAddSourceLabel),
+                      // Операции с диском канонного toolbar (index.html:126-131)
+                      // и «Перенести…» панели выделения (index.html:188-189):
+                      // каждая открывает свой диалог, цели внутри подписывают
+                      // права сами (read для превью/списка, sources для правок,
+                      // queue для ремонта битых - app/http/scopes.py).
+                      SizedBox(width: kMetrics.s2),
+                      Tooltip(
+                        message: 'Сверить файлы с хешем в индексе',
+                        child: OutlinedButton(
+                          focusNode: _barNode('verify'),
+                          onPressed: () => _openDedupe(autoVerify: true),
+                          child: const Text(kVerifyButton),
+                        ),
                       ),
-                    ),
-                  ],
+                      SizedBox(width: kMetrics.s2),
+                      Tooltip(
+                        message: 'Переименовать выбранные (или текущую область) '
+                            'по шаблону из настроек',
+                        child: OutlinedButton(
+                          focusNode: _barNode('repack'),
+                          onPressed: _openRepack,
+                          child: const Text(kRepackToolbarLabel),
+                        ),
+                      ),
+                      SizedBox(width: kMetrics.s2),
+                      Tooltip(
+                        message: 'Найти копии файлов и разобрать их',
+                        child: OutlinedButton(
+                          focusNode: _barNode('dedupe'),
+                          onPressed: _openDedupe,
+                          child: const Text(kDedupeToolbarLabel),
+                        ),
+                      ),
+                      SizedBox(width: kMetrics.s2),
+                      Tooltip(
+                        message: 'Перенести выбранные файлы в другое хранилище',
+                        child: OutlinedButton(
+                          focusNode: _barNode('migrate'),
+                          onPressed: _openMigrate,
+                          child: const Text(kMigrateToolbarLabel),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               // Полоса переиндексации - тот же снимок poll (поле scan):

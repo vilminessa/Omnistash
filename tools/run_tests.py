@@ -11,6 +11,13 @@ unittest discover гоняет модули последовательно: на
     python tools/run_tests.py --only test_i18n test_serve   # выборка
     python tools/run_tests.py --json       # машинный отчёт (для автономного разбора)
     python tools/run_tests.py --list       # что будет запущено, без прогона
+    python tools/run_tests.py --timeout 1200  # свой предел на модуль
+
+Таймаут модуля остаётся, чтобы зависание не висело вечно, но у медленных
+модулей свой предел (MODULE_TIMEOUTS): test_legal_gates на этой машине идёт
+~567 с - больше общего дефолта, хотя это честная работа, а не петля.
+Остальные модули живут на DEFAULT_TIMEOUT, поэтому реальное зависание
+по-прежнему ловится; явный --timeout главнее карты.
 
 Итог печатается одной строкой в форме unittest (Ran N tests ...), плюс хвост
 отказа каждого модуля - молчания нет: упавший модуль называется своим именем,
@@ -36,6 +43,17 @@ SKIPPED = re.compile(r"skipped=(\d+)")
 FAILED = re.compile(r"failures=(\d+)")
 ERRORS = re.compile(r"errors=(\d+)")
 DEFAULT_TIMEOUT = 420.0
+# Медленным модулям - свой предел: test_legal_gates проверяет лицензионные
+# тексты (~567 с в полном прогоне), это работа, а не зависание. Держим
+# значение конечным: петля всё равно обязана упереться в таймаут.
+MODULE_TIMEOUTS = {"test_legal_gates": 900.0}
+
+
+def timeout_for(name: str, requested: float | None = None) -> float:
+    """Таймаут модуля: явный --timeout главнее карты, карта - дефолта."""
+    if requested is not None:
+        return requested
+    return MODULE_TIMEOUTS.get(name, DEFAULT_TIMEOUT)
 
 
 def modules(only: list[str]) -> list[str]:
@@ -154,7 +172,7 @@ def json_report(results: list[dict], wall: float) -> dict:
 def main(argv: list[str]) -> int:
     only: list[str] = []
     requested: int | None = None
-    timeout = DEFAULT_TIMEOUT
+    timeout: float | None = None
     list_only = False
     json_out = False
     index = 0
@@ -203,7 +221,8 @@ def main(argv: list[str]) -> int:
     started = time.perf_counter()
     results: list[dict] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(run_module, name, timeout) for name in wanted]
+        futures = [pool.submit(run_module, name, timeout_for(name, timeout))
+                   for name in wanted]
         for future in concurrent.futures.as_completed(futures):
             results.append(future.result())
     wall = time.perf_counter() - started

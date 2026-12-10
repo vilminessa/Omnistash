@@ -245,6 +245,24 @@ class FakeFacade implements Facade, MediaAccess {
       'ok': true, 'paired': true, 'token': 'мок-выданный-ключ',
       'scopes': <String>['read', 'watch'],
     },
+    this.repackPreview,
+    this.migratePreview,
+    this.repackState,
+    this.migrateState,
+    this.verifyState,
+    this.duplicatesState,
+    this.repackRefusal,
+    this.migrateRefusal,
+    this.verifyRefusal,
+    this.repairRefusal,
+    this.dedupeRefusal,
+    this.repackPreviewRefusal,
+    this.migratePreviewRefusal,
+    this.duplicatesRefusal,
+    this.repairQueued = 1,
+    this.dedupeKept = 'D:/Видео/Клип 0.mp4',
+    this.repackTotal = 2,
+    this.migrateTotal = 2,
     this.host = 'fake.test',
     this.port = 443,
     this.token = 'мок-ключ',
@@ -353,6 +371,33 @@ class FakeFacade implements Facade, MediaAccess {
   Map<String, Object?>? _sync;
   /// Проводка целей синка: имя + тело (source_id одного источника).
   final List<Map<String, Object?>> syncRequests = <Map<String, Object?>>[];
+
+  /// Операции с диском (W6): превью переупаковки/переноса в форме
+  /// app/api/transfer.py; живые снимки poll `repack`/`migrate`/`verify`, как
+  /// словари app/gui.py:206-223 (старт ставит running, остановка снимает);
+  /// список `duplicates` в форме repo.find_duplicates и отказы целей -
+  /// текстом бэкенда, не выдуманным клиентом.
+  final Map<String, Object?>? repackPreview;
+  final Map<String, Object?>? migratePreview;
+  Map<String, Object?>? repackState;
+  Map<String, Object?>? migrateState;
+  Map<String, Object?>? verifyState;
+  final Map<String, Object?>? duplicatesState;
+  final String? repackRefusal;
+  final String? migrateRefusal;
+  final String? verifyRefusal;
+  final String? repairRefusal;
+  final String? dedupeRefusal;
+  final String? repackPreviewRefusal;
+  final String? migratePreviewRefusal;
+  final String? duplicatesRefusal;
+  final int repairQueued;
+  final String dedupeKept;
+  final int repackTotal;
+  final int migrateTotal;
+  /// Проводка целей: имя + тело каждого вызова - тест сверяет запросы
+  /// клиента с каноном, а не «по ощущению».
+  final List<Map<String, Object?>> diskRequests = <Map<String, Object?>>[];
 
   /// Сводки массовых целей (ключи ответов app/gui.py: _bulk_apply):
   /// выкачка queued/skipped/reasons, пометки updated/gone, папка
@@ -943,6 +988,12 @@ class FakeFacade implements Facade, MediaAccess {
                   'result': null, 'error': null, 'error_kind': null,
                 },
           if (!scanUnread) 'scan': scanState,
+          // Операции с диском (W6): те же поля poll, что у канона
+          // (app/api/core.py: poll -> migrate/repack/verify). Непрочитанное
+          // поле тест оставляет отсутствующим - клиент обязан его назвать (§8).
+          if (repackState != null) 'repack': repackState,
+          if (migrateState != null) 'migrate': migrateState,
+          if (verifyState != null) 'verify': verifyState,
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
@@ -1748,6 +1799,171 @@ class FakeFacade implements Facade, MediaAccess {
           };
         }
         return <String, Object?>{'ok': running};
+      }
+      // Операции с диском (W6): формы ответов app/api/transfer.py,
+      // app/api/verify.py и app/gui.py:dedupe_resolve. Живые снимки правятся
+      // стартом/остановкой, как воркеры сервера; каждое тело пишется в
+      // diskRequests - тест сверяет проводку с каноном.
+      case 'repack_preview': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (repackPreviewRefusal != null) {
+          return <String, Object?>{'error': repackPreviewRefusal!};
+        }
+        return repackPreview ??
+            <String, Object?>{
+              'ok': true, 'template': '%(title)s.%(ext)s', 'selected': 1,
+              'count': repackTotal,
+              'rename': <Map<String, Object?>>[
+                <String, Object?>{
+                  'video_id': 0, 'title': 'Клип 0',
+                  'from': r'D:\Видео\a.mp4', 'to': r'D:\Видео\Клип 0.mp4',
+                },
+              ],
+              'rename_total': repackTotal, 'unchanged': 1,
+              'conflicts': <Object?>[], 'conflict_total': 0,
+              'no_meta': <Object?>[], 'no_meta_total': 0,
+              'bytes': 1048576,
+            };
+      }
+      case 'repack_start': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (repackRefusal != null) {
+          return <String, Object?>{'error': repackRefusal!};
+        }
+        repackState = <String, Object?>{
+          'running': 1, 'done': 0, 'total': repackTotal, 'current': '',
+          'summary': null, 'error': null, 'errors': <Object?>[],
+        };
+        return <String, Object?>{'ok': true, 'count': repackTotal,
+          'conflict_total': 0, 'no_meta_total': 0};
+      }
+      case 'repack_stop': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (repackRefusal != null) {
+          return <String, Object?>{'error': repackRefusal!};
+        }
+        final bool running = repackState?['running'] == true ||
+            repackState?['running'] == 1;
+        if (running) {
+          repackState = <String, Object?>{
+            ...?repackState,
+            'running': 0,
+            'summary': 'Остановлено: переупаковка',
+          };
+        }
+        return <String, Object?>{'ok': running};
+      }
+      case 'migrate_preview': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (migratePreviewRefusal != null) {
+          return <String, Object?>{'error': migratePreviewRefusal!};
+        }
+        return migratePreview ??
+            <String, Object?>{
+              'ok': true, 'count': migrateTotal, 'bytes': 1048576,
+              'conflicts': <Object?>[], 'conflict_total': 0, 'already': 0,
+              'missing': <Object?>[], 'missing_total': 0, 'same_storage': 0,
+              'target': <String, Object?>{
+                'id': 'main', 'label': 'Основное', 'path': r'D:\Видео',
+              },
+            };
+      }
+      case 'migrate_start': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (migrateRefusal != null) {
+          return <String, Object?>{'error': migrateRefusal!};
+        }
+        migrateState = <String, Object?>{
+          'running': 1, 'done': 0, 'total': migrateTotal, 'bytes_done': 0,
+          'bytes_total': 1048576, 'current': '', 'summary': null,
+          'errors': <Object?>[],
+        };
+        return <String, Object?>{'ok': true, 'count': migrateTotal,
+          'bytes': 1048576, 'conflict_total': 0};
+      }
+      case 'migrate_stop': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (migrateRefusal != null) {
+          return <String, Object?>{'error': migrateRefusal!};
+        }
+        final bool running = migrateState?['running'] == true ||
+            migrateState?['running'] == 1;
+        if (running) {
+          migrateState = <String, Object?>{
+            ...?migrateState,
+            'running': 0,
+            'summary': 'Остановлено: перенос',
+          };
+        }
+        return <String, Object?>{'ok': running};
+      }
+      case 'verify_start': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (verifyRefusal != null) {
+          return <String, Object?>{'error': verifyRefusal!};
+        }
+        verifyState = <String, Object?>{
+          'running': 1, 'done': 0, 'total': 3, 'current': '', 'checked': 0,
+          'filled': 0, 'broken': <Object?>[], 'broken_total': 0,
+          'missing': <Object?>[], 'missing_total': 0, 'summary': null,
+          'error': null,
+        };
+        return <String, Object?>{'ok': true};
+      }
+      case 'verify_stop': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (verifyRefusal != null) {
+          return <String, Object?>{'error': verifyRefusal!};
+        }
+        final bool running = verifyState?['running'] == true ||
+            verifyState?['running'] == 1;
+        if (running) {
+          verifyState = <String, Object?>{
+            ...?verifyState,
+            'running': 0,
+            'summary': 'Остановлено: Проверено 0 из 0 · битых 0 · '
+                'без хеша 0 · нет файла 0',
+          };
+        }
+        return <String, Object?>{'ok': running};
+      }
+      case 'repair_broken': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (repairRefusal != null) {
+          return <String, Object?>{'error': repairRefusal!};
+        }
+        final int broken =
+            (verifyState?['broken'] as List? ?? const <Object?>[]).length;
+        if (broken == 0) {
+          return <String, Object?>{'error': 'Ремонтировать нечего'};
+        }
+        return <String, Object?>{'queued': repairQueued};
+      }
+      case 'duplicates': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (duplicatesRefusal != null) {
+          return <String, Object?>{'error': duplicatesRefusal!};
+        }
+        return duplicatesState ??
+            <String, Object?>{
+              'groups': <Object?>[], 'count': 0, 'files': 0,
+            };
+      }
+      case 'dedupe_resolve': {
+        diskRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (dedupeRefusal != null) {
+          return <String, Object?>{'error': dedupeRefusal!};
+        }
+        final Map<String, Object?> request = arg is Map
+            ? Map<String, Object?>.from(arg)
+            : <String, Object?>{};
+        final Object? keepPath = request['keep_path'];
+        return <String, Object?>{
+          'kept': keepPath is String ? keepPath : dedupeKept,
+          'title': 'Клип',
+          'removed': <Object?>[],
+          'errors': <Object?>[],
+        };
       }
       case 'queue_start': {
         // Форма app/api/queue_sync.py:queue_start -> DownloadWorker.start:

@@ -245,9 +245,9 @@ class TestAudioIndexV13(unittest.TestCase):
         self.path = Path(self._tmp.name) / "v12.db"
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
-        for step in db_mod.MIGRATIONS[:-1]:       # до v12 включительно
+        for step in db_mod.MIGRATIONS[:12]:       # база до шага v13
             step(conn)
-        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        conn.execute("PRAGMA user_version = 12")
         for key, remote, title, kind in (("youtube:vid1", "vid1", "видео", "video"),
                                          ("youtube:aud1", "aud1", "трек", "audio"),
                                          ("youtube:aud2", "aud2", "трек 2", "audio")):
@@ -320,9 +320,9 @@ class TestLibrariesV15(unittest.TestCase):
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
-        for step in db_mod.MIGRATIONS[:-1]:       # всё до v15
+        for step in db_mod.MIGRATIONS[:14]:       # база до шага v15
             step(conn)
-        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        conn.execute("PRAGMA user_version = 14")
         conn.execute(
             "INSERT INTO videos (key, platform, remote_id, title, status, "
             "first_seen_at, updated_at) VALUES "
@@ -457,9 +457,9 @@ class TestImagesV16(unittest.TestCase):
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
-        for step in db_mod.MIGRATIONS[:-1]:       # всё до v16
+        for step in db_mod.MIGRATIONS[:15]:       # база до шага v16
             step(conn)
-        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        conn.execute("PRAGMA user_version = 15")
         self._seed(conn)
         conn.commit()
         conn.close()
@@ -624,9 +624,9 @@ class TestFacesV17(unittest.TestCase):
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
-        for step in db_mod.MIGRATIONS[:-1]:       # всё до v17
+        for step in db_mod.MIGRATIONS[:16]:       # база до шага v17
             step(conn)
-        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        conn.execute("PRAGMA user_version = 16")
         conn.execute(
             "INSERT INTO videos (key, platform, remote_id, title, status, "
             "first_seen_at, updated_at) VALUES "
@@ -800,9 +800,9 @@ class TestRelayNoncesV18(unittest.TestCase):
         conn = sqlite3.connect(self.path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
-        for step in db_mod.MIGRATIONS[:-1]:       # всё до v18
+        for step in db_mod.MIGRATIONS[:17]:       # база до шага v18
             step(conn)
-        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        conn.execute("PRAGMA user_version = 17")
         conn.execute(
             "INSERT INTO videos (key, platform, remote_id, title, status, "
             "first_seen_at, updated_at) VALUES "

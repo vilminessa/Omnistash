@@ -540,10 +540,12 @@ def detect_and_embed(image_bytes: bytes, models: FaceModels,
     к пикселям исходного изображения.
 
     Каждая запись: {"bbox": (x, y, w, h), "landmarks": [(x, y) x5],
-    "score": float, "embedding": [...]}; эмбеддинг L2-нормирован (косинус
-    из Ф2 сравнивает именно такие). Отказ (нет cv2, битые байты, модели
-    не загружены) - исключение с причиной; пустой список - только
-    «модели отработали и лиц, прошедших фильтр, нет».
+    "score": float, "sharpness": float, "embedding": [...]}; эмбеддинг
+    L2-нормирован (косинус из Ф2 сравнивает именно такие), а резкость
+    возвращается наружу: по ней (вместе с score и площадью) индексатор
+    выбирает лучшее лицо трека, не считая её заново. Отказ (нет cv2, битые
+    байты, модели не загружены) - исключение с причиной; пустой список -
+    только «модели отработали и лиц, прошедших фильтр, нет».
     """
     if max_side < 1:
         raise ValueError(f"max_side должен быть >= 1: {max_side}")
@@ -567,8 +569,11 @@ def detect_and_embed(image_bytes: bytes, models: FaceModels,
     for row in models.detector.detect(work):
         detection = _parse_detection(row)
         bbox = detection["bbox"]
+        # Резкость считается один раз: она и фильтр, и множитель качества
+        # при выборе лучшего лица трека (см. faces_index.face_quality).
+        sharpness = _sharpness(work, bbox)
         if not _quality_ok(bbox, detection["score"],
-                           _sharpness(work, bbox), new_width, new_height):
+                           sharpness, new_width, new_height):
             continue
         embedding = l2_normalize(models.embedder.embed(work, row))
         found.append({
@@ -576,6 +581,7 @@ def detect_and_embed(image_bytes: bytes, models: FaceModels,
             "landmarks": _rescale_points(detection["landmarks"],
                                          back_x, back_y),
             "score": detection["score"],
+            "sharpness": sharpness,
             "embedding": embedding,
         })
     return found
