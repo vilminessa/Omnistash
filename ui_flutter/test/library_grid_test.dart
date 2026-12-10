@@ -248,6 +248,7 @@ void main() {
     expect(find.text('Выбрано: 1'), findsOneWidget);
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'чекбокс строки открыл карточку вместо выбора');
+    await tester.ensureVisible(barButton('Снять выбор'));
     await tester.tap(barButton('Снять выбор'));
     await pumpFrames(tester);
     expect(find.textContaining('Выбрано:'), findsNothing,

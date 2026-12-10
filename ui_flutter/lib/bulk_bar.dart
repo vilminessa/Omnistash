@@ -25,12 +25,15 @@
 /// назван волной W3: диалог «мне есть 18» не построен, повтор без
 /// подтверждения бэкенд отвергнет - отказ показан текстом сервера.
 ///
+/// «Перенести…» открывает `MigrateDialog` (`migrate_dialog.dart`, W6) с
+/// выбранными строками - тот же диалог, что у кнопки toolbar экрана; без
+/// выделения отказ называется текстом канона `kDiskNoSelection`.
+///
 /// Цели канона `sel-bar`, не построенные на этом шаге, названы в
-/// `kToolbarTargetsNotBuilt` с волной: «В коллекцию…» и «Перенести…» вместе
-/// с деревом папок и хранилищами ложатся на волну W3; папочные цели канона
-/// («Убрать из папки», «Переименовать…», «Удалить папку») в каноне скрыты
-/// для выбора пула (hidden до scope коллекции) - здесь их нет, каждая
-/// названа.
+/// `kToolbarTargetsNotBuilt` с волной: «В коллекцию…» вместе с деревом папок
+/// и хранилищами ложится на волну W3; папочные цели канона («Убрать из
+/// папки», «Переименовать…», «Удалить папку») в каноне скрыты для выбора
+/// пула (hidden до scope коллекции) - здесь их нет, каждая названа.
 library;
 
 import 'package:flutter/material.dart';
@@ -50,6 +53,11 @@ const String kMarkLabel = 'Пометить…';
 const String kBulkLabel = 'Операции…';
 const String kDownloadLabel = 'Скачать';
 const String kClearLabel = 'Снять выбор';
+/// Подпись цели переноса - та же строка канона, что `kMigrateToolbarLabel`
+/// (migrate_dialog.dart). Строка повторена здесь потому, что список и карта
+/// целей панели собираются из констант этого файла (страж разворачивает
+/// только локальные имена), а обе константы сверяются с каноном.
+const String kMoveLabel = 'Перенести…';
 const String kCancelLabel = 'Отмена';
 const String kCloseLabel = 'Закрыть';
 const String kApplyLabel = 'Применить';
@@ -166,14 +174,16 @@ const String kAcceptLabel = 'Принять';
 const String kDeclineLabel = 'Отклонить';
 
 /// Построенные цели панели в канонном порядке (`sel-bar` index.html:173-201:
-/// «В коллекцию…», «Пометить…», «Перенести…», «Операции…», «Скачать»,
-/// «Снять выбор», скрытая папочная цель). Право цели - тот же `data-need`
-/// канона; «Операции…» права смешивает внутри диалога (`''` - полоса её не
-/// гасит, канонный комментарий index.html:190-191).
+/// «Пометить…», «Перенести…», «Операции…», «Скачать», «Снять выбор»;
+/// «В коллекцию…» и папочные цели скрыты каноном до области коллекции - они
+/// не построены, названы ниже). Право цели - тот же `data-need` канона;
+/// «Операции…» права смешивает внутри диалога (`''` - полоса её не гасит,
+/// канонный комментарий index.html:190-191).
 const List<String> kToolbarBuilt =
-    <String>[kMarkLabel, kBulkLabel, kDownloadLabel, kClearLabel];
+    <String>[kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel];
 const Map<String, String> kToolbarScopes = <String, String>{
   kMarkLabel: 'mark',
+  kMoveLabel: 'sources',
   kBulkLabel: '',
   kDownloadLabel: 'queue',
   kClearLabel: '',
@@ -184,8 +194,6 @@ const Map<String, String> kToolbarScopes = <String, String>{
 const Map<String, String> kToolbarTargetsNotBuilt = <String, String>{
   'В коллекцию…': 'выбор папки для выбранных строк не построен: волна W3 '
       '(вместе с деревом папок и sources-панелью)',
-  'Перенести…': 'перенос файлов выбранных строк в другое хранилище не '
-      'построен: волна W3 (хранилища и перенос файлов)',
   'Убрать из папки': 'снятие связей выбранных строк с текущей папкой не '
       'построено: волна W3 (папка-коллекция как панель)',
   'Переименовать…': 'переименование папки не построено: волна W3',
@@ -309,6 +317,7 @@ class SelectionBar extends StatelessWidget {
     required this.nodes,
     required this.onStorage,
     required this.onMark,
+    required this.onMove,
     required this.onBulk,
     required this.onDownload,
     required this.onClear,
@@ -322,6 +331,7 @@ class SelectionBar extends StatelessWidget {
   final Map<String, FocusNode> nodes;
   final ValueChanged<String?> onStorage;
   final VoidCallback onMark;
+  final VoidCallback onMove;
   final VoidCallback onBulk;
   final VoidCallback onDownload;
   final VoidCallback onClear;
@@ -381,6 +391,7 @@ class SelectionBar extends StatelessWidget {
                   onChanged: onStorage,
                 ),
                 OutlinedButton(focusNode: nodes['mark'], onPressed: onMark, child: const Text(kMarkLabel)),
+                OutlinedButton(focusNode: nodes['migrate'], onPressed: onMove, child: const Text(kMoveLabel)),
                 OutlinedButton(focusNode: nodes['bulk'], onPressed: onBulk, child: const Text(kBulkLabel)),
                 FilledButton(focusNode: nodes['download'], onPressed: onDownload, child: const Text(kDownloadLabel)),
                 OutlinedButton(focusNode: nodes['clear'], onPressed: onClear, child: const Text(kClearLabel)),

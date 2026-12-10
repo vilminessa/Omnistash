@@ -33,6 +33,7 @@
 import http.client
 import json
 import re
+import socket
 import tempfile
 import time
 import unittest
@@ -66,6 +67,32 @@ def _clean(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
     return re.sub(r"<!--.*?-->", "", text, flags=re.S)
+
+
+def free_port() -> int:
+    """Свободный TCP-порт loopback (система выбирает его через bind(0)).
+
+    Тестам не нужен фиксированный 1001: его может занять чужой процесс
+    (демо, служба машины), и тогда честный старт слушателя не состоялся бы.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def can_bind(address: str, port: int = 0) -> bool:
+    """Привязывается ли TCP-сокет к адресу (среда воспроизводит сценарий?).
+
+    Это проба среды, а не проверка приложения: занятый порт или настроенный
+    на машине адрес меняют исход, и тест обязан назвать это причиной skip,
+    а не зеленеть/краснеть случайно.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind((address, port))
+        except OSError:
+            return False
+        return True
 
 
 def js_text() -> str:
@@ -644,7 +671,17 @@ class TestServeExposureInGui(GuiCase):
                          "числиться поднятым")
 
     def test_unbindable_address_is_named_in_the_journal(self):
+        if not can_bind("127.0.0.1"):
+            self.skipTest("loopback-сокет не привязывается в этой среде: "
+                          "честный старт слушателя не воспроизвести")
+        if can_bind("192.0.2.1"):
+            self.skipTest("адрес TEST-NET-1 (192.0.2.1) настроен на этой "
+                          "машине: «непривязываемый» адрес не воспроизвести")
         api = self.make_api()
+        # Порт не фиксированный 1001: его может занять чужой процесс, и тогда
+        # честный старт loopback не состоялся бы, а строка «Экспозиция»
+        # пишется только после успешного bind.
+        api.save_setting({"key": "serve_port", "value": free_port()})
         api.save_setting({"key": "serve_enabled", "value": True})
         api.serve_consent_accept({"accept": True})
         api.save_setting({"key": "serve_bind", "value": "lan"})

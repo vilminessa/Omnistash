@@ -1395,7 +1395,9 @@ class _LibraryHomeState extends State<LibraryHome> {
 
   /// «Перенести…» (канон `sel-move`, index.html:188-189): без выделения
   /// канон отвечает «Сначала выберите строки» - здесь тем же текстом.
-  Future<void> _openMigrate() async {
+  /// `opener` - узел фокуса инициатора (у цели sel-bar и у кнопки toolbar он
+  /// свой): возврат фокуса после диалога ведёт обход на нажатый узел (§3.8).
+  Future<void> _openMigrate(String opener) async {
     if (_selected.isEmpty) {
       setState(() => _notice = kDiskNoSelection);
       return;
@@ -1408,7 +1410,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           storages: _storages,
           initialStorageId: _storageId,
         ),
-        'migrate');
+        opener);
   }
 
   /// «Сверка и дубликаты» (канон `dedupe-btn`/`verify-btn`,
@@ -1909,12 +1911,14 @@ class _LibraryHomeState extends State<LibraryHome> {
                     nodes: <String, FocusNode>{
                       'storage': _barNode('storage'),
                       'mark': _barNode('mark'),
+                      'migrate': _barNode('sel-migrate'),
                       'bulk': _barNode('bulk'),
                       'download': _barNode('download'),
                       'clear': _barNode('clear'),
                     },
                     onStorage: (String? id) => setState(() => _storageId = id ?? _storageId),
                     onMark: () => _openMark(_barNode('mark')),
+                    onMove: () => _openMigrate('sel-migrate'),
                     onBulk: () => _openBulk(_barNode('bulk')),
                     onDownload: _downloadSelected,
                     onClear: _clearSelection,
@@ -1996,8 +2000,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                           child: const Text(kAddSourceLabel),
                         ),
                       ),
-                      // Операции с диском канонного toolbar (index.html:126-131)
-                      // и «Перенести…» панели выделения (index.html:188-189):
+                      // Операции с диском канонного toolbar (index.html:126-131):
                       // каждая открывает свой диалог, цели внутри подписывают
                       // права сами (read для превью/списка, sources для правок,
                       // queue для ремонта битых - app/http/scopes.py).
@@ -2030,14 +2033,20 @@ class _LibraryHomeState extends State<LibraryHome> {
                         ),
                       ),
                       SizedBox(width: kMetrics.s2),
-                      Tooltip(
-                        message: 'Перенести выбранные файлы в другое хранилище',
-                        child: OutlinedButton(
-                          focusNode: _barNode('migrate'),
-                          onPressed: _openMigrate,
-                          child: const Text(kMigrateToolbarLabel),
+                      // «Перенести…» без выделения: канонная цель живёт в
+                      // `sel-bar` (index.html:188-189) и строится там, когда
+                      // строки выбраны; этот вход остаётся только для пустого
+                      // выбора, чтобы отказ канона openMigrate был назван, а не
+                      // проглочен (двойной цели нет - один из двух показывается).
+                      if (_selected.isEmpty)
+                        Tooltip(
+                          message: 'Перенести выбранные файлы в другое хранилище',
+                          child: OutlinedButton(
+                            focusNode: _barNode('migrate'),
+                            onPressed: () => _openMigrate('migrate'),
+                            child: const Text(kMigrateToolbarLabel),
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),

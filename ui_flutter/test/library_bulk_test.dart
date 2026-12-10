@@ -6,6 +6,7 @@ import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/bulk_bar.dart';
 import 'package:omnistash_ui/first_run.dart' show kWizardLater;
+import 'package:omnistash_ui/migrate_dialog.dart' show kMigrateTitle;
 
 void main() {
   testWidgets('панель целей: канонный порядок sel-bar; не построенные названы с волной',
@@ -28,17 +29,20 @@ void main() {
                 (Widget widget) => widget is ButtonStyleButton)))
         .map((ButtonStyleButton button) => (button.child as Text).data)
         .toList();
-    expect(labels, <String>['Пометить…', 'Операции…', 'Скачать', 'Снять выбор'],
+    expect(labels, <String>['Пометить…', 'Перенести…', 'Операции…', 'Скачать', 'Снять выбор'],
         reason: 'порядок целей не равен канонному sel-bar (index.html:173-201) без пропущенных');
     expect(find.text('В коллекцию…'), findsNothing,
         reason: 'не построенная цель не должна молча существовать кнопкой');
     expect(find.textContaining('В коллекцию…: '), findsOneWidget,
         reason: 'не построенная цель не названа в панели');
-    expect(find.textContaining('Перенести…: '), findsOneWidget);
+    expect(find.text('Перенести…'), findsOneWidget,
+        reason: 'построенная цель «Перенести…» не нарисована целью панели');
+    expect(find.textContaining('Перенести…: '), findsNothing,
+        reason: 'построенная цель не должна оставаться в списке не-построенных');
     expect(find.textContaining('Убрать из папки: '), findsOneWidget);
     expect(find.textContaining('Переименовать…: '), findsOneWidget);
     expect(find.textContaining('Удалить папку: '), findsOneWidget);
-    expect(find.textContaining('волна W3'), findsNWidgets(5),
+    expect(find.textContaining('волна W3'), findsNWidgets(4),
         reason: 'не каждая не построенная цель названа волной');
     // Подпись панели: в этом SDK узел Semantics merge'ит подписи plain-Text
     // детей (ряд целей и названные не-построенные цели) в одну label -
@@ -50,6 +54,30 @@ void main() {
         findsAtLeastNWidgets(1),
         reason: 'панель не названа - AT не объявит toolbar (aria-label канона sel-bar)');
     handle.dispose();
+  });
+
+  testWidgets('«Перенести…» панели открывает migrate_dialog с выбранными строками',
+      (tester) async {
+    final facade = FakeFacade(total: 1, scopes: kFakeBulkScopes,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    await tester.tap(find.descendant(of: find.byType(ListView),
+        matching: find.byType(Checkbox)).first);
+    await pumpFrames(tester);
+
+    await tester.tap(find.descendant(of: find.byType(SelectionBar),
+        matching: find.text(kMoveLabel)));
+    await pumpFrames(tester);
+
+    expect(find.text(kMigrateTitle), findsOneWidget,
+        reason: 'цель sel-bar не открыла диалог переноса');
+    expect(facade.diskRequests.first['name'], 'migrate_preview');
+    expect(facade.diskRequests.first['request'], <String, Object?>{
+      'video_ids': <int>[0], 'target_storage_id': 'main',
+    }, reason: 'превью ушло не с выбранными строками и хранилищем канона');
   });
 
   testWidgets('«Скачать»: одна цель bulk_download {ids, storage_id}, сводка канона, '

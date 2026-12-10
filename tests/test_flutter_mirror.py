@@ -1305,24 +1305,29 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertEqual(mirror.toolbar_problems(), [], mirror.toolbar_problems())
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
         self.assertEqual(mirror._dart_named_list(bulk, "kToolbarBuilt", "bulk_bar.dart"),
-                         ["Пометить…", "Операции…", "Скачать", "Снять выбор"],
+                         ["Пометить…", "Перенести…", "Операции…", "Скачать",
+                          "Снять выбор"],
                          "цели панели не в канонном порядке sel-bar")
         scopes_map = mirror._dart_map(bulk, "kToolbarScopes", "bulk_bar.dart")
         self.assertEqual(scopes_map["Скачать"], "queue",
                          "«Скачать» подписывает не то право, что data-need канона")
+        self.assertEqual(scopes_map["Перенести…"], "sources",
+                         "«Перенести…» подписывает не то право, что data-need sel-move")
 
     def test_toolbar_order_drift_is_named(self):
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
-        patched = _patch(bulk, "<String>[kMarkLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
-                         "<String>[kBulkLabel, kMarkLabel, kDownloadLabel, kClearLabel]")
+        patched = _patch(
+            bulk, "<String>[kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
+            "<String>[kBulkLabel, kMarkLabel, kMoveLabel, kDownloadLabel, kClearLabel]")
         problems = mirror.toolbar_problems(bulk_text=patched)
         self.assertTrue(any("порядок построенных" in line for line in problems), problems)
 
     def test_toolbar_unnamed_target_is_named(self):
         """Снятая цель без причины: полоса выглядела бы полной молча."""
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
-        patched = _patch(bulk, "<String>[kMarkLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
-                         "<String>[kMarkLabel, kBulkLabel, kDownloadLabel]")
+        patched = _patch(
+            bulk, "<String>[kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
+            "<String>[kMarkLabel, kBulkLabel, kDownloadLabel]")
         problems = mirror.toolbar_problems(bulk_text=patched)
         self.assertTrue(any("не построены и не названы" in line for line in problems),
                         problems)
@@ -1342,8 +1347,9 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_toolbar_invented_target_is_named(self):
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
-        patched = _patch(bulk, "<String>[kMarkLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
-                         "<String>['Выкачать всё', kMarkLabel, kBulkLabel, kClearLabel]")
+        patched = _patch(
+            bulk, "<String>[kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
+            "<String>['Выкачать всё', kMarkLabel, kBulkLabel, kClearLabel]")
         problems = mirror.toolbar_problems(bulk_text=patched)
         self.assertTrue(any("которых нет в каноне sel-bar" in line for line in problems),
                         problems)
