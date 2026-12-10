@@ -84,5 +84,21 @@ class FacadeResolutionTest(unittest.TestCase):
                         "app/api это сам пакет, а не app; нужен `..`")
 
 
+class LibrariesFacadeTest(unittest.TestCase):
+    """Домен медиатек подключён к фасаду, а не потерян при сплите."""
+
+    def test_libraries_targets_resolve_to_the_mixin(self):
+        from app.api.libraries import LibrariesMixin
+        self.assertIn(LibrariesMixin, Api.__mro__,
+                      "миксин медиатек не подключён к Api")
+        for name in ("libraries_list", "library_preview", "library_create",
+                     "library_edit", "library_delete"):
+            self.assertIn(name, scopes.SCOPE_OF, f"{name} не уходит по HTTP")
+            owners = [cls for cls in Api.__mro__ if name in vars(cls)]
+            self.assertIs(owners[-1], LibrariesMixin,
+                          f"{name}: реализация не в LibrariesMixin "
+                          f"({owners[-1].__name__})")
+
+
 if __name__ == "__main__":
     unittest.main()

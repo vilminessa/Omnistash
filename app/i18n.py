@@ -18,6 +18,12 @@ DEFAULT_LANGUAGE = "ru"
 
 LANGS: tuple = (("ru", "Русский"), ("en", "English"))
 
+# Ключи, у которых сознательно нет английского варианта: второй язык
+# показывает русскую строку из разметки (fallback), а не пустоту. Один
+# список читают Python-тест (tests/test_i18n.py) и страж ARB
+# (tools/check_flutter_mirror.py): в en-файл gen_l10n они не попадают.
+RU_ONLY = frozenset({"dlg.first_send.text"})
+
 # Подписи по ключам. Ключ, где есть только ru - сознательно не переводим:
 # UI в этом случае показывает русскую строку (fallback из разметки/кода).
 _TEXTS: dict = {

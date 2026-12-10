@@ -55,6 +55,7 @@ app/http/server.py. На шаге грида и группы (W2, шаг 4) св
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import sys
@@ -65,6 +66,7 @@ sys.path.insert(0, str(ROOT))
 from app import i18n, settings as settings_module, settings_schema, themes
   # noqa: E402 - путь добавлен выше
 from app.http import scopes  # noqa: E402 - путь добавлен выше
+import build_flutter_l10n as l10n_gen  # noqa: E402 - путь добавлен выше
 import build_flutter_theme as gen  # noqa: E402 - путь добавлен выше
 
 TOKENS = ROOT / "ui_flutter" / "lib" / "theme_tokens.dart"
@@ -5447,6 +5449,166 @@ def generation_problems() -> list[str]:
     return []
 
 
+# -- локализация Flutter (l10n): ARB из единого словаря app/i18n.py ---------------
+
+L10N_DIR = ROOT / "ui_flutter" / "lib" / "l10n"
+L10N_RU = L10N_DIR / "app_ru.arb"
+L10N_EN = L10N_DIR / "app_en.arb"
+L10N_YAML = ROOT / "ui_flutter" / "l10n.yaml"
+PUBSPEC = ROOT / "ui_flutter" / "pubspec.yaml"
+# Кириллица в английском значении - непереведённая подпись (второй язык
+# показал бы русский текст); плейсхолдеры - аргументы ICU-подписи.
+CYRILLIC = re.compile(r"[\u0400-\u04FF]")
+PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def arb_data(path: pathlib.Path) -> dict:
+    """ARB как JSON-объект; битый файл назван, а не трейсбеком."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise AssertionError(f"{path.name} не JSON: {error}")
+    if not isinstance(data, dict):
+        raise AssertionError(f"{path.name}: ARB обязан быть JSON-объектом")
+    return data
+
+
+def arb_messages(data: dict) -> dict[str, str]:
+    """Сообщения ARB: @-ключи (метаданные и карта исходных ключей) - не тексты."""
+    return {key: value for key, value in data.items() if not key.startswith("@")}
+
+
+def l10n_config_problems() -> list[str]:
+    """l10n.yaml и pubspec включают официальный gen_l10n на нашем источнике."""
+    problems: list[str] = []
+    if not L10N_YAML.is_file():
+        return ["ui_flutter/l10n.yaml не построен: gen_l10n не знает, откуда ARB"]
+    text = L10N_YAML.read_text(encoding="utf-8")
+    for needle, reason in (
+        ("template-arb-file: app_ru.arb",
+         "шаблон не app_ru.arb - ключи без перевода не подставятся из ru"),
+        ("output-localization-file: app_localizations.dart",
+         "выходной файл локализации не назван"),
+        ("output-class: AppLocalizations", "класс локализации не назван"),
+    ):
+        if needle not in text:
+            problems.append(f"ui_flutter/l10n.yaml: {reason} ({needle!r})")
+    pubspec = PUBSPEC.read_text(encoding="utf-8") if PUBSPEC.is_file() else ""
+    if not re.search(r"^flutter:\s*$[\s\S]*?^\s+generate:\s*true\s*$", pubspec, re.M):
+        problems.append("ui_flutter/pubspec.yaml: flutter.generate не true - "
+                        "gen_l10n не запустится")
+    return problems
+
+
+def l10n_generation_problems() -> list[str]:
+    """ARB совпадают с генерацией tools/build_flutter_l10n.py байт-в-байт."""
+    problems: list[str] = []
+    for path, text in l10n_gen.render().items():
+        if not path.is_file():
+            problems.append(f"{path.relative_to(ROOT)} не построен: "
+                            "python tools/build_flutter_l10n.py")
+        elif path.read_text(encoding="utf-8") != text:
+            problems.append(f"{path.relative_to(ROOT)} не совпадает с "
+                            "генерацией tools/build_flutter_l10n.py - ARB "
+                            "правил кто-то руками")
+    return problems
+
+
+def l10n_problems(ru: dict | None = None,
+                  en: dict | None = None) -> list[str]:
+    """ARB Flutter сверены с единым словарём app/i18n.py.
+
+    Проверки: ARB совпадают с генерацией; имена ресурсов ru - все геттеры
+    _TEXTS, en - ровно вне RU_ONLY; карта KEY_MAP в каждом ARB возвращает
+    исходные ключи; набор плейсхолдеров {…} ru/en одной подписи совпадает;
+    в en-значениях нет кириллицы; пустых значений нет. Аргументы ru/en -
+    подменённые ARB для guard-тестов; None - файлы репозитория.
+    """
+    problems: list[str] = []
+    if ru is None or en is None:
+        problems += l10n_generation_problems()
+        if problems:
+            return problems
+    if ru is None:
+        ru = arb_data(L10N_RU)
+    if en is None:
+        en = arb_data(L10N_EN)
+    problems += l10n_config_problems()
+    messages_ru = arb_messages(ru)
+    messages_en = arb_messages(en)
+    key_of = {getter: key for key, getter in l10n_gen.getter_map().items()}
+    expected_ru = key_of
+    expected_en = {getter: key for getter, key in key_of.items()
+                   if key not in i18n.RU_ONLY}
+
+    # Имена ресурсов: ru - весь словарь, en - только переводимые ключи.
+    missing = sorted(set(expected_ru) - set(messages_ru))
+    extra = sorted(set(messages_ru) - set(expected_ru))
+    if missing:
+        problems.append(f"ARB ru не содержит ресурсов {missing}: подписи "
+                        "словаря потеряны")
+    if extra:
+        problems.append(f"ARB ru держит ресурсы {extra} вне _TEXTS: подписи "
+                        "выдуманы")
+    outside = sorted(set(messages_en) - set(messages_ru))
+    if outside:
+        problems.append(f"ARB en держит ресурсы {outside} вне ru: второй язык "
+                        "переводит то, чего нет в шаблоне")
+    missing_en = sorted(getter for getter in messages_ru
+                        if getter not in messages_en
+                        and key_of.get(getter) not in i18n.RU_ONLY)
+    if missing_en:
+        problems.append(f"ARB en не переводит {missing_en}, хотя эти ключи не "
+                        "в i18n.RU_ONLY: второй язык показал бы русский текст")
+    translated_ru_only = sorted(getter for getter in messages_en
+                                if key_of.get(getter) in i18n.RU_ONLY)
+    if translated_ru_only:
+        problems.append(f"ARB en переводит ключи i18n.RU_ONLY "
+                        f"{translated_ru_only}: список и файл разошлись")
+
+    # Карта исходных ключей: нормализация имён ресурсов не теряет словарь.
+    for name, data, expected in (("ru", ru, expected_ru),
+                                 ("en", en, expected_en)):
+        got = data.get(l10n_gen.KEY_MAP)
+        if not isinstance(got, dict):
+            problems.append(f"ARB {name}: нет карты {l10n_gen.KEY_MAP} - "
+                            "исходные ключи после нормализации потеряны")
+            continue
+        if got != expected:
+            lost = sorted(set(expected) - set(got))
+            invented = sorted(set(got) - set(expected))
+            renamed = sorted(getter for getter in set(got) & set(expected)
+                             if got[getter] != expected[getter])
+            problems.append(f"ARB {name}: карта {l10n_gen.KEY_MAP} расходится с "
+                            f"getter_map() (нет {lost}, лишние {invented}, "
+                            f"не те ключи {renamed})")
+
+    # Плейсхолдеры одной подписи на двух языках - одни и те же аргументы.
+    for getter in sorted(set(messages_ru) & set(messages_en)):
+        ru_ph = set(PLACEHOLDER.findall(messages_ru[getter]))
+        en_ph = set(PLACEHOLDER.findall(messages_en[getter]))
+        if ru_ph != en_ph:
+            problems.append(f"{getter}: плейсхолдеры ru {sorted(ru_ph)} != en "
+                            f"{sorted(en_ph)} - аргументы подписи разойдутся")
+
+    # Английский текст действительно английский: кириллица = непереведённое.
+    for getter, value in messages_en.items():
+        found = CYRILLIC.search(value)
+        if found:
+            short = value if len(value) <= 60 else value[:57] + "..."
+            problems.append(f"ARB en {getter}: кириллица в {short!r} - второй "
+                            "язык показал бы русский текст")
+
+    # Пустое значение - потерянная подпись, а не «ничего».
+    for name, messages in (("ru", messages_ru), ("en", messages_en)):
+        empty = sorted(key for key, value in messages.items()
+                       if not isinstance(value, str) or not value.strip())
+        if empty:
+            problems.append(f"ARB {name}: пустые значения {empty} - подпись "
+                            "потеряна молча")
+    return problems
+
+
 def literal_problems(lib: pathlib.Path = LIB) -> list[str]:
     """Production-код Flutter не держит литералов цвета, размера и длительности.
 
@@ -5564,6 +5726,7 @@ def problems() -> list[str]:
     out += adult_shell_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
+    out += l10n_problems()
     return out
 
 
@@ -5668,7 +5831,11 @@ def main(argv: list[str]) -> int:
           "расписания сверены с app/api/queue_sync.py, app/repo.py и "
           "app/schedule.py, непрочитанное названо; первый запуск (W6): диалог "
           "AUP и оверлей хранилища сверены с app.js/index.html, legal_accept "
-          "под queue, storage_add под sources")
+          "под queue, storage_add под sources; локализация: ARB ru "
+          f"{len(arb_messages(arb_data(L10N_RU)))} / en "
+          f"{len(arb_messages(arb_data(L10N_EN)))} ресурсов сверены со словарём "
+          "app/i18n.py (геттеры gen_l10n, исходные ключи - в "
+          f"{l10n_gen.KEY_MAP})")
     return 0
 
 

@@ -65,6 +65,10 @@ dev_dependencies:
 # The following section is specific to Flutter packages.
 flutter:
 
+  # Включает официальную генерацию локализаций (flutter gen-l10n):
+  # ARB пишет tools/build_flutter_l10n.py из app/i18n.py, конфиг - l10n.yaml.
+  generate: true
+
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
   # the material Icons class.

@@ -495,6 +495,154 @@ class TestCollections(RepoCase):
         self.assertEqual(tree["collections"][0]["total"], 1)
 
 
+class TestLibraries(RepoCase):
+    """Б3/Б6: медиатеки - сохранённые фильтры: CRUD, scope и пересечение."""
+
+    def setUp(self):
+        super().setUp()
+        self.yt, _ = repo.upsert_video(self.conn, {
+            "platform": "youtube", "remote_id": "vid000000001",
+            "title": "Рок-клип", "channel": None})
+        self.ph, _ = repo.upsert_video(self.conn, {
+            "platform": "pornhub", "remote_id": "ph00000001",
+            "title": "Взрослое", "channel": None})
+        self.audio, _ = repo.upsert_video(self.conn, {
+            "platform": "youtube", "remote_id": "vid000000002",
+            "title": "Трек", "channel": None, "media_kind": "audio"})
+        self.conn.execute("UPDATE videos SET status='downloaded' WHERE id=?",
+                          (self.yt,))
+
+    @staticmethod
+    def platform_filter(platform):
+        return {"version": 1, "rules": [
+            {"field": "platform", "op": "in", "values": [platform]}]}
+
+    def test_create_list_get(self):
+        lid = repo.library_create(self.conn, "Кино", "movies",
+                                  self.platform_filter("youtube"))
+        rows = repo.libraries_list(self.conn)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], lid)
+        self.assertEqual(rows[0]["name"], "Кино")
+        self.assertEqual(rows[0]["preset"], "movies")
+        self.assertEqual(rows[0]["total"], 2, "счётчик - строки по фильтру")
+        self.assertEqual(rows[0]["filter"]["rules"][0]["field"], "platform")
+        got = repo.library_get(self.conn, lid)
+        self.assertEqual(got["name"], "Кино")
+        self.assertEqual(got["sort"], None)
+        self.assertIsNone(repo.library_get(self.conn, 999))
+
+    def test_create_refusals_are_named(self):
+        with self.assertRaises(ValueError) as ctx:
+            repo.library_create(self.conn, "  ", "mixed", None)
+        self.assertIn("имя", str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            repo.library_create(self.conn, "Кино", "podcasts", None)
+        self.assertIn("пресет", str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            repo.library_create(self.conn, "Кино", "movies",
+                                {"rules": [{"field": "evil", "op": "in",
+                                            "values": ["x"]}]})
+        self.assertIn("evil", str(ctx.exception))
+        repo.library_create(self.conn, "Кино", "movies", None)
+        with self.assertRaises(ValueError) as ctx:
+            repo.library_create(self.conn, "Кино", "movies", None)
+        self.assertIn("уже есть", str(ctx.exception))
+
+    def test_edit_only_sent_fields(self):
+        lid = repo.library_create(self.conn, "Кино", "movies",
+                                  self.platform_filter("youtube"))
+        repo.library_edit(self.conn, lid, name="Фильмы", preset="shows",
+                          sort={"col": "title", "dir": "asc"}, position=7)
+        got = repo.library_get(self.conn, lid)
+        self.assertEqual(got["name"], "Фильмы")
+        self.assertEqual(got["preset"], "shows")
+        self.assertEqual(got["sort"], {"col": "title", "dir": "asc"})
+        self.assertEqual(got["position"], 7)
+        self.assertEqual(got["filter"]["rules"][0]["values"], ["youtube"],
+                         "фильтр не менялся - остался прежним")
+        # явный sort=None очищает сортировку, filter={} - пустой фильтр
+        repo.library_edit(self.conn, lid, sort=None, filter={})
+        got = repo.library_get(self.conn, lid)
+        self.assertIsNone(got["sort"])
+        self.assertEqual(got["filter"], {})
+        with self.assertRaises(ValueError) as ctx:
+            repo.library_edit(self.conn, lid, preset="nope")
+        self.assertIn("пресет", str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            repo.library_edit(self.conn, 999, name="X")
+        self.assertIn("не найдена", str(ctx.exception))
+
+    def test_delete(self):
+        lid = repo.library_create(self.conn, "Кино", "movies", None)
+        self.assertTrue(repo.library_delete(self.conn, lid))
+        self.assertFalse(repo.library_delete(self.conn, lid))
+        self.assertEqual(repo.libraries_list(self.conn), [])
+        # строки видео - не содержимое медиатеки: удаление их не трогает
+        self.assertEqual(self.counts("videos"), 3)
+
+    def test_scope_filters_list(self):
+        lid = repo.library_create(self.conn, "YT", "mixed",
+                                  self.platform_filter("youtube"))
+        found = repo.list_videos(self.conn, scope={"type": "library", "id": lid})
+        self.assertEqual(found["total"], 2)
+        self.assertEqual({row["title"] for row in found["rows"]},
+                         {"Рок-клип", "Трек"})
+        self.assertEqual(repo.library_count(self.conn, lid), 2)
+        # параметры фильтра не задвоены: страница и общий COUNT согласны
+        page = repo.list_videos(self.conn, scope={"type": "library", "id": lid},
+                                limit=1)
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(len(page["rows"]), 1)
+
+    def test_scope_unknown_library_is_named(self):
+        with self.assertRaises(ValueError) as ctx:
+            repo.list_videos(self.conn, scope={"type": "library", "id": 999})
+        self.assertIn("не найдена", str(ctx.exception))
+        with self.assertRaises(ValueError):
+            repo.library_count(self.conn, 999)
+
+    def test_two_libraries_intersect_by_one_row(self):
+        yt = repo.library_create(self.conn, "YT", "mixed",
+                                 self.platform_filter("youtube"))
+        audio = repo.library_create(self.conn, "Аудио", "music", {
+            "version": 1, "rules": [
+                {"field": "media_type", "op": "in", "values": ["audio"]}]})
+        first = repo.list_videos(self.conn, scope={"type": "library", "id": yt})
+        second = repo.list_videos(self.conn, scope={"type": "library", "id": audio})
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(second["total"], 1)
+        common = ({row["id"] for row in first["rows"]}
+                  & {row["id"] for row in second["rows"]})
+        self.assertEqual(common, {self.audio},
+                         "пересечение медиатек - ровно аудио-строка")
+
+    def test_tree_carries_libraries(self):
+        lid = repo.library_create(self.conn, "YT", "mixed",
+                                  self.platform_filter("youtube"))
+        node = repo.tree(self.conn)["libraries"][0]
+        self.assertEqual(node, {"id": lid, "name": "YT", "preset": "mixed",
+                                "count": 2})
+
+    def test_order_is_by_position(self):
+        first = repo.library_create(self.conn, "Первая", "mixed", None)
+        second = repo.library_create(self.conn, "Вторая", "mixed", None)
+        self.assertEqual([row["id"] for row in repo.libraries_list(self.conn)],
+                         [first, second], "новая медиатека - в конец вкладок")
+        repo.library_edit(self.conn, second, position=0)
+        self.assertEqual([row["id"] for row in repo.libraries_list(self.conn)],
+                         [second, first])
+
+    def test_broken_stored_filter_is_named_not_fatal(self):
+        lid = repo.library_create(self.conn, "Кино", "movies", None)
+        self.conn.execute("UPDATE libraries SET filter_json='{' WHERE id=?",
+                          (lid,))
+        rows = repo.libraries_list(self.conn)
+        self.assertEqual(rows[0]["total"], 0)
+        self.assertIn("не JSON", rows[0]["error"])
+        self.assertEqual(repo.tree(self.conn)["libraries"][0]["count"], 0)
+
+
 class TestChannelsRecent(RepoCase):
     """Каналы человека для каталога «новое от каналов» (P3)."""
 

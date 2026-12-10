@@ -328,6 +328,274 @@ def collection_ids(conn: sqlite3.Connection, collection_id: int) -> list[int]:
             ORDER BY ci.position, ci.added_at""", (int(collection_id),))]
 
 
+# --------------------------------------------------------------------------- #
+#  Медиатеки (Б3/Б6): сохранённые фильтры над videos (таблица libraries, v15).
+# --------------------------------------------------------------------------- #
+
+# Пресеты вида медиатеки: тот же набор, что CHECK таблицы (миграция v15).
+LIBRARY_PRESETS = ("movies", "shows", "music", "photos", "mixed")
+
+LIBRARY_SAMPLE_LIMIT = 20   # карточек в превью фильтра (сетка редактора)
+
+
+def _library_id(value) -> int:
+    """id медиатеки из запроса: целое число, иначе названный отказ."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError("id медиатеки должен быть целым числом") from None
+
+
+def _library_name(name) -> str:
+    text = str(name or "").strip()[:80]
+    if not text:
+        raise ValueError("медиатеке нужно имя")
+    return text
+
+
+def _library_preset(preset) -> str:
+    text = str(preset or "mixed").strip().lower()
+    if text not in LIBRARY_PRESETS:
+        raise ValueError(f"неизвестный пресет медиатеки {preset!r} "
+                         f"(допустимы: {', '.join(LIBRARY_PRESETS)})")
+    return text
+
+
+def _library_filter_json(spec) -> str:
+    """Фильтр медиатеки -> JSON для хранения; ошибка называет поле/оператор.
+
+    None - пустой фильтр ({}), строка - готовый JSON (так лежит в базе),
+    объект - спецификация из окна. Схему проверяет единственный
+    компилятор app/library_filters.py - тот же, что исполняет фрагмент.
+    """
+    from . import library_filters      # локально: library_filters импортирует repo
+    if isinstance(spec, str):
+        try:
+            spec = json.loads(spec)
+        except json.JSONDecodeError:
+            raise ValueError("фильтр медиатеки: не JSON") from None
+    if spec is None:
+        spec = {}
+    library_filters.validate_filter(spec)
+    return json.dumps(spec, ensure_ascii=False)
+
+
+def _library_sort_json(sort) -> str | None:
+    """Сортировка медиатеки -> JSON-строка (None - сортировки нет)."""
+    if sort is None:
+        return None
+    if isinstance(sort, str):
+        try:
+            sort = json.loads(sort)
+        except json.JSONDecodeError:
+            raise ValueError("сортировка медиатеки: не JSON") from None
+    try:
+        return json.dumps(sort, ensure_ascii=False)
+    except (TypeError, ValueError):
+        raise ValueError("сортировка медиатеки не сериализуется в JSON") from None
+
+
+def _library_where(conn, library_id) -> tuple[str, list]:
+    """Сохранённый фильтр медиатеки -> (SQL для alias v, bind-параметры).
+
+    Один и тот же фрагмент получают список (scope) и счётчик: параметры
+    фильтра попадают в запрос ровно один раз и в одном порядке. Неизвестная
+    медиатека и битый сохранённый фильтр - ValueError с именем.
+    """
+    from . import library_filters
+    lid = _library_id(library_id)
+    row = conn.execute("SELECT name, filter_json FROM libraries WHERE id=?",
+                       (lid,)).fetchone()
+    if row is None:
+        raise ValueError(f"медиатека {lid} не найдена")
+    try:
+        spec = json.loads(row["filter_json"] or "{}")
+    except json.JSONDecodeError:
+        raise ValueError(f"медиатека «{row['name']}»: фильтр не JSON") from None
+    return library_filters.compile_filter(spec)
+
+
+def library_count(conn: sqlite3.Connection, library_id) -> int:
+    """Сколько строк подходит фильтру медиатеки (тот же фрагмент, что scope)."""
+    sql, args = _library_where(conn, library_id)
+    return int(conn.execute(
+        f"SELECT COUNT(*) n FROM videos v WHERE {sql}", args).fetchone()["n"])
+
+
+def _loads_json(text, default):
+    if not text:
+        return default
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return default
+
+
+def _library_out(row) -> dict:
+    """Строка libraries -> словарь окна: спецификации разобраны рядом с raw."""
+    data = dict(row)
+    data["filter"] = _loads_json(data.get("filter_json"), {})
+    data["sort"] = _loads_json(data.get("sort_json"), None)
+    return data
+
+
+def libraries_list(conn: sqlite3.Connection) -> list[dict]:
+    """Медиатеки по порядку вкладок, с числом подходящих строк.
+
+    Счётчик - честный COUNT по фильтру каждой медиатеки (тем же фрагментом,
+    что list_videos): медиатек у человека единицы, а не тысячи. Битый
+    сохранённый фильтр не валит снимок окна: строка остаётся с total 0 и
+    названной ошибкой.
+    """
+    out = []
+    for row in conn.execute(
+            "SELECT id, name, preset, filter_json, sort_json, position, "
+            "created_at, updated_at FROM libraries "
+            "ORDER BY position, name COLLATE NOCASE"):
+        item = _library_out(row)
+        try:
+            item["total"] = library_count(conn, item["id"])
+        except ValueError as exc:
+            item["total"] = 0
+            item["error"] = str(exc)
+        out.append(item)
+    return out
+
+
+def library_get(conn: sqlite3.Connection, library_id) -> dict | None:
+    """Медиатека по id (None - такой нет)."""
+    row = conn.execute(
+        "SELECT id, name, preset, filter_json, sort_json, position, "
+        "created_at, updated_at FROM libraries WHERE id=?",
+        (_library_id(library_id),)).fetchone()
+    return _library_out(row) if row else None
+
+
+def library_create(conn: sqlite3.Connection, name, preset="mixed",
+                   filter=None) -> int:
+    """Создать медиатеку; пустое имя, дубль, плохой пресет/фильтр - ValueError.
+
+    Позиция - в конец списка вкладок (MAX+1), а не 0 у всех: иначе порядок
+    новых медиатек решал бы план SQLite, а не человек.
+    """
+    clean_name = _library_name(name)
+    clean_preset = _library_preset(preset)
+    filter_json = _library_filter_json(filter)
+    position = int(conn.execute(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM libraries").fetchone()[0])
+    now = now_iso()
+    try:
+        cur = conn.execute(
+            """INSERT INTO libraries (name, preset, filter_json, position,
+                                      created_at, updated_at)
+               VALUES (?,?,?,?,?,?)""",
+            (clean_name, clean_preset, filter_json, position, now, now))
+    except sqlite3.IntegrityError as exc:
+        raise ValueError(f"медиатека «{clean_name}» уже есть") from exc
+    return int(cur.lastrowid)
+
+
+_UNSET = object()   # «аргумент не передан» для library_edit: None у sort - очистка
+
+
+def library_edit(conn: sqlite3.Connection, library_id, *, name=None,
+                 preset=None, filter=None, sort=_UNSET,
+                 position=None) -> None:
+    """Изменить медиатеку: только присланные поля.
+
+    None у name/preset/filter значит «не менять» (очистить фильтр - это {},
+    а не None); у sort отличие намеренное: явный None очищает сортировку,
+    отсутствие аргумента - оставляет.
+    """
+    lid = _library_id(library_id)
+    if not conn.execute("SELECT 1 FROM libraries WHERE id=?",
+                        (lid,)).fetchone():
+        raise ValueError(f"медиатека {lid} не найдена")
+    sets, args = [], []
+    chosen_name = None
+    if name is not None:
+        chosen_name = _library_name(name)
+        sets.append("name=?")
+        args.append(chosen_name)
+    if preset is not None:
+        sets.append("preset=?")
+        args.append(_library_preset(preset))
+    if filter is not None:
+        sets.append("filter_json=?")
+        args.append(_library_filter_json(filter))
+    if sort is not _UNSET:
+        sets.append("sort_json=?")
+        args.append(_library_sort_json(sort))
+    if position is not None:
+        try:
+            pos = int(position)
+        except (TypeError, ValueError):
+            raise ValueError("позиция медиатеки должна быть целым числом") from None
+        sets.append("position=?")
+        args.append(pos)
+    if not sets:
+        return
+    sets.append("updated_at=?")
+    args.append(now_iso())
+    try:
+        conn.execute(f"UPDATE libraries SET {', '.join(sets)} WHERE id=?",
+                     [*args, lid])
+    except sqlite3.IntegrityError as exc:
+        raise ValueError(f"медиатека «{chosen_name}» уже есть" if chosen_name
+                         else "имя медиатеки уже занято") from exc
+
+
+def library_delete(conn: sqlite3.Connection, library_id) -> bool:
+    """Удалить медиатеку (это сохранённый фильтр - строки видео не трогаются).
+
+    True - строка была и удалена; False - её уже нет (окно со старым снимком
+    получает честное «не найдена», а не мнимый успех).
+    """
+    cursor = conn.execute("DELETE FROM libraries WHERE id=?",
+                          (_library_id(library_id),))
+    return bool(cursor.rowcount)
+
+
+def library_preview(conn: sqlite3.Connection, spec=None) -> dict:
+    """Сводка фильтра до сохранения: счётчики и первые карточки.
+
+    Ничего не пишет: редактор медиатеки показывает «что попадёт» на каждое
+    изменение. Спецификация проверяется тем же компилятором, что и при
+    сохранении (ValueError называет поле/оператор). Образцы - самые свежие
+    строки, как дефолтный порядок list_videos.
+    """
+    from . import library_filters
+    sql, args = library_filters.compile_filter(spec)
+    where = f"WHERE {sql}"
+
+    def grouped(column: str) -> dict:
+        return {row["k"]: row["n"] for row in conn.execute(
+            f"SELECT {column} AS k, COUNT(*) AS n FROM videos v "
+            f"{where} GROUP BY {column}", args)}
+
+    samples = [dict(row) for row in conn.execute(
+        f"""SELECT v.id, v.title, v.platform, v.status, v.media_kind,
+                   v.duration_s, v.uploaded_at, v.user_rating, v.user_tags,
+                   c.title AS channel
+              FROM videos v
+              LEFT JOIN channels c ON c.id = v.channel_id
+              {where}
+             ORDER BY v.uploaded_at DESC NULLS LAST, v.id DESC
+             LIMIT ?""", [*args, LIBRARY_SAMPLE_LIMIT])]
+    for row in samples:
+        row["status_label"] = STATUS_LABELS.get(row["status"], row["status"])
+        row["media_label"] = ("аудио" if row.get("media_kind") == "audio"
+                              else "видео")
+    return {
+        "total": int(conn.execute(
+            f"SELECT COUNT(*) n FROM videos v {where}", args).fetchone()["n"]),
+        "by_media_type": grouped("v.media_kind"),
+        "by_platform": grouped("v.platform"),
+        "by_status": grouped("v.status"),
+        "samples": samples,
+    }
+
+
 def tags_popular(conn: sqlite3.Connection, platform: str | None = None,
                  limit: int = 40) -> list[dict]:
     """Теги счётчиками для чипсов фильтра: популярные первыми.
@@ -938,9 +1206,19 @@ def tree(conn: sqlite3.Connection, *, pool: dict | None = None) -> dict:
             LIMIT 500""")]
     all_playlists = int(conn.execute(
         "SELECT COUNT(*) n FROM playlists").fetchone()["n"])
+    # Медиатеки - рядом с коллекциями: вкладки верхнего уровня со счётчиком
+    # подходящих строк (тот же фильтр, что открывает scope списка).
+    libraries = []
+    for row in libraries_list(conn):
+        node = {"id": row["id"], "name": row["name"],
+                "preset": row["preset"], "count": row["total"]}
+        if row.get("error"):
+            node["error"] = row["error"]
+        libraries.append(node)
     return {"pool": pool, "channels": channels, "playlists": playlists,
             "playlists_all": all_playlists,
-            "collections": collection_list(conn)}
+            "collections": collection_list(conn),
+            "libraries": libraries}
 
 
 # Причина «файл битый»: очередь узнаёт по ней, что файл нужно скачать
@@ -1306,7 +1584,10 @@ def list_videos(conn: sqlite3.Connection, *, scope: dict | None = None,
                 offset: int = 0, limit: int = 200) -> dict:
     """Строки таблицы библиотеки: (total, rows) для виртуализированного списка.
 
-    scope: {"type": "pool"|"channel"|"playlist", "id": int}.
+    scope: {"type": "pool"|"channel"|"playlist"|"collection"|"library",
+    "id": int}. Медиатека - сохранённый фильтр (app/library_filters.py):
+    его фрагмент встаёт в общий WHERE, параметры - в общий список ровно
+    один раз.
     Поиск - по FTS5 (название, описание, локальные теги), фильтры - по
     статусу, рейтингу, ТЕГУ ПЛОЩАДКИ (slug из video_tags) и ПЛОЩАДКЕ
     (platform: вкладка 18+ показывает только pornhub), страница -
@@ -1352,6 +1633,13 @@ def list_videos(conn: sqlite3.Connection, *, scope: dict | None = None,
         joins.append("JOIN collection_items ci "
                      "ON ci.video_id=v.id AND ci.collection_id=?")
         args.append(scope.get("id"))
+    elif scope.get("type") == "library":
+        # Медиатека - сохранённый фильтр: фрагмент компилятора и его
+        # параметры встают в общий список один раз (COUNT и страница
+        # используют один и тот же args - дублей параметров нет).
+        filter_sql, filter_args = _library_where(conn, scope.get("id"))
+        where.append(filter_sql)
+        args.extend(filter_args)
     if status:
         where.append("v.status=?")
         args.append(status)

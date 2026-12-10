@@ -1,0 +1,9 @@
+# Официальный генератор Flutter (flutter gen-l10n) читает ARB, которые пишет
+# tools/build_flutter_l10n.py из единого словаря app/i18n.py.
+# Шаблон - русский (язык по умолчанию): ключи без английского варианта
+# (i18n.RU_ONLY) gen_l10n подставляет из шаблона.
+arb-dir: lib/l10n
+template-arb-file: app_ru.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+nullable-getter: false

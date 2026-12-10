@@ -73,6 +73,7 @@ from .queue import DownloadWorker
 from .util import clean_text, human_size, now_iso
 from .api.core import CoreMixin, HEAVY_TTL, _sources_with_accounts
 from .api.library import LibraryMixin
+from .api.libraries import LibrariesMixin
 from .api.bulk import BulkMixin
 from .api.catalog import CatalogMixin
 from .api.serve import ServeMixin
@@ -125,10 +126,10 @@ def _log_line(text: str) -> str:
     return f"[{time.strftime('%H:%M:%S')}] {text}"
 
 
-class Api(CoreMixin, LibraryMixin, BulkMixin, CatalogMixin, ServeMixin,
-          MeshMixin, PeersMixin, MeshCatalogMixin, ScanMixin, AddMixin,
-          StorageMixin, TransferMixin, VerifyMixin, LegalMixin, UiPrefsMixin,
-          DeviceMixin, WormholeMixin, FfmpegMixin, AccountsMixin,
+class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
+          ServeMixin, MeshMixin, PeersMixin, MeshCatalogMixin, ScanMixin,
+          AddMixin, StorageMixin, TransferMixin, VerifyMixin, LegalMixin,
+          UiPrefsMixin, DeviceMixin, WormholeMixin, FfmpegMixin, AccountsMixin,
           QueueSyncMixin):
     """Методы, которые вызывает JavaScript (js_api)."""
 
@@ -475,6 +476,30 @@ class Api(CoreMixin, LibraryMixin, BulkMixin, CatalogMixin, ServeMixin,
     def collection_edit(self, request=None) -> dict:
         """Добавить/убрать строки: {id, add: [видео], remove: [видео]}."""
         return super().collection_edit(request)
+
+    # ------------------------------------------------------------------ #
+    #  Медиатеки (Б3/Б6): сохранённые фильтры над библиотекой.
+    # ------------------------------------------------------------------ #
+
+    def libraries_list(self, request=None) -> dict:
+        """Медиатеки со счётчиками (вкладки и дерево)."""
+        return super().libraries_list(request)
+
+    def library_preview(self, request=None) -> dict:
+        """Сводка фильтра до сохранения: что попадёт в медиатеку."""
+        return super().library_preview(request)
+
+    def library_create(self, request=None) -> dict:
+        """Сохранить медиатеку: имя, пресет, фильтр."""
+        return super().library_create(request)
+
+    def library_edit(self, request=None) -> dict:
+        """Изменить медиатеку: только присланные поля."""
+        return super().library_edit(request)
+
+    def library_delete(self, request=None) -> dict:
+        """Удалить медиатеку (только сохранённый фильтр; нужен confirm)."""
+        return super().library_delete(request)
 
     # ------------------------------------------------------------------ #
     #  Массовые операции (M17): выбранная группа ИЛИ папка целиком

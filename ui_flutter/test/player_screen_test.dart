@@ -198,6 +198,34 @@ void main() {
         reason: 'повтор начал с нуля, а не с последней позиции');
   });
 
+  testWidgets('новое событие Choreia игнорируется и не сбрасывает позицию',
+      (tester) async {
+    final FakeFacade facade = _playable();
+    final FakePlaybackEngine engine = FakePlaybackEngine();
+    await _pumpPlayer(tester, facade: facade, engine: engine);
+
+    engine.emit(const EnginePositionChanged(Duration(seconds: 42)));
+    await tester.pump();
+    // SubtitleTextChanged - новое событие WIP Choreia: экран не должен
+    // падать на нём и терять последнюю позицию для повтора.
+    engine.emit(const EngineSubtitleTextChanged('Привет'));
+    await tester.pump();
+    engine.emit(EngineError(ChoreiaError(
+        kind: ChoreiaErrorKind.notFound, code: 'gone',
+        message: 'файл не найден на сервере')));
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.text('Повторить'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(engine.opened, hasLength(2),
+        reason: 'после нового события «Повторить» не переоткрыл источник');
+    expect(engine.opened.last.startPosition, const Duration(seconds: 42),
+        reason: 'неизвестное событие сбросило последнюю позицию');
+  });
+
   testWidgets('контроллер закрывается ровно один раз', (tester) async {
     final FakeFacade facade = _playable();
     final FakePlaybackEngine engine = FakePlaybackEngine();

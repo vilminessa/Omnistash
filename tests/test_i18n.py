@@ -14,6 +14,7 @@
 """
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -24,9 +25,13 @@ UI = Path(__file__).resolve().parent.parent / "ui_src"
 HTML = UI / "index.html"
 JS = UI / "app.js"
 
-# Сознательно не переводим: английский вариант этого длинного диалога не
-# вводили, UI показывает русскую строку из кода (fallback).
-RU_ONLY = ("dlg.first_send.text",)
+# Генератор ARB и страж локализации - скрипты tools (как в test_flutter_mirror).
+TOOLS = Path(__file__).resolve().parent.parent / "tools"
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+
+# Сознательно не переводимые ключи - один список в app/i18n.py (RU_ONLY):
+# его же читает страж ARB для Flutter, локальной копии здесь нет.
 
 
 def referenced_keys() -> set:
@@ -68,7 +73,7 @@ class TestLanguageRegistry(unittest.TestCase):
         missing = sorted(key for key in keys if not i18n.has(key))
         self.assertEqual(missing, [],
                          f"ключи UI отсутствуют в словаре: {missing}")
-        no_en = sorted(key for key in keys if key not in RU_ONLY
+        no_en = sorted(key for key in keys if key not in i18n.RU_ONLY
                        and not i18n.t(key, "en"))
         self.assertEqual(no_en, [],
                          f"переключение языка не покрывает эти подписи UI: {no_en}")
@@ -164,7 +169,7 @@ class TestLanguageRegistry(unittest.TestCase):
         self.assertTrue(match, "в превью нет карты второго языка (MOCK_EN)")
         covered = set(re.findall(r'"([^"]+)"\s*:', match.group(1)))
         missing = sorted(key for key in referenced_keys()
-                         if key not in RU_ONLY and key not in covered)
+                         if key not in i18n.RU_ONLY and key not in covered)
         self.assertEqual(missing, [],
                          f"мок превью не покрывает подписи: {missing}")
 
@@ -218,6 +223,97 @@ class TestLanguageApi(GuiCase):
         api.language_set("en")
         self.assertEqual(api.theme_list()["language"], "en",
                          "список тем должен называть текущий язык")
+
+
+class TestFlutterArb(unittest.TestCase):
+    """ARB для Flutter (ui_flutter/lib/l10n) собираются из того же словаря.
+
+    gen_l10n не принимает ключи с точками, поэтому ресурс называется
+    геттером camelCase, а исходные ключи лежат в ARB картой KEY_MAP. Тест
+    сверяет генерацию, карту и отказы стража: расхождение называется, а не
+    молчит.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import build_flutter_l10n as gen
+        import check_flutter_mirror as mirror
+        cls.gen = gen
+        cls.mirror = mirror
+        cls.ru = mirror.arb_data(mirror.L10N_RU)
+        cls.en = mirror.arb_data(mirror.L10N_EN)
+
+    def test_ru_only_is_the_single_list(self):
+        self.assertEqual(
+            i18n.RU_ONLY,
+            frozenset(key for key, entry in i18n._TEXTS.items()
+                      if not entry.get("en")),
+            "RU_ONLY разошёлся с ключами без английского варианта")
+
+    def test_getter_map_is_explicit_and_collision_free(self):
+        mapping = self.gen.getter_map()
+        self.assertEqual(set(mapping), set(i18n._TEXTS),
+                         "карта геттеров покрывает не весь словарь")
+        self.assertEqual(self.gen.getter_collisions(), {},
+                         "два ключа дают один геттер gen_l10n")
+        self.assertEqual(mapping["tab.library"], "tabLibrary")
+        self.assertEqual(mapping["settings.serve_enabled.label"],
+                         "settingsServeEnabledLabel")
+
+    def test_arb_matches_generation(self):
+        for path, text in self.gen.render().items():
+            self.assertEqual(path.read_text(encoding="utf-8"), text,
+                             f"{path.name} не совпадает с генерацией")
+
+    def test_guard_passes(self):
+        self.assertEqual(self.mirror.l10n_problems(), [])
+
+    def test_original_keys_are_preserved_in_arb(self):
+        for data in (self.ru, self.en):
+            key_map = data[self.gen.KEY_MAP]
+            self.assertTrue(key_map, "карта исходных ключей пуста")
+            for getter, key in key_map.items():
+                self.assertEqual(self.gen.getter_name(key), getter,
+                                 f"{key}: геттер в карте не по правилу")
+
+    def test_cyrillic_in_en_is_named(self):
+        en = dict(self.en)
+        en["tabLibrary"] = "Библиотека"
+        problems = self.mirror.l10n_problems(ru=self.ru, en=en)
+        self.assertTrue(any("кириллица" in line for line in problems), problems)
+
+    def test_missing_en_translation_is_named(self):
+        en = dict(self.en)
+        del en["tabLibrary"]
+        problems = self.mirror.l10n_problems(ru=self.ru, en=en)
+        self.assertTrue(any("tabLibrary" in line and "RU_ONLY" in line
+                            for line in problems), problems)
+
+    def test_ru_only_translated_is_named(self):
+        en = dict(self.en)
+        en["dlgFirstSendText"] = "The file goes to other people."
+        problems = self.mirror.l10n_problems(ru=self.ru, en=en)
+        self.assertTrue(any("RU_ONLY" in line for line in problems), problems)
+
+    def test_placeholder_mismatch_is_named(self):
+        en = dict(self.en)
+        en["tabLibrary"] = "Library {count}"
+        problems = self.mirror.l10n_problems(ru=self.ru, en=en)
+        self.assertTrue(any("плейсхолдер" in line for line in problems), problems)
+
+    def test_empty_value_is_named(self):
+        ru = dict(self.ru)
+        ru["tabLibrary"] = ""
+        problems = self.mirror.l10n_problems(ru=ru, en=self.en)
+        self.assertTrue(any("пуст" in line for line in problems), problems)
+
+    def test_key_map_drift_is_named(self):
+        ru = dict(self.ru)
+        ru[self.gen.KEY_MAP] = dict(ru[self.gen.KEY_MAP])
+        ru[self.gen.KEY_MAP]["tabLibrary"] = "tab.wrong"
+        problems = self.mirror.l10n_problems(ru=ru, en=self.en)
+        self.assertTrue(any(self.gen.KEY_MAP in line for line in problems),
+                        problems)
 
 
 if __name__ == "__main__":

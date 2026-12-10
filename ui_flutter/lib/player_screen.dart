@@ -315,6 +315,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       case Completed():
       case Reconnecting():
         break;
+      // Ветка по умолчанию - форвард-совместимость: Choreia добавляет
+      // события (например SubtitleTextChanged), и новое событие не должно
+      // ломать сборку экрана. Неизвестное событие игнорируется молча.
+      case _:
+        break;
     }
   }
 

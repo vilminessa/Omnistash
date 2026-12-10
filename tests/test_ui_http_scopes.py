@@ -466,6 +466,24 @@ class TestLanguageOverrideOnBackend(GuiCase):
         self.assertEqual(got["texts"]["tab.library"], "Библиотека")
 
 
+class TestLibraryTargetsMirror(unittest.TestCase):
+    """Б6: цели медиатек есть в обоих зеркалах и в списке HTTP-целей."""
+
+    def test_library_targets_are_mirrored(self):
+        js = _clean(JS.read_text(encoding="utf-8"))
+        mapping = js_scope_map(js)
+        methods = js_list(js, "HTTP_METHODS")
+        expected = {"libraries_list": "read", "library_preview": "read",
+                    "library_create": "sources", "library_edit": "sources",
+                    "library_delete": "sources"}
+        for name, scope in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(serve_scopes.scope_for(name), scope)
+                self.assertEqual(mapping.get(name), scope,
+                                 f"{name} пропал из зеркала клиента")
+                self.assertIn(name, methods, f"{name} пропал из HTTP-целей")
+
+
 class TestCssBudget(unittest.TestCase):
     def setUp(self):
         self.css = _clean(CSS.read_text(encoding="utf-8"))
