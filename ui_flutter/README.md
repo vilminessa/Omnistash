@@ -1764,3 +1764,77 @@ tests.test_flutter_mirror` - Ran 276, OK.
 проверок, All tests passed (peak 2151 MB под потолком 4096 через
 `tools/run_capped.py`); `python tools/check_flutter_mirror.py` - exit 0;
 `python -m unittest tests.test_flutter_mirror` - Ran 280, OK.
+
+**W6 - флоу добавления источника и скан во Flutter (прогон 10.12.2026):**
+
+- `lib/add_flow.dart` - `AddSourceDialog` по канону оверлея добавления
+  (`ui_src/index.html:519-530`, `renderAddFlow`/`bindAdd`/`runAdd`/`addAction`
+  app.js:5387-5742): фазы A-D из того же poll, что у браузера (app/api/core.py:
+  `add_flow` - phase/url/fetch/plan/stages/result/error/error_kind); форма
+  ссылки, режима (`ADD_MODES`), хранилища и аккаунта; ход индексации
+  `fetch.got/total` с процентом канона (6 без total); план со счётчиками
+  `countRow`, предупреждениями микса и пропущенных; стадии записи `STAGES`
+  app/gui.py с иконками и ходом; итог строками канона и пикер частичного
+  режима (`enqueue {ids, storage_id}`); отказ текстом сервера и подсказки по
+  `error_kind` (недоступно/блокировка - «Запросить у участников сети» и
+  «Открыть на площадке», бот - площадка; запрос у сети назван волной, адрес
+  открывается нативно `open_url`). `add_start` несёт `{url, mode, storage_id,
+  account_id}`, `add_confirm` - `{mode, storage_id, account_id}`, выход -
+  `add_close`.
+- Гейт 18+: отказ сервера `adult_confirm` (app/api/add.py:76-81) открывает
+  диалог «мне есть 18» канона (`legalDialog`): галка обязательна, «Принять»
+  до неё неактивна, вход ведёт на отказ; принятие пишет
+  `legal_accept {adult, aup}` (право queue) и повторяет add_start, отказ
+  называет `toast.adult_denied`. Текст отказа сервера клиент не дублирует (§8).
+- Права: add_start/add_confirm/add_close/legal_accept/enqueue - `queue`,
+  start_scan/stop_scan - `sources` (app/http/scopes.py); в каждой ветке право
+  подписывается до запроса (§4), отказ сервера печатается его текстом.
+- `lib/library_view.dart` - кнопки шапки канона (index.html:25-29)
+  «Переиндексировать»/«Отмена»/«Добавить» и полоса скана (`renderScan`
+  app.js:1243-1267) из poll поля `scan`: ход «Переиндексация done / total ·
+  path», после прогона - сводка сервера; пока скан идёт, кнопка старта
+  неактивна, «Отмена» проводит stop_scan. Отсутствие поля `scan` оставляет
+  прежний ход (непрочитанное не выдаётся за пустое), `null` канона гасит
+  полосу. «Добавить» открывает флоу; его итог перечитывает список.
+- `test/fake_facade.dart` - poll отдаёт `add_flow`/`scan` (живые снимки
+  правятся add_*/scan-целями; `addFlowUnread`/`scanUnread` оставляют поля
+  непрочитанными), фикстуры фаз (`addFlowFetching`/`addFlowConfirm`/
+  `addFlowCommitting`/`addFlowDone`/`addFlowError`, `pickerRow`,
+  `scanFixture`), `adultConfirm`/`adultOk` - гейт 18+, проводки в
+  `addRequests`/`scanRequests`.
+- `test/add_flow_test.dart` - 14 проверок: форма и выборы, пустая ссылка,
+  проводка add_start и прогресс фазы A с отменой, план и подтверждение
+  выбранным режимом, стадии, итог, пикер (кнопка до выбора неактивна,
+  enqueue), отказ и повтор, сетевой отказ без чужих кнопок, гейт 18+
+  (принятие и отказ), отсутствие права queue, непрочитанный add_flow, отказ
+  add_start.
+- `test/library_view_test.dart` - +5 проверок: кнопки и скан (start/stop,
+  полоса из poll), пропавшее поле scan не стирает ход, сводка после прогона,
+  скан без права sources, «Добавить» открывает флоу.
+- `tools/check_flutter_mirror.py` - `add_problems`: тексты против app.js/
+  index.html/i18n, цели и права против SCOPE_OF, гейт в телах
+  `_run`/`_confirm`/`_enqueuePicked`, формы add_start/add_confirm/add_close/
+  enqueue против app/api/add.py, гейт 18+ (adult_confirm,
+  legal_accept {adult, aup}, повтор и остановка), отказ сервера не
+  дублируется, поля add_flow/plan/result/fetch/stage против add.py, scan
+  против scan.py, poll-поля против core.py, непрочитанное названо, встройка в
+  библиотеку; `add_flow.dart` в `PRODUCTION_FILES` (литералы запрещены).
+- `tests/test_flutter_mirror.py` - `AddFlowMirrorTest` (+12 проверок, модуль
+  292): паритет и tamper-отказы - сдвинутый текст, сменённое право,
+  потерянный гейт `_confirm`, потерянный url в add_start, потерянный
+  adult_confirm, legal_accept без aup, непрочитанное, обещанное формой,
+  выдуманное поле, сдвинутое право скана, потерянный гейт скана, потерянный
+  `containsKey`.
+
+Меры прогона: `flutter analyze` - No issues found по файлам W6 (add_flow,
+library_view, fake_facade, add_flow_test, library_view_test); полный прогон
+называет 11 прежних ошибок в сгенерированных `lib/l10n/app_localizations*.dart`
+(в pubspec нет зависимостей `intl`/`flutter_localizations` - вне этой задачи);
+`flutter test` - 316 проверок, All tests passed (peak 2315 MB под потолком
+4096 через `tools/run_capped.py`); `python tools/check_flutter_mirror.py` -
+exit 0; `python -m unittest tests.test_flutter_mirror` - Ran 292, OK.
+
+Находка рядом (не исправлена, вне scope): `video_card.dart:activeStorages`
+проверяет `enabled == true`, а сервер отдаёт колонку числом 1/0 - хранилища с
+`enabled: 1` пропадают из списка активных. `add_flow.dart` читает обе формы
+(`true`/1) своим фильтром и называет расхождение.

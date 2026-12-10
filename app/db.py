@@ -871,11 +871,80 @@ def _migrate_v16(conn: sqlite3.Connection) -> None:
         conn.execute(f"PRAGMA foreign_keys={'ON' if had_fk else 'OFF'}")
 
 
+def _migrate_v17(conn: sqlite3.Connection) -> None:
+    """Лица (Ф1): персоны, найденные лица и кэш скана файлов.
+
+    Только новые таблицы - старая база после шага видит всё как раньше.
+
+    persons - человек, к которому относят лица; hidden прячет персону из
+    списков, cover_face_id - выбранная обложка (без FK: обложка может
+    меняться независимо от лица).
+
+    faces - одно найденное лицо: рамка (bbox_json), эмбеддинг и его модель.
+    person_id NULL = лицо ещё не отнесено к персоне, assigned_by говорит,
+    кто отнёс (cluster | manual). UNIQUE(file_id, frame_ts, bbox_json) не
+    даёт сохранить одно и то же лицо дважды при повторе скана. Удаление
+    файла или видео уносит лицо (CASCADE - лицо без источника бессмысленно),
+    удаление персоны - только отвязывает (SET NULL: сами лица нужны).
+
+    face_files - кэш «этот файл уже просканирован»: size/mtime/model
+    отвечают, можно ли верить результату, frames/faces - его итоги.
+
+    Идемпотентность: все объекты IF NOT EXISTS - обрыв на середине
+    лечится повтором шага.
+    """
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS persons (
+            id            INTEGER PRIMARY KEY,
+            name          TEXT,
+            hidden        INTEGER NOT NULL DEFAULT 0,
+            cover_face_id INTEGER,
+            created_at    TEXT NOT NULL,
+            updated_at    TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS faces (
+            id              INTEGER PRIMARY KEY,
+            file_id         INTEGER NOT NULL REFERENCES files(id)
+                                    ON DELETE CASCADE,
+            video_id        INTEGER NOT NULL REFERENCES videos(id)
+                                    ON DELETE CASCADE,
+            frame_ts        REAL,
+            bbox_json       TEXT NOT NULL,
+            det_score       REAL,
+            embedding       BLOB NOT NULL,
+            embedding_model TEXT NOT NULL,
+            crop_path       TEXT,
+            person_id       INTEGER REFERENCES persons(id)
+                                    ON DELETE SET NULL,
+            assigned_by     TEXT NOT NULL DEFAULT 'cluster',
+            created_at      TEXT NOT NULL,
+            UNIQUE (file_id, frame_ts, bbox_json)
+        );
+        CREATE INDEX IF NOT EXISTS faces_video_idx  ON faces(video_id);
+        CREATE INDEX IF NOT EXISTS faces_person_idx ON faces(person_id);
+        CREATE INDEX IF NOT EXISTS faces_file_idx   ON faces(file_id);
+        CREATE TABLE IF NOT EXISTS face_files (
+            file_id   INTEGER PRIMARY KEY REFERENCES files(id)
+                              ON DELETE CASCADE,
+            size      INTEGER,
+            mtime     REAL,
+            model     TEXT NOT NULL,
+            frames    INTEGER NOT NULL DEFAULT 0,
+            faces     INTEGER NOT NULL DEFAULT 0,
+            scanned_at TEXT NOT NULL,
+            note      TEXT
+        );
+        """
+    )
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
                _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
-              _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16)
+              _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16,
+              _migrate_v17)
 
 
 class Database:

@@ -7,6 +7,7 @@ import 'fake_player_engine.dart';
 import 'harness.dart';
 import 'package:flutter/material.dart';
 import 'package:omnistash_ui/access.dart';
+import 'package:omnistash_ui/add_flow.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/library_view.dart';
 import 'package:omnistash_ui/player_screen.dart';
@@ -380,4 +381,82 @@ void main() {
         reason: 'экран не называет, какая палитра применена без сервера');
   });
 
+  testWidgets('переиндексация: цель, полоса хода из poll и отмена',
+      (tester) async {
+    final facade = FakeFacade(scopes: kFakeBulkScopes);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    expect(find.text(kRescanLabel), findsOneWidget);
+    expect(find.text(kScanCancelLabel), findsNothing,
+        reason: '«Отмена» видна без идущего скана (канон hidden)');
+    await tester.tap(find.text(kRescanLabel));
+    await pumpFrames(tester);
+    expect(facade.scanRequests, <String>['start_scan'],
+        reason: 'кнопка не позвала start_scan');
+
+    facade.scanState = scanFixture(
+        running: true, done: 2, total: 10, path: r'D:\Видео');
+    await pumpFrames(tester);
+    await tester.pump();
+    expect(find.text('Переиндексация 2 / 10 · D:\\Видео'), findsOneWidget,
+        reason: 'ход скана done/total и путь не показаны из poll');
+    expect(find.text(kScanCancelLabel), findsOneWidget);
+
+    await tester.tap(find.text(kScanCancelLabel));
+    await pumpFrames(tester);
+    expect(facade.scanRequests, <String>['start_scan', 'stop_scan'],
+        reason: '«Отмена» не позвала stop_scan');
+  });
+
+  testWidgets('пропавшее поле scan не стирает прочитанный ход',
+      (tester) async {
+    final facade = FakeFacade(scopes: kFakeBulkScopes,
+        scanState: scanFixture(running: true, done: 4, total: 8));
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    expect(find.text('Переиндексация 4 / 8'), findsOneWidget);
+    // Ответ без поля scan: непрочитанное не выдаётся за «скана нет» (§8).
+    facade.scanUnread = true;
+    await pumpFrames(tester);
+    expect(find.text('Переиндексация 4 / 8'), findsOneWidget,
+        reason: 'отсутствие поля scan превратило ход в пустоту');
+  });
+
+  testWidgets('сводка скана после прогона показана полосой', (tester) async {
+    final facade = FakeFacade(scopes: kFakeBulkScopes,
+        scanState: scanFixture(
+            done: 12, total: 12, summary: 'Готово: скан 12 файлов'));
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    expect(find.text('Готово: скан 12 файлов'), findsOneWidget,
+        reason: 'сводка сервера после скана не показана');
+  });
+
+  testWidgets('без права sources скан не стартует, отказ назван',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    await tester.tap(find.text(kRescanLabel));
+    await pumpFrames(tester);
+    expect(facade.scanRequests, isEmpty,
+        reason: 'start_scan ушёл без подписанного права sources (§4)');
+    expect(find.textContaining(kScopeDeniedText), findsOneWidget);
+  });
+
+  testWidgets('«Добавить» открывает флоу добавления источника',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    await tester.tap(find.text(kAddSourceLabel));
+    await pumpFrames(tester);
+    expect(find.byType(AddSourceDialog), findsOneWidget,
+        reason: 'кнопка «Добавить» не открыла диалог флоу');
+  });
 }

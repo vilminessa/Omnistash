@@ -122,7 +122,7 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "account_card.dart", "refresh_card.dart", "peers_card.dart",
                     "sas_panel.dart", "queue_view.dart", "sync_view.dart",
                     "first_run.dart", "native.dart", "media_access.dart",
-                    "player_screen.dart", "library_tree.dart")
+                    "player_screen.dart", "library_tree.dart", "add_flow.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -3981,6 +3981,450 @@ def tree_problems(tree_text: str | None = None,
     return problems
 
 
+# -- флоу добавления источника и скан (W6) ------------------------------------
+
+ADD_FILE = LIB / "add_flow.dart"
+ADD_SRC = ROOT / "app" / "api" / "add.py"
+SCAN_SRC = ROOT / "app" / "api" / "scan.py"
+CORE_SRC = ROOT / "app" / "api" / "core.py"
+
+# Тексты канона оверлея добавления: renderAddFlow/bindAdd/runAdd/addAction
+# (ui_src/app.js:5387-5742), ADD_MODES (5331-5335), storageRowHtml/
+# accountRowHtml (5337-5370) и разметка ui_src/index.html:519-530.
+# Значение сверяется в склейке app.js (js_flat), поэтому длинная фраза
+# читается целиком.
+ADD_JS_TEXTS = {
+    "kAddTitle": "Добавить источник",
+    "kAddUrlLabel": "Ссылка на плейлист, канал или видео",
+    "kAddUrlPlaceholder":
+        "https://youtube.com/playlist?list=… или https://youtube.com/@channel",
+    "kAddUrlHint": "Поддерживаются ссылки на плейлист и на канал. Метаданные "
+                   "снимаются до записи в базу, поэтому «Отмена» ничего не стоит.",
+    "kAddIndex": "Индексировать",
+    "kAddCancel": "Отмена",
+    "kAddClose": "Закрыть",
+    "kAddConfirm": "Добавить",
+    "kAddNoUrl": "Вставьте ссылку",
+    "kAddModeLabel": "Режим синхронизации",
+    "kAddModePartial": "Частичная",
+    "kAddModePartialTip": "Новые видео попадают в индекс, контент выбираете вручную",
+    "kAddModeFull": "Полная",
+    "kAddModeFullTip": "Новые видео сразу встают в очередь загрузки",
+    "kAddModeManual": "Ручная",
+    "kAddModeManualTip": "Источник обновляется только по вашей кнопке",
+    "kAddStorageLabel": "Куда качать",
+    "kAddStorageAria": "Хранилище для загрузок этого источника",
+    "kAddStorageHint": "Выбор запоминается у источника: синхронизация и режим "
+                       "«Полная» будут качать именно сюда.",
+    "kAddStorageNone": "нет хранилищ - добавьте в настройках",
+    "kAddStorageNoMedia": " (нет носителя)",
+    "kAddAccountLabel": "Аккаунт Google",
+    "kAddAccountAria": "Аккаунт для входа на площадку",
+    "kAddAccountNone": "без аккаунта",
+    "kAddAccountHint": "Куки аккаунта уходят в синк и загрузку только этого источника.",
+    "kAddAccountEmpty": "Аккаунтов нет: если площадка просит вход («подтвердите, "
+                        "что вы не бот»), войдите в настройках.",
+    "kAddFetchTitle": "Индексация источника",
+    "kAddFetchGot": "Получаем записи ",
+    "kAddFetchSlash": " / ",
+    "kAddFetchThen": " · затем посчитаем, чего в библиотеке ещё нет",
+    "kAddConfirmTitle": "Точно добавить?",
+    "kAddCountPlaylist": "Плейлист",
+    "kAddCountChannels": "Авторы",
+    "kAddCountVideos": "Видео",
+    "kAddCountLinks": "Связи",
+    "kAddCountSkipped": "Пропущено",
+    "kAddCountDupes": "Повторы в списке",
+    "kAddNoteNew": "новый",
+    "kAddNoteExists": "уже есть - обновится",
+    "kAddNoteNewChannels": "новых",
+    "kAddNoteKnownChannels": "новых, ещё ",
+    "kAddNoteInIndex": " уже в индексе",
+    "kAddNoteKnownVideos": "новых, уже в библиотеке ",
+    "kAddNoteCreate": "создать",
+    "kAddNoteLinked": "создать, уже связано ",
+    "kAddNoteSkipped": "записей недоступно (приватно/удалено)",
+    "kAddNoteDupes": "не будут добавлены",
+    "kAddMixWarn": "Это микс: YouTube пересобирает его состав почти каждый день.",
+    "kAddSkippedWarn": " записей площадка не отдаёт - они останутся счётчиком, "
+                       "но не станут строками.",
+    "kAddKindUploads": " · загрузки канала",
+    "kAddKindPlaylist": " · плейлист",
+    "kAddCountDot": " · ",
+    "kAddCountSuffix": " записей",
+    "kAddCommitTitle": "Создание в базе",
+    "kAddCommitText": "Одна транзакция: падение на любой стадии откатит всё, "
+                      "отмена тоже.",
+    "kAddStageDone": "✓",
+    "kAddStageActive": "…",
+    "kAddStageWait": "○",
+    "kAddStageReady": "готово",
+    "kAddStageSlash": " / ",
+    "kAddDoneTitle": "Готово",
+    "kAddDonePlaylist": "Плейлист: ",
+    "kAddDoneDash": "—",
+    "kAddDoneNew": "Новых видео: ",
+    "kAddDoneKnown": "Уже было в библиотеке: ",
+    "kAddDoneLinks": "Связей создано: ",
+    "kAddDoneStorage": "Куда качать: ",
+    "kAddDoneStorageDefault": "по умолчанию",
+    "kAddDoneAccount": "Аккаунт: ",
+    "kAddDoneAccountNone": "не привязан",
+    "kAddDoneRemoved": "Убрано из плейлиста: ",
+    "kAddQueuedPrefix": "В очередь загрузки поставлено: ",
+    "kAddQueuedArrow": " → ",
+    "kAddPickerTitle": "Что скачать сейчас: ",
+    "kAddPickerShown": " (показаны первые ",
+    "kAddPickerOf": " из ",
+    "kAddPickerAll": "Выбрать все",
+    "kAddPickerLater": "Позже",
+    "kAddPickerGo": "Загрузить выбранные",
+    "kAddPickerGoCount": "Загрузить выбранные (",
+    "kAddPickerGoClose": ")",
+    "kAddPickerQueued": "В очередь поставлено: ",
+    "kAddErrorTitle": "Не получилось",
+    "kAddErrorUnknown": "Неизвестная ошибка",
+    "kAddRetry": "Попробовать снова",
+    "kAddMesh": "Запросить у участников сети",
+    "kAddSite": "Открыть на площадке",
+}
+
+# Тексты словаря, которые повторяет диалог 18+ (канон legalDialog):
+# заголовок, текст, галка и отказ.
+ADD_I18N_TEXTS = {
+    "kAddAdultTitle": "dlg.adult.title",
+    "kAddAdultText": "dlg.add_adult.text",
+    "kAddAdultCheck": "dlg.adult.check",
+    "kAddAdultDenied": "toast.adult_denied",
+    "kAddDecline": "btn.stop",
+}
+
+# Подписи, которых канон не даёт: клиентские названия непрочитанного хода и
+# не построенных целей (каждая называет волну или честную причину) плюс имя
+# права. Список назван, а не спрятан (§8).
+ADD_CLIENT_ONLY = {
+    "kAddScope",
+    "kAddAccept",
+    "kAddAccountsUnread",
+    "kAddStoragesUnread",
+    "kAddFlowPending",
+    "kAddStagesUnread",
+    "kAddQueueJumpNotBuilt",
+    "kAddMeshNotBuilt",
+}
+
+# Цели флоу: добавление и подтверждение 18+ под queue, скан - sources
+# (app/http/scopes.py).
+ADD_TARGETS = ("add_start", "add_confirm", "add_close", "legal_accept")
+SCAN_TARGETS = ("start_scan", "stop_scan")
+
+# Тексты кнопок и полосы скана - index.html:25-29 и renderScan
+# (ui_src/app.js:1243-1267).
+SCAN_TEXTS = {
+    "kRescanLabel": "Переиндексировать",
+    "kRescanTip": "Пройти папки библиотеки и обновить индекс",
+    "kScanCancelLabel": "Отмена",
+    "kAddSourceLabel": "Добавить",
+    "kAddSourceTip": "Добавить плейлист или канал",
+    "kScanRunningPrefix": "Переиндексация ",
+    "kScanSlash": " / ",
+    "kScanPathPrefix": " · ",
+}
+
+
+def _brace_blocks(src: str, marker: str) -> list[str]:
+    """Все словарные блоки Python после marker: парная скобка считается, так
+    что вложенный словарь (fetch внутри add_flow) не обрывает блок."""
+    blocks: list[str] = []
+    position = 0
+    while True:
+        start = src.find(marker, position)
+        if start < 0:
+            return blocks
+        begin = src.find("{", start)
+        if begin < 0:
+            return blocks
+        depth = 0
+        end = begin
+        for index in range(begin, len(src)):
+            if src[index] == "{":
+                depth += 1
+            elif src[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = index
+                    break
+        blocks.append(src[begin:end + 1])
+        position = end + 1
+
+
+def add_backend_fields() -> dict[str, set[str]]:
+    """Поля снимка add_flow из app/api/add.py по блокам.
+
+    Верхние ключи - все `"key":` и именованные аргументы `key=` источника
+    (обновления `self._add.update(...)` пишут их так); вложенные блоки
+    (fetch/plan/result/stage) читаются из своих словарей, чтобы клиент не
+    прочитал выдуманное поле.
+    """
+    src = ADD_SRC.read_text(encoding="utf-8")
+    top = set(re.findall(r'"([a-z_]+)":', src))
+    top |= set(re.findall(r"([a-z_]+)=", src))
+    stages = re.search(r"def _stages\(([\s\S]*?)\n    def ", src)
+    stage_keys = (set(re.findall(r'"([a-z_]+)":', stages.group(1)))
+                  if stages else set())
+    nested = {"fetch": set(), "plan": set(), "result": set()}
+    for name, marker in (("fetch", '"fetch": {'), ("plan", "plan={"),
+                         ("result", "result={")):
+        for block in _brace_blocks(src, marker):
+            nested[name] |= set(re.findall(r'"([a-z_]+)":', block))
+    return {"top": top, "stage": stage_keys, **nested}
+
+
+def scan_backend_fields() -> set[str]:
+    """Ключи снимка scan из app/api/scan.py: ход, сводка и детали дублей."""
+    src = SCAN_SRC.read_text(encoding="utf-8")
+    return set(re.findall(r'"([a-z_]+)":', src)) | set(re.findall(r"([a-z_]+)=", src))
+
+
+def add_problems(add_text: str | None = None,
+                 library_text: str | None = None) -> list[str]:
+    """Флоу добавления источника и полоса скана (W6) сверены с каноном.
+
+    Тексты - строки renderAddFlow/bindAdd/runAdd/addAction (ui_src/app.js) и
+    словаря; цели add_* и legal_accept - под queue, скан - под sources
+    (app/http/scopes.py), право подписано до запроса в каждой ветке; формы
+    add_start/add_confirm/add_close/enqueue сверены с app/api/add.py; поля
+    add_flow/scan/account читаются из снимка poll (app/api/core.py) и
+    существуют у бэкенда; непрочитанное названо, а не выдано за пустое;
+    отказ 18+ спрашивает подтверждение и не повторяет запуск без него;
+    диалог встроен в библиотеку.
+    """
+    if add_text is None:
+        if not ADD_FILE.is_file():
+            return ["add_flow.dart не построен: флоу добавления источника и "
+                    "скан (W6) отсутствуют - «Добавить» и «Переиндексировать» "
+                    "не работают"]
+        add_text = ADD_FILE.read_text(encoding="utf-8")
+    library = (library_text if library_text is not None
+               else (LIB / "library_view.dart").read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    html_flat = re.sub(r"\s+", " ", HTML.read_text(encoding="utf-8"))
+    problems: list[str] = []
+
+    # Тексты флоу и скана - канон или словарь, не выдумка клиента.
+    for name, needle in ADD_JS_TEXTS.items():
+        if needle not in flat and needle not in html_flat:
+            problems.append(f"ui_src/app.js или index.html не содержит текст "
+                            f"{needle!r} - сверка флоу добавления потеряла "
+                            "источник канона")
+            continue
+        if dart_text_constant(add_text, name, "add_flow.dart") != needle:
+            problems.append(f"add_flow.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют фазу разными словами")
+    for name, key in ADD_I18N_TEXTS.items():
+        if not i18n.has(key):
+            problems.append(f"i18n не имеет ключа {key} (константа {name}) - "
+                            "сверка текста флоу потеряла источник")
+            continue
+        if dart_text_constant(add_text, name, "add_flow.dart") != i18n.t(key, "ru"):
+            problems.append(f"add_flow.dart: {name} != i18n {key} - диалог "
+                            "называет состояние словами, которых сервер не выдаёт")
+    settings_text = SETTINGS_FILE.read_text(encoding="utf-8")
+    if (dart_text_constant(add_text, "kAddAccept", "add_flow.dart")
+            != dart_text_constant(settings_text, "kLegalAccept", "settings.dart")):
+        problems.append("add_flow.dart: kAddAccept != «Принять» карточки "
+                        "настроек - одно действие названо разными словами")
+    for name, needle in SCAN_TEXTS.items():
+        if needle not in flat and needle not in html_flat:
+            problems.append(f"ui_src/app.js или index.html не содержит текст "
+                            f"{needle!r} - сверка скана потеряла источник канона")
+            continue
+        if dart_text_constant(library, name, "library_view.dart") != needle:
+            problems.append(f"library_view.dart: {name} != канон ({needle!r}) - "
+                            "полоса скана названа другими словами")
+
+    # Права целей - из карты бэкенда (§4).
+    add_scope = dart_text_constant(add_text, "kAddScope", "add_flow.dart")
+    for target in ADD_TARGETS:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - флоу "
+                            "добавления шлёт цель, которой нет на сервере")
+            continue
+        if required != add_scope:
+            problems.append(f"цель {target}: право флоу {add_scope!r} != SCOPE_OF "
+                            f"{required!r} - вызов ушёл бы без подписанного права")
+    scan_scope = dart_text_constant(library, "kScanScope", "library_view.dart")
+    for target in SCAN_TARGETS:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - скан "
+                            "шлёт цель, которой нет на сервере")
+            continue
+        if required != scan_scope:
+            problems.append(f"цель {target}: право скана {scan_scope!r} != "
+                            f"SCOPE_OF {required!r} - скан ушёл бы без права")
+
+    # Гейт подписан в теле каждой ветки, а не подстрокой файла (§4).
+    for body in ("_run", "_confirm", "_enqueuePicked"):
+        if "_gate(kAddScope)" not in _dart_body(add_text, body, "add_flow.dart"):
+            problems.append(f"add_flow.dart: {body} не подписывает право queue до "
+                            "цели - вызов ушёл бы серверу без права (§4)")
+    for body in ("_startScan", "_stopScan"):
+        if "access.has(kScanScope)" not in _dart_body(library, body,
+                                                      "library_view.dart"):
+            problems.append(f"library_view.dart: {body} не подписывает право "
+                            "sources до цели - скан ушёл бы без права (§4)")
+
+    # Проводка целей: формы тел - те же, что читает app/api/add.py.
+    start_body = _dart_body(add_text, "_start", "add_flow.dart")
+    for needle, reason in (
+        ("'add_start'", "add_start не вызывается - индексация не начнётся"),
+        ("'url'", "тело add_start не несёт url"),
+        ("'mode'", "тело add_start не несёт mode"),
+        ("'storage_id'", "тело add_start не несёт storage_id"),
+        ("'account_id'", "тело add_start не несёт account_id"),
+    ):
+        if needle not in start_body:
+            problems.append(f"add_flow.dart: {reason} (app/api/add.py:add_start)")
+    confirm_body = _dart_body(add_text, "_confirm", "add_flow.dart")
+    for needle, reason in (
+        ("'add_confirm'", "add_confirm не вызывается - план не запишется"),
+        ("'mode'", "тело add_confirm не несёт mode"),
+        ("'storage_id'", "тело add_confirm не несёт storage_id"),
+        ("'account_id'", "тело add_confirm не несёт account_id"),
+    ):
+        if needle not in confirm_body:
+            problems.append(f"add_flow.dart: {reason} (app/api/add.py:add_confirm)")
+    if "'add_close'" not in _dart_body(add_text, "_close", "add_flow.dart"):
+        problems.append("add_flow.dart: выход не проводит add_close - фаза A "
+                        "продолжала бы качать, фаза C не откатилась бы")
+    picker_body = _dart_body(add_text, "_enqueuePicked", "add_flow.dart")
+    for needle, reason in (
+        ("'enqueue'", "пикер не ставит выбранное в очередь"),
+        ("'ids'", "тело enqueue не несёт ids"),
+        ("'storage_id'", "тело enqueue не несёт storage_id"),
+    ):
+        if needle not in picker_body:
+            problems.append(f"add_flow.dart: {reason} (канон app.js:5713-5724)")
+
+    # Гейт 18+: отказ сервера спрашивает подтверждение, принятие пишется
+    # legal_accept {adult, aup}, отказ не повторяет запуск.
+    if "res['adult_confirm']" not in start_body:
+        problems.append("add_flow.dart: отказ adult_confirm не читается - "
+                        "взрослая ссылка прошла бы без подтверждения 18+")
+    if "'legal_accept'" not in start_body:
+        problems.append("add_flow.dart: подтверждение 18+ не записывается "
+                        "legal_accept - гейт не запомнился бы")
+    if "{'adult': true, 'aup': true}" not in start_body:
+        problems.append("add_flow.dart: legal_accept не фиксирует оба факта "
+                        "{adult, aup} - канон принимает их одним принятием")
+    if ("if (accepted != true)" not in start_body
+            or "await _start(url);" not in start_body):
+        problems.append("add_flow.dart: отказ от подтверждения 18+ не "
+                        "останавливает повтор - запуск прошёл бы без галки")
+    if "kAddAdultDenied" not in start_body:
+        problems.append("add_flow.dart: отказ 18+ не назван текстом словаря")
+
+    # Отказ сервера не дублируется текстом клиента (§8).
+    add_src = ADD_SRC.read_text(encoding="utf-8")
+    code = _strip_comments(add_text)
+    for refusal in sorted(set(re.findall(r'"error":\s*"([^"]+)"', add_src))):
+        if f"'{refusal}'" in code:
+            problems.append(f"add_flow.dart дублирует отказ сервера {refusal!r} "
+                            "текстом клиента - причину называет ответ сервера (§8)")
+
+    # Снимок poll: поля читаются, непрочитанное не выдаётся за пустое.
+    state_body = _dart_body(add_text, "_readState", "add_flow.dart")
+    for needle, reason in (
+        ("'poll'", "ход не читается из poll"),
+        ("res['add_flow']", "снимок add_flow не прочитан"),
+        ("res['account']", "аккаунты не прочитаны - выбор аккаунта врал бы"),
+    ):
+        if needle not in state_body:
+            problems.append(f"add_flow.dart: {reason} - поле канона потеряно")
+    if "Duration(milliseconds: kPollIntervalMs)" not in add_text:
+        problems.append("add_flow.dart не перечитывает снимок по канонному "
+                        "интервалу опроса (kPollIntervalMs)")
+    if "if (_flowUnread)" not in add_text:
+        problems.append("add_flow.dart: непрочитанный add_flow не назван - форма "
+                        "выдала бы молчание за праздный флоу (§8)")
+    poll_body = _dart_body(library, "_pollJournal", "library_view.dart")
+    if "res['scan']" not in poll_body:
+        problems.append("library_view.dart: полоса скана не читает poll поле scan")
+    if "containsKey('scan')" not in poll_body:
+        problems.append("library_view.dart: отсутствие поля scan стирает ход - "
+                        "непрочитанное выдано за пустое (§8)")
+    core_src = CORE_SRC.read_text(encoding="utf-8")
+    for needle in ('"add_flow": add_flow', '"scan": scan',
+                   '"account": account_state'):
+        if needle not in core_src:
+            problems.append(f"app/api/core.py не отдаёт {needle!r} - сверка poll "
+                            "потеряла источник")
+
+    # Поля, которые читает клиент, существуют у бэкенда.
+    backend = add_backend_fields()
+    for label, pattern, allowed in (
+        ("add_flow", r"_flow[?!]?\['([a-z_]+)'\]", backend["top"]),
+        ("плана", r"plan\['([a-z_]+)'\]", backend["plan"]),
+        ("итога", r"result\['([a-z_]+)'\]", backend["result"]),
+        ("fetch", r"fetch\?*\['([a-z_]+)'\]", backend["fetch"]),
+        ("стадии", r"stage\['([a-z_]+)'\]", backend["stage"]),
+    ):
+        read = set(re.findall(pattern, add_text))
+        unknown = sorted(read - allowed)
+        if unknown:
+            problems.append(f"add_flow.dart читает поля {label} {unknown}, которых "
+                            "нет в снимке app/api/add.py - поле выдумано клиентом")
+    scan_read = set(re.findall(r"(?:_scan!?|scan)\['([a-z_]+)'\]", library))
+    unknown = sorted(scan_read - scan_backend_fields())
+    if unknown:
+        problems.append(f"library_view.dart читает поля scan {unknown}, которых "
+                        "нет в app/api/scan.py - ход выдуман клиентом")
+    account_keys = set(re.findall(
+        r'"([a-z_]+)":', _brace_blocks(core_src, "account_state = {")[0]
+        if _brace_blocks(core_src, "account_state = {") else ""))
+    account_read = set(re.findall(r"account\['([a-z_]+)'\]", add_text))
+    unknown = sorted(account_read - account_keys - {"accounts"})
+    if unknown:
+        problems.append(f"add_flow.dart читает поля account {unknown}, которых "
+                        "нет в снимке app/api/core.py - аккаунт выдуман")
+    if "accounts" not in account_keys:
+        problems.append("app/api/core.py: снимок account без accounts - выбор "
+                        "аккаунта потерял источник")
+
+    # Встройка в библиотеку: кнопки и полоса ведут к цели, а не висят мёртво.
+    if "import 'add_flow.dart'" not in library:
+        problems.append("library_view.dart не импортирует add_flow.dart - флоу "
+                        "добавления не встроен")
+    if "showAddSourceDialog(" not in library:
+        problems.append("library_view.dart не открывает флоу добавления - кнопка "
+                        "«Добавить» осталась бы без цели")
+    for target in SCAN_TARGETS:
+        if f"'{target}'" not in library:
+            problems.append(f"library_view.dart не проводит {target} - кнопка "
+                            "скана не работает")
+
+    # Константы без пары в таблицах сверки - выдуманный текст (§8).
+    declared = re.findall(r"const String (\w+) =", add_text)
+    known = set(ADD_JS_TEXTS) | set(ADD_I18N_TEXTS) | ADD_CLIENT_ONLY
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"add_flow.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (канон app.js/index.html/i18n или "
+                        "названные клиентские) - клиент выдумал текст (§8)")
+    pending = dart_text_constant(add_text, "kAddFlowPending", "add_flow.dart")
+    if "add_flow" not in pending:
+        problems.append("add_flow.dart: подпись непрочитанного хода не называет "
+                        "poll поле add_flow - пустота выглядела бы праздным "
+                        "флоу (§8)")
+    if dart_text_constant(add_text, "kAddUrlLabel", "add_flow.dart") in pending:
+        problems.append("add_flow.dart: подпись непрочитанного хода обещает "
+                        "форму добавления - молчание прочиталось бы ответом")
+    return problems
+
+
 # -- нативные цели окна (W6): путь журнала и запрет HTTP ------------------------
 
 NATIVE_FILE = LIB / "native.dart"
@@ -6128,6 +6572,7 @@ def problems() -> list[str]:
     out += sync_problems()
     out += first_run_problems()
     out += tree_problems()
+    out += add_problems()
     out += native_problems()
     out += peers_problems()
     out += sas_problems()
@@ -6244,7 +6689,12 @@ def main(argv: list[str]) -> int:
           f"ключей снимка {len(repo_tree_keys())} - с repo.tree, целей папки "
           f"{len(TREE_TARGET_BODIES)} под право "
           f"{dart_text_constant(TREE_FILE.read_text(encoding='utf-8'), 'kCollectionScope', 'library_tree.dart')}, "
-          "непрочитанное дерево названо (не пустые группы); локализация: ARB ru "
+          "непрочитанное дерево названо (не пустые группы); флоу добавления и "
+          f"скан (W6): текстов канона {len(ADD_JS_TEXTS)} + i18n "
+          f"{len(ADD_I18N_TEXTS)}, целей добавления {len(ADD_TARGETS)} под queue "
+          f"и скана {len(SCAN_TARGETS)} под sources, поля add_flow/scan сверены "
+          "с app/api/add.py, scan.py и core.py, непрочитанное названо; "
+          "локализация: ARB ru "
           f"{len(arb_messages(arb_data(L10N_RU)))} / en "
           f"{len(arb_messages(arb_data(L10N_EN)))} ресурсов сверены со словарём "
           "app/i18n.py (геттеры gen_l10n, исходные ключи - в "

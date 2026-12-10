@@ -64,6 +64,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'access.dart';
+import 'add_flow.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart';
 import 'grid_cells.dart';
@@ -88,6 +89,30 @@ const int kPageLimit = 120;
 /// Период опроса состояния: тот же `POLL_MS` из ui_src/app.js:36 (500 мс),
 /// сверяется tools/check_flutter_mirror.py - молча не «по памяти клиента».
 const int kPollIntervalMs = 500;
+
+// -- скан библиотеки и вход в добавление источника ------------------------------
+// Канон - кнопки шапки ui_src/index.html:25-29 и полоса `renderScan`
+// (ui_src/app.js:1243-1267); снимок - poll поле `scan` (app/api/scan.py),
+// цели start_scan/stop_scan - право sources (app/http/scopes.py).
+
+/// Право целей скана (app/http/scopes.py: start_scan и stop_scan - sources).
+const String kScanScope = 'sources';
+const String kRescanLabel = 'Переиндексировать';
+const String kRescanTip = 'Пройти папки библиотеки и обновить индекс';
+const String kScanCancelLabel = 'Отмена';
+const String kAddSourceLabel = 'Добавить';
+const String kAddSourceTip = 'Добавить плейлист или канал';
+
+/// Полоса переиндексации: ход канона «Переиндексация done / total · path»
+/// и сводка сервера после прогона (app.js:1252-1262).
+const String kScanRunningPrefix = 'Переиндексация ';
+const String kScanSlash = ' / ';
+const String kScanPathPrefix = ' · ';
+
+/// Ответ stop_scan без работы `{ok: false}` назван, а не проглочен: текст
+/// клиентский (сервер причины не пишет), поэтому он в списке клиентских
+/// подписей стража.
+const String kScanNotRunning = 'переиндексация уже не идёт';
 
 /// Пустая медиатека: подпись и сохранённый фильтр, а не пустой экран.
 /// Редактор фильтра - следующий этап, поэтому фильтр назван сырой
@@ -193,6 +218,12 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// Снимок дерева из poll (app/api/core.py: poll -> tree). null - ещё не
   /// прочитан: дерево называет это текстом, а не пустыми группами (§8).
   Map<String, Object?>? _tree;
+
+  /// Снимок скана из poll (app/api/core.py: poll -> scan, app/api/scan.py):
+  /// running/done/total/path во время прогона, summary после. null - сервер
+  /// ещё не начинал скан (канон renderScan прячет полосу); пропавшее поле
+  /// оставляет прежний снимок - прочитанное не превращается в пустое (§8).
+  Map<String, Object?>? _scan;
 
   /// Медиатеки полосы чипсов и подписи пустой медиатеки - ответ
   /// `libraries_list` (app/api/libraries.py). null - ещё не прочитан (§8);
@@ -455,6 +486,8 @@ class _LibraryHomeState extends State<LibraryHome> {
         // имеет смысла (id папок другого бэкенда увели бы список в пустоту).
         _scope = <String, Object?>{'type': 'pool'};
         _tree = null;
+        // Скан прежнего сервера не имеет смысла: ход чужого прогона остался бы.
+        _scan = null;
         // Полоса медиатек принадлежит фасаду: чужие id открыли бы не ту область.
         _libraries = null;
         _librariesError = null;
@@ -731,12 +764,19 @@ class _LibraryHomeState extends State<LibraryHome> {
       final Object? tree = res[kTreeKey];
       final Map<String, Object?>? snapshot =
           tree is Map ? Map<String, Object?>.from(tree) : null;
+      final bool hasScan = res.containsKey('scan');
+      final Object? scan = res['scan'];
       setState(() {
         _journal = logs.isEmpty ? 'журнал пуст' : logs.last;
         // Дерево приходит тем же снимком (app/api/core.py: poll -> tree);
         // отсутствие поля оставляет прежний снимок: прочитанное не
         // превращается в пустое (§8).
         if (snapshot != null) _tree = snapshot;
+        // Скан - тот же снимок poll: null канона (прогона не было) гасит
+        // полосу, а отсутствие поля оставляет прежний ход.
+        if (hasScan) {
+          _scan = scan is Map ? Map<String, Object?>.from(scan) : null;
+        }
       });
       if (snapshot != null) _syncLibrariesFromTree(snapshot);
     } catch (error) {
@@ -1100,6 +1140,11 @@ class _LibraryHomeState extends State<LibraryHome> {
   bool get _allChecked => _rows.isNotEmpty && _rows.every(
       (Map<String, Object?> row) => row['id'] is num && _selected.contains((row['id'] as num).toInt()));
 
+  /// Скан идёт: канон `snap.scan && snap.scan.running` (app.js:1150) -
+  /// сервер отдаёт bool, мок мог бы отдать 1, обе формы читаются.
+  bool get _scanRunning =>
+      _scan != null && (_scan!['running'] == true || _scan!['running'] == 1);
+
   /// Перечитывание загруженных страниц после операций (канон `renderGrid`
   /// после сводки: статусы и пометки строк приходят от сервера заново).
   /// Порядок запроса тот же (`_orderArg`), `total` обновляется из первой
@@ -1382,6 +1427,77 @@ class _LibraryHomeState extends State<LibraryHome> {
         result.failure ?? 'Журнал: ${result.path ?? 'путь не назван'}');
   }
 
+  /// «Переиндексировать» - `start_scan` (канон app.js:5748-5757): право
+  /// sources подписано до запроса (§4), отказ сервера (нет хранилища, скан уже
+  /// идёт) называется его текстом (§8), ход виден полосой из poll.
+  Future<void> _startScan() async {
+    final Access access =
+        _access ?? Access(refusal: 'права не прочитаны - цель не подписана');
+    if (!access.has(kScanScope)) {
+      setState(() => _notice = access.denial(kScanScope));
+      return;
+    }
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call('start_scan', null);
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() => _notice = refusal);
+        return;
+      }
+      await _pollJournal();
+    } on ApiFailure catch (failure) {
+      setState(() => _notice = failure.reason);
+    } catch (error) {
+      setState(() => _notice = 'скан не запустился: $error');
+    }
+  }
+
+  /// «Отмена» у идущего скана - `stop_scan`: скан заканчивает текущий файл и
+  /// выходит, ход остаётся полосой poll. Право то же (sources).
+  Future<void> _stopScan() async {
+    final Access access =
+        _access ?? Access(refusal: 'права не прочитаны - цель не подписана');
+    if (!access.has(kScanScope)) {
+      setState(() => _notice = access.denial(kScanScope));
+      return;
+    }
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call('stop_scan', null);
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() => _notice = refusal);
+        return;
+      }
+      if (res['ok'] != true) {
+        setState(() => _notice = kScanNotRunning);
+      }
+      await _pollJournal();
+    } on ApiFailure catch (failure) {
+      setState(() => _notice = failure.reason);
+    } catch (error) {
+      setState(() => _notice = 'скан не остановился: $error');
+    }
+  }
+
+  /// «Добавить» - оверлей флоу добавления (канон `openAdd`, app.js:5727):
+  /// диалог сам опрашивает add_flow и подписывает цели queue (add_flow.dart).
+  /// Итог фазы D перечитывает список: добавленный источник уже в индексе.
+  Future<void> _openAdd() async {
+    final bool? added = await showAddSourceDialog(
+      context,
+      facade: widget.facade,
+      access: _access ?? Access(refusal: 'права не прочитаны - цель не подписана'),
+      opener: widget.opener,
+      storages: _storages,
+      storageId: _storageId,
+    );
+    if (!mounted || added != true) return;
+    await _loadFirst();
+    await _pollJournal();
+  }
+
   Widget _buildRow(BuildContext context, int index, double availableWidth) {
     final theme = Theme.of(context);
     final themeId = themeIdOf(context);
@@ -1605,19 +1721,19 @@ class _LibraryHomeState extends State<LibraryHome> {
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
                   child: Row(
-                    children: [
+                    children: <Widget>[
                       Text('Библиотека', style: theme.textTheme.headlineSmall),
                       const Spacer(),
-                      // Цифры табличные (эквивалент --nums из :root): счётчик не
-                      // «пляшет» при смене порядка и при выборе строк.
-                      Semantics(
-                        label: 'строк в индексе: $_total',
-                        child: Text('${_rows.length} из $_total',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
-                                ])),
-                      ),
+                          // Цифры табличные (эквивалент --nums из :root): счётчик не
+                          // «пляшет» при смене порядка и при выборе строк.
+                          Semantics(
+                            label: 'строк в индексе: $_total',
+                            child: Text('${_rows.length} из $_total',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                    fontFeatures: const <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ])),
+                          ),
                     ],
                   ),
                 ),
@@ -1705,6 +1821,43 @@ class _LibraryHomeState extends State<LibraryHome> {
           ),
           Column(
             children: <Widget>[
+              // Кнопки шапки канона (ui_src/index.html:25-29):
+              // «Переиндексировать» под sources (пока скан идёт -
+              // неактивна), «Отмена» у идущего скана и «Добавить» - вход в
+              // флоу добавления источника. Стоят над списком, а не в шапке
+              // панели: шапка уже прокручивается при плотном окне, и ещё
+              // строка отняла бы видимость у панели целей.
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+                child: Wrap(
+                  spacing: kMetrics.s2,
+                  runSpacing: kMetrics.s2,
+                  children: <Widget>[
+                    Tooltip(
+                      message: kRescanTip,
+                      child: OutlinedButton(
+                        onPressed: _scanRunning ? null : _startScan,
+                        child: const Text(kRescanLabel),
+                      ),
+                    ),
+                    if (_scanRunning)
+                      TextButton(
+                        onPressed: _stopScan,
+                        child: const Text(kScanCancelLabel),
+                      ),
+                    Tooltip(
+                      message: kAddSourceTip,
+                      child: FilledButton(
+                        onPressed: _openAdd,
+                        child: const Text(kAddSourceLabel),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Полоса переиндексации - тот же снимок poll (поле scan):
+              // ход прогона и сводка сервера после него.
+              if (_scan != null) ScanBar(scan: _scan!),
               // Шапка колонок рисуется только в списке: тот же канон
               // `$("grid-head").hidden = grid` (app.js:2974-2985) - в режиме
               // плитки колонок нет, шапка не имеет смысла.
@@ -1806,6 +1959,62 @@ class _LibraryHomeState extends State<LibraryHome> {
 /// Минимальная высота списка строк: ниже неё список не сжимается - плитка
 /// с галкой и play-кнопкой остаётся видимой, а прокручивается шапка.
 const double kLibraryListMinHeight = 200;
+
+/// Полоса переиндексации - канон `renderScan` (ui_src/app.js:1243-1267):
+/// во время прогона процент и текст «Переиндексация done / total · path»,
+/// после - сводку сервера на 100%. Прогона не было (снимок без summary) -
+/// полосы нет, как `bar.hidden = true` канона.
+class ScanBar extends StatelessWidget {
+  const ScanBar({super.key, required this.scan});
+
+  /// Снимок poll поля `scan` (app/api/scan.py: running/done/total/path или
+  /// summary после прогона).
+  final Map<String, Object?> scan;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool running = scan['running'] == true || scan['running'] == 1;
+    final Object? done = scan['done'];
+    final Object? total = scan['total'];
+    final int doneN = done is num ? done.toInt() : 0;
+    final int totalN = total is num ? total.toInt() : 0;
+    final Object? path = scan['path'];
+    final Object? summary = scan['summary'];
+    final double value;
+    final String text;
+    if (running) {
+      // Тот же процент, что ширина `scan-fill` канона (app.js:1252).
+      value = totalN > 0 ? doneN / totalN : 0;
+      text = '$kScanRunningPrefix$doneN$kScanSlash$totalN'
+          '${path is String && path.isNotEmpty ? '$kScanPathPrefix$path' : ''}';
+    } else if (summary is String && summary.isNotEmpty) {
+      value = 1;
+      text = summary;
+    } else {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: EdgeInsets.symmetric(
+          horizontal: kMetrics.s4, vertical: kMetrics.s2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          LinearProgressIndicator(
+            value: value,
+            minHeight: kMetrics.s1,
+            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+          ),
+          SizedBox(height: kMetrics.s1),
+          Semantics(
+            liveRegion: true,
+            child: Text(text, style: theme.textTheme.bodySmall),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// Страница библиотеки точной раскладки: шапка, список, подвал.
 ///

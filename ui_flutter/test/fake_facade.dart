@@ -76,6 +76,12 @@ const String kAdultGateText =
     'Группа содержит строки взрослой площадки: подтвердите, что вам есть 18 '
     'лет и вы несёте ответственность за скачиваемое';
 
+/// Отказ гейта 18+ добавления источника - текст app/api/add.py:79-81
+/// (add_start возвращает `adult_confirm`, окно спрашивает и повторяет).
+const String kAddAdultGateText =
+    'Возрастной контент: подтвердите, что вам есть 18 лет и вы несёте '
+    'ответственность за скачиваемое';
+
 /// Отказ бэка на удаление без явной галки - тот же текст app/gui.py:932.
 const String kConfirmRefusalText = 'Нужно явное подтверждение удаления';
 
@@ -139,6 +145,13 @@ class FakeFacade implements Facade, MediaAccess {
     this.librariesUnread = false,
     this.tree,
     this.treeUnread = false,
+    this.addFlowState,
+    this.scanState,
+    this.addFlowUnread = false,
+    this.scanUnread = false,
+    this.addStartRefusal,
+    this.addConfirmRefusal,
+    this.scanRefusal,
     this.collectionRefusal,
     this.thumbUris = const <String, String>{},
     this.thumbsRefusal,
@@ -352,6 +365,29 @@ class FakeFacade implements Facade, MediaAccess {
   /// `treeUnread` оставляет поле непрочитанным, как ответ без него (§8).
   final Map<String, Object?>? tree;
   final bool treeUnread;
+
+  /// Флоу добавления источника (W6): снимок poll `add_flow` в форме
+  /// app/api/add.py. add_start/add_confirm/add_close правят его, как сервер;
+  /// тест двигает фазы, присваивая новое значение между кадрами. `adultOk`
+  /// гейтит 18+ (пусто - add_start отвечает adult_confirm), `addFlowUnread`
+  /// оставляет поле непрочитанным (§8).
+  Map<String, Object?>? addFlowState;
+
+  /// Снимок poll `scan` (app/api/scan.py): start_scan/stop_scan правят его,
+  /// тест подставляет ход (running, done, total, path, summary).
+  /// `scanUnread` оставляет поле непрочитанным.
+  Map<String, Object?>? scanState;
+  bool addFlowUnread;
+  bool scanUnread;
+  final String? addStartRefusal;
+  final String? addConfirmRefusal;
+  final String? scanRefusal;
+
+  /// Проводка целей добавления и скана: имя + тело каждого вызова - тест
+  /// сверяет запросы клиента с каноном, а не «по ощущению»; scanRequests -
+  /// имена start_scan/stop_scan.
+  final List<Map<String, Object?>> addRequests = <Map<String, Object?>>[];
+  final List<String> scanRequests = <String>[];
   /// Отказ целей папки (collection_create/rename/delete/edit) текстом в
   /// поле `error` - клиент обязан показать его текст, а не выдумать причину.
   final String? collectionRefusal;
@@ -840,6 +876,17 @@ class FakeFacade implements Facade, MediaAccess {
           // app/api/core.py; папки - живой список (collection_* его правят).
           if (!treeUnread && tree != null)
             'tree': <String, Object?>{...tree!, 'collections': _collections},
+          // Флоу добавления и скан (W6): те же поля poll, что у канона
+          // (app/api/core.py: poll -> add_flow и scan). Непрочитанное поле
+          // тест оставляет отсутствующим - клиент обязан его назвать (§8).
+          if (!addFlowUnread)
+            'add_flow': addFlowState ??
+                <String, Object?>{
+                  'phase': 'idle', 'mode': 'partial', 'url': '',
+                  'fetch': null, 'plan': null, 'stages': <Object?>[],
+                  'result': null, 'error': null, 'error_kind': null,
+                },
+          if (!scanUnread) 'scan': scanState,
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
@@ -1529,6 +1576,123 @@ class FakeFacade implements Facade, MediaAccess {
           'queued': queued,
           'storage_id': request['storage_id'],
         };
+      case 'add_start': {
+        // Форма app/api/add.py:add_start: {url, mode, storage_id, account_id}
+        // (auto - карточка каталога); гейт 18+ - adult_confirm, пока adultOk
+        // пуст (текст сервера не переписывается).
+        final Map<String, Object?> request =
+            arg is Map<String, Object?> ? arg : <String, Object?>{};
+        addRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (addStartRefusal != null) {
+          return <String, Object?>{'error': addStartRefusal!};
+        }
+        if (adultConfirm && adultOk.isEmpty) {
+          return <String, Object?>{
+            'adult_confirm': true, 'error': kAddAdultGateText,
+          };
+        }
+        final String url = '${request['url'] ?? ''}'.trim();
+        if (url.isEmpty) {
+          // Тот же текст сервера (app/api/add.py:41).
+          return <String, Object?>{
+            'error': 'Вставьте ссылку на плейлист, канал или видео',
+          };
+        }
+        addFlowState = <String, Object?>{
+          'phase': 'fetching',
+          'mode': request['mode'] ?? 'partial',
+          'storage_id': request['storage_id'],
+          'account_id': request['account_id'],
+          'url': url,
+          'auto': request['auto'] == true,
+          'fetch': <String, Object?>{'got': 0, 'total': 0},
+          'plan': null,
+          'stages': <Object?>[],
+          'result': null,
+          'error': null,
+          'error_kind': null,
+        };
+        return <String, Object?>{'ok': true};
+      }
+      case 'add_confirm': {
+        // Форма app/api/add.py:add_confirm: {mode, storage_id, account_id};
+        // план не готов - отказ сервера.
+        final Map<String, Object?> request =
+            arg is Map<String, Object?> ? arg : <String, Object?>{};
+        addRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (addConfirmRefusal != null) {
+          return <String, Object?>{'error': addConfirmRefusal!};
+        }
+        if (addFlowState?['phase'] != 'confirm') {
+          return <String, Object?>{
+            'error': 'План не готов - нажмите «Индексировать»',
+          };
+        }
+        addFlowState = <String, Object?>{
+          ...?addFlowState,
+          'phase': 'committing',
+          'stages': <Map<String, Object?>>[
+            for (final (String id, String title) in <(String, String)>[
+              ('playlist', 'Плейлист'), ('channels', 'Авторы'),
+              ('videos', 'Видео'), ('links', 'Связи'),
+            ])
+              <String, Object?>{
+                'id': id, 'title': title, 'state': 'wait',
+                'current': 0, 'total': 0,
+              },
+          ],
+        };
+        return <String, Object?>{'ok': true};
+      }
+      case 'add_close': {
+        // Форма app/api/add.py:add_close: без аргумента; фаза возвращается,
+        // а снимок сбрасывается в idle (running-фазы воркер заканчивает сам).
+        addRequests.add(<String, Object?>{'name': name, 'request': arg});
+        final Object? phase = addFlowState?['phase'];
+        addFlowState = <String, Object?>{
+          'phase': 'idle',
+          'mode': addFlowState?['mode'] ?? 'partial',
+          'url': '', 'fetch': null, 'plan': null, 'stages': <Object?>[],
+          'result': null, 'error': null,
+        };
+        return <String, Object?>{
+          'ok': true,
+          'phase': phase == 'fetching' || phase == 'committing'
+              ? phase
+              : 'idle',
+        };
+      }
+      case 'start_scan': {
+        // Форма app/api/scan.py:start_scan: без аргумента, занято - отказ.
+        scanRequests.add(name);
+        if (scanRefusal != null) {
+          return <String, Object?>{'error': scanRefusal!};
+        }
+        if (scanState?['running'] == true) {
+          return <String, Object?>{'error': 'Переиндексация уже идёт'};
+        }
+        scanState = <String, Object?>{
+          'running': true, 'done': 0, 'total': 0, 'path': '',
+        };
+        return <String, Object?>{'ok': true};
+      }
+      case 'stop_scan': {
+        // Форма app/api/scan.py:stop_scan: без аргумента; работы нет -
+        // {ok: false} без выдуманного текста.
+        scanRequests.add(name);
+        if (scanRefusal != null) {
+          return <String, Object?>{'error': scanRefusal!};
+        }
+        final bool running = scanState?['running'] == true;
+        if (running) {
+          scanState = <String, Object?>{
+            ...?scanState,
+            'running': false,
+            'summary': 'Остановлено: скан 0 файлов',
+          };
+        }
+        return <String, Object?>{'ok': running};
+      }
       case 'queue_start': {
         // Форма app/api/queue_sync.py:queue_start -> DownloadWorker.start:
         // ok/queued (или error «Очередь пуста»); мок переводит снимок в
@@ -2236,3 +2400,127 @@ String audioFormatJson({
       'track': track,
       'tags_scheme': tagsScheme,
     });
+
+/// Снимок add_flow фазы A (fetching) в форме app/api/add.py: адрес и ход
+/// выборки got/total; тест подставляет его между кадрами.
+Map<String, Object?> addFlowFetching({
+  String url = 'https://youtube.com/playlist?list=PL1',
+  int got = 3,
+  int total = 10,
+}) =>
+    <String, Object?>{
+      'phase': 'fetching', 'mode': 'partial', 'url': url,
+      'fetch': <String, Object?>{'got': got, 'total': total},
+      'plan': null, 'stages': <Object?>[], 'result': null,
+      'error': null, 'error_kind': null,
+    };
+
+/// Снимок add_flow фазы B (confirm): план в форме, которую собирает
+/// app/api/add.py:_finish_fetch (counts, is_mix, exists, шапка).
+Map<String, Object?> addFlowConfirm({
+  String title = 'Плейлист мок',
+  String channel = 'Канал мок',
+  bool exists = false,
+  bool isMix = false,
+  Map<String, Object?> counts = const <String, Object?>{
+    'new_channels': 2, 'known_channels': 1, 'new_videos': 5,
+    'known_videos': 3, 'links_to_create': 8, 'links_existing': 2,
+    'skipped': 1, 'dupes': 1,
+  },
+  int itemCount = 10,
+}) =>
+    <String, Object?>{
+      'phase': 'confirm', 'mode': 'partial',
+      'url': 'https://youtube.com/playlist?list=PL1',
+      'fetch': null,
+      'plan': <String, Object?>{
+        'counts': counts, 'is_mix': isMix, 'exists': exists,
+        'sync_mode': 'partial',
+        'url': 'https://youtube.com/playlist?list=PL1',
+        'entries_total': itemCount, 'title': title, 'kind': 'playlist',
+        'channel': channel, 'item_count': itemCount,
+      },
+      'stages': <Object?>[], 'result': null, 'error': null,
+      'error_kind': null,
+    };
+
+/// Снимок add_flow фазы C (committing): стадии STAGES app/gui.py с ходом.
+Map<String, Object?> addFlowCommitting({int current = 2, int total = 5}) =>
+    <String, Object?>{
+      'phase': 'committing', 'mode': 'partial',
+      'url': 'https://youtube.com/playlist?list=PL1',
+      'fetch': null, 'plan': null,
+      'stages': <Map<String, Object?>>[
+        <String, Object?>{'id': 'playlist', 'title': 'Плейлист',
+          'state': 'done', 'current': 1, 'total': 1},
+        <String, Object?>{'id': 'channels', 'title': 'Авторы',
+          'state': 'active', 'current': current, 'total': total},
+        <String, Object?>{'id': 'videos', 'title': 'Видео',
+          'state': 'wait', 'current': 0, 'total': 0},
+        <String, Object?>{'id': 'links', 'title': 'Связи',
+          'state': 'wait', 'current': 0, 'total': 0},
+      ],
+      'result': null, 'error': null, 'error_kind': null,
+    };
+
+/// Снимок add_flow фазы D (done): итог записи и пикер частичного режима.
+Map<String, Object?> addFlowDone({
+  String mode = 'partial',
+  Map<String, Object?> stats = const <String, Object?>{
+    'new_videos': 5, 'known_videos': 3, 'links_to_create': 8, 'removed': 0,
+  },
+  int queued = 0,
+  String storageLabel = '',
+  String accountLabel = '',
+  List<Map<String, Object?>> picker = const <Map<String, Object?>>[],
+  int pickerTotal = 0,
+}) =>
+    <String, Object?>{
+      'phase': 'done', 'mode': mode,
+      'url': 'https://youtube.com/playlist?list=PL1', 'fetch': null,
+      'plan': null, 'stages': <Object?>[],
+      'error': null, 'error_kind': null,
+      'result': <String, Object?>{
+        'stats': stats, 'mode': mode, 'queued': queued,
+        'picker': picker, 'picker_total': pickerTotal,
+        'storage_id': null, 'storage_label': storageLabel,
+        'account_id': null, 'account_label': accountLabel,
+        'title': 'Плейлист мок',
+        'url': 'https://youtube.com/playlist?list=PL1',
+      },
+    };
+
+/// Снимок add_flow фазы отказа: текст сервера и причина (unavailable/
+/// blocked/bot/network - app/api/add.py:_finish_fetch).
+Map<String, Object?> addFlowError({
+  String error = 'Площадка не отдала источник',
+  String kind = 'network',
+}) =>
+    <String, Object?>{
+      'phase': 'error', 'mode': 'partial',
+      'url': 'https://youtube.com/playlist?list=PL1', 'fetch': null,
+      'plan': null, 'stages': <Object?>[], 'result': null,
+      'error': error, 'error_kind': kind,
+    };
+
+/// Строка пикера фазы D (app/api/add.py: playlist_pending - id/title/key/
+/// duration_s).
+Map<String, Object?> pickerRow(int id, {String? title, Object? duration = 125}) =>
+    <String, Object?>{
+      'id': id, 'title': title ?? 'Клип $id', 'key': 'k$id',
+      'duration_s': duration,
+    };
+
+/// Снимок poll `scan` в форме app/api/scan.py: ход прогона (running) или
+/// сводка после него.
+Map<String, Object?> scanFixture({
+  bool running = false,
+  int done = 0,
+  int total = 0,
+  String path = '',
+  String? summary,
+}) =>
+    <String, Object?>{
+      'running': running, 'done': done, 'total': total, 'path': path,
+      'summary': ?summary,
+    };

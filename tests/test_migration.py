@@ -607,5 +607,181 @@ class TestImagesV16(unittest.TestCase):
             "SELECT rowid FROM videos_fts WHERE videos_fts MATCH 'обрыва'").fetchall())
 
 
+class TestFacesV17(unittest.TestCase):
+    """Миграция v17: persons/faces/face_files на старой базе.
+
+    Шаг только добавляет таблицы - старая база после него обязана видеть
+    всё как раньше: строки videos/files целы, FTS отвечает, список
+    библиотеки читается тем же list_videos. Плюс ограничения новой схемы:
+    каскады FK (file/video -> face), SET NULL (person -> face.person_id),
+    UNIQUE faces, DEFAULT assigned_by и идемпотентность повтора.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "v16.db"
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        for step in db_mod.MIGRATIONS[:-1]:       # всё до v17
+            step(conn)
+        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        conn.execute(
+            "INSERT INTO videos (key, platform, remote_id, title, status, "
+            "first_seen_at, updated_at) VALUES "
+            "('youtube:old1','youtube','old1','Старое видео','downloaded',"
+            "'t','t')")
+        conn.execute(
+            "INSERT INTO files (video_id, kind, path, size) VALUES "
+            "(1,'video','D:\\\\lib\\\\old.mp4',10)")
+        conn.commit()
+        conn.close()
+
+    def open_db(self):
+        database = db_mod.Database(self.path)
+        self.addCleanup(database.close)
+        return database
+
+    def add_person(self, conn, name="Человек"):
+        conn.execute(
+            "INSERT INTO persons (name, created_at, updated_at) "
+            "VALUES (?, 't', 't')", (name,))
+
+    def add_face(self, conn, **overrides):
+        values = {
+            "file_id": 1,
+            "video_id": 1,
+            "frame_ts": 1.5,
+            "bbox_json": "[0,0,10,10]",
+            "embedding": b"\x00\x01",
+            "embedding_model": "test-model",
+            "created_at": "t",
+        }
+        values.update(overrides)
+        columns = ", ".join(values)
+        marks = ", ".join("?" * len(values))
+        conn.execute(f"INSERT INTO faces ({columns}) VALUES ({marks})",
+                     list(values.values()))
+
+    def test_tables_columns_and_indexes_appear(self):
+        database = self.open_db()
+        conn = database.conn
+        for table in ("persons", "faces", "face_files"):
+            self.assertTrue(db_mod._table_exists(conn, table), table)
+        self.assertEqual(
+            {"id", "name", "hidden", "cover_face_id", "created_at", "updated_at"},
+            db_mod._columns(conn, "persons"))
+        self.assertEqual(
+            {"id", "file_id", "video_id", "frame_ts", "bbox_json", "det_score",
+             "embedding", "embedding_model", "crop_path", "person_id",
+             "assigned_by", "created_at"},
+            db_mod._columns(conn, "faces"))
+        self.assertEqual(
+            {"file_id", "size", "mtime", "model", "frames", "faces",
+             "scanned_at", "note"},
+            db_mod._columns(conn, "face_files"))
+        names = {row["name"] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+        for index in ("faces_video_idx", "faces_person_idx", "faces_file_idx"):
+            self.assertIn(index, names)
+        self.assertEqual(
+            int(conn.execute("PRAGMA user_version").fetchone()[0]),
+            len(db_mod.MIGRATIONS))
+
+    def test_old_base_sees_everything_as_before(self):
+        database = self.open_db()
+        conn = database.conn
+        row = conn.execute(
+            "SELECT title, status FROM videos WHERE remote_id='old1'"
+        ).fetchone()
+        self.assertEqual(row["title"], "Старое видео")
+        self.assertEqual(row["status"], "downloaded")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM files").fetchone()["n"], 1)
+        # Прежний путь чтения списка работает, как до v17.
+        got = repo.list_videos(conn)
+        self.assertEqual(got["total"], 1)
+        self.assertEqual(got["rows"][0]["title"], "Старое видео")
+        # FTS пережил шаг.
+        hits = conn.execute(
+            "SELECT COUNT(*) n FROM videos_fts "
+            "WHERE videos_fts MATCH 'Старое'").fetchone()["n"]
+        self.assertEqual(hits, 1)
+
+    def test_defaults_and_unique_face(self):
+        database = self.open_db()
+        conn = database.conn
+        self.add_person(conn)
+        person = conn.execute("SELECT hidden FROM persons").fetchone()
+        self.assertEqual(person["hidden"], 0)         # DEFAULT
+        self.add_face(conn)
+        face = conn.execute(
+            "SELECT assigned_by, person_id, det_score, crop_path FROM faces"
+        ).fetchone()
+        self.assertEqual(face["assigned_by"], "cluster")   # DEFAULT
+        self.assertIsNone(face["person_id"])
+        self.assertIsNone(face["det_score"])
+        self.assertIsNone(face["crop_path"])
+        # Одно и то же лицо при повторе скана не сохраняется дважды...
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_face(conn)                      # UNIQUE(file,ts,bbox)
+        # ...а другая рамка - уже другое лицо.
+        self.add_face(conn, bbox_json="[10,10,20,20]")
+        conn.execute(
+            "INSERT INTO face_files (file_id, model, scanned_at) "
+            "VALUES (1, 'test-model', 't')")
+        cache = conn.execute("SELECT * FROM face_files").fetchone()
+        self.assertEqual(cache["frames"], 0)          # DEFAULT
+        self.assertEqual(cache["faces"], 0)
+        self.assertIsNone(cache["size"])
+
+    def test_foreign_key_cascades(self):
+        database = self.open_db()
+        conn = database.conn
+        # Лицо без существующего файла не сохраняется.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_face(conn, file_id=999)
+        self.add_person(conn)
+        self.add_face(conn, person_id=1)
+        conn.execute(
+            "INSERT INTO face_files (file_id, model, scanned_at) "
+            "VALUES (1, 'test-model', 't')")
+        # Файл: его лица и запись кэша уходят каскадом.
+        conn.execute("DELETE FROM files WHERE id=1")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM faces").fetchone()["n"], 0,
+            "удаление файла должно уносить его лица (CASCADE)")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM face_files").fetchone()["n"], 0)
+        # Персона: удаление не уносит лицо, а только отвязывает (SET NULL).
+        conn.execute(
+            "INSERT INTO files (id, video_id, kind, path, size) VALUES "
+            "(1,1,'video','D:\\\\lib\\\\old.mp4',10)")
+        self.add_face(conn, person_id=1)
+        conn.execute("DELETE FROM persons WHERE id=1")
+        face = conn.execute("SELECT person_id FROM faces").fetchone()
+        self.assertIsNotNone(face, "SET NULL не должен удалять лицо")
+        self.assertIsNone(face["person_id"])
+        # Видео: files уходят каскадом, лица - за ними.
+        conn.execute("DELETE FROM videos WHERE id=1")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM faces").fetchone()["n"], 0,
+            "удаление видео должно уносить лица (CASCADE)")
+
+    def test_second_run_is_safe(self):
+        database = self.open_db()
+        conn = database.conn
+        self.add_person(conn)
+        self.add_face(conn)
+        db_mod._migrate_v17(conn)                    # повтор не должен мешать
+        for table in ("persons", "faces", "face_files"):
+            self.assertTrue(db_mod._table_exists(conn, table))
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM persons").fetchone()["n"], 1)
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM faces").fetchone()["n"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

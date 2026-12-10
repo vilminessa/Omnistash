@@ -789,7 +789,7 @@ class FlutterMirrorTest(unittest.TestCase):
                      "peers_card.dart", "sas_panel.dart", "queue_view.dart",
                      "sync_view.dart", "first_run.dart",
                      "native.dart", "media_access.dart", "player_screen.dart",
-                     "library_tree.dart"):
+                     "library_tree.dart", "add_flow.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -2951,6 +2951,104 @@ class FirstRunMirrorTest(unittest.TestCase):
                         "const String kAupAccept = 'Согласен';")
         problems = mirror.first_run_problems(first_run_text=broken)
         self.assertTrue(any("kAupAccept" in line for line in problems), problems)
+
+
+class AddFlowMirrorTest(unittest.TestCase):
+    """Флоу добавления источника и скан (W6): паритет и tamper-отказы."""
+
+    def setUp(self):
+        self.add = mirror.ADD_FILE.read_text(encoding="utf-8")
+        self.library = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+
+    def test_add_flow_matches_canon_and_scopes(self):
+        """Тексты канона, цели под queue/sources, поля poll и бэкенда."""
+        self.assertEqual(mirror.add_problems(), [], mirror.add_problems())
+        for target in mirror.ADD_TARGETS:
+            self.assertEqual(scopes.scope_for(target), "queue",
+                             f"{target} не под queue - флоу подписал бы не то право")
+        for target in mirror.SCAN_TARGETS:
+            self.assertEqual(scopes.scope_for(target), "sources",
+                             f"{target} не под sources - скан подписал бы не то право")
+        self.assertIn("'adult_confirm'", self.add,
+                      "гейт 18+ не читает отказ сервера adult_confirm")
+        self.assertIn("'add_close'", self.add,
+                      "выход не проводит add_close")
+
+    def test_add_text_drift_is_named(self):
+        broken = _patch(self.add, "const String kAddIndex = 'Индексировать';",
+                        "const String kAddIndex = 'Индексировать!';")
+        problems = mirror.add_problems(add_text=broken)
+        self.assertTrue(any("kAddIndex" in line for line in problems), problems)
+
+    def test_add_scope_drift_is_named(self):
+        broken = _patch(self.add, "const String kAddScope = 'queue';",
+                        "const String kAddScope = 'read';")
+        problems = mirror.add_problems(add_text=broken)
+        self.assertTrue(any("add_start" in line and "queue" in line
+                            for line in problems), problems)
+
+    def test_add_gate_lost_in_confirm_is_named(self):
+        broken = _patch(self.add,
+                        "Future<void> _confirm() async {\n"
+                        "    if (!_gate(kAddScope)) return;",
+                        "Future<void> _confirm() async {")
+        problems = mirror.add_problems(add_text=broken)
+        self.assertTrue(any("_confirm" in line and "queue" in line
+                            for line in problems), problems)
+
+    def test_add_start_payload_drift_is_named(self):
+        broken = _patch(self.add, "'url': url,", "")
+        problems = mirror.add_problems(add_text=broken)
+        self.assertTrue(any("add_start" in line and "url" in line
+                            for line in problems), problems)
+
+    def test_adult_confirm_lost_is_named(self):
+        broken = _patch(self.add, "if (res['adult_confirm'] == true) {",
+                        "if (false) {")
+        problems = mirror.add_problems(add_text=broken)
+        self.assertTrue(any("adult_confirm" in line for line in problems), problems)
+
+    def test_adult_accept_without_aup_is_named(self):
+        broken = _patch(self.add, "{'adult': true, 'aup': true}",
+                        "{'adult': true}")
+        problems = mirror.add_problems(add_text=broken)
+        self.assertTrue(any("legal_accept" in line for line in problems), problems)
+
+    def test_unread_flow_promise_is_named(self):
+        broken = _patch(
+            self.add,
+            "ход добавления не прочитан - жду ответ сервера (poll поле add_flow)",
+            "Добавить источник")
+        problems = mirror.add_problems(add_text=broken)
+        self.assertTrue(any("add_flow" in line for line in problems), problems)
+
+    def test_invented_flow_field_is_named(self):
+        broken = _patch(self.add, "_flow?['url']", "_flow?['reason']")
+        problems = mirror.add_problems(add_text=broken)
+        self.assertTrue(any("reason" in line for line in problems), problems)
+
+    def test_scan_scope_drift_is_named(self):
+        broken = _patch(self.library,
+                        "const String kScanScope = 'sources';",
+                        "const String kScanScope = 'read';")
+        problems = mirror.add_problems(library_text=broken)
+        self.assertTrue(any("start_scan" in line and "sources" in line
+                            for line in problems), problems)
+
+    def test_scan_gate_lost_is_named(self):
+        broken = _patch(self.library, "if (!access.has(kScanScope)) {",
+                        "if (false) {")
+        problems = mirror.add_problems(library_text=broken)
+        self.assertTrue(any("_startScan" in line and "sources" in line
+                            for line in problems), problems)
+
+    def test_scan_field_loss_is_named(self):
+        broken = _patch(self.library,
+                        "final bool hasScan = res.containsKey('scan');",
+                        "final bool hasScan = true;")
+        problems = mirror.add_problems(library_text=broken)
+        self.assertTrue(any("scan" in line and "пустое" in line
+                            for line in problems), problems)
 
 
 if __name__ == "__main__":
