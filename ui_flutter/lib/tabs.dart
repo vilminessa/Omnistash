@@ -17,14 +17,17 @@
 /// молчанием. Факт читает и действия проводит оболочка (`app.dart`) под
 /// подписанными правами read/queue/server_config (app/http/scopes.py);
 /// здесь - только вид: кнопка вкладки, панель с датой и скрытием, диалог не
-/// здесь. Скрытие возвращает на Библиотеку, как `syncAdultTab` канона
+/// здесь. Экран взрослой площадки - `adult_site.dart` (поиск, каталог,
+/// список; нейтральные тексты), он не отменяет гейты 18+ контентных входов.
+/// Скрытие возвращает на Библиотеку, как `syncAdultTab` канона
 /// (app.js:276-298). Гейты 18+ контентных входов (добавление, каталог
 /// площадки, массовая группа) этой вкладкой не ослабляются.
 ///
 /// Заглушки называют, какой экран не построен и на какой волне он ложится,
 /// а не показывают пустой контент: «журнал пуст» или «очередь пуста» без
-/// сервера было бы ложью, и здесь их нет. Библиотека построена на шаге W2,
-/// поэтому её заглушки нет - она получает `LibraryHome` поверх фасада.
+/// сервера было бы ложью, и здесь их нет. Все четыре вкладки построены
+/// (Библиотека - W2, Настройки - W3, Очередь и Синхронизация - W6),
+/// поэтому `kTabStubs` пуст.
 ///
 /// Семантика: `TabBar` сам строит tab-роли (каждая вкладка - `Semantics`
 /// с `selected` и `button`, активная читается тестом через flagsCollection),
@@ -37,6 +40,7 @@ library;
 import 'package:flutter/material.dart';
 
 import 'access.dart';
+import 'adult_site.dart';
 import 'api_client.dart';
 import 'i18n.dart';
 import 'library_view.dart';
@@ -112,12 +116,6 @@ const String kAdultHiddenNote = 'Вкладка взрослой площадк�
 /// названы клиентскими (страж держит их список, §8).
 const String kAdultConfirmLabel = 'Подтвердить 18+';
 const String kAdultHideLabel = 'Скрыть вкладку';
-
-/// Честная подпись панели: экрана площадки в Flutter-окне ещё нет, и он
-/// назван, а не притворяется пустым списком.
-const String kAdultScreenNotBuilt =
-    'Экран взрослой площадки (поиск, каталог, список) не построен: волна '
-    'W6. Вкладка называет доступ и хранит датированное подтверждение 18+.';
 
 /// Права целей - из app/http/scopes.py SCOPE_OF: чтение факта и вкладки -
 /// read, подтверждение 18+ - queue, показ/скрытие флага вкладки -
@@ -342,6 +340,16 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     return null;
   }
 
+  /// Взрослая площадка из видимого списка: панель получает её для поиска,
+  /// каталога и строк. null - ответ не назвал ни одной (панель честно скажет
+  /// это, а не нарисует пустой список).
+  static PlatformInfo? _adultPlatformOf(List<PlatformInfo> visible) {
+    for (final PlatformInfo platform in visible) {
+      if (platform.adult) return platform;
+    }
+    return null;
+  }
+
   @override
   void dispose() {
     _tabs.dispose();
@@ -381,6 +389,11 @@ class _OmnistashTabsState extends State<OmnistashTabs>
             opener: widget.opener,
             media: widget.media,
             engineFactory: widget.engineFactory,
+            onOpenQueue: () => setState(() {
+              _adultOpen = false;
+              _platformOpen = '';
+              _tabs.index = kTabLabels.indexOf('Очередь');
+            }),
           ),
           'Очередь' => QueueHome(
             facade: widget.facade,
@@ -508,7 +521,9 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                 ),
               // Вкладка площадки - отдельная строка канона (platform-tabs),
               // не часть основной панели TabBar: кнопка названа табом.
-              if (widget.adultVisible)
+              // Если взрослая площадка уже пришла в списке, её вкладка есть
+              // в полосе выше - второй одинаковой подписи нет.
+              if (widget.adultVisible && !visible.any((PlatformInfo p) => p.adult))
                 Padding(
                   padding: EdgeInsets.only(right: kMetrics.s2),
                   child: TextButton(
@@ -522,9 +537,15 @@ class _OmnistashTabsState extends State<OmnistashTabs>
           Expanded(
             child: _adultOpen && widget.adultVisible
                 ? AdultSitePanel(
+                    facade: widget.facade,
+                    platform: _adultPlatformOf(visible),
+                    label: t(context, (l10n) => l10n.adultSite, kAdultTabLabel),
+                    note: t(context, (l10n) => l10n.adultTabNote, kAdultNote),
                     confirmedAt: widget.adultConfirmedAt,
+                    hideLabel: kAdultHideLabel,
                     problem: widget.adultProblem,
                     onHide: widget.onAdultHide,
+                    opener: widget.opener,
                   )
                 : openPlatform != null
                     ? PlatformPanel(
@@ -537,54 +558,6 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                     : TabBarView(controller: _tabs, children: panels),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Панель взрослой площадки: доступ (оба условия) уже решён гейтом выше;
-/// здесь названы дата подтверждения и то, что экран площадки не построен, -
-/// плюс скрытие вкладки (флаг выключается, факт 18+ остаётся).
-class AdultSitePanel extends StatelessWidget {
-  const AdultSitePanel({
-    super.key,
-    required this.confirmedAt,
-    this.onHide,
-    this.problem,
-  });
-
-  final String confirmedAt;
-  final Future<void> Function()? onHide;
-  final String? problem;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SingleChildScrollView(
-      child: Padding(
-        padding: EdgeInsets.all(kMetrics.s5),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(t(context, (l10n) => l10n.adultSite, kAdultTabLabel),
-                style: theme.textTheme.headlineSmall),
-            SizedBox(height: kMetrics.s4),
-            Text('${t(context, (l10n) => l10n.adultTabNote, kAdultNote)} · '
-                '$confirmedAt',
-                style: theme.textTheme.bodyMedium),
-            SizedBox(height: kMetrics.s3),
-            Text(kAdultScreenNotBuilt, style: theme.textTheme.bodyMedium),
-            if (problem != null) ...<Widget>[
-              SizedBox(height: kMetrics.s3),
-              Text(problem!, style: theme.textTheme.bodySmall),
-            ],
-            SizedBox(height: kMetrics.s4),
-            OutlinedButton(
-              onPressed: onHide,
-              child: const Text(kAdultHideLabel),
-            ),
-          ],
-        ),
       ),
     );
   }

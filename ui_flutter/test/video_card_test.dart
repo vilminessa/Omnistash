@@ -519,18 +519,16 @@ void main() {
     // и не уходит в затемнённый список (APG Dialog (Modal)).
     final state = tester.state<VideoCardDialogState>(find.byType(VideoCardDialog));
     final order = state.focusOrder();
-    expect(order.length, 4,
+    expect(order.length, 13,
         reason: 'карточка скачанного видео должна иметь выход, «Открыть», '
-            '«Открыть папку» и площадку в порядке обхода');
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pump();
-    expect(order[1].hasFocus, true, reason: 'Tab не перешёл к следующему контролу');
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pump();
-    expect(order[2].hasFocus, true, reason: 'Tab не перешёл к «Открыть папку»');
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pump();
-    expect(order[3].hasFocus, true, reason: 'Tab не перешёл к площадке');
+            '«Открыть папку», площадку и ряд пометок (5 звёзд, просмотрено, '
+            'теги, заметка, сохранить) в порядке обхода');
+    for (int step = 1; step < order.length; step++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(order[step].hasFocus, true,
+          reason: 'Tab не перешёл к контролу $step: обход потерял узел');
+    }
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     expect(order[0].hasFocus, true,
@@ -541,7 +539,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pump();
-    expect(order[3].hasFocus, true,
+    expect(order.last.hasFocus, true,
         reason: 'Shift+Tab не развернул обход назад: ловушка работает только вперёд');
     expect(rowFocused(), false,
         reason: 'фокус ушёл в список под диалогом: ловушка не работает');
@@ -578,7 +576,7 @@ void main() {
     expect(tester.getSemantics(find.bySemanticsLabel(kRowLabel))
         .flagsCollection.isFocused.toBoolOrNull(), false,
         reason: 'фокус остался на списке под модальным диалогом');
-    await tester.tap(_card(find.byType(IconButton)));
+    await tester.tap(_card(find.byTooltip('Закрыть')));
     await _pump(tester);
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'выход не закрыл диалог: карточка остаётся модальной');
@@ -661,5 +659,4 @@ void main() {
     expect(_card(find.text('Открыть на площадке')), findsNothing,
         reason: 'кнопка обещает открыть адрес, которого нет');
     await _closeCard(tester);
-  });
-}
+ 

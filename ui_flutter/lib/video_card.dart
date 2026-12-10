@@ -49,7 +49,6 @@
 library;
 
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1199,10 +1198,9 @@ class VideoCardDialogState extends State<VideoCardDialog> {
 
   Widget _fields(BuildContext context) {
     final theme = Theme.of(context);
-    final fields = cardFieldsOf(_data!);
+    final fields = cardFieldsOf(_data!, mesh: _mesh);
     // Ряды kv: доля подписи к значению (1:3). В CSS это 170px + 1fr, и
-    // 170px лежит вне токен-шкалы - форма meta-grid ложится на волне W3,
-    // здесь доля, названная расхождением.
+    // 170px лежит вне токен-шкалы - здесь доля, названная расхождением.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -1240,25 +1238,138 @@ class VideoCardDialogState extends State<VideoCardDialog> {
     );
   }
 
-  Widget _notBuilt(BuildContext context) {
-    final theme = Theme.of(context);
-    final lines = <String>[
-      ...kCardFieldsNotBuilt.values,
-      ...kCardActionsNotBuilt.values,
-      ...kCardBlocksNotBuilt.values,
-    ];
+  /// Обложка строки (канон detailThumbHtml + loadThumb): картинка из
+  /// `get_thumb`, ожидание и причина отказа названы.
+  Widget _thumbBlock(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    if (_thumbWaiting) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: kMetrics.s3),
+        child: Text('обложка…', style: theme.textTheme.bodySmall),
+      );
+    }
+    if (_thumbBytes != null) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: kMetrics.s3),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Image.memory(_thumbBytes!, height: 120, fit: BoxFit.contain,
+              semanticLabel: 'обложка'),
+        ),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(bottom: kMetrics.s3),
+      child: Text(_thumbNote ?? 'обложки нет',
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+    );
+  }
+
+  /// Редактор пометок строки (канон detailMarksHtml + detailFields):
+  /// рейтинг звёздами (повтор снимает), «просмотрено», локальные теги,
+  /// заметка и «Сохранить пометки» под правом mark.
+  Widget _marks(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text('не построено на этом шаге',
-            style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant)),
+        Divider(color: theme.colorScheme.outlineVariant),
         SizedBox(height: kMetrics.s2),
-        for (final line in lines)
-          Padding(
-            // Живым регионом не помечено: содержимое не меняется само.
-            padding: EdgeInsets.only(bottom: kMetrics.s2),
-            child: Text(line, style: theme.textTheme.bodySmall),
+        Text('Пометки', style: theme.textTheme.titleSmall),
+        SizedBox(height: kMetrics.s2),
+        Wrap(
+          spacing: kMetrics.s2,
+          runSpacing: kMetrics.s2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text('Рейтинг', style: theme.textTheme.bodySmall),
+            for (int star = 1; star <= 5; star++)
+              IconButton(
+                focusNode: _ratingNodes[star - 1],
+                tooltip: '$star',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _pickRating(star),
+                icon: Icon(
+                    star <= _rating ? Icons.star : Icons.star_border,
+                    size: 18),
+              ),
+            Text('повторный клик по звезде снимает оценку',
+                style: theme.textTheme.bodySmall),
+          ],
+        ),
+        Row(
+          children: <Widget>[
+            Checkbox(
+              focusNode: _watchedNode,
+              value: _watched,
+              onChanged: (bool? value) => setState(() {
+                _watched = value ?? false;
+                _watchedTouched = true;
+              }),
+            ),
+            Text('просмотрено', style: theme.textTheme.bodySmall),
+          ],
+        ),
+        TextField(
+          focusNode: _tagsNode,
+          controller: _tags,
+          decoration: const InputDecoration(
+            labelText: 'Теги (через запятую)',
+            hintText: 'живое, избранное',
+            isDense: true,
+          ),
+        ),
+        SizedBox(height: kMetrics.s2),
+        TextField(
+          focusNode: _notesNode,
+          controller: _notes,
+          maxLines: 2,
+          decoration: const InputDecoration(labelText: 'Заметка', isDense: true),
+        ),
+        SizedBox(height: kMetrics.s2),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton(
+            focusNode: _saveMarksNode,
+            onPressed: _saveMarks,
+            child: const Text('Сохранить пометки'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Полные метаданные площадки (канон raw): разобранный `raw_json` карточки
+  /// или честная подпись, что он пуст до синхронизации/загрузки.
+  Widget _rawBlock(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Object? raw = _data?['raw'];
+    final Map<String, Object?> map =
+        raw is Map ? Map<String, Object?>.from(raw) : const <String, Object?>{};
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Divider(color: theme.colorScheme.outlineVariant),
+        Text('raw_json (полные метаданные площадки)',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        SizedBox(height: kMetrics.s2),
+        if (map.isEmpty)
+          Text('raw_json пока пуст: карточка заполнится после синхронизации '
+              'или загрузки.', style: theme.textTheme.bodySmall)
+        else
+          Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(maxHeight: 240),
+            color: theme.colorScheme.surfaceContainerHigh,
+            padding: EdgeInsets.all(kMetrics.s2),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                const JsonEncoder.withIndent(' ').convert(map),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
           ),
       ],
     );
@@ -1268,12 +1379,11 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final title = _data?['title'] is String ? _data!['title'] as String : '';
-    final meshStatus = _data?['status'];
     return Dialog(
       // Ширина карточки в CSS - min(720px, 100%): 720px лежит вне
       // токен-шкалы, поэтому здесь ширина по содержимому до доступной
       // ширины маршрута минус insetPadding (--s-6 = padding оверлея).
-      // Форма названа расхождением (фиксированная ширина ложится на волне W3).
+      // Форма названа расхождением.
       backgroundColor: theme.colorScheme.surface,
       insetPadding: EdgeInsets.all(kMetrics.s6),
       shape: RoundedRectangleBorder(
@@ -1355,22 +1465,14 @@ class VideoCardDialogState extends State<VideoCardDialog> {
                               style: theme.textTheme.bodySmall?.copyWith(
                                   color: theme.colorScheme.error)),
                         if (!_loading && _error == null && _data != null) ...[
+                          _thumbBlock(context),
                           Padding(
                             padding: EdgeInsets.only(bottom: kMetrics.s3),
                             child: _actions(context),
                           ),
                           _fields(context),
-                          SizedBox(height: kMetrics.s3),
-                          _notBuilt(context),
-                          if (meshStatus is String &&
-                              kMeshStatuses.contains(meshStatus))
-                            Padding(
-                              padding: EdgeInsets.only(top: kMetrics.s2),
-                              child: Text('участие mesh в настройках: экран '
-                                  'участников не построен (волна W3), запрос '
-                                  'файлу отсюда не запускается',
-                                  style: theme.textTheme.bodySmall),
-                            ),
+                          _marks(context),
+                          _rawBlock(context),
                         ],
                         if (_notice != null)
                           Padding(
