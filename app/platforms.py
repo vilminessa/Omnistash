@@ -92,6 +92,19 @@ PLATFORMS: tuple = (
         "account": False,
         "token_capability": None,
     },
+    {
+        # HentaiChan: SSR Next.js за Cloudflare, официального API нет -
+        # свой HTTP-адаптер в sources читает HTML/RSC по ключам данных.
+        # from.hentaichan.cc - редиректор коротких ссылок того же сайта
+        # (поддомен покрыт), hentaichan.live - ДРУГОЙ сайт, его здесь нет.
+        "id": "hentaichan",
+        "label": "Хентай Чан",
+        "domains": ("hentaichan.cc",),
+        "adult": True,
+        # Анонимное чтение работает; вход нужен для реакций и загрузки.
+        "account": True,
+        "token_capability": None,
+    },
 )
 
 _BY_ID = {item["id"]: item for item in PLATFORMS}

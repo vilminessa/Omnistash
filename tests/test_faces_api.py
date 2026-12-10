@@ -5,12 +5,17 @@
 взрослый гейт кропов и приватность (пути файлов наружу не уходят).
 """
 
+import ast
 import json
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from app import faces, legal as legal_mod
+from app.http.context import http_call
 from tests.test_gui import GuiCase
+
+ROOT = Path(__file__).resolve().parent.parent
 
 SCOPE_OF_FACES = {
     # read: чтение
@@ -100,16 +105,31 @@ class FacesApiCase(GuiCase):
 
 
 class TestFacesStatus(FacesApiCase):
-    def test_unbuilt_parts_are_named_not_invented(self):
+    def test_consent_and_enabled_are_real_facts_not_invented(self):
         got = self.api.faces_status()
         self.assertTrue(got["ok"], got)
         self.assertIs(got["enabled"], False)
         self.assertIs(got["consent"], False)
+        self.assertEqual(got["consent_at"], "")
         self.assertEqual(got["consent_note"], "не настроено")
         self.assertIs(got["running"], False)
-        self.assertIn("не построено", got["reason"])
-        self.assertIn("Ф8", got["reason"])
+        self.assertIn("согласие", got["reason"],
+                      "отказ не называет, чего не хватает")
         self.assertIn("не построено", got["running_reason"])
+        self.assertIn("воркер", got["running_reason"])
+
+    def test_status_shows_the_consent_date_and_the_switch(self):
+        legal_mod.accept(biometrics=True)
+        got = self.api.faces_status()
+        self.assertIs(got["consent"], True)
+        self.assertTrue(got["consent_at"])
+        self.assertEqual(got["consent_note"], got["consent_at"])
+        self.assertIs(got["enabled"], False,
+                      "согласие само включило распознавание")
+        enabled = self.api.faces_enable({})
+        self.assertTrue(enabled["ok"], enabled)
+        self.assertIs(self.api.faces_status()["enabled"], True)
+        self.assertEqual(self.api.faces_status()["reason"], "")
 
     def test_model_presence_reads_the_profile_folder(self):
         models = self.dir / "profile" / faces.MODELS_DIR_NAME
@@ -135,6 +155,184 @@ class TestFacesStatus(FacesApiCase):
         counts = self.api.faces_status()["counts"]
         self.assertEqual(counts, {"persons": 1, "faces": 2,
                                   "unassigned": 1, "videos": 1})
+
+
+class TestFacesConsent(FacesApiCase):
+    """Ф8: согласие - явное действие, включение - у машины сервера."""
+
+    def test_enable_without_consent_is_refused_with_reason(self):
+        got = self.api.faces_enable({})
+        self.assertIs(got["ok"], False)
+        self.assertIs(got.get("need_consent"), True)
+        self.assertIn("согласие", got["error"].lower())
+        self.assertIn("биометри", got["error"].lower())
+        self.assertIs(self.api.faces_status()["enabled"], False,
+                      "отказ всё равно включил распознавание")
+        self.assertEqual(legal_mod.state()["biometrics_ok"], "",
+                         "отказ-гейт сам записал согласие - авто-accept")
+
+    def test_explicit_consent_enables_and_the_date_is_written_once(self):
+        stamps = ["2026-01-01T00:00:00", "2099-12-31T23:59:59"]
+
+        def fake_stamp(_fmt: str) -> str:
+            return stamps.pop(0) if stamps else "2099-12-31T23:59:59"
+
+        with mock.patch("app.legal.time.strftime", side_effect=fake_stamp):
+            first = self.api.faces_enable({"biometrics": True})
+            self.assertTrue(first["ok"], first)
+            self.assertEqual(first["consent_at"], "2026-01-01T00:00:00")
+            again = self.api.faces_enable({"biometrics": True})
+        self.assertTrue(again["ok"], again)
+        self.assertEqual(again["consent_at"], "2026-01-01T00:00:00",
+                         "повторное включение откатило дату согласия")
+        self.assertEqual(legal_mod.state()["biometrics_ok"],
+                         "2026-01-01T00:00:00")
+
+    def test_accept_date_does_not_roll_back(self):
+        stamps = ["2026-01-01T00:00:00", "2099-12-31T23:59:59"]
+
+        def fake_stamp(_fmt: str) -> str:
+            return stamps.pop(0) if stamps else "2099-12-31T23:59:59"
+
+        with mock.patch("app.legal.time.strftime", side_effect=fake_stamp):
+            first = legal_mod.accept(biometrics=True)
+            second = legal_mod.accept(biometrics=True)
+        self.assertEqual(first["biometrics_ok"], "2026-01-01T00:00:00")
+        self.assertEqual(second["biometrics_ok"], "2026-01-01T00:00:00")
+
+    def test_disable_keeps_faces_people_crops_and_consent(self):
+        legal_mod.accept(biometrics=True)
+        video_id, file_id = self.add_video()
+        person_id = self.add_person("Аня")
+        self.add_face(video_id, file_id, person_id=person_id,
+                      crop=self.add_crop())
+        self.assertTrue(self.api.faces_enable({})["ok"])
+        got = self.api.faces_disable({})
+        self.assertTrue(got["ok"], got)
+        self.assertIs(got["enabled"], False)
+        self.assertIs(got["consent"], True)
+        self.assertEqual(self.count("persons"), 1, "выключение удалило людей")
+        self.assertEqual(self.count("faces"), 1, "выключение удалило лица")
+        self.assertTrue(legal_mod.state()["biometrics_ok"],
+                        "выключение стёрло дату согласия")
+        self.assertIs(self.api.faces_status()["enabled"], False)
+
+    def test_enable_is_refused_from_a_foreign_http_client(self):
+        """Включение решает человек у сервера, даже с полным правом."""
+        legal_mod.accept(biometrics=True)
+        with http_call(peer="10.9.8.7", scopes=("sources", "server_config")):
+            got = self.api.faces_enable({})
+        self.assertIs(got["ok"], False)
+        self.assertEqual(got.get("code"), "window")
+        self.assertIn("машины сервера", got["error"])
+        self.assertIs(self.api.faces_status()["enabled"], False)
+
+    def test_enable_is_allowed_at_the_server_loopback(self):
+        legal_mod.accept(biometrics=True)
+        with http_call(peer="127.0.0.1", scopes=("server_config",)):
+            got = self.api.faces_enable({})
+        self.assertTrue(got["ok"], got)
+        self.assertIs(self.api.faces_status()["enabled"], True)
+
+    def test_disable_is_allowed_remotely(self):
+        legal_mod.accept(biometrics=True)
+        self.assertTrue(self.api.faces_enable({})["ok"])
+        with http_call(peer="10.9.8.7", scopes=("sources",)):
+            got = self.api.faces_disable({})
+        self.assertTrue(got["ok"], got)
+        self.assertIs(self.api.faces_status()["enabled"], False)
+
+    def test_deletion_still_works_while_enabled(self):
+        legal_mod.accept(biometrics=True)
+        video_id, file_id = self.add_video()
+        person_id = self.add_person()
+        self.add_face(video_id, file_id, person_id=person_id)
+        self.assertTrue(self.api.faces_enable({})["ok"])
+        deleted = self.api.person_delete({"id": person_id})
+        self.assertTrue(deleted["ok"], deleted)
+        self.assertEqual(self.count("faces"), 1,
+                         "удаление человека стёрло его лица")
+        wiped = self.api.faces_wipe_all({"confirm": "УДАЛИТЬ"})
+        self.assertTrue(wiped["ok"], wiped)
+        self.assertEqual(self.count("faces"), 0)
+        self.assertIs(self.api.faces_status()["enabled"], True,
+                      "стирание данных изменило переключатель")
+
+
+# Сеть в домене лиц запрещена: кадры извлекает внешний ffmpeg, лица считают
+# локальные модели. Страж - AST, а не поиск подстроки: комментарий или
+# строка «http» не считаются импортом.
+NETWORK_MODULES = frozenset({"socket", "urllib", "http", "requests",
+                             "curl_cffi"})
+FACE_CODE_FILES = ("app/faces.py", "app/faces_index.py",
+                   "app/faces_cluster.py", "app/api/faces.py")
+
+
+def network_imports(source: str) -> list[str]:
+    """Имена сетевых модулей, импортированных в коде (AST), по порядку.
+
+    Относительные импорты (level > 0) - свои модули пакета (app.http -
+    наш), а не сетевой stdlib; динамический импорт с литеральным именем
+    (__import__("socket"), importlib.import_module("urllib.request"))
+    ловится как вызов.
+    """
+    hits: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            names = [node.module or ""]
+        elif isinstance(node, ast.Call) and node.args:
+            func = node.func
+            dynamic = (
+                (isinstance(func, ast.Name) and func.id == "__import__")
+                or (isinstance(func, ast.Attribute)
+                    and func.attr == "import_module"))
+            arg = node.args[0]
+            if dynamic and isinstance(arg, ast.Constant) \
+                    and isinstance(arg.value, str):
+                names = [arg.value]
+        for name in names:
+            if name.split(".")[0] in NETWORK_MODULES:
+                hits.append(name)
+    return hits
+
+
+class TestFacesNetworkGuard(unittest.TestCase):
+    """Ф8: домен лиц не тянет сетевые модули - только внешний ffmpeg."""
+
+    def test_face_domain_never_imports_the_network(self):
+        problems = []
+        for name in FACE_CODE_FILES:
+            path = ROOT / name
+            self.assertTrue(path.is_file(), f"{name} пропал")
+            for module in network_imports(path.read_text(encoding="utf-8")):
+                problems.append(f"{name}: импорт сетевого модуля {module}")
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_guard_catches_network_imports(self):
+        """Образец доказывает, что страж не пустой."""
+        sample = ("import socket\n"
+                  "from urllib.request import urlopen\n"
+                  "import requests\n"
+                  "import curl_cffi\n"
+                  "from http import client\n"
+                  "import importlib\n"
+                  "importlib.import_module('socket')\n"
+                  "from ..http import context\n")
+        self.assertEqual(network_imports(sample),
+                         ["socket", "urllib.request", "requests",
+                          "curl_cffi", "http", "socket"])
+
+    def test_faces_index_uses_the_external_ffmpeg_not_the_network(self):
+        """Кадры извлекает только внешний ffmpeg (subprocess), без сети."""
+        source = (ROOT / "app" / "faces_index.py").read_text(encoding="utf-8")
+        self.assertEqual(network_imports(source), [])
+        self.assertIn("subprocess", source,
+                      "внешний ffmpeg больше не запускается - страж проверяет "
+                      "не то")
+        self.assertIn("ffmpeg", source)
 
 
 class TestPeopleRead(FacesApiCase):

@@ -704,5 +704,427 @@ class TestHitomiErrors(HitomiCase):
         self.assertEqual(info["video_id"], "5")
 
 
+# ---------------------------------------------------------------------- #
+#  HentaiChan: разбор HTML/RSC по ключам данных, медиа, ошибки, пагинация
+# ---------------------------------------------------------------------- #
+
+FRONT = "https://hentaichan.cc"
+CDN = "https://cdn.hentaichan.cc"
+
+VIDEO_UUID = "01d1664b-4d93-48db-a555-c8262a2a38ee"
+MEDIA_UUID = "a98dfff5-b632-4c02-b220-700b556d6dd2"
+POSTER_UUID = "8598b019-0268-46c1-ba82-637b91e9d897"
+PREVIEW_UUID = "bae9e5a1-b9e0-434b-8d9f-3b7e19e28cdb"
+USER_UUID = "85b8f69c-df54-4b9f-a398-10ce3f6e4ae8"
+IMAGE_UUID = "0005a63f-c13a-47af-9a47-3ca624c35177"
+IMAGE_FILE = "6471e103-b4c8-40e3-ae29-afbb8f063be7"
+IMAGE_USER = "d80bbc57-6611-4c8e-8177-5708520482ae"
+
+
+def _hchan_html(*rows: str, ld: dict | None = None) -> str:
+    """HTML Next.js: payload в self.__next_f.push + опциональный JSON-LD."""
+    chunk = json.dumps([1, "\n".join(rows)], ensure_ascii=False)
+    head = "<html><head><title>Страница</title>"
+    if ld is not None:
+        head += ('<script type="application/ld+json">'
+                 + json.dumps(ld, ensure_ascii=False) + "</script>")
+    return (head + "</head><body><script>self.__next_f.push("
+            + chunk + ")</script></body></html>")
+
+
+VIDEO_LD = {
+    "@context": "https://schema.org", "@type": "VideoObject",
+    "name": "Название видео", "description": "Описание видео",
+    "uploadDate": "2026-10-19T12:00:58.048Z", "duration": "PT5S",
+    "thumbnailUrl": f"{CDN}/thumb.jpg",
+    "contentUrl": f"{CDN}/{MEDIA_UUID}.mp4",
+}
+
+
+def video_page() -> str:
+    rows = [
+        '1:["$","div",null,{"className":"x"}]',
+        ('2:{"id":"%s","prompt":"tag1, tag2","videos":[{"id":"%s",'
+         '"fileId":"%s","url":"%s/%s.mp4","posterUrl":"%s/%s.jpg",'
+         '"previewUrl":"%s/%s.mp4","width":768,"height":1344,'
+         '"duration":null}],"likes":14,"dislikes":4,"userReaction":null,'
+         '"originalPrompt":"исходный промпт"}')
+        % (VIDEO_UUID, VIDEO_UUID, MEDIA_UUID, CDN, MEDIA_UUID,
+           CDN, POSTER_UUID, CDN, PREVIEW_UUID),
+        ('3:{"id":"%s","kind":"user","name":"Автор","subtitle":"художник",'
+         '"publicVideoId":"%s"}') % (USER_UUID, VIDEO_UUID),
+        # Шум интерфейса: title элемента не должен стать названием записи.
+        '4:["$","span",null,{"role":"img","title":"Том 3"}]',
+    ]
+    return _hchan_html(*rows, ld=VIDEO_LD)
+
+
+def image_text() -> str:
+    """Голый RSC (text/x-component): тот же разбор, что и HTML."""
+    return "\n".join([
+        ('1:{"id":"%s","prompt":"tag list","images":[{"id":15089,'
+         '"fileId":"%s","url":"%s/%s.avif","width":1536,"height":2304,'
+         '"srcSet":"%s/renditions/%s/v1/gen-sm.avif 320w, '
+         '%s/renditions/%s/v1/gen-md.avif 640w",'
+         '"backdropUrl":"%s/renditions/%s/v1/gen-sm.avif",'
+         '"jpegUrl":"%s/renditions/%s/v1/gen-jpg.jpg"}],"likes":3,'
+         '"dislikes":7,"userReaction":null,"originalPrompt":"промпт картинки"}')
+        % (IMAGE_UUID, IMAGE_FILE, CDN, IMAGE_FILE, CDN, IMAGE_FILE,
+           CDN, IMAGE_FILE, CDN, IMAGE_FILE, CDN, IMAGE_FILE),
+        '2:{"title":"Теги","tags":[{"name":"long hair","slug":"long-hair"},'
+        '{"name":"bed","slug":"bed"}]}',
+        ('3:{"id":"%s","kind":"user","name":"Автор картинки",'
+         '"publicImageId":"%s"}') % (IMAGE_USER, IMAGE_UUID),
+    ])
+
+
+MANGA_LD = {"@context": "https://schema.org", "@type": "Book",
+            "name": "Манга 10", "description": "Описание серии",
+            "url": f"{FRONT}/manga/-10"}
+
+
+def manga_page() -> str:
+    rows = [
+        '1:{"mangaId":4814,"pages":21,"slug":"-10","viewer":"$@74"}',
+        ('2:{"mangaId":4814,"tags":[{"id":125,"name":"Без цензуры",'
+         '"slug":"bez-tsenzury","tip":"","is_sensitive":false},'
+         '{"id":99,"name":"Сэтакон","slug":"setakon",'
+         '"tip":"осторожно","is_sensitive":true}],"viewer":"$@74"}'),
+        ('3:{"access":{"state":"free"},"readHref":"/read/-10",'
+         '"chapter":{"translationId":4327,"mangaTitle":"10",'
+         '"chapterLabel":"1","cover":"%s/cover.jpg"}}') % CDN,
+        '4:{"translator":{"id":"499","name":"Kogane no Doragon"}}',
+    ]
+    return _hchan_html(*rows, ld=MANGA_LD)
+
+
+def _card(slug: str, **over) -> dict:
+    card = {
+        "src": f"{CDN}/{slug}.jpg",
+        "srcSet": (f"{CDN}/renditions/{slug}/v1/cover-xs.avif 160w, "
+                   f"{CDN}/renditions/{slug}/v1/cover-md.avif 480w"),
+        "name": f"Серия {slug}",
+        "href": slug, "likes": 5, "views": 10,
+        "comments": "$undefined", "earlyAccess": None, "isExclusive": False,
+    }
+    card.update(over)
+    return card
+
+
+def cards_text(*cards) -> str:
+    return "1:" + json.dumps(list(cards), ensure_ascii=False)
+
+
+class FakeHentaichan:
+    """Подмена сети: точный URL -> текст/bytes/исключение."""
+
+    def __init__(self, routes):
+        self.routes = dict(routes)
+        self.calls = []
+
+    def __call__(self, url, headers, timeout):
+        self.calls.append((url, dict(headers)))
+        if url not in self.routes:
+            raise AssertionError(f"неожиданный запрос {url}")
+        reply = self.routes[url]
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, bytes):
+            return _Reply(reply)
+        return _Reply(str(reply).encode("utf-8"))
+
+
+class HentaiChanCase(unittest.TestCase):
+    def setUp(self):
+        self._interval = sources.HENTAICHAN_INTERVAL
+        sources.HENTAICHAN_INTERVAL = 0
+        self.addCleanup(setattr, sources, "HENTAICHAN_INTERVAL",
+                        self._interval)
+
+    def serve(self, routes) -> FakeHentaichan:
+        fake = FakeHentaichan(routes)
+        patcher = mock.patch.object(sources, "_hentaichan_open", new=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+    def no_network(self):
+        def refuse(*args, **kwargs):
+            raise AssertionError("сеть при этом запросе запрещена")
+        patcher = mock.patch.object(sources, "_hentaichan_open", new=refuse)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class TestHentaiChanFormats(unittest.TestCase):
+    """Чистые разборы: HTML/RSC по ключам данных, медиа-URL, srcSet."""
+
+    def test_video_html(self):
+        data = sources.parse_hentaichan_video(video_page())
+        self.assertEqual(data["public_video_id"], VIDEO_UUID)
+        self.assertEqual(data["title"], "Название видео")
+        self.assertEqual(data["description"], "Описание видео")
+        self.assertEqual(data["upload_date"], "2026-10-19T12:00:58.048Z")
+        # duration из videos[] пуст - берём ISO-длительность JSON-LD.
+        self.assertEqual(data["duration"], 5)
+        self.assertEqual(data["width"], 768)
+        self.assertEqual(data["height"], 1344)
+        self.assertEqual(data["likes"], 14)
+        self.assertEqual(data["dislikes"], 4)
+        self.assertEqual(data["content_url"], f"{CDN}/{MEDIA_UUID}.mp4")
+        self.assertEqual(data["thumbnail_url"], f"{CDN}/thumb.jpg")
+        self.assertEqual(data["recipient"]["name"], "Автор")
+
+    def test_video_rsc_no_html(self):
+        # Тот же payload без обёртки HTML: RSC-ответ разбирается так же.
+        text = "\n".join([
+            ('2:{"id":"%s","videos":[{"url":"%s/%s.mp4"}],"likes":1}')
+            % (VIDEO_UUID, CDN, MEDIA_UUID),
+        ])
+        data = sources.parse_hentaichan_video(text)
+        self.assertEqual(data["public_video_id"], VIDEO_UUID)
+        self.assertEqual(data["content_url"], f"{CDN}/{MEDIA_UUID}.mp4")
+
+    def test_image_rsc(self):
+        data = sources.parse_hentaichan_image(image_text())
+        self.assertEqual(data["public_image_id"], IMAGE_UUID)
+        self.assertEqual(data["file_id"], IMAGE_FILE)
+        self.assertEqual(data["width"], 1536)
+        self.assertEqual(data["height"], 2304)
+        self.assertEqual(data["likes"], 3)
+        self.assertEqual(data["dislikes"], 7)
+        self.assertEqual(data["tags"], ["long hair", "bed"])
+        self.assertEqual(data["jpeg_url"],
+                         f"{CDN}/renditions/{IMAGE_FILE}/v1/gen-jpg.jpg")
+        self.assertIn(f"{CDN}/renditions/{IMAGE_FILE}/v1/gen-md.avif",
+                      data["renditions"])
+        self.assertEqual(data["srcset"][0],
+                         f"{CDN}/renditions/{IMAGE_FILE}/v1/gen-sm.avif")
+
+    def test_manga_html(self):
+        data = sources.parse_hentaichan_manga(manga_page())
+        self.assertEqual(data["manga_id"], 4814)
+        self.assertEqual(data["slug"], "-10")
+        self.assertEqual(data["pages"], 21)
+        self.assertEqual([tag["name"] for tag in data["tags"]],
+                         ["Без цензуры", "Сэтакон"])
+        self.assertTrue(data["tags"][1]["is_sensitive"])
+        self.assertEqual(data["chapter"]["translationId"], 4327)
+        self.assertEqual(data["read_href"], "/read/-10")
+        self.assertEqual(data["translator"],
+                         {"id": "499", "name": "Kogane no Doragon"})
+        self.assertEqual(data["title"], "Манга 10")
+        self.assertEqual(data["description"], "Описание серии")
+        self.assertEqual(data["cover"], f"{CDN}/cover.jpg")
+
+    def test_cards(self):
+        cards = sources.parse_hentaichan_cards(
+            cards_text(_card("a"), _card("b", isExclusive=True)))
+        self.assertEqual([card["slug"] for card in cards], ["a", "b"])
+        self.assertEqual(cards[0]["cover"],
+                         f"{CDN}/renditions/a/v1/cover-md.avif")
+        self.assertIsNone(cards[0]["comments"])    # "$undefined" -> None
+        self.assertTrue(cards[1]["exclusive"])
+
+    def test_media_urls(self):
+        self.assertEqual(sources.hentaichan_media_url(f"{CDN}/x.mp4"),
+                         f"{CDN}/x.mp4")
+        self.assertEqual(sources.hentaichan_media_url("/x/y.mp4"),
+                         f"{CDN}/x/y.mp4")
+        self.assertEqual(sources.hentaichan_media_url("//cdn/x.jpg"),
+                         "https://cdn/x.jpg")
+        self.assertIsNone(sources.hentaichan_media_url(None))
+        self.assertEqual(
+            sources.hentaichan_cover_url(IMAGE_FILE, "lg"),
+            f"{CDN}/renditions/{IMAGE_FILE}/v1/cover-lg.avif")
+        self.assertIsNone(sources.hentaichan_cover_url(IMAGE_FILE, "xxl"))
+        self.assertEqual(
+            sources.hentaichan_gen_url(IMAGE_FILE, "sm"),
+            f"{CDN}/renditions/{IMAGE_FILE}/v1/gen-sm.avif")
+        self.assertEqual(
+            sources.hentaichan_gen_url(IMAGE_FILE, fmt="jpg"),
+            f"{CDN}/renditions/{IMAGE_FILE}/v1/gen-jpg.jpg")
+        self.assertEqual(
+            sources._hentaichan_srcset("a 1w, b 2w, a 3w"), ["a", "b"])
+
+    def test_headers(self):
+        headers = sources.hentaichan_headers()
+        self.assertTrue(headers["User-Agent"].startswith("Omnistash/"))
+        self.assertIn("text/html", headers["Accept"])
+        self.assertNotIn("RSC", headers)
+        rsc = sources.hentaichan_headers(rsc=True)
+        self.assertEqual(rsc["RSC"], "1")
+        self.assertEqual(rsc["Accept"], "text/x-component")
+
+
+class TestHentaiChanFetch(HentaiChanCase):
+    VIDEO_URL = f"{FRONT}/videos/{VIDEO_UUID}"
+    IMAGE_URL = f"{FRONT}/images/{IMAGE_UUID}"
+
+    def test_fetch_video(self):
+        fake = self.serve({self.VIDEO_URL: video_page()})
+        info = sources.fetch_video(self.VIDEO_URL)
+        self.assertEqual(info["id"], f"video:{VIDEO_UUID}")
+        self.assertEqual(info["url"], f"{CDN}/{MEDIA_UUID}.mp4")
+        self.assertEqual(info["ext"], "mp4")
+        self.assertEqual(info["title"], "Название видео")
+        self.assertEqual(info["thumbnail"], f"{CDN}/thumb.jpg")
+        self.assertEqual(info["webpage_url"], self.VIDEO_URL)
+        self.assertNotIn("media_kind", info)     # это видео, не картинка
+        _, headers = fake.calls[0]
+        self.assertTrue(headers["User-Agent"].startswith("Omnistash/"))
+
+    def test_fetch_image_marks_media_kind(self):
+        self.serve({self.IMAGE_URL: image_text()})
+        info = sources.fetch_video(self.IMAGE_URL)
+        self.assertEqual(info["id"], f"image:{IMAGE_UUID}")
+        self.assertEqual(info["media_kind"], "image")
+        self.assertEqual(info["url"],
+                         f"{CDN}/renditions/{IMAGE_FILE}/v1/gen-jpg.jpg")
+        self.assertEqual(info["ext"], "jpg")
+        self.assertEqual(info["tags"], ["long hair", "bed"])
+        self.assertGreaterEqual(info["file_count"], 3)
+
+    def test_video_snapshot(self):
+        self.serve({self.VIDEO_URL: video_page()})
+        snapshot = sources.fetch_snapshot(self.VIDEO_URL)
+        self.assertEqual(snapshot["playlist"]["platform"], "hentaichan")
+        self.assertEqual(snapshot["playlist"]["kind"], "video")
+        self.assertEqual(snapshot["entries"][0]["remote_id"],
+                         f"video:{VIDEO_UUID}")
+
+    def test_read_page_is_never_requested(self):
+        self.no_network()
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_video(f"{FRONT}/read/-10")
+        self.assertEqual(ctx.exception.kind, "unsupported")
+        self.assertIn("robots", str(ctx.exception).lower())
+
+
+class TestHentaiChanErrors(HentaiChanCase):
+    URL = f"{FRONT}/videos/{VIDEO_UUID}"
+
+    def test_404_is_unavailable(self):
+        self.serve({self.URL: urllib.error.HTTPError(
+            self.URL, 404, "Not Found", {}, None)})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_video(self.URL)
+        self.assertEqual(ctx.exception.kind, "unavailable")
+        self.assertIn("404", str(ctx.exception))
+
+    def test_403_and_429_are_blocked(self):
+        for code in (403, 429):
+            self.serve({self.URL: urllib.error.HTTPError(
+                self.URL, code, "Blocked", {}, None)})
+            with self.assertRaises(sources.FetchError) as ctx:
+                sources.fetch_video(self.URL)
+            self.assertEqual(ctx.exception.kind, "blocked", code)
+
+    def test_network_error_is_blocked(self):
+        self.serve({self.URL: urllib.error.URLError("Connection refused")})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_video(self.URL)
+        self.assertEqual(ctx.exception.kind, "blocked")
+        self.assertIn("Connection refused", str(ctx.exception))
+
+    def test_broken_parse_is_empty(self):
+        self.serve({self.URL: b"<html>cloudflare</html>"})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_video(self.URL)
+        self.assertEqual(ctx.exception.kind, "empty")
+
+
+class TestHentaiChanSnapshots(HentaiChanCase):
+    MANGA_URL = f"{FRONT}/manga/-10"
+    AUTHOR_URL = f"{FRONT}/catalog/authors/x"
+
+    def test_manga_playlist(self):
+        self.serve({self.MANGA_URL: manga_page()})
+        snapshot = sources.fetch_snapshot(self.MANGA_URL)
+        playlist = snapshot["playlist"]
+        self.assertEqual(playlist["platform"], "hentaichan")
+        self.assertEqual(playlist["remote_id"], "-10")
+        self.assertEqual(playlist["title"], "Манга 10")
+        self.assertEqual(playlist["item_count"], 21)
+        self.assertEqual(playlist["channel"]["remote_id"], "translator:499")
+        entry = snapshot["entries"][0]
+        self.assertEqual(entry["remote_id"], "chapter:4814:4327")
+        self.assertEqual(entry["webpage_url"], f"{FRONT}/read/-10")
+        self.assertEqual(entry["media_kind"], "image")
+
+    def test_manga_url_drops_robots_disallowed_params(self):
+        # ?sort= запрещён robots.txt - запрос идёт на канонический адрес.
+        fake = self.serve({self.MANGA_URL: manga_page()})
+        sources.fetch_snapshot(self.MANGA_URL + "?sort=date")
+        self.assertEqual(fake.calls[0][0], self.MANGA_URL)
+
+    def test_channel_catalog_paginates(self):
+        with mock.patch.object(sources, "HENTAICHAN_PAGE", 1):
+            fake = self.serve({
+                self.AUTHOR_URL + "?page=1":
+                    cards_text(_card("a")),
+                # Полная страница (1 из 1) - идём дальше, вторая пустая.
+                self.AUTHOR_URL + "?page=2":
+                    cards_text(),
+            })
+            snapshot = sources.fetch_snapshot(self.AUTHOR_URL)
+        self.assertEqual([url for url, _ in fake.calls],
+                         [self.AUTHOR_URL + "?page=1",
+                          self.AUTHOR_URL + "?page=2"])
+        playlist = snapshot["playlist"]
+        self.assertEqual(playlist["kind"], "uploads")
+        self.assertEqual(playlist["remote_id"], "author:x")
+        self.assertEqual(playlist["channel"]["remote_id"], "author:x")
+        self.assertEqual([entry["remote_id"] for entry in snapshot["entries"]],
+                         ["a"])
+
+    def test_catalog_query_and_pagination(self):
+        with mock.patch.object(sources, "HENTAICHAN_PAGE", 2):
+            fake = self.serve({
+                f"{FRONT}/catalog?q=test&page=1":
+                    cards_text(_card("a"), _card("b")),
+                f"{FRONT}/catalog?q=test&page=2":
+                    cards_text(_card("c")),
+            })
+            result = sources.fetch_hentaichan_catalog("test", page=1,
+                                                      pages=2)
+        self.assertEqual([url for url, _ in fake.calls],
+                         [f"{FRONT}/catalog?q=test&page=1",
+                          f"{FRONT}/catalog?q=test&page=2"])
+        self.assertEqual([card["slug"] for card in result["items"]],
+                         ["a", "b", "c"])
+        self.assertEqual(result["pages"], [1, 2])
+        self.assertFalse(result["has_next"])
+
+    def test_catalog_page_reports_next(self):
+        with mock.patch.object(sources, "HENTAICHAN_PAGE", 2):
+            self.serve({f"{FRONT}/catalog?q=&page=1":
+                        cards_text(_card("a"), _card("b"))})
+            data = sources.hentaichan_catalog()
+        self.assertTrue(data["has_next"])
+        self.assertEqual([card["slug"] for card in data["items"]],
+                         ["a", "b"])
+
+    def test_tag_listing(self):
+        url = f"{FRONT}/catalog/tags/ahegao"
+        with mock.patch.object(sources, "HENTAICHAN_PAGE", 1):
+            self.serve({url + "?page=1": cards_text(_card("a")),
+                        url + "?page=2": cards_text()})
+            snapshot = sources.fetch_hentaichan_listing(url)
+        self.assertEqual(snapshot["playlist"]["kind"], "tag")
+        self.assertEqual(snapshot["playlist"]["remote_id"], "tag:ahegao")
+        self.assertEqual(snapshot["entries"][0]["remote_id"], "a")
+
+    def test_page_url_keeps_query_but_drops_robots_disallowed(self):
+        self.assertEqual(
+            sources.hentaichan_page_url(
+                f"{FRONT}/catalog?q=x&lang=ru&sort=date&order=asc&page=9", 3),
+            f"{FRONT}/catalog?q=x&lang=ru&page=3")
+        self.assertEqual(sources.hentaichan_page_url(f"{FRONT}/tag/x", 1),
+                         f"{FRONT}/tag/x?page=1")
+        self.assertEqual(sources.hentaichan_catalog_url("a b", 2),
+                         f"{FRONT}/catalog?q=a%20b&page=2")
+
+
 if __name__ == "__main__":
     unittest.main()

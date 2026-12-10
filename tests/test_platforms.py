@@ -52,6 +52,36 @@ class TestKemonoFamilyRegistry(unittest.TestCase):
         self.assertFalse(platforms.is_adult("youtube"))
 
 
+class TestHentaiChanRegistry(unittest.TestCase):
+    def test_entry(self):
+        item = platforms.by_id("hentaichan")
+        self.assertIsNotNone(item)
+        self.assertEqual(item["label"], "Хентай Чан")
+        self.assertEqual(tuple(item["domains"]), ("hentaichan.cc",))
+        self.assertTrue(item["adult"])
+        # Анонимное чтение работает; вход - для реакций и загрузки.
+        self.assertTrue(item["account"])
+        self.assertIsNone(item["token_capability"])
+
+    def test_host_matching(self):
+        cases = {
+            "hentaichan.cc": "hentaichan",
+            "www.hentaichan.cc": "hentaichan",
+            "cdn.hentaichan.cc": "hentaichan",
+            # from. - редиректор коротких ссылок того же сайта (поддомен).
+            "from.hentaichan.cc": "hentaichan",
+        }
+        for host, expected in cases.items():
+            self.assertEqual(platforms.by_host(host)["id"], expected, host)
+        # hentaichan.live - другой сайт, его в реестре нет.
+        self.assertIsNone(platforms.by_host("hentaichan.live"))
+        self.assertIsNone(platforms.by_host("example.org"))
+
+    def test_adult_flags(self):
+        self.assertTrue(platforms.is_adult("hentaichan"))
+        self.assertIn("hentaichan", platforms.adult_ids())
+
+
 class TestHitomiRegistry(unittest.TestCase):
     def test_entry(self):
         item = platforms.by_id("hitomi")

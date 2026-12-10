@@ -3,9 +3,11 @@
 Тесты не дублируют test_adult_gate.py и test_gui.py - они закрепляют то,
 что те тесты не проверяют в коде:
 
-  * legal.accept() вызывается ровно из одного места - фасада legal_accept
-    (явный клик человека в окне); авто-accept нет в gui.py, mesh/* и
-    wormhole.py (с алиасом импорта legal_mod - скан по обоим видам);
+  * legal.accept() вызывается ровно из двух названных явных точек: фасада
+    legal_accept (клик человека в окне) и faces_enable (явный флаг
+    биометрии из диалога лиц, только у машины сервера); авто-accept нет
+    в gui.py, mesh/*, wormhole.py и настройках (скан по обоим видам
+    импорта);
   * серверная смена настройки (mesh_enabled) не пишет юридические факты:
     включение mesh фиксирует согласие только UI по явному принятию правил;
   * гейт включения mesh в UI требует принятого AUP (aup_accepted_at) и
@@ -47,8 +49,9 @@ APP = ROOT / "app"
 UI_JS = ROOT / "ui_src" / "app.js"
 UI_FLUTTER_LIB = ROOT / "ui_flutter" / "lib"
 
-CONSENT_KEYS = ("aup_accepted_at", "adult_ok", "first_send_accepted")
-CONSENT_FLAGS = ("aup", "adult", "first_send")
+CONSENT_KEYS = ("aup_accepted_at", "adult_ok", "first_send_accepted",
+                "biometrics_ok", "faces_enabled")
+CONSENT_FLAGS = ("aup", "adult", "first_send", "biometrics")
 
 
 def enclosing_function(lines: list[str], index: int) -> str:
@@ -231,19 +234,33 @@ class LegalFactsCase(GuiCase):
 
 
 class TestAcceptOnlyFromUi(LegalFactsCase):
-    def test_accept_called_once_from_facade(self):
-        """legal.accept - единственный вызов, из фасада legal_accept."""
+    def test_accept_called_only_from_named_entry_points(self):
+        """legal.accept - только из двух явных точек, каждая названа.
+
+        legal_accept - клик «Принять» в окне; faces_enable - явный флаг
+        биометрии из диалога лиц (и только у машины сервера: гейт
+        проверяет test_faces_api). Авто-accept (настройки, mesh,
+        wormhole, старт воркера) запрещён: точки сверяются именами
+        функций, а не «где-то в app».
+        """
         hits = line_hits(sorted(APP.rglob("*.py")),
                          r"legal(_mod)?\.accept\(")
-        self.assertEqual(len(hits), 1,
-                         f"авто-accept вне фасада: {hits[1:]}")
-        path, index, _line = hits[0]
-        self.assertEqual(path.name, "gui.py",
-                         "legal.accept вызывается не из gui.py")
-        lines = path.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(enclosing_function(lines, index - 1), "legal_accept",
-                         "legal.accept вызывается не из фасада явного "
-                         "принятия (legal_accept)")
+        named = []
+        for path, index, _line in hits:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            named.append((path.relative_to(ROOT).as_posix(),
+                          enclosing_function(lines, index - 1)))
+        self.assertEqual(sorted(named),
+                         [("app/api/faces.py", "faces_enable"),
+                          ("app/gui.py", "legal_accept")],
+                         f"accept вне названных явных точек: {named}")
+
+    def test_generic_settings_path_cannot_enable_faces(self):
+        """faces_enabled не пишется общей формой настроек - только faces_enable."""
+        self.api.save_setting({"key": "faces_enabled", "value": True})
+        self.assertIs(self.api.faces_status()["enabled"], False,
+                      "общий save_setting включил биометрию в обход гейта")
+        self.assertEqual(self.api.legal_state()["biometrics_ok"], "")
 
     def test_facade_never_called_from_python_internals(self):
         """Никакой путь кода не вызывает legal_accept сам (нет авто-accept)."""
@@ -272,6 +289,11 @@ class TestAcceptOnlyFromUi(LegalFactsCase):
         self.assertEqual(state["adult_ok"], "",
                          "включение mesh само записало подтверждение 18+ - "
                          "авто-accept")
+        self.assertEqual(state["biometrics_ok"], "",
+                         "включение mesh само записало согласие на биометрию - "
+                         "авто-accept")
+        self.assertFalse(state["faces_enabled"],
+                         "включение mesh включило распознавание лиц")
 
 
 class TestMeshUiGate(LegalFactsCase):

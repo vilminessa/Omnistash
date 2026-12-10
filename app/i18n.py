@@ -295,6 +295,72 @@ _TEXTS: dict = {
     "dlg.first_send.text": {
         "ru": "Файл уходит другим лицам - только в рамках ваших прав."},
 
+    # ---- Ф8: согласие на биометрию и включение лиц ------------------------
+    # Тексты opt-in: что считается, где хранится, почему это особая
+    # категория, что имена не присваиваются автоматом и как удалить данные.
+    "faces.optin.title": {
+        "ru": "Распознавание лиц: согласие на биометрию",
+        "en": "Face recognition: biometrics consent"},
+    "faces.optin.text": {
+        "ru": "Распознавание лиц работает только с вашего явного согласия. "
+              "Что считается: лица на кадрах ваших видео и фото, их "
+              "эмбеддинги (числовые векторы для сравнения) и кропы лиц "
+              "(небольшие фрагменты изображения). Где хранится: в вашем "
+              "профиле на этом компьютере - строки в базе и файлы кропов; "
+              "наружу ничего не уходит, индексация и сравнение выполняются "
+              "локально (внешний ffmpeg извлекает кадры, модели считают "
+              "лица). Это особая категория биометрии: GDPR (ст. 9), 152-ФЗ "
+              "и BIPA требуют явного согласия - без него распознавание не "
+              "включается. Имена не присваиваются автоматически: группа "
+              "лиц остаётся безымянной, пока вы сами не назовёте человека. "
+              "Удалить данные можно по человеку или все сразу в любой "
+              "момент - выключение распознавания ничего не удаляет.",
+        "en": "Face recognition works only with your explicit consent. "
+              "What is processed: faces in frames of your videos and photos, "
+              "their embeddings (numeric vectors used for comparison) and "
+              "face crops (small image fragments). Where it is stored: in "
+              "your profile on this computer - rows in the database and crop "
+              "files; nothing leaves the machine, indexing and matching run "
+              "locally (the external ffmpeg extracts frames, models compute "
+              "faces). This is a special category of biometric data: GDPR "
+              "(Art. 9), 152-FZ and BIPA require explicit consent - face "
+              "recognition is not enabled without it. Names are not assigned "
+              "automatically: a group of faces stays unnamed until you name a "
+              "person yourself. You can delete the data per person or all at "
+              "once at any moment - disabling recognition deletes nothing."},
+    "faces.optin.check": {
+        "ru": "Даю явное согласие на обработку биометрии (лица, эмбеддинги, "
+              "кропы) на этом компьютере",
+        "en": "I give explicit consent to biometric processing (faces, "
+              "embeddings, crops) on this computer"},
+    "faces.enable": {"ru": "Включить распознавание лиц",
+                     "en": "Enable face recognition"},
+    "faces.disable": {"ru": "Выключить распознавание лиц",
+                      "en": "Disable face recognition"},
+    "faces.enabled": {"ru": "Распознавание лиц включено",
+                      "en": "Face recognition is on"},
+    "faces.disabled": {"ru": "Распознавание лиц выключено",
+                       "en": "Face recognition is off"},
+    "faces.consent_at": {"ru": "Согласие на биометрию:",
+                         "en": "Biometrics consent:"},
+    "faces.consent_none": {"ru": "согласия на биометрию нет",
+                           "en": "no biometrics consent"},
+    "faces.denied.consent": {
+        "ru": "Нужно явное согласие на биометрию: без него распознавание "
+              "лиц не включается",
+        "en": "Explicit biometrics consent is required: face recognition "
+              "cannot be enabled without it"},
+    "faces.denied.remote": {
+        "ru": "Включение биометрии доступно только у машины сервера: "
+              "локальное окно или HTTP с loopback и правом server_config",
+        "en": "Enabling biometrics is available only at the server machine: "
+              "the local window or HTTP from loopback with server_config"},
+    "faces.disable.kept": {
+        "ru": "Распознавание выключено; лица, эмбеддинги и кропы сохранены - "
+              "удалить их можно по человеку или все сразу",
+        "en": "Recognition is off; faces, embeddings and crops are kept - "
+              "delete them per person or all at once"},
+
     # ---- служебные подсказки -------------------
     "toast.saved": {"ru": "Сохранено", "en": "Saved"},
     "toast.adult_denied": {"ru": "Подтверждение 18+ не получено",

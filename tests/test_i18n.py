@@ -174,6 +174,41 @@ class TestLanguageRegistry(unittest.TestCase):
                          f"мок превью не покрывает подписи: {missing}")
 
 
+class TestFacesConsentTexts(unittest.TestCase):
+    """Ф8: тексты opt-in биометрии полны на обоих языках и называют границы."""
+
+    KEYS = ("faces.optin.title", "faces.optin.text", "faces.optin.check",
+            "faces.enable", "faces.disable", "faces.enabled", "faces.disabled",
+            "faces.consent_at", "faces.consent_none", "faces.denied.consent",
+            "faces.denied.remote", "faces.disable.kept")
+
+    def test_keys_are_covered_in_both_languages(self):
+        for key in self.KEYS:
+            with self.subTest(key=key):
+                self.assertTrue(i18n.has(key), key)
+                self.assertTrue(i18n.t(key, "ru"), key)
+                self.assertTrue(i18n.t(key, "en"), key)
+                self.assertNotEqual(i18n.t(key, "ru"), i18n.t(key, "en"), key)
+
+    def test_optin_russian_text_names_what_where_and_why(self):
+        text = i18n.t("faces.optin.text", "ru")
+        for needle in ("лица", "эмбеддинги", "кропы", "профиле",
+                       "GDPR", "152-ФЗ", "BIPA", "локально",
+                       "Имена не присваиваются", "по человеку",
+                       "все сразу", "выключение"):
+            self.assertIn(needle, text,
+                          f"текст opt-in не называет {needle!r}")
+
+    def test_optin_english_text_names_what_where_and_why(self):
+        text = i18n.t("faces.optin.text", "en")
+        for needle in ("faces", "embeddings", "crops", "profile",
+                       "GDPR", "152-FZ", "BIPA", "locally",
+                       "Names are not assigned", "per person",
+                       "all at once", "disabling"):
+            self.assertIn(needle, text,
+                          f"opt-in text does not name {needle!r}")
+
+
 class TestLanguageApi(GuiCase):
     """API окна: подписи текущего языка и смена языка (факт в настройках)."""
 

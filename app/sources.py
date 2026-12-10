@@ -13,13 +13,15 @@
 from __future__ import annotations
 
 import contextlib
+import html
 import json
 import re
 import struct
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import quote
+from urllib.parse import (parse_qsl, quote, urlencode, urlsplit,
+                          urlunsplit)
 
 import yt_dlp
 
@@ -295,6 +297,10 @@ def fetch_video(url: str, *, settings: dict | None = None, stop=None,
             and classified.get("kind") == "video"):
         # Hitomi: галерея читается из galleries/<id>.js, а не через yt-dlp.
         return _hitomi_video_info(classified, settings)
+    if (classified.get("platform") == "hentaichan"
+            and classified.get("kind") == "video"):
+        # HentaiChan: свой HTTP-парсер HTML/RSC; /read/* не запрашивается.
+        return _hentaichan_video_info(classified, settings)
     opts = {
         "noplaylist": True,           # одиночное видео, даже если в ссылке list
         "skip_download": True,
@@ -1214,6 +1220,861 @@ def fetch_hitomi_listing(url: str, *, settings: dict | None = None,
     return _snapshot_hitomi(url, "tag", settings, on_progress, stop)
 
 
+# ---------------------------------------------------------------------- #
+#  HentaiChan (hentaichan.cc): HTTP-адаптер HTML/RSC (Next.js + Cloudflare)
+# ---------------------------------------------------------------------- #
+# Официального API у площадки нет: данные лежат в HTML и в RSC-payload
+# Next.js (`self.__next_f.push([1,"..."])`; при запросе ?_rsc + RSC: 1 -
+# text/x-component). Разбор - по КЛЮЧАМ ДАННЫХ (mangaId, publicVideoId,
+# jpegUrl, translationId и т. п.), а не по хэшированным CSS-классам:
+# классы пересобираются при каждом релизе фронта, ключи данных - контракт.
+# Читалка /read/* запрещена robots.txt: адаптер её НЕ запрашивает.
+#
+# Медиа - на CDN cdn.hentaichan.cc: видео <uuid>.mp4 (Range 206,
+# accept-ranges), картинки .avif + рендиции renditions/<uuid>/v1/gen-*.avif
+# и gen-jpg.jpg, обложки манги cover-{xs,sm,md,lg,xl}.avif.
+
+HENTAICHAN_FRONT = "https://hentaichan.cc"
+HENTAICHAN_CDN = "https://cdn.hentaichan.cc"
+HENTAICHAN_USER_AGENT = KEMONO_USER_AGENT
+HENTAICHAN_INTERVAL = 1.0    # секунд между запросами: вежливость к площадке
+HENTAICHAN_PAGE = 25         # карточек на странице каталога (наблюдено)
+HENTAICHAN_MAX_PAGES = 200   # защита от зацикливания пагинации
+HENTAICHAN_COVER_SIZES = ("xs", "sm", "md", "lg", "xl")
+HENTAICHAN_GEN_SIZES = ("sm", "md", "lg")
+
+_hentaichan_last_request = 0.0
+
+
+def _hentaichan_pause() -> None:
+    """Не чаще HENTAICHAN_INTERVAL: вежливость к площадке."""
+    global _hentaichan_last_request
+    if HENTAICHAN_INTERVAL > 0:
+        wait = HENTAICHAN_INTERVAL - (time.monotonic()
+                                      - _hentaichan_last_request)
+        if wait > 0:
+            time.sleep(wait)
+    _hentaichan_last_request = time.monotonic()
+
+
+def hentaichan_headers(rsc: bool = False) -> dict:
+    """Заголовки запроса: честный UA; для RSC-payload - ещё RSC: 1."""
+    headers = {"User-Agent": HENTAICHAN_USER_AGENT,
+               "Accept": ("text/x-component" if rsc
+                          else "text/html,application/xhtml+xml")}
+    if rsc:
+        headers["RSC"] = "1"
+    return headers
+
+
+def _hentaichan_open(url: str, headers: dict, timeout: float):
+    """Один HTTP-запрос (тесты подменяют сеть здесь, не трогая urllib)."""
+    request = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _hentaichan_get(url: str, settings: dict | None = None, *,
+                    rsc: bool = False) -> str:
+    """HTML/RSC с площадки; отказы - FetchError с честным kind.
+
+    404 - страница удалена (unavailable); 403/429 - Cloudflare или лимит
+    (blocked); 5xx - сеть (network); обрыв/таймаут - blocked. Битый ответ
+    разбирается вызывающим и становится empty.
+    """
+    _hentaichan_pause()
+    try:
+        with _hentaichan_open(url, hentaichan_headers(rsc),
+                             _kemono_timeout(settings)) as got:
+            payload = got.read()
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        exc.close()       # тело ошибки не читаем: не держим ответ открытым
+        if code == 404:
+            raise FetchError(
+                "Площадка не нашла страницу (404): удалена или ссылка "
+                "неверна", kind="unavailable") from exc
+        if code in (403, 429):
+            raise FetchError(
+                f"Площадка отклонила запрос ({code}) - Cloudflare или "
+                "лимит: подождите или смените сеть", kind="blocked") from exc
+        raise FetchError(f"Площадка ответила ошибкой {code}: {exc.reason}",
+                         kind="network" if code >= 500 else "blocked") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        detail = clean_text(getattr(exc, "reason", exc))
+        raise FetchError(f"Площадка не ответила: {detail}",
+                         kind="blocked") from exc
+    return payload.decode("utf-8", "replace")
+
+
+# ---------------------------- разбор HTML/RSC --------------------------- #
+
+_NEXT_PUSH_RE = re.compile(r"self\.__next_f\.push\((\[.*?\])\)\s*</script>",
+                           re.S)
+_LD_RE = re.compile(
+    r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>',
+    re.S | re.I)
+_ISO_DURATION_RE = re.compile(
+    r"^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$")
+
+
+def hentaichan_payload(text) -> str:
+    """Next.js payload из HTML: склейка self.__next_f.push([1,"..."]).
+
+    Голый RSC-ответ (text/x-component) возвращается как есть - разбор
+    один и тот же, источник данных не важен.
+    """
+    text = str(text or "")
+    chunks = _NEXT_PUSH_RE.findall(text)
+    parts = []
+    for chunk in chunks:
+        try:
+            data = json.loads(chunk)
+        except json.JSONDecodeError:
+            continue
+        if len(data) >= 2 and isinstance(data[1], str):
+            parts.append(data[1])
+    return "".join(parts) if parts else text
+
+
+def _hentaichan_rows(text: str) -> str:
+    """Строки RSC с раскрытыми JSON-строками (Next.js кодирует данные дважды).
+
+    Строка потока - "<id>:<payload>"; payload-строка - это JSON-текст
+    (кавычка + экранированный JSON): декодируем её ещё раз, иначе вложенные
+    объекты остаются с \\" и не разбираются. Прочие строки не трогаем.
+    """
+    out = []
+    for line in text.splitlines():
+        match = re.match(r"^[0-9a-f]+:(.*)$", line)
+        content = match.group(1) if match else line
+        if content.startswith('"'):
+            try:
+                content = json.loads(content)
+            except json.JSONDecodeError:
+                content = line
+        out.append(content if isinstance(content, str) else line)
+    return "\n".join(out)
+
+
+def _json_objects(text: str) -> list:
+    """JSON-объекты текста (RSC/HTML) по порядку; вложенное - обходом."""
+    decoder = json.JSONDecoder()
+    out = []
+    index = 0
+    while True:
+        index = text.find("{", index)
+        if index < 0:
+            return out
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except json.JSONDecodeError:
+            index += 1
+            continue
+        out.append(value)
+        index = end
+
+
+def _walk_dicts(value):
+    """Все словари значения: родитель раньше детей (порядок документа)."""
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from _walk_dicts(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk_dicts(item)
+
+
+def _hentaichan_dicts(text: str) -> list[dict]:
+    """Все словари страницы: HTML-payload, RSC-строки, вложенные объекты."""
+    payload = _hentaichan_rows(hentaichan_payload(text))
+    out: list[dict] = []
+    for value in _json_objects(payload):
+        out.extend(_walk_dicts(value))
+    return out
+
+
+def _hentaichan_ld(text: str) -> list[dict]:
+    """JSON-LD блоки страницы (Book/VideoObject) - запасное описание."""
+    out = []
+    for match in _LD_RE.finditer(str(text or "")):
+        try:
+            data = json.loads(match.group(1).strip())
+        except json.JSONDecodeError:
+            continue
+        for item in (data if isinstance(data, list) else [data]):
+            if isinstance(item, dict):
+                out.append(item)
+    return out
+
+
+def _hentaichan_meta(text: str, key: str) -> str | None:
+    """<meta property|name="key" content="..."> (og:title и т. п.)."""
+    for tag in re.findall(r"<meta\b[^>]*>", str(text or ""), re.I):
+        attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', tag))
+        if attrs.get("property") == key or attrs.get("name") == key:
+            return html.unescape(attrs.get("content") or "") or None
+    return None
+
+
+def _hentaichan_title_tag(text: str) -> str | None:
+    """<title> страницы (запасное название, если данных нет)."""
+    match = re.search(r"<title[^>]*>(.*?)</title>", str(text or ""),
+                      re.S | re.I)
+    if not match:
+        return None
+    return html.unescape(match.group(1)).strip() or None
+
+
+def _hentaichan_first(dicts: list[dict], *keys, where=None):
+    """Первое непустое поле из keys по словарям (where - фильтр словаря)."""
+    for item in dicts:
+        if where is not None and not where(item):
+            continue
+        for key in keys:
+            value = item.get(key)
+            if value not in (None, "", [], {}):
+                return value
+    return None
+
+
+def _iso_duration_seconds(value) -> int | None:
+    """ISO-8601 длительность ("PT1M30S") -> секунды (LD площадки)."""
+    text = to_text(value)
+    if not text:
+        return None
+    match = _ISO_DURATION_RE.match(text)
+    if not match:
+        return None
+    days, hours, minutes, seconds = match.groups()
+    total = (int(days or 0) * 86400 + int(hours or 0) * 3600
+             + int(minutes or 0) * 60 + float(seconds or 0))
+    return int(total) if total else None
+
+
+def _hentaichan_srcset(value) -> list[str]:
+    """URL'ы из srcSet "url 320w, url 640w" (порядок сохраняется)."""
+    out: list[str] = []
+    for part in str(value or "").split(","):
+        url = part.strip().split(" ")[0]
+        if url and url not in out:
+            out.append(url)
+    return out
+
+
+# ------------------------------- медиа ---------------------------------- #
+
+def hentaichan_media_url(value, *, cdn: bool = True) -> str | None:
+    """URL медиа: абсолютный как есть, относительный - от CDN площадки."""
+    value = to_text(value)
+    if not value:
+        return None
+    if value.startswith("//"):
+        return "https:" + value
+    if value.startswith(("http://", "https://")):
+        return value
+    base = HENTAICHAN_CDN if cdn else HENTAICHAN_FRONT
+    return base.rstrip("/") + "/" + value.lstrip("/")
+
+
+def hentaichan_cover_url(file_id, size: str = "md") -> str | None:
+    """Обложка манги: renditions/<uuid>/v1/cover-<size>.avif."""
+    file_id = to_text(file_id)
+    size = to_text(size) or "md"
+    if not file_id or size not in HENTAICHAN_COVER_SIZES:
+        return None
+    return f"{HENTAICHAN_CDN}/renditions/{file_id}/v1/cover-{size}.avif"
+
+
+def hentaichan_gen_url(file_id, size: str = "md",
+                      fmt: str = "avif") -> str | None:
+    """Рендиция картинки: renditions/<uuid>/v1/gen-<size>.avif / gen-jpg.jpg."""
+    file_id = to_text(file_id)
+    fmt = (to_text(fmt) or "avif").lower()
+    if not file_id:
+        return None
+    if fmt == "jpg":
+        return f"{HENTAICHAN_CDN}/renditions/{file_id}/v1/gen-jpg.jpg"
+    size = to_text(size) or "md"
+    if size not in HENTAICHAN_GEN_SIZES:
+        return None
+    return f"{HENTAICHAN_CDN}/renditions/{file_id}/v1/gen-{size}.avif"
+
+
+def _hentaichan_cover_from_srcset(value) -> str | None:
+    """Лучшая обложка из srcSet: cover-md, иначе первый URL."""
+    urls = _hentaichan_srcset(value)
+    for preferred in ("cover-md.avif", "cover-sm.avif", "cover-lg.avif"):
+        for url in urls:
+            if url.endswith(preferred):
+                return url
+    return urls[0] if urls else None
+
+
+# ------------------------------ парсеры --------------------------------- #
+# Каждый парсер принимает HTML ИЛИ голый RSC-текст и возвращает поля по
+# ключам данных; неизвестное - None, а не догадка.
+
+def parse_hentaichan_video(text: str) -> dict:
+    """Страница /videos/<uuid> -> поля видео.
+
+    Основной объект - запись с videos[] (id, url, posterUrl, previewUrl,
+    width, height, duration), рядом likes/dislikes/userReaction и
+    originalPrompt; публичный id - в recipient.publicVideoId. JSON-LD
+    VideoObject дополняет title/description/uploadDate/thumbnailUrl/contentUrl.
+    """
+    dicts = _hentaichan_dicts(text)
+    ld_video = next((item for item in _hentaichan_ld(text)
+                     if str(item.get("@type")) == "VideoObject"), {})
+    main = next((item for item in dicts
+                 if isinstance(item.get("videos"), list) and item["videos"]),
+                None) or {}
+    recipient = next((item for item in dicts
+                      if to_text(item.get("publicVideoId"))), {})
+    media = next((item for item in main.get("videos") or []
+                  if isinstance(item, dict)), {})
+    public_id = (to_text(recipient.get("publicVideoId"))
+                 or to_text(main.get("id")))
+    if not public_id:
+        return {}
+    content_url = (hentaichan_media_url(ld_video.get("contentUrl"))
+                   or hentaichan_media_url(media.get("url")))
+    duration = to_int(media.get("duration"))
+    if duration is None:
+        duration = _iso_duration_seconds(ld_video.get("duration"))
+    return {
+        "public_video_id": public_id,
+        "title": (to_text(main.get("title"))
+                  or to_text(ld_video.get("name"))
+                  or _hentaichan_meta(text, "og:title")
+                  or _hentaichan_title_tag(text)),
+        "description": (to_text(main.get("description"))
+                        or to_text(ld_video.get("description"))
+                        or _hentaichan_meta(text, "og:description")
+                        or to_text(main.get("originalPrompt"))),
+        "upload_date": (to_text(ld_video.get("uploadDate"))
+                        or to_text(_hentaichan_first(dicts, "uploadDate"))),
+        "thumbnail_url": (hentaichan_media_url(ld_video.get("thumbnailUrl"))
+                          or hentaichan_media_url(media.get("posterUrl"))
+                          or _hentaichan_meta(text, "og:image")),
+        "content_url": content_url,
+        "duration": duration,
+        "width": to_int(media.get("width")),
+        "height": to_int(media.get("height")),
+        "quality": to_text(media.get("quality")),
+        "poster_url": hentaichan_media_url(media.get("posterUrl")),
+        "preview_url": hentaichan_media_url(media.get("previewUrl")),
+        "likes": to_int(main.get("likes")),
+        "dislikes": to_int(main.get("dislikes")),
+        "user_reaction": main.get("userReaction"),
+        "videos": [item for item in main.get("videos") or []
+                   if isinstance(item, dict)],
+        "recipient": ({key: recipient.get(key)
+                       for key in ("id", "kind", "name", "subtitle")}
+                      if recipient else {}),
+        "neighbours_promise": to_text(main.get("neighboursPromise")),
+    }
+
+
+def parse_hentaichan_image(text: str) -> dict:
+    """Страница /images/<uuid> -> поля картинки.
+
+    Обёртка записи: {id: <uuid>, images: [...], likes, dislikes,
+    userReaction, originalPrompt}; картинка: {fileId, url, width, height,
+    srcSet, backdropUrl, jpegUrl}. Теги - объекты {name, slug} в props.tags.
+    """
+    dicts = _hentaichan_dicts(text)
+    wrapper = next((item for item in dicts
+                    if isinstance(item.get("images"), list)
+                    and item["images"]), None) or {}
+    image = next((item for item in dicts
+                  if to_text(item.get("jpegUrl"))
+                  or (to_text(item.get("fileId"))
+                      and to_text(item.get("srcSet")))), {})
+    recipient = next((item for item in dicts
+                      if to_text(item.get("publicImageId"))), {})
+    public_id = (to_text(recipient.get("publicImageId"))
+                 or to_text(wrapper.get("id")))
+    if not public_id:
+        return {}
+    tags: list[str] = []
+    for item in dicts:
+        raw = item.get("tags")
+        if not isinstance(raw, list):
+            continue
+        for tag in raw:
+            if isinstance(tag, dict) and to_text(tag.get("name")):
+                name = to_text(tag["name"])
+                if name not in tags:
+                    tags.append(name)
+    file_id = to_text(image.get("fileId"))
+    renditions = [url for size in HENTAICHAN_GEN_SIZES
+                  if (url := hentaichan_gen_url(file_id, size))]
+    return {
+        "public_image_id": public_id,
+        "file_id": file_id,
+        "slug": to_text(image.get("slug")),
+        "likes": to_int(wrapper.get("likes")),
+        "dislikes": to_int(wrapper.get("dislikes")),
+        "user_reaction": wrapper.get("userReaction"),
+        "tags": tags,
+        "width": to_int(image.get("width")),
+        "height": to_int(image.get("height")),
+        "url": hentaichan_media_url(image.get("url")),
+        "jpeg_url": (hentaichan_media_url(image.get("jpegUrl"))
+                     or hentaichan_gen_url(file_id, fmt="jpg")),
+        "srcset": _hentaichan_srcset(image.get("srcSet")),
+        "renditions": renditions,
+        "backdrop_url": hentaichan_media_url(image.get("backdropUrl")),
+        "prompt": to_text(wrapper.get("prompt")),
+        "original_prompt": to_text(wrapper.get("originalPrompt")),
+        "title": (_hentaichan_meta(text, "og:title")
+                  or _hentaichan_title_tag(text)),
+        "description": _hentaichan_meta(text, "og:description"),
+        "uploader": to_text(recipient.get("name")),
+    }
+
+
+def parse_hentaichan_manga(text: str) -> dict:
+    """Страница /manga/<slug> -> серия.
+
+    Основной объект: {mangaId, pages, slug, viewer}; теги - отдельный
+    объект {mangaId, tags:[{id,name,slug,tip,is_sensitive}]}; глава -
+    {access, readHref, chapter:{translationId, mangaTitle, chapterLabel,
+    cover}}; переводчик - {translator:{id,name}}. JSON-LD Book дополняет
+    title/description.
+    """
+    dicts = _hentaichan_dicts(text)
+    ld_book = next((item for item in _hentaichan_ld(text)
+                    if str(item.get("@type")) == "Book"), {})
+    base = next((item for item in dicts if "mangaId" in item
+                 and to_text(item.get("slug"))), {})
+    manga_id = base.get("mangaId")
+    if manga_id in (None, ""):
+        manga_id = _hentaichan_first(dicts, "mangaId")
+    tagged = next((item for item in dicts if "mangaId" in item
+                   and isinstance(item.get("tags"), list)), {})
+    chapter_holder = next((item for item in dicts
+                           if isinstance(item.get("chapter"), dict)), {})
+    chapter = (chapter_holder.get("chapter")
+               or next((item for item in dicts
+                        if "translationId" in item), {}))
+    translator = next((item["translator"] for item in dicts
+                       if isinstance(item.get("translator"), dict)
+                       and to_text(item["translator"].get("id"))), {})
+    slug = to_text(base.get("slug"))
+    if manga_id in (None, "") and not slug:
+        return {}
+    tags = []
+    for tag in tagged.get("tags") or []:
+        if isinstance(tag, dict) and to_text(tag.get("name")):
+            tags.append({"name": to_text(tag["name"]),
+                         "slug": to_text(tag.get("slug")),
+                         "tip": to_text(tag.get("tip")),
+                         "is_sensitive": bool(tag.get("is_sensitive"))})
+    return {
+        "manga_id": manga_id,
+        "slug": slug,
+        "pages": (to_int(base.get("pages"))
+                  or to_int(_hentaichan_first(dicts, "pages"))),
+        "tags": tags,
+        "chapter": ({key: chapter.get(key)
+                     for key in ("translationId", "mangaTitle",
+                                 "chapterLabel", "cover")}
+                    if isinstance(chapter, dict) and chapter else {}),
+        "read_href": to_text(chapter_holder.get("readHref")),
+        "translator": ({"id": to_text(translator.get("id")),
+                        "name": to_text(translator.get("name"))}
+                       if translator else {}),
+        "access": chapter_holder.get("access"),
+        "title": (to_text(ld_book.get("name"))
+                  or _hentaichan_meta(text, "og:title")
+                  or _hentaichan_title_tag(text)),
+        "description": (to_text(ld_book.get("description"))
+                        or _hentaichan_meta(text, "og:description")),
+        "cover": (hentaichan_media_url((chapter or {}).get("cover"))
+                  or _hentaichan_meta(text, "og:image")),
+    }
+
+
+def parse_hentaichan_cards(text: str) -> list[dict]:
+    """Карточки каталога/канала/тега: {href, name, srcSet, likes, views, ...}.
+
+    Карточка - объект с href (slug манги), именем и обложкой; повторы
+    (HTML и RSC повторяют одну карточку) схлопываются по href.
+    """
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in _hentaichan_dicts(text):
+        href = to_text(item.get("href"))
+        if not href or "/" in href or href in seen:
+            continue
+        if not to_text(item.get("name")):
+            continue
+        srcset = _hentaichan_srcset(item.get("srcSet"))
+        src = hentaichan_media_url(item.get("src"))
+        if not srcset and not src:
+            continue
+        seen.add(href)
+        out.append({
+            "slug": href,
+            "name": to_text(item.get("name")),
+            "src": src,
+            "srcset": srcset,
+            "cover": _hentaichan_cover_from_srcset(item.get("srcSet")),
+            "cover_alt": to_text(item.get("coverAlt")),
+            "likes": to_int(item.get("likes")),
+            "views": to_int(item.get("views")),
+            "comments": to_int(item.get("comments")),
+            "early_access": item.get("earlyAccess"),
+            "exclusive": bool(item.get("isExclusive")),
+        })
+    return out
+
+
+# ------------------------- info-dict конвейера -------------------------- #
+
+def _chapter_title(chapter: dict) -> str | None:
+    """Подпись главы: «<манга> - глава <N>» (что есть из полей)."""
+    title = to_text(chapter.get("mangaTitle"))
+    label = to_text(chapter.get("chapterLabel"))
+    if title and label:
+        return f"{title} - глава {label}"
+    return label or title
+
+
+def _hentaichan_video_info(classified: dict, settings: dict | None) -> dict:
+    """Медиа-пост /videos|/images/<uuid> -> info-dict конвейера.
+
+    /read/<slug> - читалка: robots.txt запрещает /read/*, поэтому сеть
+    НЕ трогается, отказ честный (unsupported), а не «пустая страница».
+    """
+    parts = metadata.split_hentaichan_media_id(classified.get("video_id"))
+    if not parts:
+        raise FetchError(
+            "Читалка hentaichan.cc (/read/) запрещена robots.txt: страницы "
+            "не запрашиваются", kind="unsupported")
+    kind, value = parts
+    segment = "videos" if kind == "video" else "images"
+    url = f"{HENTAICHAN_FRONT}/{segment}/{quote(value, safe='')}"
+    text = _hentaichan_get(url, settings)
+    if kind == "video":
+        return _hentaichan_video_entry(parse_hentaichan_video(text), value)
+    return _hentaichan_image_entry(parse_hentaichan_image(text), value)
+
+
+def _hentaichan_video_entry(data: dict, public_id: str) -> dict:
+    """Разобранное видео -> info-dict общего конвейера."""
+    if not data:
+        raise FetchError("Страница видео без данных - изменился фронт?",
+                         kind="empty")
+    source_url = data.get("content_url")
+    files = []
+    if source_url:
+        files.append({"name": f"{public_id}.mp4", "url": source_url,
+                      "ext": "mp4", "kind": "video"})
+    recipient = data.get("recipient") or {}
+    info = {
+        "id": metadata.hentaichan_media_id("video", public_id),
+        "extractor": "hentaichan",
+        "title": data.get("title") or f"Видео {public_id}",
+        "description": data.get("description"),
+        "upload_date": iso_date(data.get("upload_date")),
+        "duration": data.get("duration"),
+        "thumbnail": data.get("thumbnail_url"),
+        "webpage_url": metadata.video_url("hentaichan",
+                                          f"video:{public_id}"),
+        "like_count": data.get("likes"),
+        "dislike_count": data.get("dislikes"),
+        "user_reaction": data.get("user_reaction"),
+        "uploader": recipient.get("name"),
+        "channel": recipient.get("name"),
+        "recipient": recipient,
+        "neighbours_promise": data.get("neighbours_promise"),
+        "width": data.get("width"),
+        "height": data.get("height"),
+        "quality": data.get("quality"),
+        "preview_url": data.get("preview_url"),
+        "poster_url": data.get("poster_url"),
+        "files": files,
+        "file_count": len(files),
+    }
+    if source_url:
+        info["url"] = source_url
+        info["ext"] = "mp4"
+    return info
+
+
+def _hentaichan_image_entry(data: dict, public_id: str) -> dict:
+    """Разобранная картинка -> info-dict (media_kind image, файлы-рендиции)."""
+    if not data:
+        raise FetchError("Страница картинки без данных - изменился фронт?",
+                         kind="empty")
+    primary = data.get("jpeg_url") or data.get("url")
+    files: list[dict] = []
+    for url in ([data.get("url"), data.get("jpeg_url")]
+                + list(data.get("renditions") or [])):
+        url = to_text(url)
+        if not url or any(item["url"] == url for item in files):
+            continue
+        ext = url.rsplit("?", 1)[0].rsplit(".", 1)[-1].lower()
+        files.append({"name": url.rsplit("/", 1)[-1], "url": url,
+                      "ext": ext, "kind": "image"})
+    info = {
+        "id": metadata.hentaichan_media_id("image", public_id),
+        "extractor": "hentaichan",
+        "title": data.get("title") or f"Картинка {public_id}",
+        "description": data.get("description") or data.get("original_prompt"),
+        "thumbnail": data.get("backdrop_url") or primary,
+        "webpage_url": metadata.video_url("hentaichan",
+                                          f"image:{public_id}"),
+        "like_count": data.get("likes"),
+        "dislike_count": data.get("dislikes"),
+        "user_reaction": data.get("user_reaction"),
+        "uploader": data.get("uploader"),
+        "channel": data.get("uploader"),
+        "tags": data.get("tags") or None,
+        "width": data.get("width"),
+        "height": data.get("height"),
+        "media_kind": "image",
+        "files": files,
+        "file_count": len(files),
+    }
+    if primary:
+        info["url"] = primary
+        info["ext"] = ("jpg" if primary.lower().split("?")[0].endswith(".jpg")
+                       else "avif")
+    return info
+
+
+def _hentaichan_card_entry(card: dict, position: int) -> dict:
+    """Карточка каталога -> запись снапшота (серия = «книга» картинок)."""
+    info = {
+        "id": card["slug"],
+        "extractor": "hentaichan",
+        "title": card.get("name") or card["slug"],
+        "thumbnail": card.get("cover"),
+        "webpage_url": (f"{HENTAICHAN_FRONT}/manga/"
+                        f"{quote(card['slug'], safe='')}"),
+        "like_count": card.get("likes"),
+        "view_count": card.get("views"),
+        "comment_count": card.get("comments"),
+        "media_kind": "image",
+    }
+    return flat_entry(info, position, platform="hentaichan")
+
+
+# ----------------------------- снапшоты --------------------------------- #
+
+def hentaichan_page_url(url: str, page: int) -> str:
+    """URL страницы списка с page=N (q и прочие параметры сохраняются).
+
+    sort/order выбрасываются: robots.txt их запрещает, а page - наш.
+    """
+    parts = urlsplit(str(url or ""))
+    query = [(key, value)
+             for key, value in parse_qsl(parts.query, keep_blank_values=True)
+             if key not in ("page", "sort", "order")]
+    query.append(("page", str(max(int(page or 1), 1))))
+    return urlunsplit((parts.scheme or "https",
+                       parts.netloc or "hentaichan.cc",
+                       parts.path or "/", urlencode(query), ""))
+
+
+def hentaichan_catalog_url(query: str = "", page: int = 1) -> str:
+    """URL каталога: /catalog?q=<q>&page=N (как у площадки)."""
+    return (f"{HENTAICHAN_FRONT}/catalog"
+            f"?q={quote(str(query or ''), safe='')}"
+            f"&page={max(int(page or 1), 1)}")
+
+
+def hentaichan_catalog(query: str = "", *, page: int = 1,
+                       settings: dict | None = None, stop=None) -> dict:
+    """Одна страница каталога: карточки манги + «есть ли следующая».
+
+    Карточек на странице HENTAICHAN_PAGE; короткая страница - конец.
+    Итог площадка не заявляет, поэтому has_next считается по полноте.
+    """
+    if stop_requested(stop):
+        raise Aborted()
+    page = max(int(page or 1), 1)
+    url = hentaichan_catalog_url(query, page)
+    text = _hentaichan_get(url, settings)
+    cards = parse_hentaichan_cards(text)
+    return {"query": str(query or ""), "page": page, "items": cards,
+            "has_next": len(cards) >= HENTAICHAN_PAGE, "url": url}
+
+
+def fetch_hentaichan_catalog(query: str = "", *, page: int = 1,
+                             pages: int = 1, settings: dict | None = None,
+                             on_progress=None, stop=None) -> dict:
+    """Страницы каталога подряд: карточки манги, q и page как у площадки."""
+    page = max(int(page or 1), 1)
+    pages = max(int(pages or 1), 1)
+    items: list[dict] = []
+    seen: set[str] = set()
+    fetched: list[int] = []
+    has_next = False
+    for offset in range(pages):
+        data = hentaichan_catalog(query, page=page + offset,
+                                  settings=settings, stop=stop)
+        fetched.append(data["page"])
+        for card in data["items"]:
+            if card["slug"] not in seen:
+                seen.add(card["slug"])
+                items.append(card)
+        has_next = data["has_next"]
+        if on_progress:
+            on_progress(len(items), 0)   # итог каталога площадка не называет
+        if not has_next:
+            break
+    return {"query": str(query or ""), "items": items,
+            "pages": fetched, "has_next": has_next,
+            "url": hentaichan_catalog_url(query, page)}
+
+
+def _hentaichan_manga_snapshot(url: str, text: str) -> dict:
+    """Страница серии -> снапшот: глава одной записью (страницы - /read, нельзя).
+
+    Читалка /read/* запрещена robots.txt, поэтому страницы главы не
+    перечисляются и не скачиваются: запись честно несёт метаданные главы и
+    ссылку на читалку (webpage_url), без медиа-файлов.
+    """
+    data = parse_hentaichan_manga(text)
+    if not data:
+        raise FetchError("Страница серии без данных - изменился фронт?",
+                         kind="empty")
+    slug = data.get("slug") or metadata.classify_url(url).get("playlist_id")
+    if not slug:
+        raise FetchError("Страница серии без slug - изменился фронт?",
+                         kind="empty")
+    translator = data.get("translator") or {}
+    channel_id = metadata.hentaichan_channel_id("translator",
+                                                translator.get("id"))
+    title = data.get("title") or (data.get("chapter") or {}).get("mangaTitle")
+    playlist_info = {
+        "id": slug,
+        "title": title or slug,
+        "description": data.get("description"),
+        "webpage_url": f"{HENTAICHAN_FRONT}/manga/{quote(slug, safe='')}",
+        "playlist_count": data.get("pages"),
+        "channel_id": channel_id,
+        "channel": translator.get("name"),
+        "uploader": translator.get("name"),
+    }
+    tags = [tag["name"] for tag in data.get("tags") or [] if tag.get("name")]
+    if tags:
+        playlist_info["tags"] = tags
+    playlist = normalize_playlist(playlist_info, kind="remote",
+                                  platform="hentaichan")
+    chapter = data.get("chapter") or {}
+    translation_id = to_text(chapter.get("translationId"))
+    manga_id = to_text(data.get("manga_id"))
+    remote_id = (f"chapter:{manga_id}:{translation_id}"
+                 if manga_id and translation_id
+                 else f"chapter:{translation_id or slug}")
+    read_href = data.get("read_href") or f"/read/{slug}"
+    entry_info = {
+        "id": remote_id,
+        "extractor": "hentaichan",
+        "title": _chapter_title(chapter) or title or slug,
+        "thumbnail": data.get("cover") or chapter.get("cover"),
+        "webpage_url": (read_href if read_href.startswith("http")
+                        else HENTAICHAN_FRONT + read_href),
+        "channel_id": channel_id,
+        "channel": translator.get("name"),
+        "uploader": translator.get("name"),
+        "media_kind": "image",
+        "playlist_count": data.get("pages"),
+    }
+    entry = flat_entry(entry_info, 1, platform="hentaichan")
+    return {"playlist": playlist, "entries": [entry],
+            "total": 1, "url": url}
+
+
+def _hentaichan_listing_snapshot(url: str, kind: str, classified: dict,
+                                settings: dict | None, on_progress,
+                                stop) -> dict:
+    """Каталог автора/переводчика/тега: все страницы карточек до короткой."""
+    cards: list[dict] = []
+    seen: set[str] = set()
+    total_pages = 0
+    for page in range(1, HENTAICHAN_MAX_PAGES + 1):
+        if stop_requested(stop):
+            raise Aborted()
+        text = _hentaichan_get(hentaichan_page_url(url, page), settings)
+        found = parse_hentaichan_cards(text)
+        total_pages = page
+        before = len(cards)
+        for card in found:
+            if card["slug"] in seen:
+                continue
+            seen.add(card["slug"])
+            cards.append(card)
+        if on_progress:
+            on_progress(len(cards), len(cards))
+        # Короткая страница - конец; полная, но без новых карточек - тоже
+        # (защита от одинаковой страницы на любой page).
+        if len(found) < HENTAICHAN_PAGE or len(cards) == before:
+            break
+    if not cards:
+        raise FetchError("Каталог пуст или разметка изменилась", kind="empty")
+    entries = [_hentaichan_card_entry(card, index)
+               for index, card in enumerate(cards, start=1)]
+    if kind == "channel":
+        parts = metadata.split_hentaichan_channel_id(
+            classified.get("channel_id"))
+        role, slug = parts or ("author", "канал")
+        name = slug
+        channel_id = metadata.hentaichan_channel_id(role, slug)
+        playlist = normalize_playlist(
+            {"id": channel_id, "title": name, "webpage_url": url,
+             "playlist_count": len(entries), "channel_id": channel_id,
+             "channel": name, "uploader": name},
+            kind="uploads", platform="hentaichan")
+    else:
+        slug = to_text(classified.get("tag")) or "тег"
+        playlist = normalize_playlist(
+            {"id": f"tag:{slug}", "title": slug, "webpage_url": url,
+             "playlist_count": len(entries)},
+            kind="tag", platform="hentaichan")
+    return {"playlist": playlist, "entries": entries,
+            "total": len(entries), "url": url,
+            "pages": total_pages}
+
+
+def _snapshot_hentaichan(url: str, kind: str, classified: dict,
+                        settings: dict | None, on_progress, stop) -> dict:
+    """Снапшот hentaichan: серия (playlist) или каталог (channel/tag)."""
+    if kind == "playlist":
+        # Канонический адрес серии: sort/order в ссылке пользователя
+        # robots.txt запрещает, а page у /manga не бывает.
+        slug = to_text(classified.get("playlist_id"))
+        page_url = (f"{HENTAICHAN_FRONT}/manga/{quote(slug, safe='')}"
+                    if slug else url)
+        text = _hentaichan_get(page_url, settings)
+        return _hentaichan_manga_snapshot(page_url, text)
+    if kind in ("channel", "tag"):
+        return _hentaichan_listing_snapshot(url, kind, classified, settings,
+                                           on_progress, stop)
+    raise FetchError(f"Тип ссылки hentaichan не поддержан: {kind}",
+                     kind="unsupported")
+
+
+def fetch_hentaichan_listing(url: str, *, settings: dict | None = None,
+                             on_progress=None, stop=None) -> dict:
+    """Каталог тега hentaichan - снапшот в общем формате.
+
+    add-flow каталоги пока не принимает (SUPPORTED - playlist/channel/
+    video), поэтому classify честно отдаёт tag; адаптер же список умеет.
+    """
+    classified = metadata.classify_url(url)
+    if classified.get("platform") != "hentaichan":
+        raise FetchError("Ссылка не hentaichan.cc", kind="unsupported")
+    return _snapshot_hentaichan(url, "tag", classified, settings,
+                               on_progress, stop)
+
+
 @contextlib.contextmanager
 def _account_cookiefile(account_id):
     """Куки аккаунта источника на время снапшота (см. google_auth).
@@ -1268,6 +2129,11 @@ def fetch_snapshot(url: str, *, settings: dict | None = None,
     if platform == "hitomi":
         # Hitomi-канал (артист): nozomi-список -> страницы галерей.
         return _snapshot_hitomi(url, kind, settings, on_progress, stop)
+    if platform == "hentaichan":
+        # HentaiChan: серия - страница /manga, канал - каталог автора/
+        # переводчика; куки аккаунта не нужны (анонимное чтение работает).
+        return _snapshot_hentaichan(url, kind, info, settings,
+                                   on_progress, stop)
 
     with _account_cookiefile(account_id) as cookiefile:
         return _snapshot(url, kind, platform=platform, settings=settings,

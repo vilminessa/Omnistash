@@ -29,16 +29,16 @@
 ///     обязан быть ещё attached (строка могла исчезнуть из окна прокрутки).
 ///
 /// Что здесь НЕ построено и названо причиной (не пустой экран и не молчание):
-///   * поля `Mesh` и `Провенанс mesh` - состояние mesh-запроса этой строки и
-///     подпись происхождения из `files.format_json` (волна W3, вместе с
-///     панелью участников и SAS);
-///   * действия `К очереди`, `Запросить у участников`, `Остановить запрос`,
-///     `Файл оказался не тем?` - очередь и mesh-панель ложатся на W2/W3;
-///   * блоки карточки канона: обложка строки (`detailThumbHtml`), редактор
-///     пометок с правом mark (`detailMarksHtml`) и просмотр `raw_json` -
-///     названы в `kCardBlocksNotBuilt`;
-///   * стек диалогов с N вложенными карточками - здесь один диалог,
-///     повторное открытие называется текстом в library_view.dart.
+///   * точная раскладка kv `170px + 1fr` и фиксированная ширина карточки
+///     720px канона - форма названа расхождением: здесь доля 1:3 и ширина
+///     маршрута минус insetPadding (числа вне токен-шкалы не переносятся);
+///   * AT-активация (`Semantics(onTap:)`) в flutter_test не симулируется -
+///     это названо в тесте, а не выдано за проверку.
+///
+/// Стек диалогов: карточка - маршрут, подтверждение отзыва ложится поверх
+/// вторым маршрутом (канон legalDialog над detail-overlay, app.js:4825-4831),
+/// Escape закрывает верхний и возвращает к карточке; библиотека ведёт счётчик
+/// открытых карточек, а не флаг «одна за раз».
 ///
 /// Нативные цели окна (W6) построены в native.dart: «Открыть папку» работает
 /// с локальным файлом напрямую, без сервера
@@ -49,12 +49,14 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'access.dart';
 import 'api_client.dart';
+import 'dialog_trap.dart';
 import 'player.dart';
 import 'theme.dart';
 
@@ -80,6 +82,8 @@ const List<String> kCardLabels = <String>[
   'Лайков',
   'Комментариев',
   'Синк данных',
+  'Mesh',
+  'Провенанс mesh',
   'Длительность файла',
   'Метки файла',
   'Битрейт',
@@ -102,14 +106,10 @@ const List<String> kCardLabels = <String>[
   'Файлы',
 ];
 
-/// Подписи канона, которые Flutter не рисует на этом шаге: каждая называет
-/// волну и причину (страж сверяет, что волна названа).
-const Map<String, String> kCardFieldsNotBuilt = <String, String>{
-  'Mesh': 'состояние mesh-запроса этой строки не построено: волна W3 (mesh-панель '
-      'участников вместе с SAS и юр-гейтами)',
-  'Провенанс mesh': 'подпись происхождения файла из `files.format_json` '
-      '(уровень приёма, подтверждения, синк узла) не построена: волна W3',
-};
+/// Подписи канона, которые Flutter не рисует: остатков нет - все поля
+/// `openDetail` построены. Пустая карта названа, а не спрятана: страж
+/// различает «нет остатков» и «карта потеряна».
+const Map<String, String> kCardFieldsNotBuilt = <String, String>{};
 
 /// Статусы по действиям - те же списки, что `indexOf(data.status)` в
 /// `openDetail` (ui_src/app.js:3663-3692). Сверку ведёт mirror-страж.
@@ -134,32 +134,32 @@ const List<String> kMeshStatuses = <String>[
 const List<({String label, String scope, String target})> kCardActions =
     <({String label, String scope, String target})>[
   (label: 'Скачать', scope: 'queue', target: 'enqueue'),
+  // «К очереди» переключает вкладку, а не шлёт цель: право queue канон
+  // подписывает на кнопке (data-need="queue"), проводка - колбэк окна.
+  (label: 'К очереди', scope: 'queue', target: ''),
   (label: 'Открыть', scope: 'watch', target: ''),
   (label: 'Открыть папку', scope: '', target: ''),
+  // Mesh-цели: запрос файлу, остановка запроса и отзыв негодной копии.
+  (label: 'Остановить запрос', scope: 'mesh', target: 'mesh_fetch_stop'),
+  (label: 'Запросить у участников', scope: 'mesh', target: 'mesh_fetch_video'),
+  (label: 'Файл оказался не тем?', scope: 'mesh', target: 'mesh_reject'),
   (label: 'Открыть на площадке', scope: '', target: ''),
 ];
 
-/// Действия канона, не построенные на этом шаге: подпись -> причина и волна.
-const Map<String, String> kCardActionsNotBuilt = <String, String>{
-  'К очереди': 'переход на экран очереди не построен: волна W2 (шаг 4 - '
-      'очередь и журнал как панели)',
-  'Запросить у участников': 'mesh-запрос файлу у участников не построен: '
-      'волна W3 (вместе с mesh-панелью и доверием)',
-  'Остановить запрос': 'остановка mesh-запроса не построена: волна W3',
-  'Файл оказался не тем?': 'отзыв mesh-копии (стоп-лист хеша + удаление '
-      'файла) не построен: волна W3',
-};
+/// Действия канона, не построенные: остатков нет - все кнопки ряда
+/// построены. Пустая карта названа, а не спрятана.
+const Map<String, String> kCardActionsNotBuilt = <String, String>{};
 
-/// Блоки карточки канона (кроме ряда действий и kv), не построенные на этом
-/// шаге: имя источника из ui_src/app.js -> причина и волна.
-const Map<String, String> kCardBlocksNotBuilt = <String, String>{
-  'detailThumbHtml': 'обложка строки (плитка карточки, get_thumbs) не построена: '
-      'волна W2 (шаг 4 - грид ячеек и плитки с захватом обложек)',
-  'detailMarksHtml': 'редактор пометок строки (рейтинг, просмотрено, теги, '
-      'заметка, «Сохранить пометки» с правом mark) не построен: волна W3',
-  'raw_json': 'полные метаданные площадки (raw_json) не показаны: волна W3 '
-      '(вместе с просмотром raw и сверкой поля площадки)',
-};
+/// Блоки карточки канона (кроме ряда действий и kv), не построенные:
+/// остатков нет - обложка, редактор пометок и raw_json построены.
+/// [kCardBlocksBuilt] называет их, чтобы страж различал «построено» и
+/// «потеряно».
+const Map<String, String> kCardBlocksNotBuilt = <String, String>{};
+
+/// Блоки канона, построенные карточкой: имена из ui_src/app.js.
+const List<String> kCardBlocksBuilt = <String>[
+  'detailThumbHtml', 'detailMarksHtml', 'raw_json',
+];
 
 /// Строка хранилищ, когда их нет - тот же текст, что `storageOptionsHtml`
 /// (ui_src/app.js:3091). Сверяется стражем с JS.
@@ -262,8 +262,78 @@ Map<String, Object?>? audioMetaOf(List<Map<String, Object?>> files) {
 /// `add(label, value)` из ui_src/app.js:3577 (null/undefined/'' пропускаются).
 typedef CardField = ({String label, String value});
 
+/// Mesh-копия строки: файл kind=video с `source: "mesh"` в format_json -
+/// тот же `meshFileInfo` канона (ui_src/app.js:3773-3786). Чужой JSON
+/// пропускается молча (не наш формат), как в каноне.
+typedef MeshFileInfo = ({Map<String, Object?> file, Map<String, Object?> meta});
+
+MeshFileInfo? meshFileInfoOf(List<Map<String, Object?>> files) {
+  for (final Map<String, Object?> file in files) {
+    if (file['kind'] != 'video') continue;
+    final Object? raw = file['format_json'];
+    if (raw is! String || raw.isEmpty) continue;
+    try {
+      final Object? meta = jsonDecode(raw);
+      if (meta is Map<String, Object?> && meta['source'] == 'mesh') {
+        return (file: file, meta: meta);
+      }
+    } on Object {
+      // Чужой формат: не наш случай - молча идём к следующему файлу, как JS.
+      continue;
+    }
+  }
+  return null;
+}
+
+/// Подпись происхождения mesh-копии - тот же текст, что openDetail
+/// (ui_src/app.js:3640-3649): уровень приёма, подтверждения, синк узла и
+/// пометка о репутации носителя.
+String meshProvenanceOf(Map<String, Object?> meta) {
+  final Object? level = meta['level'];
+  String prov = level is String && level.isNotEmpty ? level : 'mesh-копия';
+  final Object? consensus = meta['consensus'];
+  if (consensus is num && consensus > 0) prov += ', подтверждений $consensus';
+  final Object? synced = meta['peer_synced_at'];
+  if (synced is String && synced.isNotEmpty) {
+    prov += ', синк узла ${shortTimeOf(synced)}';
+  }
+  final Object? offenses = meta['peer_offenses'];
+  if (offenses is num && offenses > 0) {
+    prov += ' ⚠ носитель уже приносил несовпадения: $offenses';
+  }
+  return prov;
+}
+
+/// Состояние mesh-запроса ЭТОЙ строки из poll (канон `state.mesh`,
+/// app.js:3632-3636): поле показывается только для того же id; '' - нет
+/// состояния (не выдумываем «идёт» или «готово»).
+String meshStateOf(Map<String, Object?> data, Map<String, Object?>? mesh) {
+  if (mesh == null) return '';
+  final Object? videoId = mesh['video_id'];
+  final Object? id = data['id'];
+  if (videoId is! num || id is! num || videoId.toInt() != id.toInt()) return '';
+  if (mesh['running'] == true) return 'идёт запрос к участникам…';
+  final Object? summary = mesh['summary'];
+  return summary is String ? summary : '';
+}
+
+/// Байты data-URI обложки: ответ get_thumb (`_thumb_data_uri`,
+/// app/gui.py) - base64 после `;base64,`; null - не картинка или битый
+/// ответ (заглушка называется, а не молчит).
+Uint8List? thumbBytesOf(Object? dataUri) {
+  if (dataUri is! String || !dataUri.startsWith('data:')) return null;
+  final int comma = dataUri.indexOf(';base64,');
+  if (comma < 0) return null;
+  try {
+    return base64Decode(dataUri.substring(comma + 8));
+  } on FormatException {
+    return null;
+  }
+}
+
 /// Поля карточки по канону `openDetail`, в том же порядке.
-List<CardField> cardFieldsOf(Map<String, Object?> data) {
+List<CardField> cardFieldsOf(Map<String, Object?> data,
+    {Map<String, Object?>? mesh}) {
   final files = (data['files'] as List?)?.cast<Map<String, Object?>>()
       ?? const <Map<String, Object?>>[];
   final playlists = (data['playlists'] as List?)?.cast<Map<String, Object?>>()
@@ -283,6 +353,15 @@ List<CardField> cardFieldsOf(Map<String, Object?> data) {
     (label: 'Комментариев', value: countOf(data['comment_count'])),
     (label: 'Синк данных', value: _timeOrNull(data['synced_at'])),
   ];
+  // Mesh: состояние запроса этой строки и провенанс mesh-копии - тот же
+  // порядок, что openDetail (app.js:3632-3649).
+  final String meshState = meshStateOf(data, mesh);
+  if (meshState.isNotEmpty) fields.add((label: 'Mesh', value: meshState));
+  final MeshFileInfo? meshInfo = meshFileInfoOf(files);
+  if (meshInfo != null) {
+    fields.add(
+        (label: 'Провенанс mesh', value: meshProvenanceOf(meshInfo.meta)));
+  }
   final audio = audioMetaOf(files);
   if (audio != null) {
     fields.add((label: 'Длительность файла',
@@ -421,6 +500,10 @@ class VideoCardDialog extends StatefulWidget {
     required this.videoId,
     required this.access,
     required this.opener,
+    this.mesh,
+    this.meshEnabled = false,
+    this.onOpenQueue,
+    this.onChanged,
   });
 
   final Facade facade;
@@ -432,6 +515,23 @@ class VideoCardDialog extends StatefulWidget {
 
   /// Системный браузер для страницы плеера и адреса площадки.
   final UrlOpener opener;
+
+  /// Снимок mesh из poll (app/api/core.py: poll -> mesh): состояние запроса
+  /// строки и кнопка «Остановить/Запросить». `null` - состояния нет, поле
+  /// Mesh не выдумывается.
+  final Map<String, Object?>? mesh;
+
+  /// Участие в mesh включено настройкой (`mesh_enabled`): без него кнопки
+  /// запроса канон не рисует (app.js:3728).
+  final bool meshEnabled;
+
+  /// Переход на вкладку очереди (канон `switchTab("queue")`): вкладки живут
+  /// выше карточки, поэтому действие передаётся колбэком.
+  final VoidCallback? onOpenQueue;
+
+  /// Строка изменилась (пометки, отзыв mesh-копии): библиотека за карточкой
+  /// перечитывает загруженные страницы (канон renderGrid после сводки).
+  final VoidCallback? onChanged;
 
   @override
   State<VideoCardDialog> createState() => VideoCardDialogState();
@@ -445,25 +545,62 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   List<Map<String, Object?>> _storages = const <Map<String, Object?>>[];
   String _storageId = '';
 
+  // Блоки канона поверх kv: обложка (get_thumb), пометки и raw_json.
+  Uint8List? _thumbBytes;
+  String? _thumbNote;
+  bool _thumbWaiting = false;
+
+  // Пометки строки: значения из get_video и правки человека до «Сохранить».
+  int _rating = 0;
+  bool _ratingTouched = false;
+  bool _watched = false;
+  bool _watchedTouched = false;
+  final TextEditingController _tags = TextEditingController();
+  final TextEditingController _notes = TextEditingController();
+
+  // Снимок mesh из poll: после запроса/остановки перечитывается, чтобы
+  // кнопка и поле Mesh говорили состояние сервера, а не память клиента.
+  Map<String, Object?>? _mesh;
+
   // Узлы фокуса контролов карточки: вход - на выход (§3.8), обход - внутри
   // маршрута (closedLoop), возврат - на инициатора (делает вызывающий код).
   final FocusNode _exitNode = FocusNode();
   final FocusNode _storageNode = FocusNode();
   final FocusNode _downloadNode = FocusNode();
+  final FocusNode _queueNode = FocusNode();
   final FocusNode _playNode = FocusNode();
   final FocusNode _folderNode = FocusNode();
+  final FocusNode _meshRequestNode = FocusNode();
+  final FocusNode _meshStopNode = FocusNode();
+  final FocusNode _rejectNode = FocusNode();
   final FocusNode _sourceNode = FocusNode();
+  final FocusNode _watchedNode = FocusNode();
+  final FocusNode _tagsNode = FocusNode();
+  final FocusNode _notesNode = FocusNode();
+  final FocusNode _saveMarksNode = FocusNode();
+  final List<FocusNode> _ratingNodes =
+      List<FocusNode>.generate(5, (_) => FocusNode());
 
   /// Узлы, которые реально смонтированы в текущем состоянии карточки, в
-  /// порядке обхода: выход, хранилище, «Скачать», «Открыть», «Открыть папку»,
-  /// площадка.
+  /// порядке обхода (DOM-порядок канона): выход, ряд действий, редактор
+  /// пометок.
   List<FocusNode> focusOrder() {
     final order = <FocusNode>[_exitNode];
     if (_downloadVisible) order.add(_storageNode);
     if (_downloadVisible) order.add(_downloadNode);
+    if (_queueVisible) order.add(_queueNode);
     if (_playVisible) order.add(_playNode);
     if (_playVisible) order.add(_folderNode);
+    if (_meshActionVisible) {
+      order.add(_meshRunning ? _meshStopNode : _meshRequestNode);
+    }
+    if (_rejectVisible) order.add(_rejectNode);
     if (_sourceVisible) order.add(_sourceNode);
+    order.addAll(_ratingNodes);
+    order.add(_watchedNode);
+    order.add(_tagsNode);
+    order.add(_notesNode);
+    order.add(_saveMarksNode);
     return order;
   }
 
@@ -475,6 +612,11 @@ class VideoCardDialogState extends State<VideoCardDialog> {
     return status is String && kDownloadStatuses.contains(status);
   }
 
+  bool get _queueVisible {
+    final status = _data?['status'];
+    return status is String && kQueueStatuses.contains(status);
+  }
+
   bool get _playVisible {
     final status = _data?['status'];
     return status is String && kPlayableStatuses.contains(status)
@@ -484,6 +626,31 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   bool get _sourceVisible {
     final Object? url = _data?['webpage_url'];
     return url is String && url.isNotEmpty;
+  }
+
+  /// Идёт ли mesh-запрос (канон `state.mesh.running`, app.js:3731): от него
+  /// зависит подпись кнопки «Остановить»/«Запросить».
+  bool get _meshRunning => _mesh?['running'] == true;
+
+  bool get _meshActionVisible {
+    final status = _data?['status'];
+    return widget.meshEnabled &&
+        status is String &&
+        kMeshStatuses.contains(status);
+  }
+
+  MeshFileInfo? get _meshInfo {
+    final files = (_data?['files'] as List?)
+            ?.cast<Map<String, Object?>>() ??
+        const <Map<String, Object?>>[];
+    return meshFileInfoOf(files);
+  }
+
+  bool get _rejectVisible {
+    final MeshFileInfo? info = _meshInfo;
+    return _data?['status'] == 'downloaded' &&
+        info != null &&
+        info.file['missing'] != true;
   }
 
   /// Запись состояния после await: карточку могли закрыть, пока шёл ответ, -
@@ -537,6 +704,7 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   @override
   void initState() {
     super.initState();
+    _mesh = widget.mesh;
     _load();
     // Состояние фокуса выхода: IconButton в этом SDK не принимает
     // onFocusChange (найдено flutter analyze), поэтому слушатель на узле -
@@ -549,9 +717,22 @@ class VideoCardDialogState extends State<VideoCardDialog> {
     _exitNode.dispose();
     _storageNode.dispose();
     _downloadNode.dispose();
+    _queueNode.dispose();
     _playNode.dispose();
     _folderNode.dispose();
+    _meshRequestNode.dispose();
+    _meshStopNode.dispose();
+    _rejectNode.dispose();
     _sourceNode.dispose();
+    _watchedNode.dispose();
+    _tagsNode.dispose();
+    _notesNode.dispose();
+    _saveMarksNode.dispose();
+    for (final FocusNode node in _ratingNodes) {
+      node.dispose();
+    }
+    _tags.dispose();
+    _notes.dispose();
     super.dispose();
   }
 
@@ -570,8 +751,10 @@ class VideoCardDialogState extends State<VideoCardDialog> {
         _data = res;
         _loading = false;
         _error = null;
+        _marksFromData(res);
       });
       await _loadStorages();
+      await _loadThumb();
     } on ApiFailure catch (failure) {
       // get_video на отсутствующее видео отдаёт null (app/gui.py ->
       // repo.video_detail -> None): это «не найдено», и оно называется.
@@ -613,10 +796,9 @@ class VideoCardDialogState extends State<VideoCardDialog> {
 
   /// «Скачать» карточки: ОДНА строка в очередь тем же `enqueue`, что панель
   /// выделения. Канон после успеха скрывает оверлей и идёт на вкладку
-  /// очереди (`switchTab("queue")`, ui_src/app.js:3887-3888): панель очереди
-  /// как экран Flutter ещё не построена (шаг W2 дальше - очередь/журнал
-  /// панелями), поэтому карточка остаётся открытой, а сводка называется на
-  /// месте - расхождение формы названо, молчания нет.
+  /// очереди (`switchTab("queue")`, ui_src/app.js:3887-3888); здесь сводка
+  /// называется на месте, а вкладку переключает отдельная цель «К очереди» -
+  /// расхождение формы названо (без колбэка окна переход некуда вести).
   Future<void> _download() async {
     if (!widget.access.has('queue')) {
       setState(() => _notice = widget.access.denial('queue'));
@@ -677,6 +859,262 @@ class VideoCardDialogState extends State<VideoCardDialog> {
     _apply(() => _notice = failure ?? 'площадка открыта: $url');
   }
 
+  // -- блоки канона: обложка, пометки, mesh, очередь ---------------------------
+
+  /// Обложка строки: `get_thumb {id}` под правом read - тот же `loadThumb`
+  /// канона (ui_src/app.js:3855-3869; app/gui.py отдаёт data-URI или причину).
+  /// Отказ сервера и неразобранный URI названы, а не оставлены пустым местом.
+  Future<void> _loadThumb() async {
+    if (!widget.access.has('read')) {
+      _apply(() => _thumbNote = widget.access.denial('read'));
+      return;
+    }
+    _apply(() => _thumbWaiting = true);
+    try {
+      final res = await widget.facade
+          .call('get_thumb', <String, Object?>{'id': widget.videoId});
+      _apply(() {
+        _thumbWaiting = false;
+        final Uint8List? bytes =
+            res['ok'] == true ? thumbBytesOf(res['data']) : null;
+        if (bytes != null) {
+          _thumbBytes = bytes;
+          _thumbNote = null;
+        } else {
+          final Object? reason = res['reason'];
+          _thumbNote = reason is String && reason.isNotEmpty
+              ? reason
+              : res['ok'] == true
+                  ? 'обложка не разобрана: ответ не data-URI картинки'
+                  : 'обложки нет';
+        }
+      });
+    } on ApiFailure catch (failure) {
+      _apply(() {
+        _thumbWaiting = false;
+        _thumbNote = 'обложка не прочитана: ${failure.reason}';
+      });
+    } catch (error) {
+      _apply(() {
+        _thumbWaiting = false;
+        _thumbNote = 'обложка не прочитана: $error';
+      });
+    }
+  }
+
+  /// Значения пометок из get_video в редактор - поля `detailMarksHtml` и
+  /// `detailFields` канона (app.js:3814-3833, 3871-3884).
+  void _marksFromData(Map<String, Object?> data) {
+    final Object? rating = data['user_rating'];
+    final int value = rating is num ? rating.toInt() : 0;
+    _rating = value < 0 ? 0 : (value > 5 ? 5 : value);
+    _ratingTouched = false;
+    _watched = data['watched_at'] != null;
+    _watchedTouched = false;
+    _tags.text = data['user_tags'] is String ? data['user_tags'] as String : '';
+    _notes.text = data['notes'] is String ? data['notes'] as String : '';
+  }
+
+  /// Звезда рейтинга: повторный клик по той же снимает оценку
+  /// (`bindStars` app.js:3835-3853).
+  void _pickRating(int star) {
+    setState(() {
+      _rating = _rating == star ? 0 : star;
+      _ratingTouched = true;
+    });
+  }
+
+  /// «Сохранить пометки» - `save_fields {ids, fields}` под правом mark
+  /// (канон `detailFields` шлёт только тронутые поля; пустые теги/заметка не
+  /// шлются - очистка ими не выражается, как и в браузере).
+  Future<void> _saveMarks() async {
+    if (!widget.access.has('mark')) {
+      _apply(() => _notice = widget.access.denial('mark'));
+      return;
+    }
+    final Map<String, Object?> fields = <String, Object?>{};
+    if (_ratingTouched) fields['user_rating'] = _rating;
+    if (_watchedTouched) fields['watched'] = _watched;
+    if (_tags.text.trim().isNotEmpty) fields['user_tags'] = _tags.text.trim();
+    if (_notes.text.trim().isNotEmpty) fields['notes'] = _notes.text.trim();
+    if (fields.isEmpty) {
+      _apply(() => _notice = 'Ничего не изменено');
+      return;
+    }
+    try {
+      final res = await widget.facade.call('save_fields', <String, Object?>{
+        'ids': <int>[widget.videoId],
+        'fields': fields,
+      });
+      final Object? refusal = res['error'];
+      if (refusal is String && refusal.isNotEmpty) {
+        _apply(() => _notice = refusal);
+        return;
+      }
+      _apply(() => _notice = 'Пометки сохранены');
+      await _load();
+      widget.onChanged?.call();
+    } on ApiFailure catch (failure) {
+      _apply(() => _notice = failure.reason);
+    } catch (error) {
+      _apply(() => _notice = 'пометки не записались: $error');
+    }
+  }
+
+  /// Снимок mesh после действия: кнопка и поле Mesh читают состояние
+  /// сервера (канон перечитывает карточку после запроса, app.js:3944).
+  Future<void> _refreshMesh() async {
+    if (!widget.access.has('read')) return;
+    try {
+      final res = await widget.facade.call('poll', <String, Object?>{'since': 0});
+      final Object? mesh = res['mesh'];
+      if (mesh is Map) {
+        _apply(() => _mesh = Map<String, Object?>.from(mesh));
+      }
+    } on ApiFailure catch (failure) {
+      _apply(() => _notice = 'состояние mesh не прочитано: ${failure.reason}');
+    } catch (error) {
+      _apply(() => _notice = 'состояние mesh не прочитано: $error');
+    }
+  }
+
+  /// «Запросить у участников» - `mesh_fetch_video {id}` под правом mesh.
+  Future<void> _meshRequest() async {
+    if (!widget.access.has('mesh')) {
+      _apply(() => _notice = widget.access.denial('mesh'));
+      return;
+    }
+    try {
+      final res = await widget.facade.call(
+          'mesh_fetch_video', <String, Object?>{'id': widget.videoId});
+      final Object? refusal = res['error'];
+      if (refusal is String && refusal.isNotEmpty) {
+        _apply(() => _notice = refusal);
+        return;
+      }
+      _apply(() => _notice = 'Запрос к участникам запущен');
+      await _refreshMesh();
+    } on ApiFailure catch (failure) {
+      _apply(() => _notice = failure.reason);
+    } catch (error) {
+      _apply(() => _notice = 'запрос не запустился: $error');
+    }
+  }
+
+  /// «Остановить запрос» - `mesh_fetch_stop` под правом mesh; `ok:false`
+  /// значит, что запрос уже не идёт, и это называется, а не молчит.
+  Future<void> _meshStop() async {
+    if (!widget.access.has('mesh')) {
+      _apply(() => _notice = widget.access.denial('mesh'));
+      return;
+    }
+    try {
+      final res = await widget.facade.call('mesh_fetch_stop', null);
+      final Object? refusal = res['error'];
+      if (refusal is String && refusal.isNotEmpty) {
+        _apply(() => _notice = refusal);
+        return;
+      }
+      _apply(() => _notice = res['ok'] == true
+          ? 'Запрос остановлен'
+          : 'Запрос уже не идёт');
+      await _refreshMesh();
+    } on ApiFailure catch (failure) {
+      _apply(() => _notice = failure.reason);
+    } catch (error) {
+      _apply(() => _notice = 'остановка не прошла: $error');
+    }
+  }
+
+  /// «Файл оказался не тем?» - отзыв mesh-копии: разрушительный диалог
+  /// (канон legalDialog над detail-overlay, app.js:3957-3977) и цель
+  /// `mesh_reject {id}` под правом mesh. Хеш уходит в стоп-лист, файл
+  /// удаляется, строка перечитывается и библиотека обновляется.
+  Future<void> _rejectMeshCopy() async {
+    if (!widget.access.has('mesh')) {
+      _apply(() => _notice = widget.access.denial('mesh'));
+      return;
+    }
+    final MeshFileInfo? info = _meshInfo;
+    if (info == null) {
+      _apply(() => _notice = 'Это не mesh-копия - отзывать нечего');
+      return;
+    }
+    final bool? confirmed = await _confirmReject(info);
+    if (confirmed != true) {
+      _apply(() => _notice = 'Отзыв файла отменён');
+      return;
+    }
+    try {
+      final res = await widget.facade
+          .call('mesh_reject', <String, Object?>{'id': widget.videoId});
+      final Object? refusal = res['error'];
+      if (refusal is String && refusal.isNotEmpty) {
+        _apply(() => _notice = refusal);
+        return;
+      }
+      _apply(() => _notice = res['removed'] == true
+          ? 'Отозвано: хеш в стоп-листе, файл удалён'
+          : 'Отозвано, но файл удалить не удалось (см. журнал)');
+      await _load();
+      widget.onChanged?.call();
+    } on ApiFailure catch (failure) {
+      _apply(() => _notice = failure.reason);
+    } catch (error) {
+      _apply(() => _notice = 'отзыв не прошёл: $error');
+    }
+  }
+
+  /// Подтверждение отзыва - второй диалог поверх карточки (стек §3.8:
+  /// канон открывает legalDialog над detail-overlay): галка не нужна, но вход
+  /// на «Отклонить» и Escape возвращают отказ.
+  Future<bool?> _confirmReject(MeshFileInfo info) {
+    final String path =
+        info.file['path'] is String ? info.file['path'] as String : '';
+    return showDialog<bool>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть подтверждение отзыва',
+      requestFocus: false,
+      routeSettings: const RouteSettings(name: 'mesh-reject-confirm'),
+      builder: (BuildContext dialogContext) => DialogScaffold(
+        title: 'Отозвать mesh-копию?',
+        exitName: 'decline',
+        showExitIcon: false,
+        onExit: () => Navigator.of(dialogContext).pop(false),
+        body: (BuildContext context, DialogTrap trap) => <Widget>[
+          Text('Отозвать этот файл?\n\n'
+              '• его хеш уйдёт в стоп-лист - манифесты с ним программа '
+              'больше не примет;\n'
+              '• сам файл удаляется с диска;\n'
+              '• строка станет «упавшей» - «Повторить» пойдёт с площадки.\n\n'
+              'Файл: ${path.isEmpty ? 'путь не назван' : path}'),
+        ],
+        actions: (BuildContext context, DialogTrap trap) => <Widget>[
+          TextButton(
+            focusNode: trap.node('cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Отклонить'),
+          ),
+          FilledButton(
+            focusNode: trap.node('accept'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Подтверждаю: отозвать файл'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// «К очереди» - канон `switchTab("queue")`: карточка закрывается, вкладку
+  /// переключает окно (колбэк); без колбэка переход назван отказом.
+  void _openQueue() {
+    Navigator.of(context).pop();
+    final VoidCallback? open = widget.onOpenQueue;
+    if (open == null) return;
+    open();
+  }
+
   void _close() => Navigator.of(context).pop();
 
   Widget _actions(BuildContext context) {
@@ -690,6 +1128,11 @@ class VideoCardDialogState extends State<VideoCardDialog> {
         onPressed: _download,
         child: Text(kCardActions.first.label),
       ),
+      if (_queueVisible) TextButton(
+        focusNode: _queueNode,
+        onPressed: _openQueue,
+        child: const Text('К очереди'),
+      ),
       if (_playVisible) TextButton(
         focusNode: _playNode,
         onPressed: _openPlayer,
@@ -699,6 +1142,17 @@ class VideoCardDialogState extends State<VideoCardDialog> {
         focusNode: _folderNode,
         onPressed: _openFolder,
         child: const Text('Открыть папку'),
+      ),
+      if (_meshActionVisible)
+        TextButton(
+          focusNode: _meshRunning ? _meshStopNode : _meshRequestNode,
+          onPressed: _meshRunning ? _meshStop : _meshRequest,
+          child: Text(_meshRunning ? 'Остановить запрос' : 'Запросить у участников'),
+        ),
+      if (_rejectVisible) TextButton(
+        focusNode: _rejectNode,
+        onPressed: _rejectMeshCopy,
+        child: const Text('Файл оказался не тем?'),
       ),
       if (_sourceVisible) OutlinedButton(
         focusNode: _sourceNode,

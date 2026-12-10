@@ -278,6 +278,71 @@ def hitomi_list_target(url) -> tuple[str, str, str] | None:
     return _hitomi_list_path(urlparse(str(url or "")).path or "")
 
 
+# HentaiChan (hentaichan.cc): SSR Next.js без своего API - адаптер читает
+# HTML/RSC по ключам данных (app/sources.py). UUID-пространства видео и
+# картинок не разделены, поэтому remote_id медиа-поста несёт тип:
+# "video:<uuid>" / "image:<uuid>".
+_HENTAICHAN_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE)
+# Роль канала -> сегмент каталога площадки (/catalog/authors|translators).
+_HENTAICHAN_CHANNEL_ROLES = {"author": "authors", "translator": "translators"}
+
+
+def hentaichan_uuid(value) -> str | None:
+    """UUID hentaichan (видео/картинка) или None: форма проверяется."""
+    text = to_text(value)
+    return text if text and _HENTAICHAN_UUID_RE.match(text) else None
+
+
+def hentaichan_media_id(kind, value) -> str | None:
+    """Составной remote_id медиа-поста: "video:<uuid>" / "image:<uuid>".
+
+    Тип обязателен: id видео и картинки - независимые UUID-пространства,
+    и голый uuid не говорит, какую страницу открывать.
+    """
+    kind = to_text(kind)
+    value = to_text(value)
+    if kind not in ("video", "image") or not value:
+        return None
+    return f"{kind}:{value}"
+
+
+def split_hentaichan_media_id(remote_id) -> tuple[str, str] | None:
+    """Обратный разбор "<video|image>:<uuid>" (None - не медиа-пост)."""
+    kind, sep, value = str(remote_id or "").partition(":")
+    if not sep or kind not in ("video", "image") or not value:
+        return None
+    return kind, value
+
+
+def hentaichan_channel_id(role, slug) -> str | None:
+    """Составной id канала: "author:<slug>" / "translator:<slug>"."""
+    role = to_text(role)
+    slug = to_text(slug)
+    if role not in _HENTAICHAN_CHANNEL_ROLES or not slug:
+        return None
+    return f"{role}:{slug}"
+
+
+def split_hentaichan_channel_id(remote_id) -> tuple[str, str] | None:
+    """Обратный разбор "<author|translator>:<slug>" -> (роль, slug)."""
+    role, sep, slug = str(remote_id or "").partition(":")
+    if not sep or role not in _HENTAICHAN_CHANNEL_ROLES or not slug:
+        return None
+    return role, slug
+
+
+def hentaichan_channel_url(role, slug) -> str | None:
+    """Канонический URL канала: /catalog/<authors|translators>/<slug>."""
+    parts = split_hentaichan_channel_id(hentaichan_channel_id(role, slug))
+    if not parts:
+        return None
+    role, slug = parts
+    return (f"https://hentaichan.cc/catalog/"
+            f"{_HENTAICHAN_CHANNEL_ROLES[role]}/{quote(slug, safe='')}")
+
+
 def video_key(platform: str, remote_id: str) -> str:
     """Стабильный ключ записи: «youtube:dQw4w9WgXcQ»."""
     return f"{platform}:{remote_id}"
@@ -352,6 +417,20 @@ def channel_ref(info: dict, platform: str = PLATFORM) -> dict | None:
         return {"platform": platform, "remote_id": hitomi_channel_id(name),
                 "title": to_text(info.get("channel")) or name,
                 "handle": name, "url": hitomi_channel_url(name),
+                "fallback": False}
+    if platform == "hentaichan":
+        # HentaiChan: канал - автор/переводчик, id составной
+        # "author:<slug>"/"translator:<slug>"; без него title-фолбэк
+        # создавал бы канал-призрак - честно None.
+        parts = split_hentaichan_channel_id(info.get("channel_id"))
+        if not parts:
+            return None
+        role, slug = parts
+        return {"platform": platform,
+                "remote_id": hentaichan_channel_id(role, slug),
+                "title": to_text(info.get("channel")) or slug,
+                "handle": slug,
+                "url": hentaichan_channel_url(role, slug),
                 "fallback": False}
     channel_id = to_text(info.get("channel_id"))
     if channel_id and _CHANNEL_ID_RE.match(channel_id):
@@ -486,6 +565,14 @@ def video_url(platform: str, remote_id: str) -> str | None:
         if not gallery_id:
             return None
         return f"https://hitomi.la/galleries/{gallery_id}.html"
+    if platform == "hentaichan":
+        # remote_id медиа-поста несёт тип: video:<uuid> / image:<uuid>.
+        parts = split_hentaichan_media_id(remote_id)
+        if not parts:
+            return None
+        kind, value = parts
+        segment = "videos" if kind == "video" else "images"
+        return f"https://hentaichan.cc/{segment}/{quote(value, safe='')}"
     return f"https://www.youtube.com/watch?v={remote_id}"
 
 
@@ -640,6 +727,8 @@ def classify_url(url: str) -> dict:
         return _classify_kemono(parsed, query, result)
     if platform == "hitomi":
         return _classify_hitomi(parsed, query, result)
+    if platform == "hentaichan":
+        return _classify_hentaichan(parsed, query, result)
 
     playlist_id = (query.get("list") or [None])[0]
     if playlist_id and _PLAYLIST_ID_RE.match(str(playlist_id)):
@@ -786,4 +875,63 @@ def _classify_hitomi(parsed, query: dict, result: dict) -> dict:
         else:
             result["tag"] = name
             result["kind"] = "tag"
+    return result
+
+
+def _classify_hentaichan(parsed, query: dict, result: dict) -> dict:
+    """HentaiChan-правила классификации (HTML/RSC, своего API нет).
+
+    Формы URL:
+      /videos/<uuid>  - видео-пост (video_id "video:<uuid>");
+      /images/<uuid>  - картинка-пост (video_id "image:<uuid>": те же UUID,
+                        что у видео, поэтому тип обязателен), /images/<tag> -
+                        каталог тега;
+      /manga/<slug>   - серия (playlist);
+      /read/<slug>    - читалка: classify знает её как видео, но адаптер её
+                        НЕ запрашивает (robots.txt запрещает /read/*);
+      /catalog/tags/<slug> - тег, /catalog/authors|translators/<slug> -
+                        каналы, /catalog/series|type/... и /catalog?q= -
+                        честный unknown (не документированная цель добавления).
+    """
+    path = parsed.path or ""
+    match = re.match(r"^/videos/([^/?#]+)", path)
+    if match:
+        value = hentaichan_uuid(match.group(1))
+        if value:
+            result["video_id"] = hentaichan_media_id("video", value)
+            result["kind"] = "video"
+        return result
+    match = re.match(r"^/images/([^/?#]+)", path)
+    if match:
+        segment = unquote(match.group(1))
+        value = hentaichan_uuid(segment)
+        if value:
+            result["video_id"] = hentaichan_media_id("image", value)
+            result["kind"] = "video"
+        else:
+            result["tag"] = segment
+            result["kind"] = "tag"
+        return result
+    match = re.match(r"^/manga/([^/?#]+)", path)
+    if match:
+        result["playlist_id"] = unquote(match.group(1))
+        result["kind"] = "playlist"
+        return result
+    match = re.match(r"^/read/([^/?#]+)", path)
+    if match:
+        result["video_id"] = unquote(match.group(1))
+        result["kind"] = "video"
+        return result
+    match = re.match(r"^/catalog/(tags|authors|translators)/([^/?#]+)", path)
+    if match:
+        section, slug = match.group(1), unquote(match.group(2))
+        if section == "tags":
+            result["tag"] = slug
+            result["kind"] = "tag"
+        else:
+            role = "author" if section == "authors" else "translator"
+            result["handle"] = slug
+            result["channel_id"] = hentaichan_channel_id(role, slug)
+            result["kind"] = "channel"
+        return result
     return result

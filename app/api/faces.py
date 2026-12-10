@@ -2,9 +2,10 @@
 
 Методы - тонкие обёртки над app/faces_cluster.py и чтением таблиц v17:
 модуль не ходит в сеть и не отдаёт наружу пути файлов (кропы уходят
-только содержимым data-URI). Согласие и включение распознавания - этап
-Ф8, индексация - воркер: обе вещи названы отказом в faces_status, а не
-выдуманы.
+только содержимым data-URI). Ф8: согласие на биометрию (biometrics_ok) и
+включение/выключение распознавания; включение - только у машины сервера,
+выключение и удаление данных доступны удалённо. Индексация - воркер: он
+не построен, и faces_status называет это честно, а не выдумывает прогон.
 """
 
 from __future__ import annotations
@@ -15,8 +16,10 @@ from collections.abc import Iterable
 from .. import faces as faces_mod
 from .. import faces_cluster
 from .. import faces_index
+from .. import i18n as i18n_mod
 from .. import legal as legal_mod
 from .. import platforms as platforms_mod
+from ..http import context as serve_context
 from ..paths import profile_dir
 
 # Что человек вводит для необратимого стирания всех лиц.
@@ -133,11 +136,14 @@ class FacesMixin:
     # ------------------------------------------------------------------ #
 
     def faces_status(self) -> dict:
-        """Состояние лицевого домена: модели, ffmpeg, счётчики, прогон.
+        """Состояние лицевого домена: согласие, включение, модели, счётчики.
 
-        enabled/consent честно false: включение и согласие biometrics_ok -
-        этап Ф8. running false: воркера индексации пока нет. Отсутствие
-        моделей или ffmpeg не ошибка чтения - это поля статуса.
+        enabled/consent - настоящие факты: переключатель и дата согласия
+        лежат в app/legal.py (biometrics_ok пишется один раз явным
+        действием, faces_enabled - только через faces_enable после него).
+        running false честно: воркера индексации пока нет, и
+        running_reason это называет. Отсутствие моделей или ffmpeg не
+        ошибка чтения - это поля статуса.
         """
         models = _models_dir()
         model_present = all(
@@ -150,11 +156,21 @@ class FacesMixin:
             "AS unassigned, "
             "(SELECT COUNT(DISTINCT video_id) FROM faces) AS videos"
         ).fetchone()
+        facts = legal_mod.state()
+        consent_at = str(facts.get("biometrics_ok") or "")
+        enabled = bool(facts.get("faces_enabled"))
+        if not consent_at:
+            reason = "нужно согласие на биометрию"
+        elif not enabled:
+            reason = "распознавание лиц выключено"
+        else:
+            reason = ""
         return {
             "ok": True,
-            "enabled": False,
-            "consent": False,
-            "consent_note": "не настроено",
+            "enabled": enabled,
+            "consent": bool(consent_at),
+            "consent_at": consent_at,
+            "consent_note": consent_at or "не настроено",
             "model_present": bool(model_present),
             "ffmpeg": bool(faces_index.find_ffmpeg()),
             "counts": {"persons": int(row["persons"]),
@@ -162,9 +178,57 @@ class FacesMixin:
                        "unassigned": int(row["unassigned"]),
                        "videos": int(row["videos"])},
             "running": False,
-            "reason": "не построено: этап Ф8 (согласие и включение)",
+            "reason": reason,
             "running_reason": "не построено: воркер индексации лиц",
         }
+
+    def faces_enable(self, request=None) -> dict:
+        """Включить распознавание лиц: только у машины сервера и с согласием.
+
+        Биометрия - особая категория, поэтому включение решает человек у
+        сервера - тот же гейт, что у согласия «что уходит наружу» и кода
+        привязки (app/http/context.py: процесс сервера или HTTP с loopback
+        этой машины и правом server_config), а не удалённый клиент с любым
+        правом. Согласие само не появляется: без biometrics_ok - отказ с
+        названной причиной, а явный флаг человека из диалога
+        (`biometrics: true`) фиксирует дату через app/legal.py - один раз,
+        повтор её не откатывает. Выключение и удаление данных удалённо
+        разрешены (faces_disable, person_delete, faces_wipe_all).
+        """
+        request = request or {}
+        if not serve_context.server_side():
+            return {"ok": False, "code": "window",
+                    "error": i18n_mod.t("faces.denied.remote", "ru")}
+        consent_at = str(legal_mod.state().get("biometrics_ok") or "")
+        explicit = bool(request.get("biometrics") or request.get("biometrics_ok")
+                        or request.get("consent"))
+        if not consent_at and not explicit:
+            return {"ok": False, "need_consent": True, "consent": False,
+                    "error": i18n_mod.t("faces.denied.consent", "ru")}
+        if not consent_at:
+            # Явное действие человека из диалога - единственный путь
+            # появления даты; legal.accept пишет её один раз.
+            consent_at = str(legal_mod.accept(
+                biometrics=True).get("biometrics_ok") or "")
+        legal_mod.set_faces_enabled(True)
+        self._log(f"Распознавание лиц включено (согласие на биометрию "
+                  f"{consent_at})")
+        return {"ok": True, "enabled": True, "consent": True,
+                "consent_at": consent_at}
+
+    def faces_disable(self, request=None) -> dict:
+        """Выключить распознавание лиц, НЕ удаляя данные.
+
+        Доступно и удалённому клиенту (право sources): выключение только
+        останавливает использование. Лица, эмбеддинги, кропы и дата
+        согласия остаются; удалить их можно по человеку (person_delete)
+        или все сразу (faces_wipe_all).
+        """
+        facts = legal_mod.set_faces_enabled(False)
+        self._log("Распознавание лиц выключено: данные сохранены")
+        return {"ok": True, "enabled": False,
+                "consent": bool(facts.get("biometrics_ok")),
+                "consent_at": str(facts.get("biometrics_ok") or "")}
 
     def people_list(self, request=None) -> dict:
         """Люди с числом лиц и флагом взрослости (обложку отдаёт кроп).

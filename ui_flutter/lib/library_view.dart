@@ -15,9 +15,10 @@
 /// traversal, Enter открывает карточку, Ctrl+Enter открывает плеер, Space
 /// переключает выбор - тот же канон, что `bindGridItems` в
 /// ui_src/app.js:3400-3435 и строка клавиатуры в docs/DESIGN-UI.md §733).
-/// Home/End (первая/последняя строка окна прокрутки) на этом шаге не
-/// построены: названный разрыв, ложится на волну W3 вместе с roving-обходом
-/// грид-ролей. Клик одинарный открывает карточку, двойной - плеер: Flutter
+/// Home/End ведут на первую/последнюю строку окна прокрутки (канон
+/// bindGridItems app.js:7231-7237), ↑↓ - default traversal. Roving tabindex и
+/// грид-роли канона не перенесены: каждая строка - точка Tab, это названо
+/// расхождением формы. Клик одинарный открывает карточку, двойной - плеер: Flutter
 /// различает их жестом двойного нажатия (задержка по умолчанию 300 мс),
 /// браузер держит 240 мс вручную (app.js:3410) - расхождение названо, а не
 /// подменяется числом.
@@ -176,6 +177,7 @@ class LibraryHome extends StatefulWidget {
     this.opener,
     this.media,
     this.engineFactory,
+    this.onOpenQueue,
   });
 
   final Facade facade;
@@ -197,6 +199,12 @@ class LibraryHome extends StatefulWidget {
 
   /// Фабрика движка плеера; `null` - нативный mpv. Тест подменяет её фейком.
   final PlayerEngineFactory? engineFactory;
+
+  /// Переход на вкладку «Очередь» (канон `switchTab("queue")` после постановки
+  /// в очередь и цель «К очереди» карточки): вкладки окна живут выше
+  /// библиотеки, поэтому действие передаётся колбэком; `null` - переход
+  /// назвать нечем, и сводка остаётся на месте.
+  final VoidCallback? onOpenQueue;
 
   @override
   State<LibraryHome> createState() => _LibraryHomeState();
@@ -259,10 +267,19 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// диалога после pop (§3.8, dialogLeave в ui_src/app.js:4810).
   final Map<String, FocusNode> _barNodes = <String, FocusNode>{};
 
-  // Один диалог карточки: повторное открытие называется, а не складывает
-  // стек (стек диалогов с N вложенными карточками - волна W3).
-  bool _cardOpen = false;
-  int? _openRowId;
+  // Стек диалогов карточек: каждая карточка - свой маршрут, закрытие
+  // возвращает к предыдущей (канон ведёт стек оверлеев по hidden,
+  // ui_src/app.js:4825-4831). Счётчик, а не флаг: N вложенных карточек
+  // не схлопываются в одну.
+  int _cardOpen = 0;
+
+  /// Строки, чьи карточки сейчас в стеке: их узлы фокуса не снимаются, пока
+  /// диалог жив (инициатор обязан дожить до закрытия, §3.8).
+  final List<int> _openRowIds = <int>[];
+
+  /// Снимок mesh из poll (app/api/core.py: poll -> mesh): состояние запроса
+  /// для строки карточки. Отсутствие поля оставляет прежний снимок (§8).
+  Map<String, Object?>? _mesh;
 
   /// Узлы фокуса строк: возврат фокуса на инициатора после закрытия
   /// карточки (§3.8, `dialogLeave` в ui_src/app.js). Узлы принадлежат
@@ -314,6 +331,11 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// шага 4 для ряда рейтинга).
   final Map<int, FocusNode> _playNodes = <int, FocusNode>{};
 
+  /// Прокрутка списка строк: Home/End канона (bindGridItems app.js:7231-7237)
+  /// ведут на первую/последнюю строку окна, и край нужно сначала показать -
+  /// виртуализированный ListView строит только видимые строки.
+  final ScrollController _listScroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -335,6 +357,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   void dispose() {
     _poll?.cancel();
     _thumbTimer?.cancel();
+    _listScroll.dispose();
     for (final FocusNode node in _rowNodes.values) {
       node.dispose();
     }
@@ -443,13 +466,13 @@ class _LibraryHomeState extends State<LibraryHome> {
         ? (row['id'] as num).toInt()
         : null).toSet();
     for (final id in _rowNodes.keys.toList()) {
-      if (live.contains(id) || id == _openRowId) continue;
+      if (live.contains(id) || _openRowIds.contains(id)) continue;
       _rowNodes.remove(id)?.dispose();
     }
     // Play-кнопки плиток живут теми же id: узел исчезнувшей строки снимается,
     // иначе фокус уходил бы в disposed узел (тот же факт прогона шага 3).
     for (final id in _playNodes.keys.toList()) {
-      if (live.contains(id) || id == _openRowId) continue;
+      if (live.contains(id) || _openRowIds.contains(id)) continue;
       _playNodes.remove(id)?.dispose();
     }
   }
@@ -458,10 +481,11 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// tabindex в `renderGridRows` (ui_src/app.js держит tabindex="0" на одной
   /// строке). Различие формы названо: в CSS обход строк ведёт ↑↓ и roving
   /// tabindex (Tab уходит из грида), здесь каждая строка в обходе Tab, а ↑↓
-  /// работают default traversal-ом; грид ячеек построен на шаге 4, а roving
-  /// обход и грид-роли (`role="gridcell"`) ложатся на волну W3.
+  /// работают default traversal-ом; roving tabindex и грид-роли
+  /// (`role="gridcell"`) не перенесены - Semantics Flutter читает строку одним
+  /// узлом, форма названа расхождением.
   void _rovingFocus() {
-    if (_cardOpen || _focusedId != null || _rows.isEmpty) return;
+    if (_cardOpen > 0 || _focusedId != null || _rows.isEmpty) return;
     final first = _rows.first;
     if (first['id'] is! num) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -550,6 +574,9 @@ class _LibraryHomeState extends State<LibraryHome> {
     try {
       final res = await widget.facade.call('list_videos', <String, Object?>{
         'scope': _scope,
+        // Взрослое - только на своей вкладке (P2, канон ensureRange
+        // app.js:3349): общий список не зависит от вкладки 18+.
+        'exclude_adult': true,
         'offset': 0, 'limit': kPageLimit, 'order': _orderArg(),
       });
       final refusal = _refusalOf(res);
@@ -582,6 +609,8 @@ class _LibraryHomeState extends State<LibraryHome> {
     try {
       final res = await widget.facade.call('list_videos', <String, Object?>{
         'scope': _scope,
+        // Взрослое - только на своей вкладке (P2, канон app.js:3349).
+        'exclude_adult': true,
         'offset': offset, 'limit': kPageLimit, 'order': _orderArg(),
       });
       final refusal = _refusalOf(res);
@@ -774,6 +803,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           tree is Map ? Map<String, Object?>.from(tree) : null;
       final bool hasScan = res.containsKey('scan');
       final Object? scan = res['scan'];
+      final Object? mesh = res['mesh'];
       setState(() {
         _journal = logs.isEmpty ? 'журнал пуст' : logs.last;
         // Дерево приходит тем же снимком (app/api/core.py: poll -> tree);
@@ -785,6 +815,9 @@ class _LibraryHomeState extends State<LibraryHome> {
         if (hasScan) {
           _scan = scan is Map ? Map<String, Object?>.from(scan) : null;
         }
+        // Mesh-запрос строки (канон state.mesh): карточка называет его ход,
+        // отсутствие поля оставляет прочитанное.
+        if (mesh is Map) _mesh = Map<String, Object?>.from(mesh);
       });
       if (snapshot != null) _syncLibrariesFromTree(snapshot);
     } catch (error) {
@@ -1129,9 +1162,10 @@ class _LibraryHomeState extends State<LibraryHome> {
   bool _controlDown = false;
 
   /// Клавиатура строки - канон `bindGridItems` и docs/DESIGN-UI.md §733:
-  /// Enter - карточка, Ctrl+Enter - плеер, Space - выбор. Стрелки и Tab
-  /// возвращаются `ignored` и ведёт их default traversal по строкам
-  /// (Home/End не построены - названный разрыв в шапке модуля).
+  /// Enter - карточка, Ctrl+Enter - плеер, Space - выбор, Home/End - первая/
+  /// последняя строка окна (app.js:7231-7237; край сначала прокручивается -
+  /// ListView строит только видимое). Стрелки и Tab возвращаются `ignored` и
+  /// ведёт их default traversal по строкам.
   KeyEventResult _handleRowKey(Map<String, Object?> row, int id, KeyEvent event) {
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.controlLeft || key == LogicalKeyboardKey.controlRight) {
@@ -1139,6 +1173,10 @@ class _LibraryHomeState extends State<LibraryHome> {
       return KeyEventResult.ignored;
     }
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.home || key == LogicalKeyboardKey.end) {
+      _focusEdgeRow(toEnd: key == LogicalKeyboardKey.end);
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.space) {
       _toggleSelected(id);
       return KeyEventResult.handled;
@@ -1152,6 +1190,25 @@ class _LibraryHomeState extends State<LibraryHome> {
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  /// Home/End: край списка сначала показывается (jumpTo края), затем строка
+  /// края получает фокус после кадра - ListView строит её только когда она в
+  /// окне. Пустой список и нечисловой id края ничего не делают.
+  void _focusEdgeRow({required bool toEnd}) {
+    if (_rows.isEmpty) return;
+    final Map<String, Object?> edge = toEnd ? _rows.last : _rows.first;
+    final Object? rawId = edge['id'];
+    if (rawId is! num) return;
+    final int edgeId = rawId.toInt();
+    if (_listScroll.hasClients) {
+      _listScroll.jumpTo(
+          toEnd ? _listScroll.position.maxScrollExtent : 0);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final FocusNode? node = _rowNodes[edgeId];
+      if (node != null && node.parent != null) node.requestFocus();
+    });
   }
 
   /// Space/чекбокс: выбор строки, карточку не открывает (тот же
@@ -1176,7 +1233,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// Галка «выбрать всё» канона (`#sel-all` change app.js:7282-7289 ведёт
   /// все отрисованные строки окна прокрутки). Здесь - все загруженные
   /// строки: виртуальное окно браузера отмечает отрисованные, форма
-  /// названа расхождением (roving грид-ролей ложится на W3).
+  /// названа расхождением (roving грид-ролей канона не перенесён).
   void _selectAll(bool on) {
     setState(() {
       // Все строки с числовым id; id 0 - честный id (фикстуры тестов и
@@ -1214,7 +1271,8 @@ class _LibraryHomeState extends State<LibraryHome> {
     while (offset < loaded) {
       try {
         final Map<String, Object?> res = await widget.facade.call('list_videos',
-            <String, Object?>{'scope': _scope, 'offset': offset,
+            <String, Object?>{'scope': _scope, 'exclude_adult': true,
+              'offset': offset,
               'limit': kPageLimit, 'order': _orderArg()});
         final String? refusal = _refusalOf(res);
         if (refusal != null) {
@@ -1241,13 +1299,12 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// `downloadSelection` app.js:1562-1577: бэкенд ставит queued списком id и
   /// запускает однопоточную очередь - параллельных запросов площадке не
   /// появляется). Хранилища нет - отказ текстом канона + названный переход
-  /// к настройкам (браузер идёт на вкладку Настройки, здесь она заглушка
-  /// W3). Сводка канона «В очередь: N из M · пропущено: причины» - причины
-  /// приходят из бэка (`reasons` app/gui.py), UI их не угадывает. Выделение
-  /// после выкачки снимается (`renderGrid(true)` app.js:1576) и статусы
-  /// перечитываются; переход на вкладку очереди не построен (панель
-  /// очереди - следующий шаг W2), сводка показана на месте - названо
-  /// расхождением.
+  /// к настройкам. Сводка канона «В очередь: N из M · пропущено: причины» -
+  /// причины приходят из бэка (`reasons` app/gui.py), UI их не угадывает.
+  /// Выделение после выкачки снимается (`renderGrid(true)` app.js:1576) и
+  /// статусы перечитываются; переход на вкладку очереди - тот же канон
+  /// `switchTab("queue")`, он идёт колбэком окна (без колбэка - панель одна,
+  /// и сводка остаётся на месте).
   Future<void> _downloadSelected() async {
     if (_selected.isEmpty) {
       setState(() => _notice = kNoSelectionText);
@@ -1272,6 +1329,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       _selected.clear();
     });
     await _reloadLoadedPages();
+    widget.onOpenQueue?.call();
   }
 
   /// Диалоги группы (§3.8 через `DialogScaffold`): барьер - --veil темы из
@@ -1429,19 +1487,16 @@ class _LibraryHomeState extends State<LibraryHome> {
         autoVerify ? 'verify' : 'dedupe');
   }
 
-  /// Одиночный клик/Enter: карточка строки (диалог §3.8). Двойной жест -
-  /// плеер, одинарный не открывается, пока жест не различён (задержка
-  /// двойного нажатия по умолчанию 300 мс против 240 мс в ui_src/app.js:3410 -
-  /// расхождение названо).
+  /// Одиночный клик/Enter: карточка строки (диалог §3.8). Карточки
+  /// складываются стеком маршрутов: вложенная карточка лежит поверх, закрытие
+  /// возвращает к предыдущей (канон ведёт стек оверлеев, app.js:4825-4831).
+  /// Двойной жест - плеер, одинарный не открывается, пока жест не различён
+  /// (задержка двойного нажатия по умолчанию 300 мс против 240 мс в
+  /// ui_src/app.js:3410 - расхождение названо).
   Future<void> _openCard(Map<String, Object?> row, int id, FocusNode opener) async {
-    if (_cardOpen) {
-      setState(() => _notice = 'карточка уже открыта: повторное открытие '
-          'игнорируется (стек диалогов - волна W3)');
-      return;
-    }
     setState(() {
-      _cardOpen = true;
-      _openRowId = id;
+      _cardOpen += 1;
+      _openRowIds.add(id);
     });
     final VideoCardOutcome? outcome = await showDialog<VideoCardOutcome>(
       context: context,
@@ -1471,11 +1526,15 @@ class _LibraryHomeState extends State<LibraryHome> {
         access: _access ?? Access(refusal: 'права не прочитаны - цель не '
             'подписана'),
         opener: widget.opener ?? const BrowserOpener(),
+        mesh: _mesh,
+        meshEnabled: widget.settings['mesh_enabled'] == true,
+        onOpenQueue: widget.onOpenQueue,
+        onChanged: _reloadLoadedPages,
       ),
     );
     setState(() {
-      _cardOpen = false;
-      _openRowId = null;
+      _cardOpen -= 1;
+      _openRowIds.remove(id);
     });
     if (outcome == VideoCardOutcome.play) {
       // Карточка закрыта (её pop случился выше), маршрут плеера - отдельный:
@@ -1658,7 +1717,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       // Чекбокс строки не отдельная точка Tab: канон обходит input
       // (`.row-check` без tabindex-точки в roving-обходе грида), выбор ведётся
       // Space на строке и кликом чекбокса - названо решением шага 4 и
-      // расхождением формы (roving ложится на W3).
+      // расхождением формы (roving tabindex канона не перенесён).
       descendantsAreFocusable: false,
       onKeyEvent: (FocusNode node, KeyEvent event) => _handleRowKey(row, id, event),
       onFocusChange: (bool hasFocus) => setState(() => _focusedId = hasFocus
@@ -1799,7 +1858,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// только порядок обхода), направление передаётся текстом подписи -
   /// названо расхождением. Форма канона - CSS grid с горизонтальным скроллом
   /// `--list-w`, здесь flex по доступной ширине с весами канонных px-ширин:
-  /// расхождение названо, скролл и грид-роли ложатся на волну W3.
+  /// расхождение названо, скролл и грид-роли канона не перенесены.
   Widget _buildHeader(BuildContext context, double availableWidth) {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
@@ -2073,6 +2132,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                             return _buildTiles(context, constraints.maxWidth);
                           }
                           return ListView.builder(
+                            controller: _listScroll,
                             itemCount: _rows.length + (more ? 1 : 0),
                             itemExtent: rowHeight(fontPxOf(context)),
                             itemBuilder: (BuildContext context, int index) {

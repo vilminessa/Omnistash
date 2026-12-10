@@ -147,7 +147,7 @@ class TestPlatformRegistry(unittest.TestCase):
         self.assertFalse(platforms.is_adult("нет-такой"))
         self.assertEqual(platforms.adult_ids(),
                          ("pornhub", "kemono", "coomer", "pawchive",
-                          "hitomi"))
+                          "hitomi", "hentaichan"))
 
 
 class TestClassifyVk(unittest.TestCase):
@@ -355,6 +355,95 @@ class TestClassifyHitomi(unittest.TestCase):
         self.assertFalse(ref["fallback"])
         # Без составного id - None, а не канал-призрак из заголовка.
         self.assertIsNone(channel_ref({"channel": "Some Artist"}, "hitomi"))
+
+
+class TestClassifyHentaiChan(unittest.TestCase):
+    """HentaiChan: медиа-посты, серия, читалка, каталоги и тип в remote_id."""
+
+    VIDEO = "01d1664b-4d93-48db-a555-c8262a2a38ee"
+    IMAGE = "0005a63f-c13a-47af-9a47-3ca624c35177"
+
+    def test_video_post(self):
+        info = classify_url(f"https://hentaichan.cc/videos/{self.VIDEO}")
+        self.assertEqual(info["platform"], "hentaichan")
+        self.assertEqual(info["kind"], "video")
+        # Тип в remote_id: UUID видео и картинки - независимые пространства.
+        self.assertEqual(info["video_id"], f"video:{self.VIDEO}")
+
+    def test_image_post_and_image_tag(self):
+        info = classify_url(f"https://hentaichan.cc/images/{self.IMAGE}")
+        self.assertEqual(info["platform"], "hentaichan")
+        self.assertEqual(info["kind"], "video")
+        self.assertEqual(info["video_id"], f"image:{self.IMAGE}")
+        tag = classify_url("https://hentaichan.cc/images/big-breasts")
+        self.assertEqual(tag["kind"], "tag")
+        self.assertEqual(tag["tag"], "big-breasts")
+
+    def test_manga_is_playlist(self):
+        info = classify_url("https://hentaichan.cc/manga/-10")
+        self.assertEqual(info["kind"], "playlist")
+        self.assertEqual(info["playlist_id"], "-10")
+
+    def test_reader_is_video_but_never_fetched(self):
+        # classify знает читалку как видео; запрет запроса держит sources
+        # (robots.txt: Disallow /read/*).
+        info = classify_url("https://hentaichan.cc/read/-10")
+        self.assertEqual(info["kind"], "video")
+        self.assertEqual(info["video_id"], "-10")
+
+    def test_catalogs(self):
+        tags = classify_url("https://hentaichan.cc/catalog/tags/ahegao")
+        self.assertEqual(tags["kind"], "tag")
+        self.assertEqual(tags["tag"], "ahegao")
+        for section, role in (("authors", "author"),
+                              ("translators", "translator")):
+            info = classify_url(f"https://hentaichan.cc/catalog/{section}/x")
+            self.assertEqual(info["kind"], "channel", section)
+            self.assertEqual(info["handle"], "x", section)
+            self.assertEqual(info["channel_id"], f"{role}:x", section)
+
+    def test_search_sections_and_profile_are_unknown(self):
+        # Не документированные цели добавления: честный unknown, не догадка.
+        for url in ("https://hentaichan.cc/catalog?q=test&page=2",
+                    "https://hentaichan.cc/catalog/series/x",
+                    "https://hentaichan.cc/catalog/type/manga",
+                    f"https://hentaichan.cc/profile/{self.VIDEO}"):
+            self.assertEqual(classify_url(url)["kind"], "unknown", url)
+
+    def test_video_url_by_type_prefix(self):
+        from app.metadata import video_url
+        self.assertEqual(video_url("hentaichan", f"video:{self.VIDEO}"),
+                         f"https://hentaichan.cc/videos/{self.VIDEO}")
+        self.assertEqual(video_url("hentaichan", f"image:{self.IMAGE}"),
+                         f"https://hentaichan.cc/images/{self.IMAGE}")
+        # Без типа - честно None, а не youtube-шаблон.
+        self.assertIsNone(video_url("hentaichan", self.VIDEO))
+
+    def test_channel_helpers(self):
+        from app.metadata import (hentaichan_channel_id,
+                                  hentaichan_channel_url,
+                                  split_hentaichan_channel_id)
+        self.assertEqual(hentaichan_channel_id("author", "x"), "author:x")
+        self.assertEqual(hentaichan_channel_id("translator", "499"),
+                         "translator:499")
+        self.assertIsNone(hentaichan_channel_id("user", "x"))
+        self.assertEqual(split_hentaichan_channel_id("translator:499"),
+                         ("translator", "499"))
+        self.assertIsNone(split_hentaichan_channel_id("user:499"))
+        self.assertEqual(hentaichan_channel_url("author", "some author"),
+                         "https://hentaichan.cc/catalog/authors/some%20author")
+        self.assertIsNone(hentaichan_channel_url("user", "x"))
+
+    def test_channel_ref_keeps_composite_id(self):
+        from app.metadata import channel_ref
+        ref = channel_ref({"channel_id": "translator:499",
+                           "channel": "Kogane no Doragon"}, "hentaichan")
+        self.assertEqual(ref["remote_id"], "translator:499")
+        self.assertEqual(ref["url"],
+                         "https://hentaichan.cc/catalog/translators/499")
+        self.assertFalse(ref["fallback"])
+        # Без составного id - None, а не канал-призрак из заголовка.
+        self.assertIsNone(channel_ref({"channel": "Автор"}, "hentaichan"))
 
 
 class TestNormalizeVideo(unittest.TestCase):
