@@ -21,9 +21,11 @@ SCOPES = ("read", "watch", "queue", "mark", "sources", "mesh", "accounts",
 SCOPE_OF: dict[str, str] = {
     # read: чтение библиотеки и diagnostics, ничего не меняет
     "adult_tab": "read", "collections_list": "read", "data_api_meta": "read",
-    "data_api_status": "read", "duplicates": "read", "get_initial": "read",
+    "data_api_status": "read", "duplicates": "read", "faces_status": "read",
+    "get_face_thumbs": "read", "get_initial": "read",
     "get_thumb": "read", "get_thumbs": "read", "get_video": "read",
     "language_list": "read", "legal_state": "read", "libraries_list": "read",
+    "people_list": "read", "person_get": "read",
     "library_preview": "read", "list_videos": "read",
     "migrate_preview": "read", "platforms_list": "read", "poll": "read",
     "relay_journal": "read",
@@ -40,11 +42,18 @@ SCOPE_OF: dict[str, str] = {
     "queue_retry": "queue", "queue_start": "queue", "queue_stop": "queue",
     "repair_broken": "queue", "sync_queue_new": "queue",
 
-    # mark: пометки строк - поля, рейтинг, локальные теги
-    "bulk_rating": "mark", "bulk_tags": "mark", "save_fields": "mark",
+    # mark: пометки строк - поля, рейтинг, локальные теги; имя/скрытие
+    # человека и привязка лица - те же ручные пометки данных
+    "bulk_rating": "mark", "bulk_tags": "mark", "face_assign": "mark",
+    "face_unassign": "mark", "person_hide": "mark",
+    "person_rename": "mark", "save_fields": "mark",
 
-    # sources: хранилища, коллекции, скан, синк, перенос, целостность
+    # sources: хранилища, коллекции, скан, синк, перенос, целостность;
+    # пересборка и ручные операции над людьми - тоже запись в индекс
     "bulk_collection": "sources", "bulk_remove_rows": "sources",
+    "faces_recluster": "sources", "faces_wipe_all": "sources",
+    "person_delete": "sources", "person_merge": "sources",
+    "person_split": "sources",
     "collection_create": "sources", "collection_delete": "sources",
     "collection_edit": "sources", "collection_rename": "sources",
     "dedupe_resolve": "sources", "library_create": "sources",

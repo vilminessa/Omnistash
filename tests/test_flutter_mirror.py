@@ -112,6 +112,16 @@
     поле poll, цель до гейта права, потерянное подтверждение, дублированный
     отказ бэка, обещающая итог подпись непрочитанного и потерянная встройка
     дают отказ с текстом.
+  * вкладки площадок и каталог площадки (W6, Ш1.7): подписи панели сверены
+    со строками app.js/index.html, фильтр вкладок - с renderPlatformTabs
+    (контент, не скрыта, взрослая только при 18+ и флаге), страница и чипсы -
+    с числами phLoad/phTags, сортировки - с селектами index.html, режимы и
+    подписи каталога - с catCaption, виды отказа - с CatalogError и отменой
+    API, поля карточек - с app/catalog.py, каналов - с repo.channels_recent,
+    строки площадки - с repo.list_videos, progress - с _cat_progress, права
+    целей - со SCOPE_OF; переименованный текст, смазанный kind, потерянная
+    подсказка blocked, повтор при unsupported, выдуманное поле и
+    непрочитанное, обещающее пустоту, дают отказ с текстом.
 """
 
 import pathlib
@@ -876,7 +886,8 @@ class FlutterMirrorTest(unittest.TestCase):
                      "native.dart", "media_access.dart", "player_screen.dart",
                      "library_tree.dart", "add_flow.dart",
                      "library_filter.dart", "repack_dialog.dart",
-                     "migrate_dialog.dart", "dedupe_dialog.dart"):
+                     "migrate_dialog.dart", "dedupe_dialog.dart",
+                     "platform_tabs.dart", "catalog_view.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -3319,6 +3330,110 @@ class DiskOpsMirrorTest(unittest.TestCase):
         problems = mirror.disk_ops_problems(library_text=broken)
         self.assertTrue(any("kDiskNoSelection" in line for line in problems),
                         problems)
+
+
+class PlatformTabsMirrorTest(unittest.TestCase):
+    """Вкладки площадок и каталог площадки (W6, Ш1.7): канон ph*/cat*,
+    platforms_list/site_catalog*, поля карточек и каналов, права целей и
+    честные виды отказа. Непрочитанное названо, а не выдано пустым."""
+
+    def setUp(self) -> None:
+        self.platform = mirror.PLATFORM_FILE.read_text(encoding="utf-8")
+        self.catalog = mirror.CATALOG_FILE.read_text(encoding="utf-8")
+        self.tabs = mirror.TABS_FILE.read_text(encoding="utf-8")
+
+    def test_platform_tabs_match_canon_and_sources(self):
+        self.assertEqual(mirror.platform_problems(), [],
+                         mirror.platform_problems())
+        # Цели читаются из списков-констант (не пустых): сверка прав не
+        # проходит вхолостую.
+        self.assertTrue(mirror._dart_named_list(
+            self.platform, "kPlatformReadTargets", "platform_tabs.dart"))
+        self.assertTrue(mirror._dart_named_list(
+            self.catalog, "kCatalogReadTargets", "catalog_view.dart"))
+        self.assertEqual(
+            set(mirror._dart_named_list(self.catalog, "kCatalogKinds",
+                                       "catalog_view.dart")),
+            mirror.catalog_backend_kinds(),
+            "виды отказа Flutter != kinds бэкенда (app/catalog.py): "
+            "отказ смазался бы в один")
+
+    def test_platform_filter_drift_is_named(self):
+        broken = _patch(self.platform,
+                        "p.count > 0 && !p.hidden && (!p.adult || adultVisible)",
+                        "!p.adult || true")
+        problems = mirror.platform_problems(platform_text=broken)
+        self.assertTrue(any("фильтр вкладок" in line for line in problems),
+                        problems)
+
+    def test_platform_page_limit_drift_is_named(self):
+        broken = _patch(self.platform,
+                        "const int kPlatformPageLimit = 100;",
+                        "const int kPlatformPageLimit = 50;")
+        problems = mirror.platform_problems(platform_text=broken)
+        self.assertTrue(any("kPlatformPageLimit" in line for line in problems),
+                        problems)
+
+    def test_platform_scope_drift_is_named(self):
+        broken = _patch(self.platform,
+                        "const String kPlatformReadScope = 'read';",
+                        "const String kPlatformReadScope = 'queue';")
+        problems = mirror.platform_problems(platform_text=broken)
+        self.assertTrue(any("SCOPE_OF" in line for line in problems), problems)
+
+    def test_catalog_kind_smear_is_named(self):
+        broken = _patch(self.catalog, "  kCatalogKindBlocked,\n", "")
+        problems = mirror.platform_problems(catalog_text=broken)
+        self.assertTrue(any("виды бэкенда" in line for line in problems),
+                        problems)
+
+    def test_catalog_blocked_hint_lost_is_named(self):
+        broken = _patch(self.catalog, "if (_kind == kCatalogKindBlocked)",
+                        "if (false)")
+        problems = mirror.platform_problems(catalog_text=broken)
+        self.assertTrue(any("blocked" in line for line in problems), problems)
+
+    def test_catalog_retry_on_unsupported_is_named(self):
+        broken = _patch(self.catalog,
+                        "if (_kind != kCatalogKindUnsupported)",
+                        "if (true)")
+        problems = mirror.platform_problems(catalog_text=broken)
+        self.assertTrue(any("unsupported" in line for line in problems),
+                        problems)
+
+    def test_catalog_invented_item_field_is_named(self):
+        broken = _patch(self.catalog, "item['views']", "item['viewers']")
+        problems = mirror.platform_problems(catalog_text=broken)
+        self.assertTrue(any("viewers" in line for line in problems), problems)
+
+    def test_catalog_invented_progress_field_is_named(self):
+        broken = _patch(self.catalog, "progress['cards']",
+                        "progress['card_count']")
+        problems = mirror.platform_problems(catalog_text=broken)
+        self.assertTrue(any("card_count" in line for line in problems),
+                        problems)
+
+    def test_catalog_unread_pretending_empty_is_named(self):
+        broken = _patch(
+            self.catalog,
+            "const String kCatalogStatusPending =\n"
+            "    'ход каталога не прочитан - жду ответ сервера (site_catalog_status)';",
+            "const String kCatalogStatusPending =\n"
+            "    'Карточек на этой странице нет';")
+        problems = mirror.platform_problems(catalog_text=broken)
+        self.assertTrue(any("kCatalogStatusPending" in line for line in problems),
+                        problems)
+
+    def test_platform_tabs_embed_lost_is_named(self):
+        broken = _patch(self.tabs, "PlatformTabsBar(", "SizedBox(")
+        problems = mirror.platform_problems(tabs_text=broken)
+        self.assertTrue(any("вкладки площадок" in line for line in problems),
+                        problems)
+
+    def test_adult_platform_bypass_is_named(self):
+        broken = _patch(self.tabs, "if (platform.adult) {", "if (false) {")
+        problems = mirror.platform_problems(tabs_text=broken)
+        self.assertTrue(any("гейт 18+" in line for line in problems), problems)
 
 
 if __name__ == "__main__":

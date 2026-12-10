@@ -730,5 +730,98 @@ class TestChannelsRecent(RepoCase):
         self.assertEqual(repo.channels_recent(self.conn, "pornhub"), [])
 
 
+class TestPersonFilter(RepoCase):
+    """Ф6: person_ids/person_mode в list_videos (any/all).
+
+    Раскладка: a - человек 1, b - 1 и 2, c - 2, d - без лиц. Фильтр - это
+    EXISTS по faces, а не строка на каждое лицо: COUNT и страница согласны.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.people = {}
+        for name in ("one", "two"):
+            cursor = self.conn.execute(
+                "INSERT INTO persons (name, hidden, cover_face_id, "
+                "created_at, updated_at) VALUES (?,0,NULL,'t','t')", (name,))
+            self.people[name] = int(cursor.lastrowid)
+        self.videos = {}
+        self.files = {}
+        for key in ("a", "b", "c", "d"):
+            cursor = self.conn.execute(
+                "INSERT INTO videos (key, platform, remote_id, status, "
+                "first_seen_at, updated_at) VALUES (?,?,?,?,?,?)",
+                (f"youtube:{key}", "youtube", key, "downloaded", "t", "t"))
+            video_id = int(cursor.lastrowid)
+            path = Path(self._tmp.name) / f"{key}.mp4"
+            path.write_bytes(b"x")
+            stat = path.stat()
+            cursor = self.conn.execute(
+                "INSERT INTO files (video_id, kind, path, size, mtime) "
+                "VALUES (?,?,?,?,?)",
+                (video_id, "video", str(path), stat.st_size, stat.st_mtime))
+            self.videos[key] = video_id
+            self.files[key] = int(cursor.lastrowid)
+        self.add_face("a", "one")
+        self.add_face("b", "one")
+        self.add_face("b", "two")
+        self.add_face("c", "two")
+
+    def add_face(self, key, person_name):
+        # Уникальность (file_id, frame_ts, bbox_json) - у каждого лица своё.
+        self.face_count = getattr(self, "face_count", 0) + 1
+        self.conn.execute(
+            "INSERT INTO faces (file_id, video_id, frame_ts, bbox_json, "
+            "det_score, embedding, embedding_model, person_id, assigned_by, "
+            "created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (self.files[key], self.videos[key], float(self.face_count),
+             f"[0,0,{self.face_count},1]", 0.9, b"",
+             "m", self.people[person_name], "cluster", "t"))
+
+    def ids(self, **kwargs):
+        return {row["id"] for row in
+                repo.list_videos(self.conn, **kwargs)["rows"]}
+
+    def test_any_is_default(self):
+        one, two = self.people["one"], self.people["two"]
+        self.assertEqual(self.ids(person_ids=[one]),
+                         {self.videos["a"], self.videos["b"]})
+        self.assertEqual(self.ids(person_ids=[one, two]),
+                         {self.videos["a"], self.videos["b"],
+                          self.videos["c"]})
+        self.assertEqual(self.ids(person_ids=[one], person_mode="any"),
+                         {self.videos["a"], self.videos["b"]})
+
+    def test_all_requires_every_person(self):
+        one, two = self.people["one"], self.people["two"]
+        self.assertEqual(self.ids(person_ids=[one, two], person_mode="all"),
+                         {self.videos["b"]})
+        self.assertEqual(self.ids(person_ids=[one], person_mode="all"),
+                         {self.videos["a"], self.videos["b"]},
+                         "один человек - то же, что any")
+
+    def test_empty_and_unknown_values_do_not_filter(self):
+        one = self.people["one"]
+        everything = set(self.videos.values())
+        self.assertEqual(self.ids(person_ids=[]), everything)
+        self.assertEqual(self.ids(person_ids=None), everything)
+        self.assertEqual(self.ids(person_ids=["мусор", one]),
+                         {self.videos["a"], self.videos["b"]},
+                         "мусорный id не отменяет валидный")
+        self.assertEqual(self.ids(person_ids=[0, -1]), everything)
+        self.assertEqual(
+            self.ids(person_ids=[one], person_mode="выдумка"),
+            {self.videos["a"], self.videos["b"]},
+            "неизвестный режим - any")
+
+    def test_total_matches_the_page(self):
+        one = self.people["one"]
+        found = repo.list_videos(self.conn, person_ids=[one])
+        self.assertEqual(found["total"], 2)
+        page = repo.list_videos(self.conn, person_ids=[one], limit=1)
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(len(page["rows"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2085,3 +2085,108 @@ tests.test_flutter_mirror tests.test_i18n` - Ran 325, OK.
 357 проверок, All tests passed (peak 2487 MB под потолком 4096 через
 `tools/run_capped.py`); `python tools/check_flutter_mirror.py` - exit 0;
 `python -m unittest tests.test_flutter_mirror` - Ran 324, OK.
+
+**W6 - вкладки площадок и каталог площадки во Flutter-окне (прогон 11.12.2026):**
+
+Канон - `ui_src/app.js:5884-6692` (`openPlatform`, `renderPlatformTabs`,
+`ph*`, `cat*`) и `ui_src/index.html:364-482`; бэкенд - `app/api/catalog.py`
+(`platforms_list`, `site_catalog*`), `list_videos` (`app/repo.py`),
+`tags_popular`, `channels_recent`, снимки `poll` (`app/api/core.py`) и
+права целей `SCOPE_OF` (`app/http/scopes.py`).
+
+- `lib/platform_tabs.dart` (новый) - вкладки площадок и панель площадки.
+  `PlatformInfo.fromRow` читает ровно поля `platforms_list` (id/label/
+  adult/count/hidden/catalog/channels), `visiblePlatforms` повторяет фильтр
+  `renderPlatformTabs` (`p.count > 0 && !p.hidden && (!p.adult ||
+  adultVisible)`): вкладка появляется только для реально пришедшей площадки
+  с контентом, не скрытой человеком, а взрослая - только при датированном
+  18+ И флаге. Ряд вкладок читает `platforms_list` под `read`; отказ прав не
+  дублируется в ряду (его называет библиотека), отказ самой цели и ответ без
+  поля `platforms` названы, а не показаны пустым рядом. Панель:
+  сегмент «Библиотека/Каталог» (только у площадки с `catalog`), поиск с
+  задержкой 300 мс канона, сортировка `ph-sort` (5 значений index.html),
+  чипсы тегов `tags_popular {platform, limit: 40}`, список `list_videos
+  {platform, query, tag, order, offset, limit: 100}` (страница 100 - `phLoad`,
+  догрузка с `offset = rows.length` - `ph-more`), счётчик и «Показать ещё»;
+  непрочитанные `rows/total` названы причиной, а не «Пока пусто».
+  «+ Добавить» открывает ту же воронку `showAddSourceDialog`; хранилища
+  прочитаны заранее, их отказ назван.
+- `lib/catalog_view.dart` (новый) - каталог площадки. Прогон идёт целями
+  `site_catalog {platform, mode, query, page, force, restart}`,
+  `site_catalog_status` (опрос 300 мс - `catPoll`), `site_catalog_channels`
+  и `site_catalog_cancel`; ключ прогона `platform|mode|query` отсекает
+  чужой ответ, смена режима/поиска перехватывает старый прогон
+  (`restart: true`). Виды отказа не смазываются: kind бэкенда
+  (`blocked`/`empty`/`unsupported` - `CatalogError`, `cancelled` - отмена
+  API) называется как есть, неизвестный печатается; `blocked` добавляет
+  подсказку канона VPN/прокси и «Повторить», `unsupported` - без повтора,
+  `empty`/`unsupported` - «Поиск по запросу». Ответ статуса без
+  `items`/`progress` оставляет прежние карточки и не рисует «карточек нет»
+  (§8). Полоса хода: известный итог - проценты, неизвестный - бегущая
+  полоса со счётчиком карточек (aria-valuetext канона передан подписью
+  текста: у semanticsValue полосы числовая форма - названное расхождение).
+  Карточки читают только поля `app/catalog.py:_normalize` (+ клиентские
+  `added`/`failed`), дата/просмотры без значения названы «не получена»;
+  чипсы исполнителей/тегов считаются из карточек, каналы - из
+  `channels_recent` (remote_id/title/url/n). «+ Добавить» - `add_start
+  {url, auto: true, storage_id}` (хранилище по умолчанию из
+  `storages_list`), ход - поле `add_flow` из poll; взрослый гейт
+  (`need_adult`/`adult_confirm`) не принимается молча: отказ сервера назван,
+  подтверждение 18+ живёт в диалоге взрослой вкладки.
+- `lib/tabs.dart` - ряд вкладок площадок встроен в строку основной панели:
+  `TabBar` стал прокручиваемым (`isScrollable`, один ряд tablist канона, а
+  не вторая строка - форма названа расхождением), площадки открывают
+  `PlatformPanel` вместо `TabBarView`; взрослая площадка ведёт в прежний
+  гейт `AdultSitePanel` (`kAdultScreenNotBuilt`, экран не построен - его
+  волну держит страж взрослой вкладки). Права читаются один раз
+  (`facade.access()`), список перечитывается при смене видимости 18+.
+- `test/fake_facade.dart` - подмена дополнена формой ответов
+  `platforms_list` (поле может отсутствовать - непрочитанное), `list_videos`
+  (полное тело запроса в `listRequests`, страница по лимиту запроса),
+  `tags_popular` (аргумент в `tagsRequests`, фильтр по platform), каталогом
+  (`site_catalog`, очередь `site_catalog_status`, каналы, отмена - тела в
+  `catalogRequests`) и недостающими полями `poll` (`add_flow` уже был).
+- `test/platform_tabs_test.dart` (новый, 10 проверок) - фильтр вкладок
+  (контент/скрытые/взрослые), непрочитанный `platforms_list`, канонный запрос
+  списка (platform, limit 100, offset, order), коалесинг поиска и тег,
+  сортировка, догрузка `offset = rows.length`, непрочитанные rows/total и
+  отказ списка названы, сегмент «Каталог» строит каталог.
+- `test/catalog_view_test.dart` (новый, 12 проверок) - прогресс известный/
+  неизвестный, `blocked` с подсказкой и повтором, `unsupported` без повтора,
+  неизвестный kind назван, `need_adult` без молчаливого `legal_accept`,
+  непрочитанные `items` не чистят список, отмена сохраняет карточки, чипсы
+  тегов/исполнителей и каналов сужают прогон, `add_start` и итог `add_flow`,
+  догрузка страницы.
+- `tools/check_flutter_mirror.py` - новая сверка `platform_problems`:
+  подписи `ph*`/`cat*` против строк app.js/index.html, фильтр вкладок против
+  `renderPlatformTabs`, страница 100 и чипсы 40 против `phLoad`/`phTags`,
+  предел страниц 8 и опрос 300 против `CAT_MAX_PAGES`/`catPoll`, сортировки
+  против селектов index.html, режимы и подписи - против `catCaption`, виды
+  отказа - против `CatalogError` и отмены API, поля карточек - против
+  `_normalize`, каналов - против `channels_recent`, строк площадки - против
+  `list_videos`, progress - против `_cat_progress`, цели и права - против
+  `SCOPE_OF`, непрочитанное - против пустоты. Оба новых файла добавлены в
+  `PRODUCTION_FILES` (страж литералов).
+- `tests/test_flutter_mirror.py` - класс `PlatformTabsMirrorTest`
+  (12 проверок, негативные подмены: снятый фильтр вкладок, страница 50,
+  право `queue` вместо `read`, потерянный kind, снятая подсказка blocked,
+  повтор при unsupported, выдуманное поле карточки и progress,
+  непрочитанное, обещающее пустоту, потерянная встройка вкладок, взрослая
+  без гейта).
+
+Названные расхождения и остатки: вкладки площадок делят строку с основной
+панелью (канон вставляет их в тот же tablist, но отдельным span; при
+`adultVisible` кнопка гейта и взрослая вкладка площадки могут показаться
+рядом - в тестах этот случай не поднят); строки библиотеки площадки не
+открывают карточку видео (канон открывает `openDetail`, здесь это не
+строилось - вне инвентаря шага), кнопки «открыть на площадке» у карточки
+каталога нет (нативная `open_url` цель окна - вне шага); `catSortApply`
+канона сравнивает через `localeCompare("ru")`, здесь `compareTo` (код-
+юниты) - порядок для латиницы и цифр тот же; сортировка полного списка
+локальная, неполного - дозагружается, как канон.
+
+Меры шага: `flutter analyze` - No issues found; `flutter test` (полный, через
+`python tools/run_capped.py --cmd "flutter test" --max-mem-mb 4096
+--workdir ui_flutter`) - 379 проверок, All tests passed, peak 2365 MB под
+потолком 4096; `python tools/check_flutter_mirror.py` - exit 0;
+`python -m unittest tests.test_flutter_mirror` - Ran 336, OK.

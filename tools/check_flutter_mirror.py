@@ -56,6 +56,18 @@ app/http/server.py. На шаге грида и группы (W2, шаг 4) св
 подтверждение §3.8 (имя+N, галка, вход на отказ), непрочитанное названо
 источником, отказы бэкенда не дублируются текстом клиента.
 
+Вкладки площадок и каталог площадки (W6, Ш1.7, `platform_tabs.dart`,
+`catalog_view.dart`) сверяются с каноном ph*/cat* (ui_src/app.js:5884-6692,
+ui_src/index.html:364-482): фильтр вкладок - с renderPlatformTabs (контент,
+не скрыта, взрослая только при 18+ и флаге), страница и лимит чипсов - с
+phLoad/phTags, сортировки - с селектами index.html, режимы и подписи
+каталога - с catCaption, виды отказа - с CatalogError (blocked/empty/
+unsupported) и отменой API (cancelled; неизвестный вид печатается, а не
+смазывается в empty), поля карточек - с app/catalog.py:_normalize, каналов -
+с repo.channels_recent, строк площадки - с repo.list_videos, progress - с
+_cat_progress, цели и права - со SCOPE_OF (чтение read, add_start queue),
+непрочитанное обязано называть источник и не обещать пустоту.
+
 Это тот же приём, что tests/test_ui_settings_mirror.py для браузерного клиента:
 значение берётся из одного источника, а второй сверяется с ним, иначе два
 клиента на одном бэкенде расходятся незаметно для глаза.
@@ -132,7 +144,8 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "first_run.dart", "native.dart", "media_access.dart",
                     "player_screen.dart", "library_tree.dart", "add_flow.dart",
                     "library_filter.dart", "repack_dialog.dart",
-                    "migrate_dialog.dart", "dedupe_dialog.dart")
+                    "migrate_dialog.dart", "dedupe_dialog.dart",
+                    "platform_tabs.dart", "catalog_view.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -7010,6 +7023,543 @@ def dialog_mechanism_problems(trap_text: str | None = None, bulk_text: str | Non
     return problems
 
 
+# -- вкладки площадок и каталог площадки (W6, Ш1.7) ---------------------------
+
+PLATFORM_FILE = LIB / "platform_tabs.dart"
+CATALOG_FILE = LIB / "catalog_view.dart"
+CATALOG_SRC = ROOT / "app" / "catalog.py"
+CATALOG_API = ROOT / "app" / "api" / "catalog.py"
+
+# Строки канона панели площадки (ph*): phRender/phTagsRender + index.html.
+PLATFORM_JS_TEXTS = {
+    "kPlatformEmpty":
+        "Пока пусто: добавьте видео/канал/плейлист ссылкой кнопкой "
+        "«+ Добавить» — они появятся здесь.",
+    "kPlatformMore": "Показать ещё",
+    "kPlatformTagsAll": "все",
+    "kPlatformDash": "—",
+    "kPlatformCountPrefix": "найдено: ",
+}
+
+# Строки канона к��талога (cat*): catRender/catFail/catNotice/catFlowDone.
+CATALOG_JS_TEXTS = {
+    "kCatalogNotLoaded": "Каталог не загружен",
+    "kCatalogCardsEmpty": "Карточек на этой странице нет",
+    "kCatalogCancelled": "Загрузка остановлена",
+    "kCatalogRetry": "Повторить",
+    "kCatalogSearchButton": "Поиск по запросу",
+    "kCatalogBlockedHint":
+        "Площадка недоступна из вашей сети: поможет VPN/прокси. Если ссылка "
+        "известна — вставьте её в «+ Добавить» и запросите файл у участников "
+        "сети Omnistash.",
+    "kCatalogDateMissing": "дата не получена",
+    "kCatalogViewsMissing": "просмотры не получены",
+    "kCatalogViewsSuffix": " просмотров",
+    "kCatalogPeoplePrefix": "исполнители: ",
+    "kCatalogInLibrary": "В библиотеке",
+    "kCatalogUnavailable": "недоступно на площадке",
+    "kCatalogAdding": "Добавляю…",
+    "kCatalogCommitting": "Записываю…",
+    "kCatalogAddLabel": "+ Добавить",
+    "kCatalogMoreBroken": "Догрузить остановленный лист",
+    "kCatalogMoreChannelsBroken": "Перечитать каналы",
+    "kCatalogMoreCapped": "Загрузить оставшиеся страницы",
+    "kCatalogMoreChannels": "Перечитать каналы заново",
+    "kCatalogChipAll": "все",
+    "kCatalogChipCountOpen": " (",
+    "kCatalogChipCountClose": ")",
+    "kCatalogAllChannels": "все каналы",
+    "kCatalogNoUrl": "У карточки нет ссылки",
+    "kCatalogFailedToast":
+        "Это видео недоступно на площадке (удалено, приватное или "
+        "geo-ограничение): повтор не поможет",
+    "kCatalogAlready": "Уже в библиотеке",
+    "kCatalogAddedQueuedPrefix": "Добавлено, в очереди загрузки ",
+    "kCatalogAddedQueuedStoragePrefix": " → «",
+    "kCatalogAddedManual":
+        "Добавлено: метаданные записаны, качаем по кнопке (режим «Ручная» в "
+        "настройках)",
+    "kCatalogAddFailed": "Не получилось",
+    "kCatalogAddErrorPrefix": "Не удалось добавить: ",
+}
+
+# Вид отказа -> константа Dart: каждый kind бэкенда назван, неизвестный -
+# печатается как есть (не смазывается в empty).
+CATALOG_KIND_CONSTANTS = {
+    "blocked": "kCatalogKindBlocked",
+    "empty": "kCatalogKindEmpty",
+    "unsupported": "kCatalogKindUnsupported",
+    "cancelled": "kCatalogKindCancelled",
+}
+
+# Клиентские пометки карточки: сервер их не отдаёт (canon app.js ставит
+# it.failed сам, added приходит из _mark_in_library).
+CATALOG_CLIENT_ITEM_FIELDS = {"failed"}
+
+
+def _int_const(text: str, name: str, source: str) -> int:
+    match = re.search(rf"const int {name} = (\d+);", text)
+    if not match:
+        raise AssertionError(f"в {source} нет {name} - сверка числа потеряла источник")
+    return int(match.group(1))
+
+
+def html_select_options(html_text: str, select_id: str) -> list[tuple[str, str]]:
+    """Пары (value, подпись) селекта index.html - канонный список сортировок."""
+    match = re.search(rf'<select id="{select_id}"[^>]*>([\s\S]*?)</select>',
+                      html_text)
+    if not match:
+        raise AssertionError(f"в ui_src/index.html нет селекта {select_id} - "
+                             "сверка сортировки потеряла источник")
+    pairs = re.findall(r'<option value="([^"]+)"[^>]*>([^<]*)</option>',
+                       match.group(1))
+    if not pairs:
+        raise AssertionError(f"селект {select_id} без option - источник пуст")
+    return pairs
+
+
+def catalog_backend_kinds() -> set[str]:
+    """Виды отказа каталога, которые реально называет бэкенд.
+
+    CatalogError держит kind (blocked/unsupported/empty - по умолчанию
+    empty), отмена в app/api/catalog.py кладёт cancelled.
+    """
+    src = CATALOG_SRC.read_text(encoding="utf-8")
+    kinds = set(re.findall(r'kind="([a-z]+)"', src))
+    default = re.search(r'kind: str = "([a-z]+)"', src)
+    if default:
+        kinds.add(default.group(1))
+    api = CATALOG_API.read_text(encoding="utf-8")
+    kinds |= set(re.findall(r'"kind": "([a-z]+)"', api))
+    if not kinds:
+        raise AssertionError("в app/catalog.py не разобраны виды отказа - сверка "
+                             "честных kind потеряла источник")
+    return kinds
+
+
+def catalog_item_fields() -> set[str]:
+    """Поля карточки каталога из app/catalog.py:_normalize (+added из gui)."""
+    block = _py_block(CATALOG_SRC.read_text(encoding="utf-8"), "_normalize")
+    keys = set(re.findall(r'^\s*"([a-z_]+)":', block, flags=re.M))
+    if not keys:
+        raise AssertionError("_normalize разобрался без полей - форма карточки "
+                             "каталога потеряна")
+    return keys | {"added"}
+
+
+def catalog_progress_fields() -> set[str]:
+    """Поля progress из app/api/catalog.py:_cat_progress (done/total/cards)."""
+    src = CATALOG_API.read_text(encoding="utf-8")
+    block = _py_block(src, "_cat_progress")
+    ret = re.search(r'return \{"done":[\s\S]*?\}', block)
+    if not ret:
+        raise AssertionError("_cat_progress не возвращает словарь - сверка хода "
+                             "потеряла источник")
+    return set(re.findall(r'"([a-z_]+)":', ret.group(0)))
+
+
+def repo_channel_fields() -> set[str]:
+    """Колонки repo.channels_recent: что реально приходит в чипсы каналов."""
+    block = _py_block(REPO.read_text(encoding="utf-8"), "channels_recent")
+    select = re.search(r"SELECT ([\s\S]*?) FROM channels c", block)
+    if not select:
+        raise AssertionError("channels_recent не имеет SELECT - сверка каналов "
+                             "потеряла источник")
+    return _select_columns(select.group(1))
+
+
+def repo_list_video_fields() -> set[str]:
+    """Поля строки repo.list_videos: SELECT + производные ключи после него."""
+    block = _py_block(REPO.read_text(encoding="utf-8"), "list_videos")
+    select = re.search(r"SELECT (v\.id[\s\S]*?) FROM videos v", block)
+    if not select:
+        raise AssertionError("list_videos не имеет SELECT - сверка строк "
+                             "площадки потеряла источник")
+    return (_select_columns(select.group(1))
+            | {"status_label", "media_label", "platform_tags", "has_thumb"})
+
+
+def platforms_list_fields() -> set[str]:
+    """Поля строки platforms_list (app/api/catalog.py: реестр площадок)."""
+    block = _py_block(CATALOG_API.read_text(encoding="utf-8"), "platforms_list")
+    row = re.search(r"out\.append\(\{([\s\S]*?)\}\)", block)
+    if not row:
+        raise AssertionError("platforms_list не строит строку площадки - сверка "
+                             "вкладок потеряла источник")
+    keys = set(re.findall(r'"([a-z_]+)":', row.group(1)))
+    if not keys:
+        raise AssertionError("строка platforms_list разобралась без полей")
+    return keys
+
+
+def platform_problems(platform_text: str | None = None,
+                      catalog_text: str | None = None,
+                      tabs_text: str | None = None) -> list[str]:
+    """Вкладки площадок и каталог (W6, Ш1.7) сверены с каноном.
+
+    Вкладки - platforms_list с фильтром renderPlatformTabs (контент, не
+    скрыта, взрослая только при 18+ и флаге); панель - list_videos с
+    platform/query/tag/order/offset/limit 100 и tags_popular {platform,
+    limit 40}; каталог - site_catalog* с честным kind отказа, progress
+    (done/total/cards), карточки только из полей app/catalog.py и add_start по
+    кнопке. Права целей - SCOPE_OF, подписываются до запроса; непрочитанное
+    названо источником, а не пустым списком.
+    """
+    problems: list[str] = []
+    if platform_text is None:
+        if not PLATFORM_FILE.is_file():
+            return ["platform_tabs.dart не построен: вкладки площадок и панель "
+                    "(W6, Ш1.7) отсутствуют - площадки не видны в окне"]
+        platform_text = PLATFORM_FILE.read_text(encoding="utf-8")
+    if catalog_text is None:
+        if not CATALOG_FILE.is_file():
+            return ["catalog_view.dart не построен: каталог площадки "
+                    "(W6, Ш1.7) отсутствует - site_catalog не виден в окне"]
+        catalog_text = CATALOG_FILE.read_text(encoding="utf-8")
+    if tabs_text is None:
+        tabs_text = TABS_FILE.read_text(encoding="utf-8")
+    js = JS.read_text(encoding="utf-8")
+    html = HTML.read_text(encoding="utf-8")
+    flat = js_flat(js)
+
+    def constant(name: str, text: str, source: str) -> str | None:
+        try:
+            return dart_text_constant(text, name, source)
+        except AssertionError:
+            problems.append(f"{source}: нет константы {name} - текст состояния "
+                            "потерян")
+            return None
+
+    for name, needle in PLATFORM_JS_TEXTS.items():
+        got = constant(name, platform_text, "platform_tabs.dart")
+        if needle not in flat and needle not in html:
+            problems.append(f"ui_src/app.js или index.html не содержит текст "
+                            f"{needle!r} - сверка панели площадки потеряла "
+                            "источник канона")
+        elif got is not None and got != needle:
+            problems.append(f"platform_tabs.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют одно состояние разными словами")
+    for name, needle in CATALOG_JS_TEXTS.items():
+        got = constant(name, catalog_text, "catalog_view.dart")
+        if needle not in flat:
+            problems.append(f"ui_src/app.js не содержит текст {needle!r} - "
+                            "сверка каталога потеряла источник канона")
+        elif got is not None and got != needle:
+            problems.append(f"catalog_view.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют одно состояние разными словами")
+
+    # Фильтр вкладок - тот же, что renderPlatformTabs: взрослая вкладка без
+    # 18+ и флага не появляется (один флаг гейт не обходит).
+    js_cond = re.search(
+        r"return (p\.count > 0 && !p\.hidden && \(!p\.adult \|\| "
+        r"state\.adultVisible\));", js)
+    dart_cond = re.search(
+        r"(p\.count > 0 && !p\.hidden && \(!p\.adult \|\| adultVisible\))",
+        platform_text)
+    if not js_cond:
+        problems.append("ui_src/app.js не содержит канонного фильтра вкладок "
+                        "площадок - сверка потеряла источник")
+    elif not dart_cond:
+        problems.append("platform_tabs.dart: фильтр вкладок не повторяет канон "
+                        "renderPlatformTabs (count > 0 && !hidden && (!adult || "
+                        "adultVisible)) - пустые/скрытые/взрослые вкладки или "
+                        "обход гейта 18+")
+    elif dart_cond.group(1) != js_cond.group(1).replace("state.", ""):
+        problems.append(f"фильтр вкладок Flutter {dart_cond.group(1)!r} != канон "
+                        f"{js_cond.group(1)!r} - два клиента показывают разные вкладки")
+
+    # Числа канона: страница площадки 100, чипсы 40, предел страниц 8, опрос 300.
+    ph_load = _js_body(js, "phLoad")
+    limit = re.search(r"limit:\s*(\d+)", ph_load)
+    if not limit:
+        problems.append("phLoad канона не называет limit - сверка страницы "
+                        "площадки потеряла источник")
+    elif int(limit.group(1)) != _int_const(platform_text, "kPlatformPageLimit",
+                                         "platform_tabs.dart"):
+        problems.append("kPlatformPageLimit != limit из phLoad (100): панель "
+                        "площадки тянет не ту страницу")
+    ph_tags = _js_body(js, "phTags")
+    tag_limit = re.search(r"limit:\s*(\d+)", ph_tags)
+    if not tag_limit:
+        problems.append("phTags канона не называет limit - лимит чипсов потерян")
+    elif int(tag_limit.group(1)) != _int_const(platform_text, "kPlatformTagsLimit",
+                                              "platform_tabs.dart"):
+        problems.append("kPlatformTagsLimit != limit из phTags (40): клиент "
+                        "просит не тот список тегов")
+    max_pages = re.search(r"var CAT_MAX_PAGES = (\d+)", js)
+    if not max_pages:
+        problems.append("в ui_src/app.js нет CAT_MAX_PAGES - предел листа потерян")
+    elif int(max_pages.group(1)) != _int_const(catalog_text, "kCatalogMaxPages",
+                                             "catalog_view.dart"):
+        problems.append("kCatalogMaxPages != CAT_MAX_PAGES: лист листается "
+                        "не до того предела")
+    cat_poll = _js_body(js, "catPoll")
+    poll_ms = re.findall(r"\},\s*(\d+)\);", cat_poll)
+    if not poll_ms:
+        problems.append("catPoll канона не называет период опроса - ход "
+                        "каталога потерял источник")
+    elif int(poll_ms[-1]) != _int_const(catalog_text, "kCatalogPollMs",
+                                      "catalog_view.dart"):
+        problems.append("kCatalogPollMs != setTimeout catPoll (300): ход "
+                        "каталога опрашивается с другой частотой")
+
+    # Селекты сортировки - те же значения и подписи, что index.html.
+    for select_id, dart_list, dart_map, source in (
+        ("ph-sort", "kPlatformSorts", "kPlatformSortLabels", "platform_tabs.dart"),
+        ("cat-sort", "kCatalogSorts", "", "catalog_view.dart"),
+    ):
+        pairs = html_select_options(html, select_id)
+        values = [value for value, _label in pairs]
+        text = (platform_text if source == "platform_tabs.dart"
+                else catalog_text)
+        try:
+            got_values = dart_string_list(text, dart_list, source)
+        except AssertionError:
+            problems.append(f"{source}: нет списка {dart_list} - сортировка канона "
+                            "потеряна")
+            continue
+        if got_values != values:
+            problems.append(f"{source}: {dart_list} {got_values} != {select_id} "
+                            f"index.html {values} - клиенты сортируют по-разному")
+        if select_id == "ph-sort":
+            # Колонка сортировки уходит серверу как order.col: вне ORDER_COLS
+            # он молча держит default order, и список выглядит отсортированным зря.
+            repo_keys = set(repo_order_cols())
+            for value in got_values:
+                col = value.split(":")[0]
+                if col not in repo_keys:
+                    problems.append(f"{source}: колонка сортировки {col!r} не в "
+                                    "ORDER_COLS app/repo.py - порядок площадки "
+                                    "потерялся бы молча")
+        if not dart_map:
+            # cat-sort короткие подписи канона сверяет отдельная проверка
+            # sortNames из catCaption (полные подписи селекта длиннее).
+            continue
+        got_map = _dart_map(text, dart_map, source)
+        expected_map = dict(pairs)
+        if got_map != expected_map:
+            problems.append(f"{source}: {dart_map} {got_map} != подписи {select_id} "
+                            f"{expected_map} - подпись сортировки выдумана")
+
+    # Режимы и подписи сортировки каталога - словари catCaption канона.
+    caption = _js_body(js, "catCaption")
+    names = re.search(r"var names = \{([\s\S]*?)\};", caption)
+    sort_names = re.search(r"var sortNames = \{([\s\S]*?)\};", caption)
+    if not names or not sort_names:
+        problems.append("catCaption канона не держит names/sortNames - сводка "
+                        "каталога потеряла источник")
+    else:
+        js_modes = dict(re.findall(r'([a-z_]+):\s*"([^"]*)"', names.group(1)))
+        js_sorts = dict(re.findall(r'([a-z_]+):\s*"([^"]*)"', sort_names.group(1)))
+        if _dart_map(catalog_text, "kCatalogModeNames",
+                     "catalog_view.dart") != js_modes:
+            problems.append("kCatalogModeNames != names catCaption - режим "
+                            "каталога назван другими словами")
+        if _dart_map(catalog_text, "kCatalogSortNames",
+                     "catalog_view.dart") != js_sorts:
+            problems.append("kCatalogSortNames != sortNames catCaption - подпись "
+                            "сортировки выдумана")
+
+    # Виды отказа: каждый kind бэкенда назван константой, неизвестный печатается.
+    backend_kinds = catalog_backend_kinds()
+    try:
+        dart_kinds = set(_dart_named_list(catalog_text, "kCatalogKinds",
+                                          "catalog_view.dart"))
+    except AssertionError:
+        dart_kinds = set()
+        problems.append("catalog_view.dart: нет списка kCatalogKinds - виды "
+                        "отказа каталога не названы")
+    missing_kinds = sorted(backend_kinds - dart_kinds)
+    if missing_kinds:
+        problems.append(f"kCatalogKinds не покрывает виды бэкенда {missing_kinds} "
+                        "(app/catalog.py, app/api/catalog.py): отказ смазался бы "
+                        "в один")
+    extra_kinds = sorted(dart_kinds - backend_kinds)
+    if extra_kinds:
+        problems.append(f"kCatalogKinds держит виды вне бэкенда: {extra_kinds}")
+    for kind in sorted(backend_kinds):
+        name = CATALOG_KIND_CONSTANTS.get(kind)
+        if name is None:
+            problems.append(f"вид отказа {kind} не назван константой Dart - "
+                            "клиент не отличит его от другого")
+            continue
+        got = constant(name, catalog_text, "catalog_view.dart")
+        if got is not None and got != kind:
+            problems.append(f"catalog_view.dart: {name} = {got!r} != kind {kind!r} "
+                            "- отказ назван не тем видом")
+    if not re.search(r"!known && _kind\.isNotEmpty[\s\S]{0,300}?"
+                     r"kCatalogKindUnknownPrefix", catalog_text):
+        problems.append("catalog_view.dart: неизвестный kind не печатается как "
+                        "есть - он выглядел бы empty")
+
+    # Вид отказа решает, что предложить: blocked - подсказка канона и повтор,
+    # unsupported - без повтора, empty/unsupported - поиск.
+    if not re.search(r"if \(_kind == kCatalogKindBlocked\)[\s\S]{0,400}?"
+                     r"kCatalogBlockedHint", catalog_text):
+        problems.append("catalog_view.dart: blocked не отличает подсказку "
+                        "VPN/прокси канона - вид отказа потерян")
+    if not re.search(r"if \(_kind != kCatalogKindUnsupported\)[\s\S]{0,400}?"
+                     r"kCatalogRetry", catalog_text):
+        problems.append("catalog_view.dart: повтор предлагается и при "
+                        "unsupported (или не предлагается вовсе)")
+    if not re.search(r"_kind == kCatalogKindEmpty \|\|\s*"
+                     r"_kind == kCatalogKindUnsupported", catalog_text):
+        problems.append("catalog_view.dart: поиск по запросу не привязан к "
+                        "empty/unsupported - человек не узнает, что делать")
+
+    # Непрочитанное названо источником и не выдаётся пустым списком.
+    unread = {
+        "kCatalogStatusPending": ("site_catalog_status",),
+        "kCatalogItemsNoField": ("items",),
+        "kCatalogChannelsPending": ("site_catalog_channels",),
+        "kPlatformsPending": ("platforms_list",),
+        "kPlatformRowsPending": ("list_videos",),
+    }
+    for name, sources in unread.items():
+        source = ("platform_tabs.dart" if name.startswith("kPlatform")
+                  else "catalog_view.dart")
+        got = constant(name, platform_text if source == "platform_tabs.dart"
+                       else catalog_text, source)
+        if got is None:
+            continue
+        for needle in sources:
+            if needle not in got:
+                problems.append(f"{source}: {name} не называет источник "
+                                f"{needle} - непрочитанное без причины")
+        if "Пока пусто" in got or "Карточек на этой" in got:
+            problems.append(f"{source}: {name} обещает пустоту - непрочитанное "
+                            "выдано за пустой список (§8)")
+    if not re.search(r"items\.isEmpty && !_loading && _error\.isEmpty",
+                     catalog_text):
+        problems.append("catalog_view.dart: «карточек нет» рисуется до ответа "
+                        "или поверх отказа - пустота выдана за факт")
+    if not re.search(r"if \(items is List && items\.isNotEmpty\) "
+                     r"_items = _rowsOf\(items\);", catalog_text):
+        problems.append("catalog_view.dart: ответ статуса без items чистит "
+                        "список - непрочитанное стало пустым (§8)")
+
+    # Права: цели подписываются до запроса, отказ показывается текстом.
+    platform_read = constant("kPlatformReadScope", platform_text,
+                             "platform_tabs.dart")
+    try:
+        platform_targets = _dart_named_list(platform_text, "kPlatformReadTargets",
+                                            "platform_tabs.dart")
+    except AssertionError:
+        platform_targets = []
+        problems.append("platform_tabs.dart: нет kPlatformReadTargets - цели "
+                        "панели не названы")
+    for target in platform_targets:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - вкладки "
+                            "площадок шлют цель, которой нет")
+        elif platform_read is not None and required != platform_read:
+            problems.append(f"цель {target}: право панели {platform_read!r} != "
+                            f"SCOPE_OF {required!r} - вызов без подписанного права")
+    catalog_read = constant("kCatalogReadScope", catalog_text, "catalog_view.dart")
+    try:
+        catalog_read_targets = _dart_named_list(catalog_text, "kCatalogReadTargets",
+                                                "catalog_view.dart")
+    except AssertionError:
+        catalog_read_targets = []
+        problems.append("catalog_view.dart: нет kCatalogReadTargets - цели "
+                        "каталога не названы")
+    for target in catalog_read_targets:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - каталог "
+                            "шлёт цель, которой нет")
+        elif catalog_read is not None and required != catalog_read:
+            problems.append(f"цель {target}: право каталога {catalog_read!r} != "
+                            f"SCOPE_OF {required!r} - вызов без подписанного права")
+    catalog_queue = constant("kCatalogAddScope", catalog_text, "catalog_view.dart")
+    try:
+        queue_targets = _dart_named_list(catalog_text, "kCatalogQueueTargets",
+                                         "catalog_view.dart")
+    except AssertionError:
+        queue_targets = []
+        problems.append("catalog_view.dart: нет kCatalogQueueTargets - добавление "
+                        "не названо")
+    for target in queue_targets:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - каталог "
+                            "шлёт цель, которой нет")
+        elif catalog_queue is not None and required != catalog_queue:
+            problems.append(f"цель {target}: право {catalog_queue!r} != SCOPE_OF "
+                            f"{required!r} - добавление ушло бы без права")
+    for name, text in (("platform_tabs.dart", platform_text),
+                       ("catalog_view.dart", catalog_text)):
+        if "access.has(" not in text:
+            problems.append(f"{name}: право не подписано до запроса (§4)")
+        if "access.denial(" not in text:
+            problems.append(f"{name}: отказ не назван текстом сервера - "
+                            "причина выдумана клиентом (§8)")
+
+    # Карточки читают только поля, которые реально отдаёт источник.
+    allowed_items = catalog_item_fields()
+    read_items = set(re.findall(r"item\['([a-z_]+)'\]", catalog_text))
+    invented = sorted(read_items - allowed_items - CATALOG_CLIENT_ITEM_FIELDS)
+    if invented:
+        problems.append(f"catalog_view.dart читает поля карточки {invented}, "
+                        "которых нет в app/catalog.py:_normalize - поле выдумано")
+    progress_fields = catalog_progress_fields()
+    read_progress = set(re.findall(r"progress\['([a-z_]+)'\]", catalog_text))
+    bad_progress = sorted(read_progress - progress_fields)
+    if bad_progress:
+        problems.append(f"catalog_view.dart читает поля progress {bad_progress} "
+                        "вне _cat_progress (done/total/cards)")
+    channel_fields = repo_channel_fields()
+    channels_body = _dart_body(catalog_text, "_channelChips",
+                               "catalog_view.dart")
+    read_channels = set(re.findall(r"channel\['([a-z_]+)'\]", channels_body))
+    bad_channels = sorted(read_channels - channel_fields)
+    if bad_channels:
+        problems.append(f"catalog_view.dart читает поля канала {bad_channels} "
+                        "вне repo.channels_recent")
+    list_fields = repo_list_video_fields()
+    rows_body = _dart_body(platform_text, "_libraryRows", "platform_tabs.dart")
+    read_rows = set(re.findall(r"row\['([a-z_]+)'\]", rows_body))
+    bad_rows = sorted(read_rows - list_fields)
+    if bad_rows:
+        problems.append(f"platform_tabs.dart читает поля строки {bad_rows} вне "
+                        "repo.list_videos - колонка выдумана")
+    platform_row_fields = platforms_list_fields()
+    info = re.search(r"static PlatformInfo\? fromRow[\s\S]*?\n  \}", platform_text)
+    read_info = set(re.findall(r"row\['([a-z_]+)'\]",
+                               info.group(0) if info else ""))
+    bad_info = sorted(read_info - platform_row_fields)
+    if bad_info:
+        problems.append(f"PlatformInfo.fromRow читает поля {bad_info} вне "
+                        "platforms_list - вкладка выдумана")
+    catalog_body = _dart_body(catalog_text, "_load",
+                              "catalog_view.dart")
+    for needle, reason in (
+        ("'platform': widget.platform", "площадка не уходит в site_catalog"),
+        ("'force': force", "force не передаётся - «Обновить» молчал бы кэшем"),
+        ("'restart': true", "restart не передаётся - смена режима ждала бы "
+                            "старый прогон"),
+    ):
+        if needle not in catalog_body:
+            problems.append(f"catalog_view.dart: {reason} (app/api/catalog.py)")
+
+    # Вкладки встроены в окно, а взрослая остаётся под гейтом.
+    if "PlatformTabsBar(" not in tabs_text or "PlatformPanel(" not in tabs_text:
+        problems.append("tabs.dart не строит вкладки площадок/панель - площадки "
+                        "не видны в окне")
+    if "visiblePlatforms(" not in tabs_text:
+        problems.append("tabs.dart не фильтрует площадки каноном - пустые или "
+                        "взрослые вкладки могли появиться")
+    if "kPlatformsListTarget, null" not in tabs_text:
+        problems.append("tabs.dart не читает platforms_list - вкладки не из "
+                        "чего строить")
+    if not re.search(r"if \(platform\.adult\)\s*\{[\s\S]{0,300}?_adultOpen = true",
+                     tabs_text):
+        problems.append("tabs.dart: взрослая вкладка площадки не ведёт в гейт "
+                        "18+ - её контент открылся бы общим путём")
+    return problems
+
+
 def token_usage_problems() -> list[str]:
     """Новые токены (veil, кольцо фокуса) реально потребляются экранами.
 
@@ -7449,6 +7999,7 @@ def problems() -> list[str]:
     out += peers_problems()
     out += sas_problems()
     out += adult_shell_problems()
+    out += platform_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     out += l10n_problems()

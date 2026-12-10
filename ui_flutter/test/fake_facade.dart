@@ -114,6 +114,7 @@ class FakeFacade implements Facade, MediaAccess {
     this.fontSize = 13.0,
     this.total = 0,
     this.pages = const <List<Map<String, Object?>>>[],
+    this.listNoRows = false,
     this.refusal,
     this.logs = const <String>['мок: запись журнала'],
     this.sortCol = '',
@@ -171,8 +172,18 @@ class FakeFacade implements Facade, MediaAccess {
     this.libraryRefusal,
     this.platformRows = kFakePlatforms,
     this.platformsRefusal,
+    this.platformsUnread = false,
     this.tagRows = kFakeTags,
     this.tagsRefusal,
+    this.catalogItems = const <Map<String, Object?>>[],
+    this.catalogRunning = false,
+    this.catalogSiteRefusal,
+    this.catalogSiteKind,
+    this.catalogNeedAdult = false,
+    List<Map<String, Object?>> catalogStatuses = const <Map<String, Object?>>[],
+    this.catalogChannels = const <Map<String, Object?>>[],
+    this.catalogChannelsRefusal,
+    this.catalogCancelRefusal,
     this.tree,
     this.treeUnread = false,
     this.addFlowState,
@@ -300,12 +311,18 @@ class FakeFacade implements Facade, MediaAccess {
          for (final Object? item in
              (peerProfile?['devices'] as List? ?? const <Object?>[]))
            if (item is Map) Map<String, Object?>.from(item),
-       ];
+       ],
+       _catalogStatuses =
+           List<Map<String, Object?>>.from(catalogStatuses);
 
   final String theme;
   final double fontSize;
   final int total;
   final List<List<Map<String, Object?>>> pages;
+
+  /// Ответ list_videos без полей rows/total: непрочитанное не выдаётся пустым
+  /// списком (§8).
+  final bool listNoRows;
   final String? refusal;
   final List<String> logs;
   final String sortCol;
@@ -444,8 +461,35 @@ class FakeFacade implements Facade, MediaAccess {
   final String? libraryRefusal;
   final List<Map<String, Object?>> platformRows;
   final String? platformsRefusal;
+  /// Ответ без поля `platforms`: непрочитанное не выдаётся пустым списком (§8).
+  final bool platformsUnread;
   final List<Map<String, Object?>> tagRows;
   final String? tagsRefusal;
+
+  /// Каталог площадки (W6, форма app/api/catalog.py): карточки готового листа,
+  /// идущий прогон (ответ site_catalog - running), вид отказа и взрослый гейт.
+  /// `catalogStatuses` - очередь ответов site_catalog_status (последний
+  /// повторяется): тест ведёт ход от «идёт» к итогу, а непрочитанное поле
+  /// оставляет отсутствующим. Списки каналов и отказы целей - текстом бэка.
+  final List<Map<String, Object?>> catalogItems;
+  final bool catalogRunning;
+  final String? catalogSiteRefusal;
+  /// Вид отказа site_catalog (app/catalog.py: blocked/empty/unsupported):
+  /// клиент обязан назвать его как есть, а не смазать в empty.
+  final String? catalogSiteKind;
+  final bool catalogNeedAdult;
+  final List<Map<String, Object?>> _catalogStatuses;
+  final List<Map<String, Object?>> catalogChannels;
+  final String? catalogChannelsRefusal;
+  final String? catalogCancelRefusal;
+
+  /// Проводка площадок: полное тело каждого list_videos, аргумент каждого
+  /// tags_popular и имя+тело каждой цели каталога - тест сверяет запросы
+  /// клиента с каноном, а не «по ощущению».
+  final List<Map<String, Object?>> listRequests = <Map<String, Object?>>[];
+  final List<Object?> tagsRequests = <Object?>[];
+  final List<Map<String, Object?>> catalogRequests = <Map<String, Object?>>[];
+  int catalogCancelCalls = 0;
 
   /// Проводка редактора: тело каждого `library_preview` и имя+тело каждой
   /// CRUD-цели - тест сверяет запросы клиента, а не «по ощущению».
@@ -926,13 +970,21 @@ class FakeFacade implements Facade, MediaAccess {
           return <String, Object?>{'error': refusal!};
         }
         final request = arg as Map<String, Object?>;
+        listRequests.add(Map<String, Object?>.from(request));
+        if (listNoRows) return <String, Object?>{'ok': true};
         final order = request['order'];
         sortRequests.add(order is Map<String, Object?> ? order : null);
         final scopeArg = request['scope'];
         scopeRequests.add(scopeArg is Map
             ? Map<String, Object?>.from(scopeArg) : null);
-        final offset = request['offset'] as int;
-        final index = offset ~/ kPageLimit;
+        final offset =
+            request['offset'] is num ? (request['offset'] as num).toInt() : 0;
+        // Страница считается по лимиту самого запроса: панель площадки
+        // просит 100 строк (phLoad), библиотека - kPageLimit.
+        final limit = request['limit'] is num
+            ? (request['limit'] as num).toInt()
+            : kPageLimit;
+        final index = limit > 0 ? offset ~/ limit : 0;
         final rows = index < pages.length
             ? pages[index]
             : const <Map<String, Object?>>[];
@@ -2120,18 +2172,100 @@ class FakeFacade implements Facade, MediaAccess {
         return <String, Object?>{'ok': true, 'libraries': _libraries};
       case 'platforms_list':
         // Форма app/api/catalog.py: {ok, platforms} (реестр площадок);
-        // отказ назван текстом.
+        // отказ назван текстом, ответ без поля - непрочитанным (§8).
         if (platformsRefusal != null) {
           return <String, Object?>{'error': platformsRefusal!};
         }
+        if (platformsUnread) return <String, Object?>{'ok': true};
         return <String, Object?>{'ok': true, 'platforms': platformRows};
       case 'tags_popular':
         // Форма app/api/library.py: {ok, tags} (repo.tags_popular:
-        // slug/name/platform/n); отказ - текстом сервера.
+        // slug/name/platform/n); аргумент пишется - тест сверяет platform и
+        // limit. Отказ - текстом сервера.
+        tagsRequests.add(arg);
         if (tagsRefusal != null) {
           return <String, Object?>{'error': tagsRefusal!};
         }
-        return <String, Object?>{'ok': true, 'tags': tagRows};
+        final Map<String, Object?> request =
+            arg is Map<String, Object?> ? arg : const <String, Object?>{};
+        final Object? platform = request['platform'];
+        final int limit = request['limit'] is num
+            ? (request['limit'] as num).toInt()
+            : 40;
+        final List<Map<String, Object?>> filtered = <Map<String, Object?>>[
+          for (final Map<String, Object?> tag in tagRows)
+            if (platform is! String ||
+                platform.isEmpty ||
+                tag['platform'] == null ||
+                tag['platform'] == platform)
+              tag,
+        ];
+        return <String, Object?>{
+          'ok': true,
+          'tags': filtered.take(limit).toList(),
+        };
+      case 'site_catalog': {
+        // Форма app/api/catalog.py:site_catalog: запрос пишется; отказ -
+        // текстом в error (вид в kind), взрослый гейт - need_adult,
+        // идущий прогон - running (ход читает site_catalog_status).
+        final Map<String, Object?> request =
+            arg is Map<String, Object?> ? arg : const <String, Object?>{};
+        catalogRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (catalogSiteRefusal != null) {
+          return <String, Object?>{
+            'error': catalogSiteRefusal!,
+            if (catalogSiteKind != null) 'kind': catalogSiteKind,
+          };
+        }
+        if (catalogNeedAdult) {
+          return <String, Object?>{
+            'error': 'Нужно подтверждение 18+ (возрастной гейт)',
+            'need_adult': true,
+          };
+        }
+        if (catalogRunning) {
+          return <String, Object?>{
+            'ok': true, 'running': true,
+            'platform': request['platform'], 'mode': request['mode'],
+            'query': request['query'], 'page': request['page'],
+          };
+        }
+        return <String, Object?>{
+          'ok': true, 'done': true, 'items': catalogItems,
+          'has_more': false, 'end': true, 'partial': false, 'pages': 1,
+          'next_page': 1, 'max_pages': 8,
+          'progress': <String, Object?>{
+            'done': 1, 'total': 1, 'cards': catalogItems.length,
+          },
+        };
+      }
+      case 'site_catalog_status': {
+        catalogRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (_catalogStatuses.isEmpty) {
+          return <String, Object?>{
+            'ok': true, 'running': false,
+            'error': 'мок: каталог не подменён в тесте', 'kind': 'empty',
+          };
+        }
+        // Последний ответ повторяется: «идёт» без завершения и финальный
+        // снимок одинаково читаются из одного списка.
+        return _catalogStatuses.length > 1
+            ? _catalogStatuses.removeAt(0)
+            : _catalogStatuses.first;
+      }
+      case 'site_catalog_channels':
+        catalogRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (catalogChannelsRefusal != null) {
+          return <String, Object?>{'error': catalogChannelsRefusal!};
+        }
+        return <String, Object?>{'ok': true, 'channels': catalogChannels};
+      case 'site_catalog_cancel':
+        catalogRequests.add(<String, Object?>{'name': name, 'request': arg});
+        catalogCancelCalls += 1;
+        if (catalogCancelRefusal != null) {
+          return <String, Object?>{'error': catalogCancelRefusal!};
+        }
+        return <String, Object?>{'ok': true};
       case 'library_preview': {
         // Форма app/api/libraries.py: {ok, total, by_media_type, ...} или
         // {ok:false, error} компилятора. Тело запроса пишется целиком -

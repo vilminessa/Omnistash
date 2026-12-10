@@ -100,5 +100,33 @@ class LibrariesFacadeTest(unittest.TestCase):
                           f"({owners[-1].__name__})")
 
 
+class FacesFacadeTest(unittest.TestCase):
+    """Домен лиц (Ф6) подключён к фасаду, а не потерян при сплите."""
+
+    EXPECTED = {
+        "faces_status": "read", "people_list": "read", "person_get": "read",
+        "get_face_thumbs": "read",
+        "person_rename": "mark", "person_hide": "mark",
+        "face_assign": "mark", "face_unassign": "mark",
+        "faces_recluster": "sources", "person_merge": "sources",
+        "person_split": "sources", "person_delete": "sources",
+        "faces_wipe_all": "sources",
+    }
+
+    def test_faces_targets_resolve_to_the_mixin(self):
+        from app.api.faces import FacesMixin
+        self.assertIn(FacesMixin, Api.__mro__,
+                      "миксин лиц не подключён к Api")
+        for name, scope in self.EXPECTED.items():
+            with self.subTest(name=name):
+                self.assertEqual(scopes.scope_for(name), scope)
+                self.assertIn(name, scopes.SCOPE_OF,
+                              f"{name} не уходит по HTTP")
+                owners = [cls for cls in Api.__mro__ if name in vars(cls)]
+                self.assertIs(owners[-1], FacesMixin,
+                              f"{name}: реализация не в FacesMixin "
+                              f"({owners[-1].__name__})")
+
+
 if __name__ == "__main__":
     unittest.main()

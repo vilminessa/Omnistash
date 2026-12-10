@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
+import struct
 import time
 import urllib.error
 import urllib.request
@@ -289,6 +291,10 @@ def fetch_video(url: str, *, settings: dict | None = None, stop=None,
         # Kemono-семейство: свой HTTP JSON адаптер вместо yt-dlp.
         return _kemono_video_info(url, str(classified["platform"]),
                                   classified, settings)
+    if (classified.get("platform") == "hitomi"
+            and classified.get("kind") == "video"):
+        # Hitomi: галерея читается из galleries/<id>.js, а не через yt-dlp.
+        return _hitomi_video_info(classified, settings)
     opts = {
         "noplaylist": True,           # одиночное видео, даже если в ссылке list
         "skip_download": True,
@@ -806,6 +812,408 @@ def fetch_kemono_listing(platform: str, *, tag: str = "", query: str = "",
             "total": len(entries), "url": page}
 
 
+# ---------------------------------------------------------------------- #
+#  Hitomi.la: HTTP-адаптер (галереи, nozomi-каталоги, CDN)
+# ---------------------------------------------------------------------- #
+# Страница площадки - hitomi.la, а метаданные/списки/медиа - на CDN
+# *.gold-usergeneratedcontent.net (ltn - данные, w1/w2 - webp, a1/a2 - avif,
+# tn - превью, streaming - mp4 аниме). gg.js меняется (каталог CDN в gg.b),
+# поэтому он скачивается в рантайме и разбирается, а не зашит константой.
+
+HITOMI_FRONT = "https://hitomi.la"
+HITOMI_DATA_HOST = "ltn.gold-usergeneratedcontent.net"
+HITOMI_CDN_DOMAIN = "gold-usergeneratedcontent.net"
+# CDN и galleryblock отдают 404 без Referer'а (именно 404, не 403).
+HITOMI_REFERER = HITOMI_FRONT + "/"
+HITOMI_USER_AGENT = KEMONO_USER_AGENT
+
+
+def hitomi_headers(range_header: str | None = None) -> dict:
+    """Заголовки Hitomi: Referer обязателен для CDN, Range - для списков."""
+    headers = {"User-Agent": HITOMI_USER_AGENT, "Referer": HITOMI_REFERER}
+    if range_header:
+        headers["Range"] = range_header
+    return headers
+
+
+def _hitomi_timeout(settings: dict | None) -> float:
+    return _kemono_timeout(settings)     # тот же разбор socket_timeout
+
+
+def _hitomi_open(url: str, headers: dict, timeout: float):
+    """Один HTTP-запрос (тесты подменяют сеть здесь, не трогая urllib)."""
+    request = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _hitomi_get(url: str, settings: dict | None = None,
+                range_header: str | None = None) -> bytes:
+    """Байты с Hitomi; 404 - галерея удалена, 403/429 - блокировка."""
+    try:
+        with _hitomi_open(url, hitomi_headers(range_header),
+                          _hitomi_timeout(settings)) as got:
+            return got.read()
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        exc.close()       # тело ошибки не читаем: не держим ответ открытым
+        if code == 404:
+            raise FetchError(
+                "Hitomi не нашёл галерею (404): удалена или ссылка неверна",
+                kind="unavailable") from exc
+        if code in (403, 429):
+            raise FetchError(
+                f"Hitomi отклонил запрос ({code}): подождите или смените "
+                "сеть", kind="blocked") from exc
+        raise FetchError(f"Hitomi ответил ошибкой {code}: {exc.reason}",
+                         kind="network" if code >= 500 else "blocked") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        detail = clean_text(getattr(exc, "reason", exc))
+        raise FetchError(f"Hitomi не ответил: {detail}",
+                         kind="blocked") from exc
+
+
+def parse_galleryinfo(text) -> dict:
+    """`var galleryinfo = {...};` -> dict (префикс и `;` не обязательны)."""
+    text = str(text or "").strip()
+    match = re.search(r"galleryinfo\s*=\s*", text)
+    if match:
+        text = text[match.end():]
+    text = text.strip().rstrip(";").strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Hitomi вернул битый galleryinfo") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Hitomi вернул galleryinfo не объектом")
+    return data
+
+
+def _js_function_body(source: str, name: str) -> tuple[str, str] | None:
+    """(аргумент, тело) функции `name: function(arg) { ... }` из JS.
+
+    Скобки считаются вложением: `switch { ... }` внутри m закрывается
+    своей парой, а не первой встреченной `}`.
+    """
+    match = re.search(
+        rf"\b{re.escape(name)}\s*:\s*function\s*\(\s*(\w+)\s*\)\s*\{{",
+        source)
+    if not match:
+        return None
+    start = match.end()
+    depth = 1
+    index = start
+    while index < len(source) and depth:
+        char = source[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        index += 1
+    if depth:
+        return None
+    return match.group(1), source[start:index - 1]
+
+
+def _parse_gg_m(body: str):
+    """gg.m: switch по числу из s(hash) -> значение (0/1) или default."""
+    init = re.search(r"(?:var|let|const)\s+(\w+)\s*=\s*(\d+)", body)
+    if not init:
+        return None
+    var, default = init.group(1), int(init.group(2))
+    cases: dict[int, int] = {}
+    pending: list[int] = []
+    for token in re.finditer(
+            rf"case\s+(\d+)\s*:|\b{re.escape(var)}\s*=\s*(\d+)\s*;\s*break",
+            body):
+        if token.group(1) is not None:
+            pending.append(int(token.group(1)))
+        else:
+            value = int(token.group(2))
+            cases.update({number: value for number in pending})
+            pending = []
+
+    def m(value) -> int:
+        return cases.get(int(value), default)
+    return m
+
+
+def _parse_gg_s(body: str, arg: str):
+    """gg.s: hex-перестановка хвоста hash через regex + parseInt(..., 16)."""
+    exec_match = re.search(
+        rf"(\w+)\s*=\s*/(.+?)/\.exec\(\s*{re.escape(arg)}\s*\)", body, re.S)
+    if not exec_match:
+        return None
+    var, pattern = exec_match.group(1), exec_match.group(2)
+    parse = re.search(
+        rf"parseInt\(\s*{re.escape(var)}\[(\d+)\]\s*\+\s*{re.escape(var)}"
+        rf"\[(\d+)\]\s*,\s*16\s*\)", body)
+    if not parse:
+        return None
+    order = (int(parse.group(1)), int(parse.group(2)))
+    compiled = re.compile(pattern)
+
+    def s(hash_: str) -> str:
+        match = compiled.search(hash_)
+        if not match:
+            raise ValueError(f"hash {hash_!r} не подошёл под gg.s")
+        return str(int("".join(match.group(i) for i in order), 16))
+    return s
+
+
+class Gg:
+    """Разобранный gg.js: префикс CDN b, каталог s(hash), поддомен m(segment).
+
+    gg.b меняется (каталог CDN), поэтому файл скачивается в рантайме.
+    gg.m в живом файле - switch по числу из s(hash) и возвращает 0/1:
+    номер поддомена площадки - 1 + m (w1/w2, a1/a2 для avif).
+    """
+
+    def __init__(self, b: str, s, m) -> None:
+        self.b = b if b.endswith("/") else b + "/"
+        self._s = s
+        self._m = m
+
+    def s(self, hash_: str) -> str:
+        return self._s(str(hash_))
+
+    def m(self, segment) -> int:
+        return int(self._m(int(segment)))
+
+    def subdomain(self, segment, *, avif: bool = False) -> str:
+        return ("a" if avif else "w") + str(1 + self.m(segment))
+
+    def media_url(self, hash_: str, *, hasavif: bool = False) -> str:
+        """URL страницы: w/a-поддомен + b + s(hash)/hash + расширение."""
+        segment = self.s(hash_)
+        ext = "avif" if hasavif else "webp"
+        return (f"https://{self.subdomain(segment, avif=hasavif)}"
+                f".{HITOMI_CDN_DOMAIN}/{self.b}{segment}/{hash_}.{ext}")
+
+    def thumbnail_url(self, hash_: str, *, ext: str = "webp",
+                      size: str = "big") -> str:
+        """URL превью: tn-хост, каталог по хвосту hash."""
+        return (f"https://tn.{HITOMI_CDN_DOMAIN}/{ext}{size}tn/"
+                f"{hash_[-1:]}/{hash_[-3:-1]}/{hash_}.{ext}")
+
+
+def parse_gg(source) -> Gg:
+    """gg.js -> Gg; неизвестная форма - честный ValueError (а не догадка)."""
+    source = str(source or "")
+    b_match = re.search(r"\bb\s*:\s*['\"]([^'\"]+)['\"]", source)
+    m_parts = _js_function_body(source, "m")
+    s_parts = _js_function_body(source, "s")
+    m_fn = _parse_gg_m(m_parts[1]) if m_parts else None
+    s_fn = _parse_gg_s(s_parts[1], s_parts[0]) if s_parts else None
+    if not (b_match and m_fn and s_fn):
+        raise ValueError("gg.js изменился: не разобраны b/s/m")
+    return Gg(b_match.group(1), s_fn, m_fn)
+
+
+_hitomi_gg: Gg | None = None
+
+
+def fetch_hitomi_gg(settings: dict | None = None, *,
+                    refresh: bool = False) -> Gg:
+    """gg.js в рантайме: b меняется, поэтому кэш на процесс + refresh."""
+    global _hitomi_gg
+    if _hitomi_gg is None or refresh:
+        payload = _hitomi_get(f"https://{HITOMI_DATA_HOST}/gg.js", settings)
+        try:
+            _hitomi_gg = parse_gg(payload.decode("utf-8", "replace"))
+        except ValueError as exc:
+            raise FetchError(str(exc), kind="empty") from exc
+    return _hitomi_gg
+
+
+def parse_nozomi(data) -> list[str]:
+    """nozomi -> id галерей строками (big-endian int32, хвост отбрасывается)."""
+    data = bytes(data or b"")
+    count = len(data) // 4
+    if not count:
+        return []
+    return [str(number) for number in struct.unpack(f">{count}I",
+                                                    data[:count * 4])]
+
+
+def hitomi_nozomi_path(area, name, language="all") -> str:
+    """Путь nozomi: /<area>/<name>-<language>.nozomi (area опционален)."""
+    name = to_text(name)
+    if not name:
+        raise ValueError("nozomi без имени не адресуется")
+    language = to_text(language) or "all"
+    parts = [f"{name}-{language}.nozomi"]
+    area = to_text(area)
+    if area:
+        parts.insert(0, area)
+    return "/" + "/".join(quote(part, safe=":") for part in parts)
+
+
+def fetch_hitomi_nozomi(area, name, language="all",
+                        settings: dict | None = None, *, start: int = 0,
+                        count: int | None = None, stop=None) -> list[str]:
+    """id галерей из nozomi: Range читает только нужный кусок списка."""
+    if stop_requested(stop):
+        raise Aborted()
+    start = max(int(start or 0), 0)
+    range_header = None
+    if count is not None:
+        count = max(int(count), 1)
+        range_header = f"bytes={start * 4}-{(start + count) * 4 - 1}"
+    elif start:
+        range_header = f"bytes={start * 4}-"
+    path = hitomi_nozomi_path(area, name, language)
+    url = f"https://{HITOMI_DATA_HOST}{path}"
+    return parse_nozomi(_hitomi_get(url, settings, range_header))
+
+
+def fetch_hitomi_galleryinfo(gallery_id, settings: dict | None = None) -> dict:
+    """Метаданные галереи: GET galleries/<id>.js (404 - удалена)."""
+    gallery_id = metadata.hitomi_gallery_id(gallery_id)
+    if not gallery_id:
+        raise FetchError("Не id галереи Hitomi", kind="unsupported")
+    payload = _hitomi_get(
+        f"https://{HITOMI_DATA_HOST}/galleries/{gallery_id}.js", settings)
+    try:
+        return parse_galleryinfo(payload.decode("utf-8", "replace"))
+    except ValueError as exc:
+        raise FetchError(str(exc), kind="empty") from exc
+
+
+def _hitomi_info(gallery: dict, gg: Gg) -> dict:
+    """galleryinfo -> info-dict конвейера: страницы - файлы-изображения."""
+    gallery_id = metadata.hitomi_gallery_id(gallery.get("id"))
+    if not gallery_id:
+        return {}
+    files: list[dict] = []
+    for item in gallery.get("files") or []:
+        if not isinstance(item, dict):
+            continue
+        hash_ = to_text(item.get("hash"))
+        if not hash_:
+            continue
+        hasavif = bool(item.get("hasavif"))
+        files.append({
+            "name": to_text(item.get("name")) or hash_,
+            "hash": hash_,
+            "width": to_int(item.get("width")),
+            "height": to_int(item.get("height")),
+            "ext": "avif" if hasavif else "webp",
+            "kind": "image",
+            "url": gg.media_url(hash_, hasavif=hasavif),
+        })
+    artists = [to_text(item.get("artist"))
+               for item in gallery.get("artists") or []
+               if isinstance(item, dict)]
+    artist = next((name for name in artists if name), None)
+    tags = [to_text(item.get("tag"))
+            for item in gallery.get("tags") or []
+            if isinstance(item, dict)]
+    gtype = to_text(gallery.get("type"))
+    title = (to_text(gallery.get("japanese_title"))
+             or to_text(gallery.get("title")))
+    info = {
+        "id": gallery_id,
+        "extractor": "hitomi",
+        # Приоритет японского названия: оно оригинал, romaji - перевод.
+        "title": title,
+        "upload_date": iso_date(gallery.get("date")),
+        "thumbnail": (gg.thumbnail_url(files[0]["hash"]) if files else None),
+        "webpage_url": metadata.video_url("hitomi", gallery_id),
+        "channel_id": metadata.hitomi_channel_id(artist),
+        "channel": artist,
+        "uploader": artist,
+        "category": gtype,
+        "language": to_text(gallery.get("language")),
+        "files": files,
+        "file_count": len(files),
+        # Размер галереи = число страниц: из него же item_count плейлиста.
+        "playlist_count": len(files),
+        "tags": [tag for tag in tags if tag],
+    }
+    video = to_text(gallery.get("video"))
+    if not video:
+        filename = to_text(gallery.get("videofilename"))
+        if filename:
+            # Аниме: video бывает не назван, но имя файла есть - mp4
+            # лежит на streaming-хосте по /videos/<имя>.
+            video = (f"https://streaming.{HITOMI_CDN_DOMAIN}/videos/"
+                     f"{quote(filename, safe='')}")
+    if video:
+        info["url"] = video
+    elif files:
+        info["url"] = files[0]["url"]
+        info["media_kind"] = "image"
+    if video or gtype == "anime":
+        info.pop("media_kind", None)     # аниме - видеодорожка
+    return info
+
+
+def _hitomi_video_info(classified: dict, settings: dict | None) -> dict:
+    """Одна галерея - info-dict для _snapshot_video и refresh метаданных."""
+    gallery = fetch_hitomi_galleryinfo(classified.get("video_id"), settings)
+    info = _hitomi_info(gallery, fetch_hitomi_gg(settings))
+    if not info:
+        raise FetchError("Hitomi не вернул описание галереи", kind="empty")
+    return info
+
+
+def _snapshot_hitomi(url: str, kind: str, settings: dict | None,
+                     on_progress, stop) -> dict:
+    """Канал/каталог Hitomi: nozomi-список id -> страницы галерей."""
+    target = metadata.hitomi_list_target(url)
+    if not target:
+        raise FetchError("Ссылка не оказалась каталогом Hitomi",
+                         kind="unsupported")
+    area, name, language = target
+    ids = fetch_hitomi_nozomi(area, name, language, settings, stop=stop)
+    if not ids:
+        raise FetchError("Каталог Hitomi пуст", kind="empty")
+    gg = fetch_hitomi_gg(settings)
+    entries: list[dict] = []
+    seen: set[str] = set()
+    total = len(ids)
+    for index, gallery_id in enumerate(ids, start=1):
+        if stop_requested(stop):
+            raise Aborted()
+        if gallery_id not in seen:
+            seen.add(gallery_id)
+            try:
+                gallery = fetch_hitomi_galleryinfo(gallery_id, settings)
+            except FetchError as exc:
+                if exc.kind != "unavailable":
+                    raise
+                gallery = None    # удалённую галерею каталог всё ещё помнит
+            info = _hitomi_info(gallery, gg) if gallery else {}
+            if info:
+                entries.append(flat_entry(info, len(entries) + 1,
+                                          platform="hitomi"))
+        if on_progress:
+            on_progress(index, total)
+    if not entries:
+        raise FetchError("Каталог пуст или все галереи недоступны",
+                         kind="empty")
+    playlist_info = {"id": f"{area}:{name}:{language}", "title": name,
+                     "webpage_url": url, "playlist_count": total}
+    if area == "artist":
+        playlist_info.update({"channel_id": metadata.hitomi_channel_id(name),
+                              "channel": name, "uploader": name})
+    playlist = normalize_playlist(
+        playlist_info, kind=("uploads" if kind == "channel" else "tag"),
+        platform="hitomi")
+    return {"playlist": playlist, "entries": entries,
+            "total": total, "url": url}
+
+
+def fetch_hitomi_listing(url: str, *, settings: dict | None = None,
+                         on_progress=None, stop=None) -> dict:
+    """Каталог тега/серии/персонажа/... Hitomi - снапшот в общем формате.
+
+    add-flow каталоги пока не принимает (SUPPORTED - playlist/channel/
+    video), поэтому classify честно отдаёт tag; адаптер же список умеет.
+    """
+    return _snapshot_hitomi(url, "tag", settings, on_progress, stop)
+
+
 @contextlib.contextmanager
 def _account_cookiefile(account_id):
     """Куки аккаунта источника на время снапшота (см. google_auth).
@@ -857,6 +1265,9 @@ def fetch_snapshot(url: str, *, settings: dict | None = None,
         # (account=False в реестре площадок).
         return _snapshot_kemono(url, platform, info, settings=settings,
                                 on_progress=on_progress, stop=stop)
+    if platform == "hitomi":
+        # Hitomi-канал (артист): nozomi-список -> страницы галерей.
+        return _snapshot_hitomi(url, kind, settings, on_progress, stop)
 
     with _account_cookiefile(account_id) as cookiefile:
         return _snapshot(url, kind, platform=platform, settings=settings,

@@ -640,3 +640,48 @@ def face_unassign(conn: sqlite3.Connection, face_id: int) -> dict:
 
     _transaction(conn, work)
     return {"face": face_key, "previous": previous}
+
+
+def delete_person(conn: sqlite3.Connection, person_id: int) -> dict:
+    """Удалить человека: его лица остаются, но снова в авто-пуле.
+
+    person_id лиц становится NULL, а assigned_by - 'cluster': ручная
+    привязка закрепляла лицо за человеком, и после его удаления адресата
+    закрепления нет - иначе лицо навсегда выпало бы из автоматики.
+    Отчёт: {'person','faces','deleted'}.
+    """
+    key = int(person_id)
+    _require_person(conn, key)
+
+    def work() -> dict:
+        moved = conn.execute(
+            "UPDATE faces SET person_id=NULL, assigned_by=? WHERE person_id=?",
+            (ASSIGNED_CLUSTER, key)).rowcount
+        conn.execute("DELETE FROM persons WHERE id=?", (key,))
+        return {"person": key, "faces": moved, "deleted": True}
+
+    return _transaction(conn, work)
+
+
+def wipe_all(conn: sqlite3.Connection) -> dict:
+    """Стереть все лица, людей и кэш скана (кропы на диске не трогаются).
+
+    face_files чистится вместе с ними: иначе повторный скан считал бы
+    файлы уже просканированными, а лиц в базе нет. Кропы - отдельный
+    кэш профиля; их папку знает вызывающий, поэтому стирание файлов
+    остаётся его решением (осиротевшие файлы уберёт GC кэша).
+    Отчёт: {'persons','faces','files'} - сколько строк удалено.
+    """
+    def work() -> dict:
+        counts = conn.execute(
+            "SELECT (SELECT COUNT(*) FROM faces) AS faces, "
+            "(SELECT COUNT(*) FROM persons) AS persons, "
+            "(SELECT COUNT(*) FROM face_files) AS files").fetchone()
+        conn.execute("DELETE FROM faces")
+        conn.execute("DELETE FROM persons")
+        conn.execute("DELETE FROM face_files")
+        return {"persons": int(counts["persons"]),
+                "faces": int(counts["faces"]),
+                "files": int(counts["files"])}
+
+    return _transaction(conn, work)

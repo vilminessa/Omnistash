@@ -1,0 +1,1405 @@
+/// Каталог площадки (W6, Ш1.7): карточки `site_catalog`, ход прогона и
+/// добавление карточки в библиотеку.
+///
+/// Канон - `ui_src/app.js:6186-6692` (cat*) и `ui_src/index.html:459-482`;
+/// источник состояния - цели `app/api/catalog.py`: `site_catalog` (прогон
+/// воркера), `site_catalog_status` (ход: items/progress/stage/pages/
+/// error/kind), `site_catalog_channels` (чипсы каналов), `site_catalog_cancel`
+/// (отмена сохраняет пришедшие карточки) и `tags_popular` (чипсы площадки в
+/// библиотеке панели). Добавление карточки - `add_start {url, auto,
+/// storage_id}` (канон catStart), ход добавления читается из poll полем
+/// `add_flow` (app/api/core.py).
+///
+/// Виды отказа не смазываются в один: kind сервера (`blocked`, `empty`,
+/// `unsupported` - app/catalog.py: CatalogError; `cancelled` - отмена
+/// app/api/catalog.py) называется как есть, неизвестный - тоже (не выдаётся
+/// за empty). Текст отказа - серверный; клиент добавляет только подсказку
+/// канона для blocked. Непрочитанное не выдаётся за пустое: ответ статуса без
+/// items/progress оставляет прежний список и называет поле, а не рисует
+/// «карточек нет».
+///
+/// Права подписываются до запроса (§4): чтение (`site_catalog*`,
+/// `tags_popular`, `storages_list`, `poll`) - read; добавление (`add_start`)
+/// и подтверждение 18+ (`legal_accept`) - queue (app/http/scopes.py). Отказ
+/// сервера показывается его текстом (§8), клиент причин не выдумывает.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'access.dart';
+import 'api_client.dart';
+import 'grid_cells.dart' show bigCountOf;
+import 'library_view.dart' show kPollIntervalMs;
+import 'theme.dart';
+import 'video_card.dart'
+    show activeStorages, defaultStorageId, humanDurationOf, shortDateOf;
+
+// -- права и цели (app/http/scopes.py) ---------------------------------------
+
+const String kCatalogReadScope = 'read';
+const String kCatalogAddScope = 'queue';
+
+const String kSiteCatalogTarget = 'site_catalog';
+const String kSiteCatalogStatusTarget = 'site_catalog_status';
+const String kSiteCatalogChannelsTarget = 'site_catalog_channels';
+const String kSiteCatalogCancelTarget = 'site_catalog_cancel';
+const String kCatalogTagsTarget = 'tags_popular';
+const String kCatalogAddTarget = 'add_start';
+const String kCatalogStoragesTarget = 'storages_list';
+const String kCatalogPollTarget = 'poll';
+
+/// Цели чтения каталога: все под правом read (SCOPE_OF).
+const List<String> kCatalogReadTargets = <String>[
+  kSiteCatalogTarget,
+  kSiteCatalogStatusTarget,
+  kSiteCatalogChannelsTarget,
+  kSiteCatalogCancelTarget,
+  kCatalogTagsTarget,
+  kCatalogStoragesTarget,
+  kCatalogPollTarget,
+];
+
+/// Цели записи каталога: добавление карточки - queue.
+const List<String> kCatalogQueueTargets = <String>[
+  kCatalogAddTarget,
+];
+
+// -- числа канона (сверяет tools/check_flutter_mirror.py) ---------------------
+
+/// Предел страниц прогона - `CAT_MAX_PAGES` (ui_src/app.js:5875).
+const int kCatalogMaxPages = 8;
+
+/// Период опроса хода - `setTimeout(..., 300)` в catPoll (app.js:6446).
+const int kCatalogPollMs = 300;
+
+/// Задержка поиска - `setTimeout(..., 300)` в bindPh/cat-search
+/// (app.js:6892-6895, 6981-6986): ввод не шлёт запрос на каждую букву.
+const int kCatalogSearchDebounceMs = 300;
+
+/// Лимит чипсов тегов площадки - `{limit: 40}` phTags (app.js:6095).
+const int kCatalogTagsLimit = 40;
+
+// -- режимы и подписи канона -------------------------------------------------
+
+const String kCatalogModeChannels = 'channels';
+const String kCatalogModeTrending = 'trending';
+const String kCatalogModeSearch = 'search';
+const String kCatalogModeTag = 'tag';
+const String kCatalogModeChannel = 'channel';
+
+/// Имена режимов - словарь `names` в catCaption (app.js:6311-6312).
+const Map<String, String> kCatalogModeNames = <String, String>{
+  'channels': 'новое от каналов',
+  'trending': 'тренды',
+  'search': 'поиск',
+  'tag': 'тег',
+  'channel': 'загрузки канала',
+};
+
+/// Значения селекта режима - `cat-mode` index.html:378-381.
+const String kCatalogModeChannelsLabel = 'Новое от каналов';
+const String kCatalogModeTrendingLabel = 'Тренды';
+
+/// Сортировка каталога - `cat-sort` index.html:382-386; подписи - словарь
+/// `sortNames` catCaption (app.js:6325-6326).
+const List<String> kCatalogSorts = <String>[
+  'date:desc', 'views:desc', 'title:asc',
+];
+const Map<String, String> kCatalogSortNames = <String, String>{
+  'date': 'по дате', 'views': 'по просмотрам', 'title': 'по названию',
+};
+
+// -- виды отказа: канон различает их, а не смазывает в empty ----------------
+
+const String kCatalogKindBlocked = 'blocked';
+const String kCatalogKindEmpty = 'empty';
+const String kCatalogKindUnsupported = 'unsupported';
+const String kCatalogKindCancelled = 'cancelled';
+
+/// Виды, которые называет бэкенд (app/catalog.py: CatalogError и отмена
+/// app/api/catalog.py). Неизвестный вид печатается как есть.
+const List<String> kCatalogKinds = <String>[
+  kCatalogKindBlocked,
+  kCatalogKindEmpty,
+  kCatalogKindUnsupported,
+  kCatalogKindCancelled,
+];
+
+const String kCatalogKindUnknownPrefix = 'вид отказа не назван: ';
+
+// -- тексты состояния -------------------------------------------------------
+
+const String kCatalogNotLoaded = 'Каталог не загружен';
+const String kCatalogCardsEmpty = 'Карточек на этой странице нет';
+const String kCatalogCancelled = 'Загрузка остановлена';
+
+/// Подсказка канона к kind=blocked (catNotice, app.js:6227-6229): сеть не
+/// пускает площадку - VPN/прокси или запрос файла у участников сети.
+const String kCatalogBlockedHint =
+    'Площадка недоступна из вашей сети: поможет VPN/прокси. Если ссылка '
+    'известна — вставьте её в «+ Добавить» и запросите файл у участников '
+    'сети Omnistash.';
+
+const String kCatalogRetry = 'Повторить';
+const String kCatalogSearchButton = 'Поиск по запросу';
+
+/// Непрочитанное названо источником, а не пустотой (§8).
+const String kCatalogRightsPending =
+    'права не прочитаны - жду ответ /whoami';
+const String kCatalogStatusPending =
+    'ход каталога не прочитан - жду ответ сервера (site_catalog_status)';
+const String kCatalogNoFieldPrefix = 'ответ сервера без поля ';
+const String kCatalogItemsNoField =
+    'ответ каталога без поля items - список не прочитан';
+const String kCatalogProgressNoField =
+    'ответ каталога без поля progress - ход не прочитан';
+
+/// Подписи полосы хода (catBar, app.js:6361-6363 и 6430).
+const String kCatalogLoading = 'Загрузка каталога…';
+const String kCatalogLoadingMore = 'Догружаю страницы…';
+const String kCatalogLoadingSort = 'Дозагружаю для сортировки…';
+const String kCatalogStageFallback = 'Загрузка…';
+const String kCatalogProgressAria = 'Прогресс загрузки карточек каталога';
+const String kCatalogProgressOf = ' из ';
+const String kCatalogCardsPrefix = ' · карточек ';
+const String kCatalogTotalUnknown = 'итог неизвестен';
+
+/// Подпись прогона (catCaption, app.js:6307-6337).
+const String kCatalogCaptionDot = ' · ';
+const String kCatalogChannelsSuffix = ' каналов';
+const String kCatalogCardsSuffix = ' карточек';
+const String kCatalogPagesPrefix = 'страниц ';
+const String kCatalogPagesOf = ' из ';
+const String kCatalogSortPrefix = 'сортировка ';
+const String kCatalogSortAll = ' по списку целиком';
+const String kCatalogSortLoaded = ' по загруженным';
+const String kCatalogPartialChannels = 'не все каналы прочитаны';
+const String kCatalogPartialPages = 'лист остановлен';
+
+/// Карточка (catRender, app.js:6616-6655): честные метки вместо выдуманных
+/// дат и просмотров.
+const String kCatalogDateMissing = 'дата не получена';
+const String kCatalogViewsMissing = 'просмотры не получены';
+const String kCatalogViewsSuffix = ' просмотров';
+const String kCatalogPeoplePrefix = 'исполнители: ';
+const String kCatalogMetaDot = ' · ';
+const String kCatalogInLibrary = 'В библиотеке';
+const String kCatalogUnavailable = 'недоступно на площадке';
+const String kCatalogAdding = 'Добавляю…';
+const String kCatalogCommitting = 'Записываю…';
+const String kCatalogAddLabel = '+ Добавить';
+
+/// Догрузка листа (catRender, app.js:6660-6667).
+const String kCatalogMoreBroken = 'Догрузить остановленный лист';
+const String kCatalogMoreChannelsBroken = 'Перечитать каналы';
+const String kCatalogMoreCapped = 'Загрузить оставшиеся страницы';
+const String kCatalogMoreChannels = 'Перечитать каналы заново';
+
+/// Чипсы (catTagsRender/catChannelsRender, app.js:6476-6558).
+const String kCatalogChipAll = 'все';
+const String kCatalogChipCountOpen = ' (';
+const String kCatalogChipCountClose = ')';
+const String kCatalogAllChannels = 'все каналы';
+const String kCatalogChannelsPending =
+    'каналы не прочитаны - жду ответ site_catalog_channels';
+
+/// Добавление (catAddItem/catFlowDone/catStart, app.js:6109-6219).
+const String kCatalogNoUrl = 'У карточки нет ссылки';
+const String kCatalogFailedToast =
+    'Это видео недоступно на площадке (удалено, приватное или '
+    'geo-ограничение): повтор не поможет';
+const String kCatalogAlready = 'Уже в библиотеке';
+const String kCatalogAddBusy = 'Добавление уже идёт - дождитесь ответа';
+const String kCatalogAddedQueuedPrefix = 'Добавлено, в очереди загрузки ';
+const String kCatalogAddedQueuedStoragePrefix = ' → «';
+const String kCatalogAddedQueuedStorageSuffix = '»';
+const String kCatalogAddedManual =
+    'Добавлено: метаданные записаны, качаем по кнопке (режим «Ручная» в '
+    'настройках)';
+const String kCatalogAddFailed = 'Не получилось';
+const String kCatalogAddErrorPrefix = 'Не удалось добавить: ';
+
+/// Взрослый каталог: гейт 18+ остаётся у взрослой вкладки - каталог не
+/// принимает согласие молча (§3.7, §3.8).
+const String kCatalogAdultNeedsTab =
+    'Подтверждение 18+ принимается в диалоге взрослой вкладки';
+
+/// Ответ сервера без нужного поля - непрочитанный, а не пустой (§8).
+String? _refusalOf(Map<String, Object?> res) {
+  final Object? error = res['error'];
+  return error is String && error.isNotEmpty ? error : null;
+}
+
+/// Строки ответа: не-объекты пропускаются, а не роняют панель.
+List<Map<String, Object?>> _rowsOf(Object? raw) => <Map<String, Object?>>[
+      if (raw is List)
+        for (final Object? item in raw)
+          if (item is Map) Map<String, Object?>.from(item),
+    ];
+
+/// Режим запроса каталога - канон catRequest (app.js:6258-6264): тег и
+/// канал важнее поиска, поиск важнее выбранного режима.
+String catalogModeOf({
+  required String mode,
+  String query = '',
+  String tag = '',
+  String channel = '',
+}) =>
+    tag.isNotEmpty
+        ? kCatalogModeTag
+        : channel.isNotEmpty
+            ? kCatalogModeChannel
+            : query.isNotEmpty
+                ? kCatalogModeSearch
+                : mode;
+
+/// Значение `query` цели site_catalog - канон
+/// `catalogState.tag || catalogState.channel || catalogState.query`.
+String catalogQueryOf({
+  String query = '',
+  String tag = '',
+  String channel = '',
+}) =>
+    tag.isNotEmpty ? tag : (channel.isNotEmpty ? channel : query);
+
+/// Ключ прогона - канон catKey (app.js:6266-6269): площадка|режим|запрос.
+/// Ответ чужого прогона не подмешивается в новый список.
+String catalogKeyOf(String platform, String mode, String query) =>
+    '$platform|$mode|$query';
+
+/// Подпись полосы хода - канон catBar (app.js:6287-6288, 6302):
+/// детерминированная полоса называет «done из total», недетерминированная -
+/// только счётчик карточек и «итог неизвестен».
+String catalogProgressText(Map<String, Object?> progress,
+    {String label = ''}) {
+  final Object? done = progress['done'];
+  final Object? total = progress['total'];
+  final Object? cards = progress['cards'];
+  final bool known = total is num && total > 0;
+  final String cardsText =
+      cards is num && cards > 0 ? '$kCatalogCardsPrefix$cards' : '';
+  // Канон: label + (known ? " · " + done + " из " + total : "") + cards.
+  final String count =
+      known ? '$kCatalogCaptionDot${done is num ? done : 0}$kCatalogProgressOf$total' : '';
+  return '$label$count$cardsText';
+}
+
+/// Значение прогрессбара для AT - канон aria-valuetext (app.js:6297-6302):
+/// детерминированная полоса называет «получено X из Y», недетерминированная -
+/// счётчик карточек и честное «итог неизвестен».
+String catalogProgressValue(Map<String, Object?> progress,
+    {String label = ''}) {
+  final Object? done = progress['done'];
+  final Object? total = progress['total'];
+  final Object? cards = progress['cards'];
+  final bool known = total is num && total > 0;
+  final String cardsText =
+      cards is num && cards > 0 ? '$kCatalogCardsPrefix$cards' : '';
+  return known
+      ? '$label$kCatalogCaptionDotполучено ${done is num ? done : 0}'
+          '$kCatalogProgressOf$total$cardsText'
+      : '$label$cardsText$kCatalogCaptionDot$kCatalogTotalUnknown';
+}
+
+/// Сводка прогона - канон catCaption (app.js:6307-6337): режим, каналы,
+/// карточки, страницы, сортировка и честная пометка частичного листа.
+String catalogCaption({
+  required String mode,
+  required int items,
+  int? channels,
+  int pages = 0,
+  int maxPages = kCatalogMaxPages,
+  String sort = 'date:desc',
+  bool ended = false,
+  bool partial = false,
+}) {
+  final List<String> bits = <String>[kCatalogModeNames[mode] ?? mode];
+  if (mode == kCatalogModeChannels) {
+    bits.add('${channels ?? 0}$kCatalogChannelsSuffix');
+  }
+  bits.add('$items$kCatalogCardsSuffix');
+  if (pages > 0 && mode != kCatalogModeChannels) {
+    bits.add('$kCatalogPagesPrefix$pages'
+        '${ended ? '' : '$kCatalogPagesOf$maxPages'}');
+  }
+  final String col = sort.split(':').first;
+  bits.add('$kCatalogSortPrefix${kCatalogSortNames[col] ?? col}'
+      '${ended && !partial ? kCatalogSortAll : kCatalogSortLoaded}');
+  if (partial) {
+    bits.add(mode == kCatalogModeChannels
+        ? kCatalogPartialChannels
+        : kCatalogPartialPages);
+  }
+  return bits.join(kCatalogCaptionDot);
+}
+
+/// Метка карточки - канон catRender meta (app.js:6618-6628): дата и просмотры
+/// либо честное «не получена», автор и исполнители.
+String catalogCardMeta(Map<String, Object?> item) {
+  final Object? uploaded = item['uploaded_at'];
+  final String date = uploaded is String && uploaded.isNotEmpty
+      ? shortDateOf(uploaded)
+      : kCatalogDateMissing;
+  final Object? views = item['views'];
+  final String viewsText =
+      views == null ? kCatalogViewsMissing : '${bigCountOf(views)}$kCatalogViewsSuffix';
+  final String author = '${item['author'] ?? ''}';
+  final List<String> people = <String>[
+    for (final Object? person in (item['people'] as List? ?? const <Object?>[]))
+      if (person != null && '$person'.isNotEmpty) '$person',
+  ];
+  final String peopleText =
+      people.isEmpty ? '' : '$kCatalogPeoplePrefix${people.take(2).join(', ')}';
+  return <String>[date, viewsText, author, peopleText]
+      .where((String part) => part.isNotEmpty)
+      .join(kCatalogMetaDot);
+}
+
+/// Итог добавления - канон catFlowDone (app.js:6199-6211): уже было,
+/// поставлено в очередь с числом и хранилищем, иначе ручной режим.
+String catalogAddResultText({
+  required bool already,
+  required String title,
+  Object? queued,
+  String storageLabel = '',
+}) {
+  if (already) return '$kCatalogAlready: $title';
+  final int count = queued is num ? queued.toInt() : 0;
+  if (count > 0) {
+    return '$kCatalogAddedQueuedPrefix$count'
+        '${storageLabel.isEmpty ? '' : '$kCatalogAddedQueuedStoragePrefix'
+            '$storageLabel$kCatalogAddedQueuedStorageSuffix'}';
+  }
+  return kCatalogAddedManual;
+}
+
+/// Чипсы одной карты счётчиков: имя -> сколько, популярные первыми, не более
+/// `limit`. Порядок равных счётчиков - как у первого появления (канон
+/// сортирует ключи объекта стабильной сортировкой, app.js:6490-6493).
+List<({String name, int n})> catalogTopChips(Map<String, int> counts,
+    {int limit = 18}) {
+  final List<String> keys = counts.keys.toList();
+  final List<String> order = List<String>.from(keys);
+  order.sort((String a, String b) {
+    final int byCount = (counts[b] ?? 0).compareTo(counts[a] ?? 0);
+    return byCount != 0 ? byCount : keys.indexOf(a).compareTo(keys.indexOf(b));
+  });
+  return <({String name, int n})>[
+    for (final String name in order.take(limit))
+      (name: name, n: counts[name] ?? 0),
+  ];
+}
+
+/// Счётчики исполнителей и тегов из карточек - канон catTagsRender.
+({List<({String name, int n})> people, List<({String name, int n})> tags})
+    catalogChipsOf(List<Map<String, Object?>> items) {
+  final Map<String, int> people = <String, int>{};
+  final Map<String, int> tags = <String, int>{};
+  for (final Map<String, Object?> item in items) {
+    for (final Object? person in (item['people'] as List? ?? const <Object?>[])) {
+      if (person == null) continue;
+      people['$person'] = (people['$person'] ?? 0) + 1;
+    }
+    for (final Object? tag in (item['tags'] as List? ?? const <Object?>[])) {
+      if (tag == null) continue;
+      tags['$tag'] = (tags['$tag'] ?? 0) + 1;
+    }
+  }
+  return (people: catalogTopChips(people), tags: catalogTopChips(tags));
+}
+
+/// Сортировка уже загруженных карточек - канон catSortApply
+/// (app.js:6520-6534): просмотры и название по направлению, дата без даты -
+/// в конец. `localeCompare(..., "ru")` канона здесь `compareTo` (код-юниты):
+/// расхождение формы названо, порядок для латиницы и цифр тот же.
+List<Map<String, Object?>> catalogSorted(
+    List<Map<String, Object?>> items, String sort) {
+  final List<String> parts = sort.split(':');
+  final String col = parts.first;
+  final int dir = parts.length > 1 && parts[1] == 'asc' ? 1 : -1;
+  final List<Map<String, Object?>> out = List<Map<String, Object?>>.from(items);
+  out.sort((Map<String, Object?> a, Map<String, Object?> b) {
+    if (col == 'views') {
+      final num av = a['views'] is num ? a['views'] as num : 0;
+      final num bv = b['views'] is num ? b['views'] as num : 0;
+      return dir * av.compareTo(bv);
+    }
+    if (col == 'title') {
+      return dir * '${a['title'] ?? ''}'.compareTo('${b['title'] ?? ''}');
+    }
+    final String ad = '${a['uploaded_at'] ?? ''}';
+    final String bd = '${b['uploaded_at'] ?? ''}';
+    if (ad.isEmpty || bd.isEmpty) return ad.isNotEmpty ? -1 : (bd.isNotEmpty ? 1 : 0);
+    return dir * ad.compareTo(bd);
+  });
+  return out;
+}
+
+/// Полоса хода каталога: известный итог - проценты, неизвестный - бегущая
+/// полоса со счётчиком карточек (канон catBar, app.js:6280-6303).
+class CatalogProgressBar extends StatelessWidget {
+  const CatalogProgressBar({
+    super.key,
+    required this.progress,
+    this.label = '',
+  });
+
+  final Map<String, Object?> progress;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Object? done = progress['done'];
+    final Object? total = progress['total'];
+    final bool known = total is num && total > 0;
+    final double? value = known
+        ? ((done is num ? done : 0) / total).clamp(0.0, 1.0).toDouble()
+        : null;
+    final String text = catalogProgressText(progress, label: label);
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          LinearProgressIndicator(
+            value: value,
+            semanticsLabel: kCatalogProgressAria,
+            // semanticsValue у полосы - числовое значение (aria-valuenow),
+            // а не свободный текст: полный ход называет подпись ниже
+            // (aria-valuetext канона передан текстом, форма названа).
+            semanticsValue: known ? '${done is num ? done : 0}' : null,
+          ),
+          SizedBox(height: kMetrics.s1),
+          Semantics(
+            // AT читает канонный aria-valuetext («получено X из Y» или
+            // «итог неизвестен · карточек N») и не разбирает подпись дважды.
+            label: catalogProgressValue(progress, label: label),
+            excludeSemantics: true,
+            child: Text(text, style: theme.textTheme.bodySmall),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Каталог площадки: поиск, режим, сортировка, чипсы каналов/тегов, ход
+/// прогона, карточки и «+ Добавить» (см. шапку файла).
+class CatalogView extends StatefulWidget {
+  const CatalogView({
+    super.key,
+    required this.facade,
+    required this.platform,
+    required this.platformLabel,
+    this.hasChannels = false,
+  });
+
+  final Facade facade;
+  final String platform;
+
+  /// Подпись площадки для подсказки поиска (канон openPlatform).
+  final String platformLabel;
+
+  /// Есть ли у площадки «новое от каналов» (platforms_list: channels).
+  final bool hasChannels;
+
+  @override
+  State<CatalogView> createState() => _CatalogViewState();
+}
+
+class _CatalogViewState extends State<CatalogView> {
+  Access? _access;
+  final TextEditingController _search = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  Timer? _debounce;
+  Timer? _pollTimer;
+  Timer? _addPoll;
+
+  String _mode = kCatalogModeTrending;
+  String _sort = 'date:desc';
+  String _query = '';
+  String _tag = '';
+  String _channel = '';
+
+  List<Map<String, Object?>>? _items;
+  int _pages = 0;
+  int _nextPage = 1;
+  int _maxPages = kCatalogMaxPages;
+  bool _ended = false;
+  bool _partial = false;
+  bool _loading = false;
+  Map<String, Object?> _progress = const <String, Object?>{};
+  String _stage = '';
+  String _key = '';
+  int _seq = 0;
+
+  String _error = '';
+  String _kind = '';
+  String _notice = '';
+
+  List<Map<String, Object?>>? _channels;
+  String _channelsError = '';
+
+  String _storageId = '';
+  String _storagesError = '';
+
+  String _addingUrl = '';
+  String _addPhase = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // Канон openPlatform (app.js:5907-5910): «новое от каналов» только там,
+    // где есть ленты RSS; на остальных площадках режим начинается с трендов.
+    _mode = widget.hasChannels ? kCatalogModeChannels : kCatalogModeTrending;
+    _boot();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _pollTimer?.cancel();
+    _addPoll?.cancel();
+    _search.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  /// Права читаются один раз: список целей без права не подписывается
+  /// (молчаливый вызов запрещён, §4).
+  Future<void> _boot() async {
+    Access access;
+    try {
+      access = await widget.facade.access();
+    } catch (error) {
+      access = Access(refusal: 'права не прочитаны: $error');
+    }
+    if (!mounted) return;
+    setState(() => _access = access);
+    final String? denial = _denial(kCatalogReadScope);
+    if (denial != null) {
+      setState(() {
+        _error = denial;
+        _storagesError = denial;
+      });
+      return;
+    }
+    await _loadStorages();
+    if (!mounted) return;
+    if (widget.hasChannels) await _loadChannels();
+    if (!mounted) return;
+    await _load(reset: true);
+  }
+
+  /// Отказ цели по праву: null - право есть; иначе текст сервера (или
+  /// честное «права не прочитаны», пока /whoami не ответил).
+  String? _denial(String scope) {
+    final Access? access = _access;
+    if (access == null) return kCatalogRightsPending;
+    return access.has(scope) ? null : access.denial(scope);
+  }
+
+  Future<void> _loadStorages() async {
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call(kCatalogStoragesTarget, null);
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        if (mounted) setState(() => _storagesError = refusal);
+        return;
+      }
+      if (res['storages'] is! List) {
+        if (mounted) {
+          setState(() => _storagesError = '$kCatalogNoFieldPrefix storages');
+        }
+        return;
+      }
+      final List<Map<String, Object?>> active = activeStorages(res);
+      if (mounted) {
+        setState(() {
+          _storageId = defaultStorageId(res, active);
+          _storagesError = '';
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _storagesError = '$error');
+    }
+  }
+
+  Future<void> _loadChannels() async {
+    final String? denial = _denial(kCatalogReadScope);
+    if (denial != null) {
+      if (mounted) setState(() => _channelsError = denial);
+      return;
+    }
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          kSiteCatalogChannelsTarget, <String, Object?>{'platform': widget.platform});
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        if (mounted) setState(() => _channelsError = refusal);
+        return;
+      }
+      final Object? raw = res['channels'];
+      if (raw is! List) {
+        if (mounted) {
+          setState(() => _channelsError = '$kCatalogNoFieldPrefix channels');
+        }
+        return;
+      }
+      final List<Map<String, Object?>> list = _rowsOf(raw);
+      if (mounted) {
+        setState(() {
+          _channels = list;
+          _channelsError = '';
+          // Нечего собирать по каналам - показываем тренды площадки (канон
+          // catChannelsLoad, app.js:6564-6568).
+          if (list.isEmpty && _mode == kCatalogModeChannels) {
+            _mode = kCatalogModeTrending;
+          }
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _channelsError = '$error');
+    }
+  }
+
+  /// Загрузка прогона - канон catLoad (app.js:6339-6374): ключ прогона
+  /// отсекает чужой ответ, restart перехватывает идущую загрузку.
+  Future<void> _load({bool reset = false, bool force = false, bool forSort = false}) async {
+    final String? denial = _denial(kCatalogReadScope);
+    if (denial != null) {
+      if (mounted) setState(() => _error = denial);
+      return;
+    }
+    final String mode =
+        catalogModeOf(mode: _mode, query: _query, tag: _tag, channel: _channel);
+    final String query =
+        catalogQueryOf(query: _query, tag: _tag, channel: _channel);
+    final int seq = ++_seq;
+    _key = catalogKeyOf(widget.platform, mode, query);
+    setState(() {
+      if (reset) {
+        _items = const <Map<String, Object?>>[];
+        _pages = 0;
+        _nextPage = 1;
+        _ended = false;
+        _partial = false;
+      }
+      _loading = true;
+      _error = '';
+      _kind = '';
+      _notice = '';
+      _stage = forSort
+          ? kCatalogLoadingSort
+          : (reset ? kCatalogLoading : kCatalogLoadingMore);
+    });
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call(kSiteCatalogTarget, <String, Object?>{
+        'platform': widget.platform,
+        'mode': mode,
+        'query': query,
+        'page': reset ? 1 : _nextPage,
+        'force': force,
+        'restart': true,
+      });
+      if (!mounted || seq != _seq) return;
+      _started(res, seq);
+    } on ApiFailure catch (failure) {
+      if (!mounted || seq != _seq) return;
+      _fail(failure.reason, '', null, seq);
+    } catch (error) {
+      if (!mounted || seq != _seq) return;
+      _fail('$error', '', null, seq);
+    }
+  }
+
+  void _started(Map<String, Object?> res, int seq) {
+    if (res['need_adult'] == true) {
+      final String text = '${res['error'] ?? ''}'.trim();
+      setState(() {
+        _loading = false;
+        _error = text.isEmpty ? kCatalogNotLoaded : text;
+        _kind = '';
+        _notice = kCatalogAdultNeedsTab;
+      });
+      return;
+    }
+    if (res['done'] == true) {
+      _apply(res, seq);
+      return;
+    }
+    if (res['running'] == true) {
+      _poll(seq);
+      return;
+    }
+    final String message = '${res['error'] ?? ''}'.trim();
+    _fail(message.isEmpty ? kCatalogNotLoaded : message,
+        '${res['kind'] ?? ''}', null, seq);
+  }
+
+  /// Опрос хода - канон catPoll (app.js:6396-6447): свой прогон по ключу,
+  /// карточки приходят частями, итог не теряет уже показанное.
+  void _poll(int seq) {
+    _pollTimer?.cancel();
+    _pollTimer = Timer(Duration(milliseconds: kCatalogPollMs), () async {
+      if (!mounted || seq != _seq) return;
+      Map<String, Object?> res;
+      try {
+        res = await widget.facade.call(kSiteCatalogStatusTarget, null);
+      } catch (error) {
+        if (!mounted || seq != _seq) return;
+        // Канал не ответил: список не выдаётся пустым, прежние карточки
+        // остаются, причина названа.
+        setState(() {
+          _loading = false;
+          _stage = kCatalogStatusPending;
+        });
+        return;
+      }
+      if (!mounted || seq != _seq) return;
+      final String stateKey = catalogKeyOf('${res['platform'] ?? ''}',
+          '${res['mode'] ?? ''}', '${res['query'] ?? ''}');
+      if (stateKey != _key) {
+        // Перехват: ждём, пока стартует свой прогон (канон 6412-6416).
+        _poll(seq);
+        return;
+      }
+      setState(() {
+        final Object? progress = res['progress'];
+        if (progress is Map) _progress = Map<String, Object?>.from(progress);
+        final Object? stage = res['stage'];
+        if (stage is String && stage.isNotEmpty) _stage = stage;
+        final Object? pages = res['pages'];
+        if (pages is num) _pages = pages.toInt();
+        final Object? items = res['items'];
+        if (items is List && items.isNotEmpty) _items = _rowsOf(items);
+      });
+      if (res['running'] == true) {
+        _poll(seq);
+        return;
+      }
+      final String error = '${res['error'] ?? ''}'.trim();
+      if (error.isNotEmpty) {
+        final String kind = '${res['kind'] ?? ''}';
+        final List<Map<String, Object?>>? items =
+            res['items'] is List ? _rowsOf(res['items']) : null;
+        _fail(kind == kCatalogKindCancelled ? kCatalogCancelled : error,
+            kind, items, seq);
+        return;
+      }
+      _apply(res, seq);
+    });
+  }
+
+  /// Итог прогона - канон catApply (app.js:6574-6589).
+  void _apply(Map<String, Object?> res, int seq) {
+    if (seq != _seq) return;
+    final Object? items = res['items'];
+    if (items is! List) {
+      _fail(kCatalogItemsNoField, '', null, seq);
+      return;
+    }
+    final Object? pages = res['pages'];
+    final Object? next = res['next_page'];
+    final Object? max = res['max_pages'];
+    final Object? progress = res['progress'];
+    setState(() {
+      _items = _rowsOf(items);
+      if (pages is num) _pages = pages.toInt();
+      _nextPage = next is num ? next.toInt() : _pages + 1;
+      if (max is num) _maxPages = max.toInt();
+      _ended = res['end'] == true || res['has_more'] == false;
+      _partial = res['partial'] == true;
+      if (progress is Map) _progress = Map<String, Object?>.from(progress);
+      _loading = false;
+      _stage = '';
+      _error = '';
+      _kind = '';
+    });
+  }
+
+  /// Отказ - канон catFail (app.js:6449-6474): пришедшие карточки остаются
+  /// и лист назван частичным; пустота не рисуется, если ответ не прочитан.
+  void _fail(String message, String kind,
+      List<Map<String, Object?>>? items, int seq) {
+    if (seq != _seq) return;
+    setState(() {
+      _loading = false;
+      _stage = '';
+      _error = message;
+      _kind = kind;
+      if (items != null) _items = items;
+      if (items != null && items.isNotEmpty) _partial = true;
+      _ended = true;
+    });
+  }
+
+  void _notify(String text) {
+    if (!mounted) return;
+    setState(() => _notice = text);
+  }
+
+  List<Map<String, Object?>> get _sortedItems =>
+      catalogSorted(_items ?? const <Map<String, Object?>>[], _sort);
+
+  bool get _moreVisible => !_loading && (_partial || !_ended);
+
+  String get _moreText => _partial
+      ? (widget.hasChannels && _mode == kCatalogModeChannels
+          ? kCatalogMoreChannelsBroken
+          : kCatalogMoreBroken)
+      : (widget.hasChannels && _mode == kCatalogModeChannels
+          ? kCatalogMoreChannels
+          : kCatalogMoreCapped);
+
+  void _searchChanged(String raw) {
+    _debounce?.cancel();
+    _debounce = Timer(
+        Duration(milliseconds: kCatalogSearchDebounceMs), () {
+      _query = raw.trim();
+      _tag = '';
+      _channel = '';
+      _load(reset: true);
+    });
+  }
+
+  void _setMode(String? value) {
+    if (value == null) return;
+    setState(() {
+      _mode = value;
+      _tag = '';
+      _channel = '';
+    });
+    _load(reset: true);
+  }
+
+  void _setSort(String? value) {
+    if (value == null) return;
+    setState(() => _sort = value);
+    // Полный список сортируется локально, неполный дозагружается (канон
+    // app.js:7038-7050): «по просмотрам» не должна сортировать первую страницу.
+    if (_ended && !_partial) return;
+    _load(reset: true, forSort: true);
+  }
+
+  void _pickTag(String tag) {
+    setState(() {
+      _tag = tag;
+      _channel = '';
+      _query = '';
+      _search.text = '';
+    });
+    _load(reset: true);
+  }
+
+  void _pickPerson(String person) {
+    setState(() {
+      _query = person;
+      _tag = '';
+      _channel = '';
+      _search.text = person;
+    });
+    _load(reset: true);
+  }
+
+  void _pickChannel(String channel) {
+    setState(() {
+      _channel = channel;
+      _tag = '';
+      _query = '';
+      _search.text = '';
+    });
+    _load(reset: true);
+  }
+
+  void _clearChips() {
+    setState(() {
+      _query = '';
+      _tag = '';
+      _search.text = '';
+    });
+    _load(reset: true);
+  }
+
+  /// Догрузка/повтор - канон cat-more (app.js:6992-7000): оборванный лист
+  /// перезапускается без кэша, предел страниц догружается со следующей.
+  void _more() {
+    if (_partial || _ended) {
+      _load(reset: true, force: true);
+    } else {
+      _load();
+    }
+  }
+
+  /// Отмена - канон cat-cancel (app.js:7051-7055): собранное остаётся.
+  Future<void> _cancel() async {
+    final String? denial = _denial(kCatalogReadScope);
+    if (denial != null) {
+      _notify(denial);
+      return;
+    }
+    try {
+      await widget.facade.call(kSiteCatalogCancelTarget, null);
+      if (mounted) setState(() => _stage = kCatalogCancelled);
+    } catch (error) {
+      _notify('$error');
+    }
+  }
+
+  /// «+ Добавить» - канон catStart (app.js:6137-6184): одиночное видео
+  /// пишется сразу (auto: true) в хранилище по умолчанию; ход читается из
+  /// poll add_flow. Взрослый гейт не принимается молча: отказ сервера
+  /// называется, согласие даёт взрослая вкладка.
+  Future<void> _add(Map<String, Object?> item) async {
+    final String url = '${item['url'] ?? ''}';
+    if (url.isEmpty) {
+      _notify(kCatalogNoUrl);
+      return;
+    }
+    if (item['failed'] == true) {
+      _notify(kCatalogFailedToast);
+      return;
+    }
+    if (item['added'] == true) {
+      _notify(kCatalogAlready);
+      return;
+    }
+    if (_addingUrl.isNotEmpty) {
+      _notify(kCatalogAddBusy);
+      return;
+    }
+    final String? denial = _denial(kCatalogAddScope);
+    if (denial != null) {
+      _notify(denial);
+      return;
+    }
+    if (_storagesError.isNotEmpty) {
+      _notify(_storagesError);
+      return;
+    }
+    setState(() {
+      _addingUrl = url;
+      _addPhase = 'fetching';
+      _notice = '';
+    });
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          kCatalogAddTarget,
+          <String, Object?>{
+            'url': url,
+            'auto': true,
+            'storage_id': _storageId,
+          });
+      if (!mounted) return;
+      final String? refusal = _refusalOf(res);
+      if (res['adult_confirm'] == true || res['need_adult'] == true) {
+        _finishAdd(
+            <String>[?refusal, kCatalogAdultNeedsTab].join(' · '));
+        return;
+      }
+      if (refusal != null) {
+        _finishAdd(refusal);
+        return;
+      }
+      _startAddPoll();
+    } catch (error) {
+      if (mounted) _finishAdd('$kCatalogAddErrorPrefix$error');
+    }
+  }
+
+  void _startAddPoll() {
+    _addPoll?.cancel();
+    _addPoll = Timer.periodic(Duration(milliseconds: kPollIntervalMs), (_) {
+      _pollAdd();
+    });
+  }
+
+  /// Ход добавления - poll поле add_flow (app/api/core.py). Чужое добавление
+  /// (диалог источника) не приписывается карточке; непрочитанное поле ждёт
+  /// следующего тика, а не считается «готово».
+  Future<void> _pollAdd() async {
+    if (_addingUrl.isEmpty) {
+      _addPoll?.cancel();
+      return;
+    }
+    Map<String, Object?> res;
+    try {
+      res = await widget.facade.call(
+          kCatalogPollTarget, <String, Object?>{'since': 0});
+    } catch (_) {
+      // Канал не ответил: ход не выдумывается, следующий тик повторит.
+      return;
+    }
+    if (!mounted || _addingUrl.isEmpty) return;
+    final Object? raw = res['add_flow'];
+    if (raw is! Map) return;
+    final Map<String, Object?> flow = Map<String, Object?>.from(raw);
+    if ('${flow['url'] ?? ''}' != _addingUrl) return;
+    final String phase = '${flow['phase'] ?? ''}';
+    if (phase == 'done') {
+      final Object? resultRaw = flow['result'];
+      final Map<String, Object?> result = resultRaw is Map
+          ? Map<String, Object?>.from(resultRaw)
+          : const <String, Object?>{};
+      _finishAdd(
+        catalogAddResultText(
+          already: result['already'] == true,
+          title: '${result['title'] ?? _addingUrl}',
+          queued: result['queued'],
+          storageLabel: '${result['storage_label'] ?? ''}',
+        ),
+        added: result['already'] == true || result['queued'] != null,
+      );
+    } else if (phase == 'error') {
+      _finishAdd('${flow['error'] ?? kCatalogAddFailed}');
+    } else {
+      setState(() => _addPhase = phase);
+    }
+  }
+
+  void _finishAdd(String text, {bool added = false}) {
+    _addPoll?.cancel();
+    _addPoll = null;
+    final String url = _addingUrl;
+    setState(() {
+      _addingUrl = '';
+      _addPhase = '';
+      _notice = text;
+      if (added) {
+        _items = <Map<String, Object?>>[
+          for (final Map<String, Object?> item
+              in _items ?? const <Map<String, Object?>>[])
+            item['url'] == url ? <String, Object?>{...item, 'added': true} : item,
+        ];
+      }
+    });
+  }
+
+  Widget _muted(BuildContext context, String text) {
+    final ThemeData theme = Theme.of(context);
+    return Text(text,
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant));
+  }
+
+  Widget _errorText(BuildContext context, String text) {
+    final ThemeData theme = Theme.of(context);
+    return Text(text, style: theme.textTheme.bodySmall
+        ?.copyWith(color: theme.colorScheme.error));
+  }
+
+  /// Живой регион подписи: AT читает ход и отказ без фокуса.
+  Widget _live(BuildContext context, Widget child) => Semantics(
+        liveRegion: true,
+        container: true,
+        child: child,
+      );
+
+  Widget _noticeCard(BuildContext context) {
+    final bool known = kCatalogKinds.contains(_kind);
+    return Card(
+      margin: EdgeInsets.all(kMetrics.s2),
+      child: Padding(
+        padding: EdgeInsets.all(kMetrics.s3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _errorText(context, _error),
+            if (!known && _kind.isNotEmpty) ...<Widget>[
+              SizedBox(height: kMetrics.s1),
+              _muted(context, '$kCatalogKindUnknownPrefix$_kind'),
+            ],
+            if (_kind == kCatalogKindBlocked) ...<Widget>[
+              SizedBox(height: kMetrics.s1),
+              _muted(context, kCatalogBlockedHint),
+            ],
+            if (_kind != kCatalogKindUnsupported) ...<Widget>[
+              SizedBox(height: kMetrics.s2),
+              OutlinedButton(
+                onPressed: () => _load(reset: true, force: true),
+                child: const Text(kCatalogRetry),
+              ),
+            ],
+            if (_kind == kCatalogKindEmpty ||
+                _kind == kCatalogKindUnsupported) ...<Widget>[
+              SizedBox(height: kMetrics.s1),
+              OutlinedButton(
+                onPressed: () => _searchFocus.requestFocus(),
+                child: const Text(kCatalogSearchButton),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chipsRow(BuildContext context, List<Widget> chips) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+      child: Wrap(
+        spacing: kMetrics.s2,
+        runSpacing: kMetrics.s2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: chips,
+      ),
+    );
+  }
+
+  Widget _catalogChips(BuildContext context) {
+    final ({List<({String name, int n})> people, List<({String name, int n})> tags})
+        chips = catalogChipsOf(_sortedItems);
+    final bool empty = chips.people.isEmpty &&
+        chips.tags.isEmpty &&
+        _query.isEmpty &&
+        _tag.isEmpty;
+    if (empty) return const SizedBox.shrink();
+    return _chipsRow(context, <Widget>[
+      ChoiceChip(
+        label: const Text(kCatalogChipAll),
+        selected: _query.isEmpty && _tag.isEmpty,
+        onSelected: (_) => _clearChips(),
+      ),
+      for (final ({String name, int n}) person in chips.people)
+        ChoiceChip(
+          label: Text('${person.name}'
+              '$kCatalogChipCountOpen${person.n}$kCatalogChipCountClose'),
+          selected: _query == person.name,
+          onSelected: (_) => _pickPerson(person.name),
+        ),
+      for (final ({String name, int n}) tag in chips.tags)
+        ChoiceChip(
+          label: Text('${tag.name}'
+              '$kCatalogChipCountOpen${tag.n}$kCatalogChipCountClose'),
+          selected: _tag == tag.name,
+          onSelected: (_) => _pickTag(tag.name),
+        ),
+    ]);
+  }
+
+  Widget _channelChips(BuildContext context) {
+    final List<Map<String, Object?>>? channels = _channels;
+    if (channels == null) {
+      return _channelsError.isNotEmpty
+          ? Padding(
+              padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+              child: _errorText(context, _channelsError))
+          : Padding(
+              padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+              child: _muted(context, kCatalogChannelsPending));
+    }
+    if (channels.isEmpty) return const SizedBox.shrink();
+    final List<Widget> chips = <Widget>[
+      ChoiceChip(
+        label: const Text(kCatalogAllChannels),
+        selected: _channel.isEmpty,
+        onSelected: (_) => _pickChannel(''),
+      ),
+    ];
+    for (final Map<String, Object?> channel in channels) {
+      final String key = '${channel['url'] ?? channel['remote_id'] ?? ''}';
+      final String title = '${channel['title'] ?? channel['remote_id'] ?? key}';
+      final Object? n = channel['n'];
+      chips.add(ChoiceChip(
+        label: Text('$title'
+            '${n is num ? '$kCatalogChipCountOpen${n.toInt()}$kCatalogChipCountClose' : ''}'),
+        selected: _channel == key,
+        onSelected: (_) => _pickChannel(key),
+      ));
+    }
+    return _chipsRow(context, chips);
+  }
+
+  Widget _card(BuildContext context, Map<String, Object?> item) {
+    final ThemeData theme = Theme.of(context);
+    final Object? duration = item['duration_s'];
+    final String durationText =
+        duration is num && duration > 0 ? humanDurationOf(duration) : '';
+    final bool pending = _addingUrl.isNotEmpty && _addingUrl == '${item['url']}';
+    final Widget action = item['failed'] == true
+        ? _muted(context, kCatalogUnavailable)
+        : item['added'] == true
+            ? _muted(context, kCatalogInLibrary)
+            : pending
+                ? _muted(context,
+                    _addPhase == 'committing' ? kCatalogCommitting : kCatalogAdding)
+                : OutlinedButton(
+                    onPressed: () => _add(item),
+                    child: const Text(kCatalogAddLabel),
+                  );
+    return Card(
+      margin: EdgeInsets.symmetric(
+          horizontal: kMetrics.s2, vertical: kMetrics.s1),
+      child: Padding(
+        padding: EdgeInsets.all(kMetrics.s3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(
+                  child: Text('${item['title'] ?? item['video_id'] ?? ''}',
+                      style: theme.textTheme.titleMedium),
+                ),
+                if (durationText.isNotEmpty)
+                  Text(durationText, style: theme.textTheme.bodySmall),
+              ],
+            ),
+            SizedBox(height: kMetrics.s1),
+            Text(catalogCardMeta(item), style: theme.textTheme.bodySmall),
+            SizedBox(height: kMetrics.s2),
+            action,
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final List<Map<String, Object?>> items = _sortedItems;
+    final int? channelsCount = _channels?.length;
+    final String caption = catalogCaption(
+      mode: catalogModeOf(
+          mode: _mode, query: _query, tag: _tag, channel: _channel),
+      items: _items?.length ?? 0,
+      channels: channelsCount,
+      pages: _pages,
+      maxPages: _maxPages,
+      sort: _sort,
+      ended: _ended,
+      partial: _partial,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (_notice.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: kMetrics.s2, vertical: kMetrics.s1),
+            child: _live(context, Text(_notice, style: theme.textTheme.bodySmall)),
+          ),
+        Padding(
+          padding: EdgeInsets.all(kMetrics.s2),
+          child: TextField(
+            controller: _search,
+            focusNode: _searchFocus,
+            decoration: InputDecoration(
+              hintText: 'Поиск по ${widget.platformLabel}…',
+              isDense: true,
+            ),
+            onChanged: _searchChanged,
+            onSubmitted: (String value) {
+              _debounce?.cancel();
+              _query = value.trim();
+              _tag = '';
+              _channel = '';
+              _load(reset: true);
+            },
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+          child: Wrap(
+            spacing: kMetrics.s2,
+            runSpacing: kMetrics.s2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              if (widget.hasChannels)
+                DropdownButton<String>(
+                  value: _mode == kCatalogModeChannels
+                      ? kCatalogModeChannels
+                      : kCatalogModeTrending,
+                  items: const <DropdownMenuItem<String>>[
+                    DropdownMenuItem<String>(
+                        value: kCatalogModeChannels,
+                        child: Text(kCatalogModeChannelsLabel)),
+                    DropdownMenuItem<String>(
+                        value: kCatalogModeTrending,
+                        child: Text(kCatalogModeTrendingLabel)),
+                  ],
+                  onChanged: _setMode,
+                ),
+              DropdownButton<String>(
+                value: _sort,
+                items: <DropdownMenuItem<String>>[
+                  for (final String value in kCatalogSorts)
+                    DropdownMenuItem<String>(
+                        value: value,
+                        child: Text(kCatalogSortNames[value.split(':').first] ??
+                            value)),
+                ],
+                onChanged: _setSort,
+              ),
+              TextButton(
+                onPressed: () => _load(reset: true, force: true),
+                child: const Text('↻ Обновить'),
+              ),
+              if (_loading)
+                TextButton(
+                  onPressed: _cancel,
+                  child: const Text('Отменить загрузку'),
+                ),
+            ],
+          ),
+        ),
+        if (widget.hasChannels) _channelChips(context),
+        _catalogChips(context),
+        if (_storagesError.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+            child: _errorText(context, _storagesError),
+          ),
+        if (_loading)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+            child: CatalogProgressBar(
+              progress: _progress,
+              label: _stage.isEmpty ? kCatalogLoading : _stage,
+            ),
+          ),
+        Padding(
+          padding: EdgeInsets.symmetric(
+              horizontal: kMetrics.s2, vertical: kMetrics.s1),
+          child: Text(caption, style: theme.textTheme.bodySmall),
+        ),
+        if (_error.isNotEmpty) _noticeCard(context),
+        Expanded(
+          child: _items == null
+              ? Padding(
+                  padding: EdgeInsets.all(kMetrics.s3),
+                  child: _muted(context, kCatalogStatusPending),
+                )
+              : ListView(
+                  children: <Widget>[
+                    if (items.isEmpty && !_loading && _error.isEmpty)
+                      Padding(
+                        padding: EdgeInsets.all(kMetrics.s3),
+                        child: _muted(context, kCatalogCardsEmpty),
+                      ),
+                    for (final Map<String, Object?> item in items)
+                      _card(context, item),
+                    if (_moreVisible)
+                      Padding(
+                        padding: EdgeInsets.all(kMetrics.s2),
+                        child: Center(
+                          child: OutlinedButton(
+                            onPressed: _more,
+                            child: Text(_moreText),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}

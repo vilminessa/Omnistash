@@ -91,6 +91,7 @@ from .api.device import DeviceMixin
 from .api.wormhole import WormholeMixin
 from .api.ffmpeg import FfmpegMixin
 from .api.accounts import AccountsMixin
+from .api.faces import FacesMixin
 from .api.queue_sync import QueueSyncMixin
 
 MAX_LOG = 2000          # строк в кольцевом буфере памяти
@@ -130,7 +131,7 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
           ServeMixin, MeshMixin, PeersMixin, MeshCatalogMixin, ScanMixin,
           AddMixin, StorageMixin, TransferMixin, VerifyMixin, LegalMixin,
           UiPrefsMixin, DeviceMixin, WormholeMixin, FfmpegMixin, AccountsMixin,
-          QueueSyncMixin):
+          QueueSyncMixin, FacesMixin):
     """Методы, которые вызывает JavaScript (js_api)."""
 
     def __init__(self) -> None:
@@ -1194,6 +1195,62 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
             if data:
                 thumbs[str(video_id)] = data
         return {"thumbs": thumbs}
+
+    # ------------------------------------------------------------------ #
+    #  Лица (Ф6): люди, кропы, ручные правки и пересборка групп
+    # ------------------------------------------------------------------ #
+
+    def faces_status(self) -> dict:
+        """Состояние лицевого домена: модели, ffmpeg, счётчики, прогон."""
+        return super().faces_status()
+
+    def people_list(self, request=None) -> dict:
+        """Люди с числом лиц и флагом взрослости."""
+        return super().people_list(request)
+
+    def person_get(self, request=None) -> dict:
+        """Карточка человека и его лица (без путей файлов)."""
+        return super().person_get(request)
+
+    def get_face_thumbs(self, request=None) -> dict:
+        """Пачка кропов лиц как data-URI (лимит как у get_thumbs)."""
+        return super().get_face_thumbs(request)
+
+    def person_rename(self, request=None) -> dict:
+        """Назвать человека (пустое имя - снова безымянный)."""
+        return super().person_rename(request)
+
+    def person_hide(self, request=None) -> dict:
+        """Скрыть/показать человека в списках."""
+        return super().person_hide(request)
+
+    def face_assign(self, request=None) -> dict:
+        """Привязать лицо к человеку вручную."""
+        return super().face_assign(request)
+
+    def face_unassign(self, request=None) -> dict:
+        """Вернуть лицо в авто-пул."""
+        return super().face_unassign(request)
+
+    def faces_recluster(self, request=None) -> dict:
+        """Пересобрать группы лиц (mode: rebuild|cluster)."""
+        return super().faces_recluster(request)
+
+    def person_merge(self, request=None) -> dict:
+        """Слить человека source в target."""
+        return super().person_merge(request)
+
+    def person_split(self, request=None) -> dict:
+        """Отделить лица от человека."""
+        return super().person_split(request)
+
+    def person_delete(self, request=None) -> dict:
+        """Удалить человека; лица возвращаются в авто-пул."""
+        return super().person_delete(request)
+
+    def faces_wipe_all(self, request=None) -> dict:
+        """Стереть все лицевые данные (нужен ввод-подтверждение)."""
+        return super().faces_wipe_all(request)
 
     # ------------------------------------------------------------------ #
     #  Открыть локально: системный плеер и проводник

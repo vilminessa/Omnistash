@@ -313,9 +313,10 @@
   var HTTP_METHODS = [
     // read: чтение библиотеки и diagnostics
     "adult_tab", "collections_list", "data_api_meta", "data_api_status",
-    "duplicates", "get_initial", "get_thumb", "get_thumbs", "get_video",
+    "duplicates", "faces_status", "get_face_thumbs", "get_initial",
+    "get_thumb", "get_thumbs", "get_video",
     "language_list", "legal_state", "libraries_list", "library_preview",
-    "list_videos", "migrate_preview",
+    "list_videos", "migrate_preview", "people_list", "person_get",
     "platforms_list", "poll", "relay_journal", "repack_preview", "site_catalog",
     "site_catalog_cancel", "site_catalog_channels", "site_catalog_clear",
     "site_catalog_more", "site_catalog_status", "storage_preview_detach",
@@ -325,9 +326,12 @@
     "legal_accept", "queue_retry", "queue_start", "queue_stop",
     "repair_broken", "sync_queue_new",
     // mark: пометки строк
-    "bulk_rating", "bulk_tags", "save_fields",
+    "bulk_rating", "bulk_tags", "face_assign", "face_unassign",
+    "person_hide", "person_rename", "save_fields",
     // sources: хранилища, коллекции, скан, синк, перенос, целостность
     "bulk_collection", "bulk_remove_rows", "collection_create",
+    "faces_recluster", "faces_wipe_all", "person_delete", "person_merge",
+    "person_split",
     "collection_delete", "collection_edit", "collection_rename",
     "dedupe_resolve", "library_create", "library_delete", "library_edit",
     "migrate_start", "migrate_stop", "rebind_file",
@@ -391,10 +395,12 @@
   var HTTP_SCOPE_OF = {
     // read
     "adult_tab": "read", "collections_list": "read", "data_api_meta": "read",
-    "data_api_status": "read", "duplicates": "read", "get_initial": "read",
+    "data_api_status": "read", "duplicates": "read", "faces_status": "read",
+    "get_face_thumbs": "read", "get_initial": "read",
     "get_thumb": "read", "get_thumbs": "read", "get_video": "read",
     "language_list": "read", "legal_state": "read", "libraries_list": "read",
     "library_preview": "read", "list_videos": "read",
+    "people_list": "read", "person_get": "read",
     "migrate_preview": "read", "platforms_list": "read", "poll": "read",
     "relay_journal": "read", "repack_preview": "read", "site_catalog": "read",
     "site_catalog_cancel": "read", "site_catalog_channels": "read",
@@ -408,10 +414,15 @@
     "queue_retry": "queue", "queue_start": "queue", "queue_stop": "queue",
     "repair_broken": "queue", "sync_queue_new": "queue",
     // mark
-    "bulk_rating": "mark", "bulk_tags": "mark", "save_fields": "mark",
+    "bulk_rating": "mark", "bulk_tags": "mark", "face_assign": "mark",
+    "face_unassign": "mark", "person_hide": "mark", "person_rename": "mark",
+    "save_fields": "mark",
     // sources
     "bulk_collection": "sources", "bulk_remove_rows": "sources",
     "collection_create": "sources", "collection_delete": "sources",
+    "faces_recluster": "sources", "faces_wipe_all": "sources",
+    "person_delete": "sources", "person_merge": "sources",
+    "person_split": "sources",
     "collection_edit": "sources", "collection_rename": "sources",
     "dedupe_resolve": "sources", "library_create": "sources",
     "library_delete": "sources", "library_edit": "sources",

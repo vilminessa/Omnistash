@@ -81,6 +81,17 @@ PLATFORMS: tuple = (
         "account": False,
         "token_capability": None,
     },
+    {
+        # Hitomi.la: галереи картинок; свой HTTP-адаптер в sources.
+        # Медиа и списки живут на *.gold-usergeneratedcontent.net - это
+        # CDN, а не страница площадки, поэтому в domains его нет.
+        "id": "hitomi",
+        "label": "Hitomi.la",
+        "domains": ("hitomi.la",),
+        "adult": True,
+        "account": False,
+        "token_capability": None,
+    },
 )
 
 _BY_ID = {item["id"]: item for item in PLATFORMS}

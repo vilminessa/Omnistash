@@ -1588,6 +1588,8 @@ def list_videos(conn: sqlite3.Connection, *, scope: dict | None = None,
                 exclude_adult: bool = False,
                 media_kind: str | None = None,
                 exclude_audio: bool = False,
+                person_ids: list[int] | None = None,
+                person_mode: str = "any",
                 offset: int = 0, limit: int = 200) -> dict:
     """Строки таблицы библиотеки: (total, rows) для виртуализированного списка.
 
@@ -1609,7 +1611,20 @@ def list_videos(conn: sqlite3.Connection, *, scope: dict | None = None,
     order: {"col": <ключ из ORDER_COLS>, "dir": "asc"|"desc"} - сортировка
     по белому списку: ключ из запроса окна попадает в SQL только через
     этот словарь, произвольный текст отвергается молча (дефолтная дата).
+    person_ids (Ф6): только строки, где есть лицо одного из этих людей;
+    person_mode 'all' требует КАЖДОГО человека (хотя бы по одному лицу на
+    видео), 'any' (и всё неизвестное) - любого. Пустой список - без
+    фильтра: «никого» не значит «ничего не показывать».
     """
+    wanted_set: set[int] = set()
+    for person_id in person_ids or ():
+        try:
+            value = int(person_id)
+        except (TypeError, ValueError):
+            continue  # мусор в списке не отменяет валидные id
+        if value > 0:
+            wanted_set.add(value)
+    wanted = sorted(wanted_set)
     scope = scope or {"type": "pool"}
     joins, where, args = [], [], []
     if media_kind in MEDIA_KINDS:
@@ -1660,6 +1675,22 @@ def list_videos(conn: sqlite3.Connection, *, scope: dict | None = None,
         where.append("v.id IN (SELECT vt.video_id FROM video_tags vt "
                      "JOIN tags t ON t.id=vt.tag_id WHERE t.slug=?)")
         args.append(tag)
+    if wanted:
+        marks = ",".join("?" * len(wanted))
+        if str(person_mode or "").lower() == "all":
+            # Каждый человек должен встретиться на видео хотя бы одним лицом:
+            # COUNT(DISTINCT person_id) отсекает «есть только первый».
+            where.append(
+                f"v.id IN (SELECT video_id FROM faces WHERE person_id IN "
+                f"({marks}) GROUP BY video_id "
+                f"HAVING COUNT(DISTINCT person_id)=?)")
+            args.extend(wanted)
+            args.append(len(wanted))
+        else:
+            where.append(
+                f"v.id IN (SELECT video_id FROM faces WHERE person_id IN "
+                f"({marks}))")
+            args.extend(wanted)
     query = (query or "").strip()
     if query:
         fts = fts_query(query)

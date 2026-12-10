@@ -146,7 +146,8 @@ class TestPlatformRegistry(unittest.TestCase):
         self.assertFalse(platforms.is_adult("youtube"))
         self.assertFalse(platforms.is_adult("нет-такой"))
         self.assertEqual(platforms.adult_ids(),
-                         ("pornhub", "kemono", "coomer", "pawchive"))
+                         ("pornhub", "kemono", "coomer", "pawchive",
+                          "hitomi"))
 
 
 class TestClassifyVk(unittest.TestCase):
@@ -274,6 +275,86 @@ class TestClassifyKemono(unittest.TestCase):
         self.assertEqual(ref["url"],
                          "https://kemono.cr/patreon/user/artist")
         self.assertFalse(ref["fallback"])
+
+
+class TestClassifyHitomi(unittest.TestCase):
+    """Hitomi.la: галерея/читалка/артист/каталоги и id строкой."""
+
+    def test_gallery_forms_are_video(self):
+        cases = {
+            # канонический тип-префиксный URL (со языком и без)
+            "https://hitomi.la/manga/some-title-english-123456.html": "123456",
+            "https://hitomi.la/doujinshi/another_title-98765.html": "98765",
+            "https://hitomi.la/anime/some-anime-777.html": "777",
+            # короткая форма и читалка
+            "https://hitomi.la/galleries/424242.html": "424242",
+            "https://hitomi.la/reader/777.html#page-3": "777",
+        }
+        for url, vid in cases.items():
+            info = classify_url(url)
+            self.assertEqual(info["platform"], "hitomi", url)
+            self.assertEqual(info["kind"], "video", url)
+            self.assertEqual(info["video_id"], vid, url)
+            self.assertIsInstance(info["video_id"], str, url)
+
+    def test_artist_is_channel(self):
+        info = classify_url("https://hitomi.la/artist/some%20artist-all.html")
+        self.assertEqual(info["platform"], "hitomi")
+        self.assertEqual(info["kind"], "channel")
+        self.assertEqual(info["handle"], "some artist")
+        self.assertEqual(info["channel_id"], "artist:some artist")
+
+    def test_catalogs_are_tags(self):
+        for area, name in (("tag", "big breasts"), ("series", "fate"),
+                           ("character", "saber"), ("group", "type-moon"),
+                           ("type", "manga")):
+            url = (f"https://hitomi.la/{area}/{name}-all.html"
+                   .replace(" ", "%20"))
+            info = classify_url(url)
+            self.assertEqual(info["platform"], "hitomi", url)
+            self.assertEqual(info["kind"], "tag", url)
+            self.assertEqual(info["tag"], name, url)
+
+    def test_search_and_unknown(self):
+        info = classify_url("https://hitomi.la/search.html?tag=big%20breasts")
+        self.assertEqual(info["platform"], "hitomi")
+        self.assertEqual(info["kind"], "unknown")
+        # Чужой первый сегмент - не галерея.
+        self.assertEqual(
+            classify_url("https://hitomi.la/whatever/x-123.html")["kind"],
+            "unknown")
+
+    def test_helpers_and_video_url(self):
+        from app.metadata import (hitomi_channel_id, hitomi_channel_url,
+                                  hitomi_gallery_id, hitomi_list_target,
+                                  split_hitomi_channel_id, video_url)
+        self.assertEqual(video_url("hitomi", 123456),
+                         "https://hitomi.la/galleries/123456.html")
+        self.assertEqual(hitomi_gallery_id(123), "123")
+        self.assertEqual(hitomi_gallery_id("abc-456"), "456")
+        self.assertIsNone(hitomi_gallery_id("nope"))
+        self.assertEqual(hitomi_channel_id("a"), "artist:a")
+        self.assertIsNone(hitomi_channel_id(""))
+        self.assertEqual(split_hitomi_channel_id("artist:some artist"),
+                         "some artist")
+        self.assertIsNone(split_hitomi_channel_id("artist"))
+        self.assertEqual(hitomi_channel_url("some artist"),
+                         "https://hitomi.la/artist/some%20artist-all.html")
+        self.assertEqual(
+            hitomi_list_target("https://hitomi.la/tag/female:x-english.html"),
+            ("tag", "female:x", "english"))
+        self.assertIsNone(hitomi_list_target("https://hitomi.la/reader/1.html"))
+
+    def test_channel_ref_keeps_hitomi_artist(self):
+        from app.metadata import channel_ref
+        ref = channel_ref({"channel_id": "artist:Some Artist",
+                           "channel": "Some Artist"}, "hitomi")
+        self.assertEqual(ref["remote_id"], "artist:Some Artist")
+        self.assertEqual(ref["url"],
+                         "https://hitomi.la/artist/Some%20Artist-all.html")
+        self.assertFalse(ref["fallback"])
+        # Без составного id - None, а не канал-призрак из заголовка.
+        self.assertIsNone(channel_ref({"channel": "Some Artist"}, "hitomi"))
 
 
 class TestNormalizeVideo(unittest.TestCase):

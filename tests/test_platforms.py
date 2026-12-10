@@ -52,5 +52,29 @@ class TestKemonoFamilyRegistry(unittest.TestCase):
         self.assertFalse(platforms.is_adult("youtube"))
 
 
+class TestHitomiRegistry(unittest.TestCase):
+    def test_entry(self):
+        item = platforms.by_id("hitomi")
+        self.assertIsNotNone(item)
+        self.assertEqual(item["label"], "Hitomi.la")
+        self.assertEqual(tuple(item["domains"]), ("hitomi.la",))
+        self.assertTrue(item["adult"])
+        self.assertFalse(item["account"])
+        self.assertIsNone(item["token_capability"])
+
+    def test_host_matching(self):
+        self.assertEqual(platforms.by_host("hitomi.la")["id"], "hitomi")
+        self.assertEqual(platforms.by_host("www.hitomi.la")["id"], "hitomi")
+        # CDN - не страница площадки: его нет в реестре доменов.
+        self.assertIsNone(
+            platforms.by_host("ltn.gold-usergeneratedcontent.net"))
+        self.assertIsNone(
+            platforms.by_host("tn.gold-usergeneratedcontent.net"))
+
+    def test_adult_flags(self):
+        self.assertTrue(platforms.is_adult("hitomi"))
+        self.assertIn("hitomi", platforms.adult_ids())
+
+
 if __name__ == "__main__":
     unittest.main()

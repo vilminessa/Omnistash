@@ -53,6 +53,15 @@ _KEMONO_RESERVED = {"posts", "post", "api", "data", "thumbnail", "static",
                     "assets", "account", "login", "signup", "logout",
                     "artists", "favicon.ico"}
 
+# Hitomi.la: галерея = набор страниц-картинок, id - завершающее число.
+# Типы галерей (первый сегмент канонического URL /<type>/<slug>-<id>.html).
+HITOMI_TYPES = ("doujinshi", "manga", "artistcg", "gamecg", "imageset",
+                "anime")
+# Страницы-каталоги /<area>/<name>-<language>.html: канал - только artist,
+# прочие - теги (серия, персонаж, группа, тип).
+_HITOMI_LIST_AREAS = ("artist", "tag", "series", "character", "group", "type")
+_HITOMI_ID_RE = re.compile(r"(\d+)$")
+
 
 def audio_host_of(url: str) -> str | None:
     """Хост аудио-площадки (functional id) или None для прочих хостов."""
@@ -218,6 +227,57 @@ def kemono_channel_url(platform: str, channel_id) -> str | None:
             f"/user/{quote(creator, safe='')}")
 
 
+def hitomi_gallery_id(value) -> str | None:
+    """id галереи Hitomi строкой (None - числа в значении нет).
+
+    galleryinfo отдаёт id то числом, то строкой, а из URL он приходит
+    завершающим числом слага: одна нормализация на все источники.
+    """
+    text = to_text(value)
+    if not text:
+        return None
+    match = _HITOMI_ID_RE.search(text)
+    return match.group(1) if match else None
+
+
+def hitomi_channel_id(name) -> str | None:
+    """Составной id канала-артиста: «artist:<имя>»."""
+    name = to_text(name)
+    return f"artist:{name}" if name else None
+
+
+def split_hitomi_channel_id(remote_id) -> str | None:
+    """Обратный разбор «artist:<имя>» -> имя (None - не канал)."""
+    prefix, sep, name = str(remote_id or "").partition(":")
+    if not sep or prefix != "artist" or not name:
+        return None
+    return name
+
+
+def hitomi_channel_url(name) -> str | None:
+    """Канонический URL артиста: https://hitomi.la/artist/<имя>-all.html."""
+    name = to_text(name)
+    if not name:
+        return None
+    return f"https://hitomi.la/artist/{quote(name, safe='')}-all.html"
+
+
+def _hitomi_list_path(path: str) -> tuple[str, str, str] | None:
+    """(area, name, language) пути каталога Hitomi или None."""
+    match = re.match(
+        r"^/(%s)/(.+)-([a-z]+)\.html$" % "|".join(_HITOMI_LIST_AREAS),
+        path or "")
+    if not match:
+        return None
+    area, name, language = match.groups()
+    return area, unquote(name), language
+
+
+def hitomi_list_target(url) -> tuple[str, str, str] | None:
+    """(area, name, language) страницы каталога Hitomi (None - не каталог)."""
+    return _hitomi_list_path(urlparse(str(url or "")).path or "")
+
+
 def video_key(platform: str, remote_id: str) -> str:
     """Стабильный ключ записи: «youtube:dQw4w9WgXcQ»."""
     return f"{platform}:{remote_id}"
@@ -283,6 +343,16 @@ def channel_ref(info: dict, platform: str = PLATFORM) -> dict | None:
                     "url": kemono_channel_url(platform, channel_id),
                     "fallback": False}
         return None
+    if platform == "hitomi":
+        # Hitomi: канал - артист, id составной «artist:<имя>» (тот же
+        # принцип, что у Kemono: без id title-фолбэк плодил бы призраков).
+        name = split_hitomi_channel_id(info.get("channel_id"))
+        if not name:
+            return None
+        return {"platform": platform, "remote_id": hitomi_channel_id(name),
+                "title": to_text(info.get("channel")) or name,
+                "handle": name, "url": hitomi_channel_url(name),
+                "fallback": False}
     channel_id = to_text(info.get("channel_id"))
     if channel_id and _CHANNEL_ID_RE.match(channel_id):
         return {"platform": platform, "remote_id": channel_id,
@@ -410,6 +480,12 @@ def video_url(platform: str, remote_id: str) -> str | None:
         service, creator, post = parts
         return (f"https://{kemono_host(platform)}/{quote(service, safe='')}"
                 f"/user/{quote(creator, safe='')}/post/{quote(post, safe='')}")
+    if platform == "hitomi":
+        # id -> каноническая короткая форма /galleries/<id>.html.
+        gallery_id = hitomi_gallery_id(remote_id)
+        if not gallery_id:
+            return None
+        return f"https://hitomi.la/galleries/{gallery_id}.html"
     return f"https://www.youtube.com/watch?v={remote_id}"
 
 
@@ -562,6 +638,8 @@ def classify_url(url: str) -> dict:
         return _classify_vk(parsed, query, result)
     if platform in KEMONO_PLATFORMS:
         return _classify_kemono(parsed, query, result)
+    if platform == "hitomi":
+        return _classify_hitomi(parsed, query, result)
 
     playlist_id = (query.get("list") or [None])[0]
     if playlist_id and _PLAYLIST_ID_RE.match(str(playlist_id)):
@@ -674,4 +752,38 @@ def _classify_kemono(parsed, query: dict, result: dict) -> dict:
             result["tag"] = unquote(str(tag))
         # q (поиск) в result не кладётся: поля для него нет, а kind всё
         # равно unknown - очередь добавления тег/поиск не умеет.
+    return result
+
+
+def _classify_hitomi(parsed, query: dict, result: dict) -> dict:
+    """Hitomi-правила классификации.
+
+    Формы URL: `/<type>/<slug>-<язык>-<id>.html` и `/galleries/<id>.html` -
+    галерея; `/reader/<id>.html#page` - читалка (обе - video, id строкой:
+    в galleryinfo он бывает числом); `/artist/<name>-all.html` - канал
+    артиста; `/tag|series|character|group|type/<name>-all.html` - каталог
+    (tag). Поиск и прочие listings не поддерживаются - честный unknown.
+    """
+    path = parsed.path or ""
+    match = (re.match(r"^/reader/(\d+)\.html", path)
+             or re.match(r"^/galleries/(\d+)\.html", path))
+    if match:
+        result["video_id"] = match.group(1)
+        result["kind"] = "video"
+        return result
+    match = re.match(r"^/([^/]+)/.+?-(\d+)\.html$", path)
+    if match and match.group(1).lower() in HITOMI_TYPES:
+        result["video_id"] = match.group(2)
+        result["kind"] = "video"
+        return result
+    target = _hitomi_list_path(path)
+    if target:
+        area, name, _language = target
+        if area == "artist":
+            result["handle"] = name
+            result["channel_id"] = hitomi_channel_id(name)
+            result["kind"] = "channel"
+        else:
+            result["tag"] = name
+            result["kind"] = "tag"
     return result

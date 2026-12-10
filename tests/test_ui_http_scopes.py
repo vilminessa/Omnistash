@@ -484,6 +484,30 @@ class TestLibraryTargetsMirror(unittest.TestCase):
                 self.assertIn(name, methods, f"{name} пропал из HTTP-целей")
 
 
+class TestFacesTargetsMirror(unittest.TestCase):
+    """Ф6: цели лиц есть в обоих зеркалах и в списке HTTP-целей."""
+
+    def test_faces_targets_are_mirrored(self):
+        js = _clean(JS.read_text(encoding="utf-8"))
+        mapping = js_scope_map(js)
+        methods = js_list(js, "HTTP_METHODS")
+        expected = {
+            "faces_status": "read", "people_list": "read",
+            "person_get": "read", "get_face_thumbs": "read",
+            "person_rename": "mark", "person_hide": "mark",
+            "face_assign": "mark", "face_unassign": "mark",
+            "faces_recluster": "sources", "person_merge": "sources",
+            "person_split": "sources", "person_delete": "sources",
+            "faces_wipe_all": "sources",
+        }
+        for name, scope in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(serve_scopes.scope_for(name), scope)
+                self.assertEqual(mapping.get(name), scope,
+                                 f"{name} пропал из зеркала клиента")
+                self.assertIn(name, methods, f"{name} пропал из HTTP-целей")
+
+
 class TestCssBudget(unittest.TestCase):
     def setUp(self):
         self.css = _clean(CSS.read_text(encoding="utf-8"))

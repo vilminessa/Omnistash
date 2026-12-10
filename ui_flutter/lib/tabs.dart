@@ -36,10 +36,12 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'access.dart';
 import 'api_client.dart';
 import 'i18n.dart';
 import 'library_view.dart';
 import 'media_access.dart';
+import 'platform_tabs.dart';
 import 'player.dart';
 import 'player_screen.dart';
 import 'queue_view.dart';
@@ -201,10 +203,30 @@ class _OmnistashTabsState extends State<OmnistashTabs>
   /// TabBarView (канон `switchTab("platform")` прячет прочие панели).
   bool _adultOpen = false;
 
+  /// Права ключа: вкладки площадок и их панель подписывают цели до запроса
+  /// (§4). Тот же `/whoami`, что читает библиотека.
+  Access? _access;
+
+  /// Площадки из `platforms_list`: только реально пришедшие строки. null -
+  /// ответ ещё не пришёл: вкладки не выдаются пустым списком (§8).
+  List<PlatformInfo>? _platforms;
+  String _platformsStamp = '';
+  String? _platformsError;
+
+  /// Запрос platforms_list действительно в полёте: непрочитанное называется,
+  /// только пока ждём ответ. При отказе прав причину называет библиотека
+  /// (первая вкладка) - текст не двоится.
+  bool _platformsWaiting = false;
+
+  /// Открытая панель площадки (id) - вместо TabBarView, как
+  /// `switchTab("platform")` канона; пустая - основная панель.
+  String _platformOpen = '';
+
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: kTabLabels.length, vsync: this);
+    _loadAccessAndPlatforms();
   }
 
   @override
@@ -217,6 +239,107 @@ class _OmnistashTabsState extends State<OmnistashTabs>
       _adultOpen = false;
       _tabs.index = 0;
     }
+    if (widget.adultVisible != oldWidget.adultVisible) {
+      // Взрослые площадки появляются/исчезают вместе с вкладкой 18+ (канон
+      // фильтра renderPlatformTabs) - список перечитывается.
+      _loadPlatforms();
+    }
+  }
+
+  /// Права один раз: без read цели площадок не подписываются, отказ назван.
+  Future<void> _loadAccessAndPlatforms() async {
+    Access access;
+    try {
+      access = await widget.facade.access();
+    } catch (error) {
+      access = Access(refusal: 'права не прочитаны: $error');
+    }
+    if (!mounted) return;
+    setState(() => _access = access);
+    await _loadPlatforms();
+  }
+
+  /// Вкладки площадок - `platforms_list` (app/api/catalog.py). Ответ без поля
+  /// или с отказом назван, а не показан пустым рядом; тот же список не
+  /// перестраивает окно (дедуп канона platTabsJson, app.js:5983-5986).
+  Future<void> _loadPlatforms() async {
+    final Access? access = _access;
+    if (access == null) return;
+    if (!access.has(kPlatformReadScope)) {
+      // Отказ прав (и непринятый ключ) уже называет библиотека: второй копии
+      // текста в строке вкладок не нужно. Список не выдумывается пустым.
+      if (_platformsWaiting && mounted) {
+        setState(() => _platformsWaiting = false);
+      }
+      return;
+    }
+    if (mounted) setState(() => _platformsWaiting = true);
+    List<PlatformInfo>? next;
+    String? failure;
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call(kPlatformsListTarget, null);
+      final Object? error = res['error'];
+      final Object? raw = res['platforms'];
+      if (error is String && error.isNotEmpty) {
+        failure = error;
+      } else if (raw is! List) {
+        failure = '$kPlatformNoFieldPrefix platforms';
+      } else {
+        next = <PlatformInfo>[];
+        for (final Object? item in raw) {
+          if (item is! Map) continue;
+          final PlatformInfo? info =
+              PlatformInfo.fromRow(Map<String, Object?>.from(item));
+          if (info != null) next.add(info);
+        }
+      }
+    } catch (error) {
+      failure = '$error';
+    }
+    if (!mounted) return;
+    final String stamp = next == null
+        ? ''
+        : next
+            .map((PlatformInfo p) => '${p.id}:${p.label}:${p.count}:'
+                '${p.hidden}:${p.adult}:${p.catalog}:${p.channels}')
+            .join('|');
+    if (failure == null && next != null && stamp == _platformsStamp &&
+        _platformsError == null) {
+      setState(() => _platformsWaiting = false);
+      return;
+    }
+    setState(() {
+      _platformsWaiting = false;
+      if (failure != null) {
+        _platformsError = failure;
+        return;
+      }
+      _platforms = next;
+      _platformsStamp = stamp;
+      _platformsError = null;
+    });
+  }
+
+  /// Клик по вкладке площадки - канон openPlatform/activateTab: взрослая
+  /// площадка ведёт в гейт 18+ (её экран назван), обычная - в панель.
+  void _openPlatform(PlatformInfo platform) {
+    setState(() {
+      if (platform.adult) {
+        _adultOpen = true;
+        _platformOpen = '';
+      } else {
+        _adultOpen = false;
+        _platformOpen = platform.id;
+      }
+    });
+  }
+
+  static PlatformInfo? _platformById(List<PlatformInfo> list, String id) {
+    for (final PlatformInfo platform in list) {
+      if (platform.id == id) return platform;
+    }
+    return null;
   }
 
   @override
@@ -230,6 +353,7 @@ class _OmnistashTabsState extends State<OmnistashTabs>
   void _openSettings() {
     setState(() {
       _adultOpen = false;
+      _platformOpen = '';
       _tabs.index = kTabLabels.indexOf('Настройки');
     });
   }
@@ -272,6 +396,13 @@ class _OmnistashTabsState extends State<OmnistashTabs>
           _ => StubPanel(label: label, text: kTabStubs[label]!),
         },
     ];
+    // Вкладки площадок фильтруются каноном renderPlatformTabs: контент,
+    // не скрыта человеком, взрослая - только при 18+ и флаге.
+    final List<PlatformInfo> visible = visiblePlatforms(
+        _platforms ?? const <PlatformInfo>[],
+        adultVisible: widget.adultVisible);
+    final PlatformInfo? openPlatform =
+        _platformById(visible, _platformOpen);
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: Column(
@@ -319,10 +450,23 @@ class _OmnistashTabsState extends State<OmnistashTabs>
           Row(
             children: <Widget>[
               Expanded(
+                flex: 3,
                 child: TabBar(
                   controller: _tabs,
+                  // Один ряд канона (tablist) не переносится: платформенные
+                  // вкладки живут рядом с основной панелью, как
+                  // span#platform-tabs в ui_src/index.html:50 - ряд прокручивается.
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
                   onTap: (_) {
-                    if (_adultOpen) setState(() => _adultOpen = false);
+                    // Основная панель снова активна: панель площадки и
+                    // взрослая закрываются (канон switchTab).
+                    if (_adultOpen || _platformOpen.isNotEmpty) {
+                      setState(() {
+                        _adultOpen = false;
+                        _platformOpen = '';
+                      });
+                    }
                   },
                   tabs: <Widget>[
                     for (final String label in kTabLabels)
@@ -330,6 +474,38 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                   ],
                 ),
               ),
+              // Вкладки реально пришедших площадок (platforms_list): тот же
+              // ряд, что span#platform-tabs канона. Непрочитанное названо,
+              // только пока ждём ответ; пустой ряд не выдаётся за «площадок
+              // нет» (§8), а отказ прав уже называет библиотека.
+              if (_platformsError != null)
+                Flexible(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: kMetrics.s2),
+                    child: Text(_platformsError!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error)),
+                  ),
+                )
+              else if (visible.isNotEmpty)
+                Flexible(
+                  child: PlatformTabsBar(
+                    platforms: visible,
+                    activeId: _adultOpen ? '' : _platformOpen,
+                    onOpen: _openPlatform,
+                    adultLabel:
+                        t(context, (l10n) => l10n.adultSite, kAdultTabLabel),
+                    adultSuffix: kAdultTabSuffix,
+                  ),
+                )
+              else if (_platformsWaiting)
+                Flexible(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: kMetrics.s2),
+                    child: Text(kPlatformsPending,
+                        style: theme.textTheme.bodySmall),
+                  ),
+                ),
               // Вкладка площадки - отдельная строка канона (platform-tabs),
               // не часть основной панели TabBar: кнопка названа табом.
               if (widget.adultVisible)
@@ -350,7 +526,15 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                     problem: widget.adultProblem,
                     onHide: widget.onAdultHide,
                   )
-                : TabBarView(controller: _tabs, children: panels),
+                : openPlatform != null
+                    ? PlatformPanel(
+                        key: ValueKey<String>(
+                            'platform:${openPlatform.id}'),
+                        facade: widget.facade,
+                        platform: openPlatform,
+                        opener: widget.opener,
+                      )
+                    : TabBarView(controller: _tabs, children: panels),
           ),
         ],
       ),

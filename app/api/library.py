@@ -36,6 +36,8 @@ class LibraryMixin:
                 media_kind=(str(request.get("media_kind") or "")
                             or None),
                 exclude_audio=not bool(config.get("show_audio", True)),
+                person_ids=request.get("person_ids") or None,
+                person_mode=str(request.get("person_mode") or "any"),
                 offset=int(request.get("offset") or 0),
                 limit=min(int(request.get("limit") or 200), 500),
             )

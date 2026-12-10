@@ -1,0 +1,426 @@
+"""Домен faces: люди и лица библиотеки (Ф6) - чтение, правки, пересборка.
+
+Методы - тонкие обёртки над app/faces_cluster.py и чтением таблиц v17:
+модуль не ходит в сеть и не отдаёт наружу пути файлов (кропы уходят
+только содержимым data-URI). Согласие и включение распознавания - этап
+Ф8, индексация - воркер: обе вещи названы отказом в faces_status, а не
+выдуманы.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+
+from .. import faces as faces_mod
+from .. import faces_cluster
+from .. import faces_index
+from .. import legal as legal_mod
+from .. import platforms as platforms_mod
+from ..paths import profile_dir
+
+# Что человек вводит для необратимого стирания всех лиц.
+WIPE_CONFIRM = "УДАЛИТЬ"
+
+
+def _models_dir():
+    """Папка профиля, куда человек кладёт веса моделей лиц (сеть не нужна)."""
+    return profile_dir() / faces_mod.MODELS_DIR_NAME
+
+
+def _adult_platform_ids() -> set[str]:
+    """Идентификаторы взрослых площадок (реестр app/platforms.py)."""
+    return {str(platform_id) for platform_id in platforms_mod.adult_ids()}
+
+
+def _adult_person_ids(conn, person_ids: Iterable[int] | None = None) -> set[int]:
+    """Люди, ВСЕ лица которых - на взрослых площадках (и лица есть).
+
+    Упрощение Ф6: взрослость берётся с платформы видео лица, а не с
+    содержимого кадра. Человек без лиц взрослым не считается, человек с
+    хоть одним лицом на обычной площадке - тоже: флаг нужен для гейта,
+    а не для догадок.
+    """
+    wanted: list[int] | None = None
+    if person_ids is not None:
+        wanted = sorted({int(person_id) for person_id in person_ids})
+        if not wanted:
+            return set()
+    sql = ("SELECT f.person_id AS person_id, v.platform AS platform, "
+           "COUNT(*) AS n FROM faces f "
+           "LEFT JOIN videos v ON v.id=f.video_id "
+           "WHERE f.person_id IS NOT NULL")
+    args: list = []
+    if wanted is not None:
+        sql += f" AND f.person_id IN ({','.join('?' * len(wanted))})"
+        args.extend(wanted)
+    sql += " GROUP BY f.person_id, v.platform"
+    adult_platforms = _adult_platform_ids()
+    totals: dict[int, int] = {}
+    outside: dict[int, int] = {}
+    for row in conn.execute(sql, args):
+        person_id = int(row["person_id"])
+        count = int(row["n"])
+        totals[person_id] = totals.get(person_id, 0) + count
+        if row["platform"] not in adult_platforms:
+            outside[person_id] = outside.get(person_id, 0) + count
+    return {person_id for person_id, total in totals.items()
+            if total and not outside.get(person_id)}
+
+
+def _integer(request: dict, *keys: str) -> int:
+    """Первое непустое целое из ключей запроса (0 - ни одного не было)."""
+    for key in keys:
+        value = request.get(key)
+        if value is None or value == "":
+            continue
+        return int(value)
+    return 0
+
+
+def _positive(request: dict, keys: tuple[str, ...],
+              what: str) -> tuple[int | None, dict | None]:
+    """Положительный id из запроса: (id, None) или (None, отказ окну)."""
+    try:
+        value = _integer(request, *keys)
+    except (TypeError, ValueError):
+        return None, {"ok": False,
+                      "error": f"Некорректный {what}: нужно целое число"}
+    if value <= 0:
+        return None, {"ok": False, "error": f"Не указан {what}"}
+    return value, None
+
+
+def _id_list(request: dict, key: str = "ids") -> list[int]:
+    """Список id из запроса: dedupe с сохранением порядка, мусор - отказ."""
+    values = request.get(key) or []
+    if not isinstance(values, (list, tuple)):
+        raise ValueError(f"{key}: нужен список id")
+    ids = [int(value) for value in values]
+    return [value for value in dict.fromkeys(ids) if value > 0]
+
+
+def _bbox(raw) -> list:
+    """faces.bbox_json -> список чисел; битый JSON не роняет карточку."""
+    try:
+        value = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+class FacesMixin:
+    """Люди и лица: чтение (Ф6), ручные правки и пересборка групп."""
+
+    def _faces_apply(self, action: str, work) -> dict:
+        """Правка домена: ValueError - отказ окну, прочий сбой - строка.
+
+        Окно не должно падать от гонки или опечатки в id: причина
+        возвращается текстом, а в журнал пишется та же строка.
+        """
+        try:
+            report = work()
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - честная строка вместо падения
+            self._log(f"{action}: {exc}")
+            return {"ok": False, "error": f"Не удалось выполнить: {exc}"}
+        self._log(action)
+        return {"ok": True, **(report or {})}
+
+    # ------------------------------------------------------------------ #
+    #  Чтение: состояние, люди, лицо, кропы
+    # ------------------------------------------------------------------ #
+
+    def faces_status(self) -> dict:
+        """Состояние лицевого домена: модели, ffmpeg, счётчики, прогон.
+
+        enabled/consent честно false: включение и согласие biometrics_ok -
+        этап Ф8. running false: воркера индексации пока нет. Отсутствие
+        моделей или ffmpeg не ошибка чтения - это поля статуса.
+        """
+        models = _models_dir()
+        model_present = all(
+            (models / name).is_file()
+            for name in (faces_mod.DETECTOR_MODEL, faces_mod.EMBEDDER_MODEL))
+        row = self.db.conn.execute(
+            "SELECT (SELECT COUNT(*) FROM persons) AS persons, "
+            "(SELECT COUNT(*) FROM faces) AS faces, "
+            "(SELECT COUNT(*) FROM faces WHERE person_id IS NULL) "
+            "AS unassigned, "
+            "(SELECT COUNT(DISTINCT video_id) FROM faces) AS videos"
+        ).fetchone()
+        return {
+            "ok": True,
+            "enabled": False,
+            "consent": False,
+            "consent_note": "не настроено",
+            "model_present": bool(model_present),
+            "ffmpeg": bool(faces_index.find_ffmpeg()),
+            "counts": {"persons": int(row["persons"]),
+                       "faces": int(row["faces"]),
+                       "unassigned": int(row["unassigned"]),
+                       "videos": int(row["videos"])},
+            "running": False,
+            "reason": "не построено: этап Ф8 (согласие и включение)",
+            "running_reason": "не построено: воркер индексации лиц",
+        }
+
+    def people_list(self, request=None) -> dict:
+        """Люди с числом лиц и флагом взрослости (обложку отдаёт кроп).
+
+        hidden возвращается полем, а не прячет строку: список решает окно.
+        """
+        conn = self.db.conn
+        counts = {int(row["person_id"]): int(row["n"]) for row in conn.execute(
+            "SELECT person_id, COUNT(*) AS n FROM faces "
+            "WHERE person_id IS NOT NULL GROUP BY person_id")}
+        adult = _adult_person_ids(conn)
+        people = []
+        for row in conn.execute(
+                "SELECT id, name, hidden, cover_face_id FROM persons "
+                "ORDER BY id"):
+            person_id = int(row["id"])
+            people.append({
+                "id": person_id,
+                "name": row["name"],
+                "hidden": bool(row["hidden"]),
+                "faces": counts.get(person_id, 0),
+                "adult": person_id in adult,
+                "cover_face_id": row["cover_face_id"],
+            })
+        return {"ok": True, "people": people}
+
+    def person_get(self, request=None) -> dict:
+        """Карточка человека: поля, флаг взрослости и его лица без путей.
+
+        crop_path наружу не уходит: файл кропа - локальный путь профиля,
+        клиент получает только флаг has_crop и сам кроп через
+        get_face_thumbs.
+        """
+        request = request or {}
+        person_id, error = _positive(request, ("id", "person_id"), "id человека")
+        if error:
+            return error
+        conn = self.db.conn
+        row = conn.execute(
+            "SELECT id, name, hidden, cover_face_id FROM persons WHERE id=?",
+            (person_id,)).fetchone()
+        if row is None:
+            return {"ok": False, "error": f"человека {person_id} нет"}
+        faces = [{
+            "id": int(face["id"]),
+            "video_id": int(face["video_id"]),
+            "frame_ts": face["frame_ts"],
+            "bbox": _bbox(face["bbox_json"]),
+            "det_score": face["det_score"],
+            "assigned_by": face["assigned_by"],
+            "has_crop": bool(face["crop_path"]),
+        } for face in conn.execute(
+            "SELECT id, video_id, frame_ts, bbox_json, det_score, "
+            "assigned_by, crop_path FROM faces WHERE person_id=? ORDER BY id",
+            (person_id,))]
+        adult = person_id in _adult_person_ids(conn, (person_id,))
+        return {"ok": True,
+                "person": {"id": person_id, "name": row["name"],
+                           "hidden": bool(row["hidden"]),
+                           "cover_face_id": row["cover_face_id"],
+                           "faces": len(faces), "adult": adult},
+                "faces": faces}
+
+    def get_face_thumbs(self, request=None) -> dict:
+        """Пачка кропов лиц как data-URI: {"thumbs": {face_id: data}}.
+
+        Право - read (обложки - чтение, не байты медиа). Лимит тот же, что
+        у get_thumbs: сверх него - честный отказ, пусть окно дробит сам.
+        Кропы человека со взрослой площадки не отдаются до подтверждения
+        18+ (тот же adult_confirm, что у массовых операций); пути файлов
+        в ответ не попадают никогда.
+        """
+        request = request or {}
+        try:
+            ids = _id_list(request)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "некорректный список id"}
+        if not ids:
+            return {"ok": True, "thumbs": {}}
+        # Константы и помощник живы в app/gui.py: импорт в вызове, не сверху -
+        # gui импортирует этот миксин, цикл на загрузке недопустим.
+        from ..gui import THUMB_BATCH_LIMIT, _thumb_data_uri
+        if len(ids) > THUMB_BATCH_LIMIT:
+            return {"ok": False,
+                    "error": f"слишком много id за раз: {len(ids)} "
+                             f"(максимум {THUMB_BATCH_LIMIT})"}
+        marks = ",".join("?" * len(ids))
+        rows = self.db.conn.execute(
+            f"SELECT id, crop_path, person_id FROM faces "
+            f"WHERE id IN ({marks}) ORDER BY id", ids).fetchall()
+        gate = self._face_adult_gate(
+            [int(row["person_id"]) for row in rows
+             if row["person_id"] is not None])
+        if gate:
+            return gate
+        thumbs = {}
+        for row in rows:
+            if not row["crop_path"]:
+                continue
+            data = _thumb_data_uri(row["crop_path"])
+            if data:
+                thumbs[str(row["id"])] = data
+        return {"ok": True, "thumbs": thumbs}
+
+    def _face_adult_gate(self, person_ids: Iterable[int]) -> dict | None:
+        """Гейт 18+ для кропов: None - можно, иначе отказ с adult_confirm."""
+        if not person_ids:
+            return None
+        if legal_mod.state().get("adult_ok"):
+            return None
+        adult = _adult_person_ids(self.db.conn, person_ids)
+        if not adult:
+            return None
+        self._log("Кропы лиц: человек со взрослой площадки - нужно "
+                  "подтверждение 18+")
+        return {"ok": False, "adult_confirm": True,
+                "error": "Лица человека со взрослой площадки: подтвердите, "
+                         "что вам есть 18 лет"}
+
+    # ------------------------------------------------------------------ #
+    #  Правки: имя, скрытие, привязка лица
+    # ------------------------------------------------------------------ #
+
+    def person_rename(self, request=None) -> dict:
+        """Назвать человека: пустое имя снова делает его безымянным."""
+        request = request or {}
+        person_id, error = _positive(request, ("id", "person_id"), "id человека")
+        if error:
+            return error
+        return self._faces_apply(
+            f"Человек {person_id}: имя {request.get('name')!r}",
+            lambda: faces_cluster.rename_person(self.db.conn, person_id,
+                                                request.get("name")))
+
+    def person_hide(self, request=None) -> dict:
+        """Скрыть (по умолчанию) или показать человека в списках."""
+        request = request or {}
+        person_id, error = _positive(request, ("id", "person_id"), "id человека")
+        if error:
+            return error
+        hidden = bool(request.get("hidden", True))
+        return self._faces_apply(
+            f"Человек {person_id}: {'скрыт' if hidden else 'показан'}",
+            lambda: faces_cluster.hide_person(self.db.conn, person_id, hidden))
+
+    def face_assign(self, request=None) -> dict:
+        """Привязать лицо к человеку вручную (assigned_by='human')."""
+        request = request or {}
+        face_id, error = _positive(request, ("face_id", "id"), "id лица")
+        if error:
+            return error
+        person_id, error = _positive(request, ("person_id",), "id человека")
+        if error:
+            return error
+        return self._faces_apply(
+            f"Лицо {face_id} -> человек {person_id}",
+            lambda: faces_cluster.face_assign(self.db.conn, face_id, person_id))
+
+    def face_unassign(self, request=None) -> dict:
+        """Вернуть лицо в авто-пул: person_id NULL, assigned_by='cluster'."""
+        request = request or {}
+        face_id, error = _positive(request, ("face_id", "id"), "id лица")
+        if error:
+            return error
+        return self._faces_apply(
+            f"Лицо {face_id} отвязано",
+            lambda: faces_cluster.face_unassign(self.db.conn, face_id))
+
+    # ------------------------------------------------------------------ #
+    #  Источники: пересборка групп, слияние/разделение/удаление, стирание
+    # ------------------------------------------------------------------ #
+
+    def faces_recluster(self, request=None) -> dict:
+        """Пересобрать людей: mode 'rebuild' (по умолчанию) или 'cluster'.
+
+        rebuild привязывает кластеры к существующим людям, cluster создаёт
+        только новых безымянных; ручные привязки не двигаются в обоих.
+        """
+        request = request or {}
+        mode = str(request.get("mode") or "rebuild")
+        if mode == "cluster":
+            action = "Лица: кластеризация непривязанных"
+            work = lambda: faces_cluster.cluster_unassigned(self.db.conn)
+        elif mode == "rebuild":
+            action = "Лица: пересборка групп"
+            work = lambda: faces_cluster.rebuild_groups(self.db.conn)
+        else:
+            return {"ok": False,
+                    "error": f"неизвестный режим пересборки: {mode}"}
+        return self._faces_apply(action, work)
+
+    def person_merge(self, request=None) -> dict:
+        """Слить человека source в target: лица переезжают, source удаляется."""
+        request = request or {}
+        source, error = _positive(request, ("source", "source_id"),
+                                 "id источника")
+        if error:
+            return error
+        target, error = _positive(request, ("target", "target_id"),
+                                 "id цели")
+        if error:
+            return error
+        return self._faces_apply(
+            f"Люди: слияние {source} -> {target}",
+            lambda: faces_cluster.merge_persons(self.db.conn, source, target))
+
+    def person_split(self, request=None) -> dict:
+        """Отделить лица от человека: в нового безымянного или target_person_id."""
+        request = request or {}
+        person_id, error = _positive(request, ("id", "person_id"), "id человека")
+        if error:
+            return error
+        try:
+            face_ids = _id_list(request, "face_ids")
+        except (TypeError, ValueError):
+            return {"ok": False,
+                    "error": "некорректный список face_ids: нужны целые id"}
+        target = request.get("target_person_id")
+        target_person_id = None
+        if target is not None and target != "":
+            try:
+                target_person_id = int(target)
+            except (TypeError, ValueError):
+                return {"ok": False,
+                        "error": "Некорректный target_person_id: нужно целое число"}
+            if target_person_id <= 0:
+                return {"ok": False, "error": "Не указан target_person_id"}
+        return self._faces_apply(
+            f"Человек {person_id}: отделено лиц {len(face_ids)}",
+            lambda: faces_cluster.split_person(
+                self.db.conn, person_id, face_ids,
+                target_person_id=target_person_id))
+
+    def person_delete(self, request=None) -> dict:
+        """Удалить человека: его лица возвращаются в авто-пул, не пропадают."""
+        request = request or {}
+        person_id, error = _positive(request, ("id", "person_id"), "id человека")
+        if error:
+            return error
+        return self._faces_apply(
+            f"Человек {person_id} удалён",
+            lambda: faces_cluster.delete_person(self.db.conn, person_id))
+
+    def faces_wipe_all(self, request=None) -> dict:
+        """Стереть ВСЕ лица, людей и кэш скана: нужен ввод-подтверждение.
+
+        Кропы на диске не трогаются: их папка - решение вызывающего, а
+        стирание строк делает их сиротами для следующего GC кэша.
+        """
+        request = request or {}
+        confirm = request.get("confirm")
+        typed = str(confirm or "").strip().upper()
+        if confirm is not True and typed != WIPE_CONFIRM:
+            return {"ok": False, "needs_confirm": WIPE_CONFIRM,
+                    "error": "Стирание всех лиц необратимо: введите "
+                             f"«{WIPE_CONFIRM}» для подтверждения"}
+        return self._faces_apply(
+            "Лица: все данные стёрты",
+            lambda: faces_cluster.wipe_all(self.db.conn))

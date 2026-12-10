@@ -5,6 +5,7 @@
 """
 
 import json
+import struct
 import threading
 import unittest
 import urllib.error
@@ -391,6 +392,316 @@ class TestSnapshots(KemonoCase):
     def test_classify_needs_no_network(self):
         self.assertEqual(sources.classify(self.CHANNEL_URL)["kind"], "channel")
         self.assertEqual(sources.classify(self.POST_URL)["kind"], "video")
+
+
+# ---------------------------------------------------------------------- #
+#  Hitomi.la: gg.js, galleryinfo, nozomi, Referer, снапшоты и ошибки
+# ---------------------------------------------------------------------- #
+
+DATA = "https://ltn.gold-usergeneratedcontent.net"
+
+# Форма живого gg.js: b - каталог CDN, s - hex-перестановка хвоста hash,
+# m - switch по числу из s (возвращает 0/1; поддомен = 1 + m).
+GG_JS = """'use strict';
+gg = { m: function(g) {
+var o = 0;
+switch (g) {
+case 2668:
+case 1072:
+case 3:
+o = 1; break;
+}
+return o;
+},
+s: function(h) { var m = /(..)(.)$/.exec(h); return parseInt(m[2]+m[1], 16).toString(10); },
+b: '1796936401/'
+};
+"""
+
+GALLERY = {
+    "id": 123456,
+    "title": "Romaji Title",
+    "japanese_title": "日本語タイトル",
+    "type": "manga",
+    "language": "english",
+    "galleryurl": "/manga/romaji-title-english-123456.html",
+    "date": "2024-02-03 04:05:06-05",
+    "artists": [{"artist": "Some Artist",
+                 "url": "/artist/some-artist-all.html"}],
+    "groups": [],
+    "parodys": [],
+    "characters": [],
+    "tags": [{"tag": "big breasts", "url": "/tag/x.html",
+              "male": False, "female": True},
+             {"tag": "sole male", "url": "/tag/y.html",
+              "male": True, "female": False}],
+    "files": [
+        {"name": "001.jpg", "hash": "abc123", "width": 800, "height": 1200,
+         "hasavif": False},
+        {"name": "002.jpg", "hash": "0123456ca", "width": 800, "height": 1200,
+         "hasavif": True},
+    ],
+}
+
+
+def _gallery_js(gallery=None, prefix=True) -> bytes:
+    gallery = GALLERY if gallery is None else gallery
+    text = json.dumps(gallery, ensure_ascii=False)
+    return (("var galleryinfo = " if prefix else "") + text + ";").encode(
+        "utf-8")
+
+
+def _gallery_url(gallery_id) -> str:
+    return f"{DATA}/galleries/{gallery_id}.js"
+
+
+class TestHitomiFormats(unittest.TestCase):
+    """Чистые разборы: gg.js, galleryinfo, nozomi, заголовки."""
+
+    def test_gg_fixture(self):
+        gg = sources.parse_gg(GG_JS)
+        self.assertEqual(gg.b, "1796936401/")
+        # (..)(.)$ от "abc123" -> group2 '3' + group1 '12' = hex 312 = 786
+        self.assertEqual(gg.s("abc123"), "786")
+        self.assertEqual(gg.s("0123456ca"), "2668")
+        self.assertEqual(gg.m("2668"), 1)
+        self.assertEqual(gg.m(786), 0)
+
+    def test_gg_media_urls(self):
+        gg = sources.parse_gg(GG_JS)
+        self.assertEqual(
+            gg.media_url("abc123"),
+            "https://w1.gold-usergeneratedcontent.net/"
+            "1796936401/786/abc123.webp")
+        # avif - a-поддомен; m=1 даёт номер 2
+        self.assertEqual(
+            gg.media_url("0123456ca", hasavif=True),
+            "https://a2.gold-usergeneratedcontent.net/"
+            "1796936401/2668/0123456ca.avif")
+        self.assertEqual(
+            gg.thumbnail_url("abc123"),
+            "https://tn.gold-usergeneratedcontent.net/"
+            "webpbigtn/3/12/abc123.webp")
+
+    def test_gg_unknown_shape_is_honest(self):
+        with self.assertRaises(ValueError):
+            sources.parse_gg("var x = 1;")
+
+    def test_galleryinfo_with_and_without_prefix(self):
+        expected = GALLERY
+        self.assertEqual(
+            sources.parse_galleryinfo(_gallery_js().decode("utf-8")), expected)
+        bare = json.dumps(GALLERY, ensure_ascii=False)
+        self.assertEqual(sources.parse_galleryinfo(bare), expected)
+
+    def test_galleryinfo_broken(self):
+        for text in ("var galleryinfo = {oops;", "[]", ""):
+            with self.assertRaises(ValueError, msg=text):
+                sources.parse_galleryinfo(text)
+
+    def test_nozomi_int32(self):
+        data = struct.pack(">III", 1, 2, 4000000) + b"\x00"   # хвост - мусор
+        self.assertEqual(sources.parse_nozomi(data),
+                         ["1", "2", "4000000"])
+        self.assertEqual(sources.parse_nozomi(b""), [])
+
+    def test_nozomi_paths(self):
+        self.assertEqual(
+            sources.hitomi_nozomi_path("tag", "female:big breasts", "english"),
+            "/tag/female:big%20breasts-english.nozomi")
+        self.assertEqual(sources.hitomi_nozomi_path(None, "index", "all"),
+                         "/index-all.nozomi")
+
+    def test_referer_constant_and_headers(self):
+        # CDN отдаёт 404 без Referer'а - константа одна на весь адаптер.
+        self.assertEqual(sources.HITOMI_REFERER, "https://hitomi.la/")
+        self.assertEqual(sources.hitomi_headers()["Referer"],
+                         "https://hitomi.la/")
+        self.assertNotIn("Range", sources.hitomi_headers())
+        self.assertEqual(sources.hitomi_headers("bytes=0-3")["Range"],
+                         "bytes=0-3")
+
+
+class FakeHitomi:
+    """Подмена сети: точный URL -> bytes/JSON/исключение."""
+
+    def __init__(self, routes):
+        self.routes = dict(routes)
+        self.calls = []
+
+    def __call__(self, url, headers, timeout):
+        self.calls.append((url, dict(headers)))
+        if url not in self.routes:
+            raise AssertionError(f"неожиданный запрос {url}")
+        reply = self.routes[url]
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, bytes):
+            return _Reply(reply)
+        return _Reply(json.dumps(reply, ensure_ascii=False).encode("utf-8"))
+
+
+class HitomiCase(unittest.TestCase):
+    def setUp(self):
+        # gg.js кэшируется на процесс: тесты начинают с чистого кэша.
+        self._gg = sources._hitomi_gg
+        sources._hitomi_gg = None
+        self.addCleanup(setattr, sources, "_hitomi_gg", self._gg)
+
+    def serve(self, routes) -> FakeHitomi:
+        fake = FakeHitomi(routes)
+        patcher = mock.patch.object(sources, "_hitomi_open", new=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+
+class TestHitomiSnapshots(HitomiCase):
+    URL = "https://hitomi.la/manga/romaji-title-english-123456.html"
+
+    def test_gallery_snapshot(self):
+        self.serve({_gallery_url(123456): _gallery_js(),
+                    f"{DATA}/gg.js": GG_JS.encode("utf-8")})
+        progress = []
+        snapshot = sources.fetch_snapshot(
+            self.URL,
+            on_progress=lambda got, total: progress.append((got, total)))
+        playlist = snapshot["playlist"]
+        self.assertEqual(playlist["platform"], "hitomi")
+        self.assertEqual(playlist["remote_id"], "123456")
+        self.assertEqual(playlist["kind"], "video")
+        self.assertEqual(playlist["item_count"], 2)   # число страниц
+        self.assertEqual(progress, [(1, 1)])
+        entry = snapshot["entries"][0]
+        self.assertEqual(entry["remote_id"], "123456")
+        # японское название - оригинал, приоритет у него
+        self.assertEqual(entry["title"], "日本語タイトル")
+        self.assertEqual(entry["uploaded_at"], "2024-02-03")
+        self.assertEqual(entry["category"], "manga")
+        self.assertEqual(entry["platform_tags"], ["big breasts", "sole male"])
+        self.assertEqual(entry["channel"]["remote_id"], "artist:Some Artist")
+        self.assertEqual(entry["webpage_url"],
+                         "https://hitomi.la/galleries/123456.html")
+        self.assertEqual(entry["media_kind"], "image")
+        self.assertEqual(
+            entry["thumb"],
+            "https://tn.gold-usergeneratedcontent.net/"
+            "webpbigtn/3/12/abc123.webp")
+        raw = json.loads(entry["raw"])
+        self.assertEqual(raw["language"], "english")
+        self.assertEqual(raw["category"], "manga")
+        self.assertEqual(raw["files"][0]["url"],
+                         "https://w1.gold-usergeneratedcontent.net/"
+                         "1796936401/786/abc123.webp")
+
+    def test_anime_gallery_uses_streaming_video(self):
+        anime = dict(GALLERY, type="anime", videofilename="episode 1.mp4")
+        self.serve({_gallery_url(123456): _gallery_js(anime),
+                    f"{DATA}/gg.js": GG_JS.encode("utf-8")})
+        entry = sources.fetch_snapshot(self.URL)["entries"][0]
+        self.assertIsNone(entry["media_kind"])     # аниме - видеодорожка
+        self.assertEqual(
+            json.loads(entry["raw"])["url"],
+            "https://streaming.gold-usergeneratedcontent.net/"
+            "videos/episode%201.mp4")
+
+    def test_artist_channel_from_nozomi(self):
+        ids = struct.pack(">II", 111, 222)
+        self.serve({
+            f"{DATA}/artist/Some%20Artist-all.nozomi": ids,
+            _gallery_url(111): _gallery_js(dict(GALLERY, id=111)),
+            # Удалённая со времён каталога галерея не валит весь канал.
+            _gallery_url(222): urllib.error.HTTPError(
+                _gallery_url(222), 404, "Not Found", {}, None),
+            f"{DATA}/gg.js": GG_JS.encode("utf-8"),
+        })
+        progress = []
+        snapshot = sources.fetch_snapshot(
+            "https://hitomi.la/artist/Some%20Artist-all.html",
+            on_progress=lambda got, total: progress.append((got, total)))
+        self.assertEqual(snapshot["playlist"]["kind"], "uploads")
+        self.assertEqual(snapshot["playlist"]["remote_id"],
+                         "artist:Some Artist:all")
+        self.assertEqual(snapshot["playlist"]["channel"]["remote_id"],
+                         "artist:Some Artist")
+        self.assertEqual([e["remote_id"] for e in snapshot["entries"]],
+                         ["111"])
+        self.assertEqual(progress, [(1, 2), (2, 2)])
+
+    def test_tag_listing(self):
+        self.serve({
+            f"{DATA}/tag/big%20breasts-all.nozomi": struct.pack(">I", 333),
+            _gallery_url(333): _gallery_js(dict(GALLERY, id=333)),
+            f"{DATA}/gg.js": GG_JS.encode("utf-8"),
+        })
+        snapshot = sources.fetch_hitomi_listing(
+            "https://hitomi.la/tag/big%20breasts-all.html")
+        self.assertEqual(snapshot["playlist"]["kind"], "tag")
+        self.assertEqual(snapshot["playlist"]["title"], "big breasts")
+        self.assertEqual(snapshot["playlist"]["remote_id"],
+                         "tag:big breasts:all")
+        self.assertEqual([e["remote_id"] for e in snapshot["entries"]],
+                         ["333"])
+
+    def test_nozomi_range_header(self):
+        fake = self.serve({
+            f"{DATA}/tag/x-english.nozomi": struct.pack(">II", 7, 8)})
+        ids = sources.fetch_hitomi_nozomi("tag", "x", "english",
+                                          start=1, count=2)
+        self.assertEqual(ids, ["7", "8"])
+        _, headers = fake.calls[0]
+        self.assertEqual(headers["Range"], "bytes=4-11")
+
+    def test_gg_is_cached_per_process(self):
+        fake = self.serve({f"{DATA}/gg.js": GG_JS.encode("utf-8")})
+        sources.fetch_hitomi_gg()
+        sources.fetch_hitomi_gg()
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_requests_carry_referer(self):
+        fake = self.serve({_gallery_url(123456): _gallery_js()})
+        sources.fetch_hitomi_galleryinfo(123456)
+        _, headers = fake.calls[0]
+        self.assertEqual(headers["Referer"], "https://hitomi.la/")
+
+
+class TestHitomiErrors(HitomiCase):
+    def test_404_is_unavailable(self):
+        url = _gallery_url(9)
+        self.serve({url: urllib.error.HTTPError(url, 404, "Not Found", {},
+                                               None)})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_hitomi_galleryinfo(9)
+        self.assertEqual(ctx.exception.kind, "unavailable")
+        self.assertIn("404", str(ctx.exception))
+
+    def test_403_is_blocked(self):
+        url = _gallery_url(9)
+        self.serve({url: urllib.error.HTTPError(url, 403, "Forbidden", {},
+                                               None)})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_hitomi_galleryinfo(9)
+        self.assertEqual(ctx.exception.kind, "blocked")
+
+    def test_network_error_is_blocked(self):
+        url = _gallery_url(9)
+        self.serve({url: urllib.error.URLError("Connection refused")})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_hitomi_galleryinfo(9)
+        self.assertEqual(ctx.exception.kind, "blocked")
+        self.assertIn("Connection refused", str(ctx.exception))
+
+    def test_non_json_galleryinfo_is_empty(self):
+        self.serve({_gallery_url(9): b"<html>cloudflare</html>"})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_hitomi_galleryinfo(9)
+        self.assertEqual(ctx.exception.kind, "empty")
+
+    def test_classify_needs_no_network(self):
+        info = sources.classify("https://hitomi.la/reader/5.html#page-1")
+        self.assertEqual(info["platform"], "hitomi")
+        self.assertEqual(info["kind"], "video")
+        self.assertEqual(info["video_id"], "5")
 
 
 if __name__ == "__main__":
