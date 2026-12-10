@@ -145,7 +145,8 @@ class TestPlatformRegistry(unittest.TestCase):
         self.assertTrue(platforms.is_adult("pornhub"))
         self.assertFalse(platforms.is_adult("youtube"))
         self.assertFalse(platforms.is_adult("нет-такой"))
-        self.assertEqual(platforms.adult_ids(), ("pornhub",))
+        self.assertEqual(platforms.adult_ids(),
+                         ("pornhub", "kemono", "coomer", "pawchive"))
 
 
 class TestClassifyVk(unittest.TestCase):
@@ -185,6 +186,94 @@ class TestClassifyVk(unittest.TestCase):
                          "https://www.pornhub.com/view_video.php?viewkey=ph5x1")
         self.assertEqual(video_url("youtube", "dQw4w9WgXcQ"),
                          "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+
+
+class TestClassifyKemono(unittest.TestCase):
+    """Kemono-семейство: пост/канал/тег/поиск и составной remote_id."""
+
+    HOSTS = {"kemono.cr": "kemono", "coomer.st": "coomer",
+             "pawchive.pw": "pawchive", "pawchive.st": "pawchive"}
+
+    def test_post_is_video_with_composite_id(self):
+        for host, platform in self.HOSTS.items():
+            info = classify_url(f"https://{host}/patreon/user/artist/post/42")
+            self.assertEqual(info["platform"], platform, host)
+            self.assertEqual(info["kind"], "video", host)
+            # id поста уникален только в пределах сервиса - составной.
+            self.assertEqual(info["video_id"], "patreon:artist:42", host)
+
+    def test_channel_form(self):
+        for host, platform in self.HOSTS.items():
+            info = classify_url(f"https://{host}/fanbox/user/author")
+            self.assertEqual(info["platform"], platform, host)
+            self.assertEqual(info["kind"], "channel", host)
+            self.assertEqual(info["channel_id"], "fanbox:author", host)
+            self.assertEqual(info["handle"], "author", host)
+
+    def test_encoded_creator_is_decoded(self):
+        info = classify_url(
+            "https://kemono.cr/patreon/user/%D0%90%D0%BB%D0%B8%D1%81%D0%B0"
+            "/post/7")
+        self.assertEqual(info["kind"], "video")
+        self.assertEqual(info["video_id"], "patreon:Алиса:7")
+
+    def test_tag_and_search_are_honest_unknown(self):
+        # add-flow умеет только playlist/channel/video (sources.SUPPORTED):
+        # тег и поиск честно unknown, хотя адаптер их список умеет.
+        tag = classify_url("https://kemono.cr/posts?tag=test")
+        self.assertEqual(tag["platform"], "kemono")
+        self.assertEqual(tag["kind"], "unknown")
+        self.assertEqual(tag["tag"], "test")
+        search = classify_url("https://coomer.st/posts?q=hello")
+        self.assertEqual(search["kind"], "unknown")
+        self.assertIsNone(search["tag"])
+
+    def test_service_paths_are_not_channels(self):
+        for url in ("https://kemono.cr/api/v1/patreon/user/artist",
+                    "https://kemono.cr/posts",
+                    "https://kemono.cr/patreon/user/artist/profile"):
+            self.assertEqual(classify_url(url)["kind"], "unknown", url)
+
+    def test_composite_id_roundtrip(self):
+        from app.metadata import (kemono_channel_id, kemono_video_id,
+                                  split_kemono_channel_id,
+                                  split_kemono_video_id)
+        self.assertEqual(kemono_video_id("Patreon", "artist", "42"),
+                         "patreon:artist:42")
+        self.assertEqual(split_kemono_video_id("patreon:artist:42"),
+                         ("patreon", "artist", "42"))
+        # creator с двоеточием не ломает схему: service - первый,
+        # post - последний, остальное - creator.
+        self.assertEqual(split_kemono_video_id("a:b:c:d"), ("a", "b:c", "d"))
+        self.assertIsNone(split_kemono_video_id("a:b"))
+        self.assertIsNone(split_kemono_video_id(""))
+        self.assertEqual(kemono_channel_id("fanbox", "author"),
+                         "fanbox:author")
+        self.assertEqual(split_kemono_channel_id("fanbox:author"),
+                         ("fanbox", "author"))
+        self.assertEqual(split_kemono_channel_id("fanbox:a:b"),
+                         ("fanbox", "a:b"))
+        self.assertIsNone(split_kemono_channel_id("fanbox"))
+
+    def test_video_url_is_canonical_and_roundtrips(self):
+        from app.metadata import video_url
+        info = classify_url("https://pawchive.st/fanbox/user/author/post/7")
+        self.assertEqual(video_url(info["platform"], info["video_id"]),
+                         "https://pawchive.pw/fanbox/user/author/post/7")
+        self.assertEqual(video_url("coomer", "onlyfans:x:9"),
+                         "https://coomer.st/onlyfans/user/x/post/9")
+        # Битый составной id не превращается в youtube-шаблон.
+        self.assertIsNone(video_url("kemono", "не-id"))
+
+    def test_channel_ref_keeps_composite_id(self):
+        from app.metadata import channel_ref
+        ref = channel_ref({"channel_id": "patreon:artist",
+                           "channel": "Artist", "uploader": "artist"},
+                          "kemono")
+        self.assertEqual(ref["remote_id"], "patreon:artist")
+        self.assertEqual(ref["url"],
+                         "https://kemono.cr/patreon/user/artist")
+        self.assertFalse(ref["fallback"])
 
 
 class TestNormalizeVideo(unittest.TestCase):

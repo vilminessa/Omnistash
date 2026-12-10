@@ -68,6 +68,7 @@ import 'add_flow.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart';
 import 'grid_cells.dart';
+import 'library_filter.dart';
 import 'library_tree.dart';
 import 'media_access.dart';
 import 'native.dart';
@@ -840,6 +841,50 @@ class _LibraryHomeState extends State<LibraryHome> {
           '${rule['op'] ?? '?'} [$value]');
     }
     return parts.join(' И ');
+  }
+
+  /// Редактор медиатеки (создание или правка) - диалог `library_filter.dart`.
+  /// Права редактор подписывает у каждой цели сам (`read` для превью и
+  /// списков, `sources` для записи); отказ по праву называет текст i18n.
+  /// После сохранения полоса медиатек перечитывается (имя и счётчик), новая
+  /// медиатека открывается, а правка текущей перечитывает список под новым
+  /// фильтром. Удаление выбранной области возвращает пул, как удаление папки.
+  Future<void> _openLibraryEditor({Map<String, Object?>? library}) async {
+    final Access access = _access ?? Access(
+        refusal: 'права не прочитаны - цель не подписана');
+    final LibraryFilterOutcome? outcome = await showDialog<LibraryFilterOutcome>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть редактор медиатеки',
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      requestFocus: false,
+      routeSettings: const RouteSettings(name: 'library-filter'),
+      builder: (BuildContext context) => LibraryFilterDialog(
+        facade: widget.facade,
+        access: access,
+        library: library,
+        storages: _storages,
+      ),
+    );
+    if (!mounted || outcome == null) return;
+    await _loadLibraries();
+    if (!mounted) return;
+    final Object? editedId = library?['id'];
+    if (outcome.action == LibraryFilterAction.deleted) {
+      setState(() => _notice = kFilterDeleted);
+      if (_scope['type'] == 'library' && _scope['id'] == outcome.id) {
+        _openScope(<String, Object?>{'type': 'pool'});
+      }
+      return;
+    }
+    setState(() => _notice = '$kFilterSavedPrefix${outcome.name}');
+    if (outcome.id == null) return;
+    if (library == null) {
+      // Новая медиатека открывается сразу - человек видит то, что создал.
+      _openScope(<String, Object?>{'type': 'library', 'id': outcome.id});
+    } else if (_scope['type'] == 'library' && _scope['id'] == editedId) {
+      await _loadFirst();
+    }
   }
 
   /// Пустая медиатека: «ничего не подходит» и фильтр вместо пустого экрана.
@@ -1717,6 +1762,9 @@ class _LibraryHomeState extends State<LibraryHome> {
                   unread: _librariesError,
                   scope: _scope,
                   onScope: _selectScope,
+                  onCreate: () => _openLibraryEditor(),
+                  onEdit: (Map<String, Object?> library) =>
+                      _openLibraryEditor(library: library),
                 ),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),

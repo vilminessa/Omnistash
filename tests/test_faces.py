@@ -1,15 +1,26 @@
-"""Чистое ядро лиц Ф2: векторы, блочные косинусы, DBSCAN, привязка, BLOB.
+"""Ядро лиц: Ф2 (векторы, блочные косинусы, DBSCAN, привязка, BLOB) и Ф3.
 
-Синтетика, без моделей и без БД: детерминированные гауссовы облака вокруг
-ортогональных центров плюс шум. Зависимостей сверх stdlib нет; если
-scikit-learn случайно установлен, метки дополнительно сверяются с эталоном.
+Ф2 - синтетика, без моделей и без БД: детерминированные гауссовы облака
+вокруг ортогональных центров плюс шум. Ф3 - модели подменены фейками
+(detector/embedder), поэтому фильтр качества, пересчёт координат,
+L2-нормировка и кроп-кэш проверяются без cv2. Зависимостей сверх stdlib
+нет; если scikit-learn или cv2 случайно установлены, добавляются
+эталонная сверка DBSCAN и интеграция с настоящим OpenCV.
 """
 
+import json
 import math
+import os
 import random
 import struct
+import sys
+import tempfile
 import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
 
+from app import faces
 from app.faces import (
     NOISE,
     assign_embedding,
@@ -31,6 +42,12 @@ try:  # scikit-learn в requirements не входит: есть - сверяе�
     HAVE_SKLEARN = True
 except ImportError:
     HAVE_SKLEARN = False
+
+try:  # OpenCV в requirements не входит: есть - интеграция, нет - skip
+    import cv2 as _cv2  # noqa: F401 - проверяется только наличие
+    HAVE_CV2 = True
+except ImportError:
+    HAVE_CV2 = False
 
 
 def _cloud(center, spread, count, rng):
@@ -358,6 +375,455 @@ class TestUtilities(unittest.TestCase):
         self.assertEqual(unpack_embedding(b""), [])
         with self.assertRaises(ValueError):
             unpack_embedding(b"\x00\x01\x02")
+
+
+# ---------------------------------------------------------------------- #
+#  Ф3: модели-подмены, детекция, качество, EXIF, кроп-кэш
+# ---------------------------------------------------------------------- #
+
+class _FakeImage:
+    """Замена ndarray для тестов без cv2: нужна только форма кадра."""
+
+    def __init__(self, width, height):
+        self.shape = (height, width, 3)
+
+
+class _FakeDetector:
+    """Детектор-подмена: отдаёт заданные строки YuNet и помнит кадры."""
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.images = []
+
+    def detect(self, image):
+        self.images.append(image)
+        return self.rows
+
+
+class _FakeEmbedder:
+    """Эмбеддер-подмена: отдаёт заданный вектор и помнит вызовы."""
+
+    def __init__(self, vector):
+        self.vector = vector
+        self.calls = []
+
+    def embed(self, image, row):
+        self.calls.append((image, row))
+        return list(self.vector)
+
+
+def _row(x, y, w, h, score=0.95):
+    """Строка в формате YuNet: x, y, w, h, 5 точек, score."""
+    values = [x, y, w, h]
+    for index in range(5):
+        values += [x + index + 1, y + index + 1]
+    values.append(score)
+    return values
+
+
+def _jpeg_with_exif(orientation, order="little"):
+    """Минимальный JPEG: SOI + APP1(Exif TIFF IFD0 с Orientation) + EOI."""
+    tiff = (b"II" if order == "little" else b"MM")
+    tiff += (42).to_bytes(2, order)
+    tiff += (8).to_bytes(4, order)              # IFD0 сразу за заголовком
+    tiff += (1).to_bytes(2, order)              # одна запись
+    tiff += (0x0112).to_bytes(2, order)         # тег Orientation
+    tiff += (3).to_bytes(2, order)              # тип SHORT
+    tiff += (1).to_bytes(4, order)              # count
+    tiff += orientation.to_bytes(2, order) + b"\x00\x00"
+    tiff += (0).to_bytes(4, order)              # следующего IFD нет
+    app1 = b"Exif\x00\x00" + tiff
+    return (b"\xff\xd8" + b"\xff\xe1"
+            + (len(app1) + 2).to_bytes(2, "big") + app1 + b"\xff\xd9")
+
+
+class _RecordingCv2:
+    """cv2-подмена для _apply_orientation: записывает операции по порядку."""
+
+    ROTATE_180 = "180"
+    ROTATE_90_CLOCKWISE = "cw"
+    ROTATE_90_COUNTERCLOCKWISE = "ccw"
+
+    def __init__(self):
+        self.ops = []
+
+    def flip(self, image, axis):
+        self.ops.append(("flip", axis))
+        return image
+
+    def rotate(self, image, code):
+        self.ops.append(("rotate", code))
+        return image
+
+    def transpose(self, image):
+        self.ops.append(("transpose",))
+        return image
+
+
+class TestDetectAndEmbed(unittest.TestCase):
+    """Конвейер на подменённых моделях: фильтр, масштаб, L2, отказы."""
+
+    def _run(self, rows, *, size=(200, 200), max_side=1280,
+             vector=(3.0, 4.0), sharpness=100.0):
+        detector = _FakeDetector(rows)
+        embedder = _FakeEmbedder(vector)
+        models = faces.FaceModels(detector, embedder)
+        sharpness_patch = (
+            mock.patch.object(faces, "_sharpness", side_effect=sharpness)
+            if callable(sharpness) else
+            mock.patch.object(faces, "_sharpness", return_value=sharpness))
+        with mock.patch.object(faces, "_decode_image",
+                               return_value=_FakeImage(*size)), sharpness_patch:
+            found = faces.detect_and_embed(b"jpeg-bytes", models,
+                                          max_side=max_side)
+        return found, detector, embedder
+
+    def test_quality_filter_drops_score_side_and_edge(self):
+        rows = [
+            _row(50, 50, 40, 40),          # хорошее: центр, стороны 40 px
+            _row(120, 50, 40, 40, 0.5),    # score ниже порога
+            _row(50, 120, 5, 5),           # сторона 5 px < 32
+            _row(0, 50, 40, 40),           # рамка у левого края
+        ]
+        found, _, embedder = self._run(rows)
+        self.assertEqual([face["bbox"] for face in found],
+                         [(50, 50, 40, 40)])
+        self.assertEqual(len(embedder.calls), 1,
+                         "эмбеддинг считается только для прошедших фильтр")
+
+    def test_blurred_face_is_dropped(self):
+        rows = [_row(50, 50, 40, 40), _row(120, 120, 40, 40)]
+        found, _, _ = self._run(
+            rows, sharpness=lambda image, bbox: 0.0 if bbox[0] == 120 else 100.0)
+        self.assertEqual([face["bbox"] for face in found],
+                         [(50, 50, 40, 40)])
+
+    def test_bbox_and_landmarks_are_scaled_back(self):
+        rows = [_row(10, 20, 40, 40)]
+        with mock.patch.object(faces, "_resize_image",
+                               return_value=_FakeImage(1000, 500)) as resize:
+            found, detector, _ = self._run(rows, size=(2000, 1000),
+                                           max_side=1000)
+        resize.assert_called_once()
+        self.assertEqual(detector.images[0].shape[:2], (500, 1000),
+                         "детектор должен видеть уменьшенный кадр")
+        face = found[0]
+        # Исходный кадр вдвое больше рабочего - координаты обратно ×2.
+        self.assertEqual(face["bbox"], (20, 40, 80, 80))
+        self.assertEqual(face["landmarks"][0], (22.0, 42.0))
+
+    def test_embedding_is_l2_normalized(self):
+        found, _, embedder = self._run([_row(50, 50, 40, 40)],
+                                       vector=(3.0, 4.0))
+        self.assertEqual(len(embedder.calls), 1)
+        self.assertAlmostEqual(found[0]["embedding"][0], 0.6, places=6)
+        self.assertAlmostEqual(found[0]["embedding"][1], 0.8, places=6)
+        norm = math.sqrt(sum(value * value
+                             for value in found[0]["embedding"]))
+        self.assertAlmostEqual(norm, 1.0, places=9)
+
+    def test_no_detections_is_honest_empty_list(self):
+        found, _, embedder = self._run([])
+        self.assertEqual(found, [])
+        self.assertEqual(embedder.calls, [])
+
+    def test_short_detector_row_is_an_error(self):
+        with self.assertRaises(faces.FaceError):
+            self._run([[1.0, 2.0, 3.0]])
+
+    def test_unloaded_models_are_a_named_refusal(self):
+        with self.assertRaises(faces.FaceModelError) as caught:
+            faces.detect_and_embed(b"junk", faces.FaceModels(None, None))
+        self.assertIn("не загружены", str(caught.exception))
+
+    def test_missing_cv2_is_named_not_silent(self):
+        models = faces.FaceModels(_FakeDetector([]), _FakeEmbedder([]))
+        with mock.patch.dict(sys.modules, {"cv2": None}):
+            with self.assertRaises(faces.FaceModelError) as caught:
+                faces.detect_and_embed(b"junk", models)
+        message = str(caught.exception)
+        self.assertIn("cv2", message)
+        self.assertIn("не установлен", message)
+
+    def test_bad_max_side_is_a_value_error(self):
+        models = faces.FaceModels(_FakeDetector([]), _FakeEmbedder([]))
+        with self.assertRaises(ValueError):
+            faces.detect_and_embed(b"junk", models, max_side=0)
+
+
+class TestFitAndScale(unittest.TestCase):
+    """Геометрия даунскейла: пропорции, округление, обратный пересчёт."""
+
+    def test_fit_size_keeps_proportions(self):
+        self.assertEqual(faces._fit_size(800, 600, 1280), (800, 600))
+        self.assertEqual(faces._fit_size(2000, 1000, 1000), (1000, 500))
+        self.assertEqual(faces._fit_size(1000, 2000, 1000), (500, 1000))
+        # Узкая длинная картинка не вырождается в 0.
+        self.assertEqual(faces._fit_size(1, 10000, 100), (1, 100))
+
+    def test_rescale_bbox_and_points(self):
+        self.assertEqual(faces._rescale_bbox((10, 20, 30, 40), 2.0, 2.0),
+                         (20, 40, 60, 80))
+        self.assertEqual(list(faces._rescale_points([(1, 2), (3, 4)], 2.0, 0.5)),
+                         [(2.0, 1.0), (6.0, 2.0)])
+
+
+class TestQualityThresholds(unittest.TestCase):
+    """Границы фильтра - по самим константам (пороги калибруются)."""
+
+    def setUp(self):
+        self.good = (50, 50, 40, 40)
+
+    def test_score_boundary(self):
+        self.assertTrue(faces._quality_ok(self.good, faces.MIN_FACE_SCORE,
+                                          100.0, 200, 200))
+        self.assertFalse(faces._quality_ok(self.good,
+                                           faces.MIN_FACE_SCORE - 0.01,
+                                           100.0, 200, 200))
+
+    def test_side_boundary(self):
+        side = faces.MIN_FACE_SIDE
+        self.assertTrue(faces._quality_ok(
+            (50, 50, side, side), 1.0, 100.0, 200, 200))
+        # Короткая сторона решает: широкая, но низкая рамка не годится.
+        self.assertFalse(faces._quality_ok(
+            (50, 50, side - 1, side), 1.0, 100.0, 200, 200))
+        self.assertFalse(faces._quality_ok(
+            (50, 50, side, side - 1), 1.0, 100.0, 200, 200))
+        self.assertFalse(faces._quality_ok(
+            (50, 50, 100, side - 1), 1.0, 100.0, 200, 200))
+
+    def test_edge_boundary(self):
+        margin = faces.EDGE_MARGIN
+        self.assertTrue(faces._quality_ok(
+            (margin, margin, 40, 40), 1.0, 100.0, 200, 200))
+        self.assertFalse(faces._quality_ok(
+            (margin - 1, margin, 40, 40), 1.0, 100.0, 200, 200))
+        self.assertFalse(faces._quality_ok(
+            (50, 50, 200, 40), 1.0, 100.0, 200, 200))
+
+    def test_sharpness_boundary(self):
+        self.assertTrue(faces._quality_ok(self.good, 1.0,
+                                          faces.MIN_FACE_SHARPNESS, 200, 200))
+        self.assertFalse(faces._quality_ok(self.good, 1.0,
+                                           faces.MIN_FACE_SHARPNESS - 0.01,
+                                           200, 200))
+
+
+class TestExifOrientation(unittest.TestCase):
+    """EXIF Orientation читается stdlib-парсером и применяется к кадру."""
+
+    def test_reads_orientation_in_both_byte_orders(self):
+        for orientation in (1, 3, 6, 8):
+            for order in ("little", "big"):
+                self.assertEqual(
+                    faces._exif_orientation(_jpeg_with_exif(orientation,
+                                                            order)),
+                    orientation, f"{orientation} {order}")
+
+    def test_missing_or_broken_is_one(self):
+        self.assertEqual(faces._exif_orientation(b""), 1)
+        self.assertEqual(faces._exif_orientation(b"not a jpeg"), 1)
+        self.assertEqual(faces._exif_orientation(_jpeg_with_exif(6)[:20]), 1)
+
+    def test_orientation_maps_to_cv2_operations(self):
+        expected = {
+            1: [], 2: [("flip", 1)], 3: [("rotate", "180")],
+            4: [("flip", 0)], 5: [("transpose",)],
+            6: [("rotate", "cw")], 7: [("transpose",), ("flip", -1)],
+            8: [("rotate", "ccw")],
+        }
+        for orientation, ops in expected.items():
+            fake = _RecordingCv2()
+            faces._apply_orientation(fake, object(), orientation)
+            self.assertEqual(fake.ops, ops, f"ориентация {orientation}")
+
+
+class _FakeCv2:
+    """cv2-подмена для FaceModels.load: фабрики возвращают узнаваемые словари."""
+
+    class error(Exception):
+        pass
+
+    class FaceDetectorYN:
+        @staticmethod
+        def create(path, config, size, score, nms, top_k):
+            return {"kind": "detector", "path": path, "size": size,
+                    "score": score}
+
+    class FaceRecognizerSF:
+        @staticmethod
+        def create(path, config):
+            return {"kind": "embedder", "path": path}
+
+
+class TestFaceModelsLoad(unittest.TestCase):
+    """Загрузка весов из папки: без сети, с названными отказами."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _touch_models(self):
+        (self.dir / faces.DETECTOR_MODEL).write_bytes(b"det")
+        (self.dir / faces.EMBEDDER_MODEL).write_bytes(b"emb")
+
+    def test_load_builds_detector_and_embedder_from_files(self):
+        self._touch_models()
+        with mock.patch.object(faces, "_import_cv2", return_value=_FakeCv2):
+            models = faces.FaceModels.load(self.dir)
+        self.assertEqual(models.detector.net["kind"], "detector")
+        self.assertEqual(models.detector.net["path"],
+                         str(self.dir / faces.DETECTOR_MODEL))
+        self.assertEqual(models.embedder.net["kind"], "embedder")
+        self.assertEqual(models.embedder.net["path"],
+                         str(self.dir / faces.EMBEDDER_MODEL))
+
+    def test_missing_files_are_named(self):
+        with mock.patch.object(faces, "_import_cv2", return_value=object()):
+            with self.assertRaises(faces.FaceModelError) as caught:
+                faces.FaceModels.load(self.dir)
+        message = str(caught.exception)
+        self.assertIn(faces.DETECTOR_MODEL, message)
+        self.assertIn(faces.EMBEDDER_MODEL, message)
+        self.assertIn(str(self.dir), message)
+
+    def test_missing_cv2_is_named(self):
+        with mock.patch.dict(sys.modules, {"cv2": None}):
+            with self.assertRaises(faces.FaceModelError) as caught:
+                faces.FaceModels.load(self.dir)
+        self.assertIn("cv2", str(caught.exception))
+
+    def test_broken_model_file_is_named(self):
+        self._touch_models()
+
+        class BrokenCv2(_FakeCv2):
+            class FaceDetectorYN:
+                @staticmethod
+                def create(*args):
+                    raise _FakeCv2.error("не onnx")
+
+        with mock.patch.object(faces, "_import_cv2", return_value=BrokenCv2):
+            with self.assertRaises(faces.FaceModelError) as caught:
+                faces.FaceModels.load(self.dir)
+        self.assertIn(str(self.dir), str(caught.exception))
+        self.assertIn("не onnx", str(caught.exception))
+
+
+class TestCropCache(unittest.TestCase):
+    """Кроп-кэш профиля: запись, дедупликация, LRU, GC, названные ошибки."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.cache = self.root / "crops"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _crop(self, blob, *, cap=1024, bbox=(0, 0, 10, 10)):
+        # cv2-часть подменена: кэш проверяется без OpenCV.
+        with mock.patch.object(faces, "_crop_112", return_value=object()), \
+                mock.patch.object(faces, "_encode_crop", return_value=blob):
+            return faces.crop_to_cache(object(), bbox, self.cache, cap)
+
+    def _files(self):
+        return sorted(path.name for path in self.cache.glob("*.jpg"))
+
+    def test_writes_crop_and_index(self):
+        path = Path(self._crop(b"face-a"))
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.read_bytes(), b"face-a")
+        self.assertEqual(self._files(), [path.name])
+        self.assertTrue((self.cache / faces.CROP_INDEX).is_file())
+
+    def test_same_crop_is_not_written_twice(self):
+        first = self._crop(b"face-a")
+        second = self._crop(b"face-a")
+        self.assertEqual(first, second)
+        self.assertEqual(len(self._files()), 1)
+
+    def test_lru_eviction_by_cap(self):
+        oldest = Path(self._crop(b"a" * 100))
+        os.utime(oldest, (1000, 1000))
+        middle = Path(self._crop(b"b" * 100))
+        os.utime(middle, (2000, 2000))
+        newest = Path(self._crop(b"c" * 100, cap=250))
+        os.utime(newest, (3000, 3000))
+        self.assertFalse(oldest.exists(), "самый давний кроп не вытеснен")
+        self.assertTrue(middle.exists())
+        self.assertTrue(newest.exists())
+
+    def test_orphans_are_collected(self):
+        kept = Path(self._crop(b"face-a"))
+        orphan = self.cache / "orphan.jpg"
+        orphan.write_bytes(b"x")
+        leftover = self.cache / "half.jpg.tmp"
+        leftover.write_bytes(b"y")
+        fresh = Path(self._crop(b"face-b"))
+        self.assertFalse(orphan.exists())
+        self.assertFalse(leftover.exists())
+        self.assertTrue(kept.exists())
+        self.assertTrue(fresh.exists())
+
+    def test_broken_index_is_rebuilt_not_wiped(self):
+        kept = Path(self._crop(b"face-a"))
+        (self.cache / faces.CROP_INDEX).write_text("not json",
+                                                  encoding="utf-8")
+        fresh = Path(self._crop(b"face-b"))
+        self.assertTrue(kept.exists(), "кэш удалён из-за битого индекса")
+        self.assertTrue(fresh.exists())
+        index = json.loads(
+            (self.cache / faces.CROP_INDEX).read_text(encoding="utf-8"))
+        self.assertEqual(set(index), {kept.name, fresh.name})
+
+    def test_write_error_names_path(self):
+        blocker = self.root / "crops"
+        blocker.write_bytes(b"not a folder")
+        with self.assertRaises(faces.CropCacheError) as caught:
+            self._crop(b"face-a")
+        self.assertIn(str(blocker), str(caught.exception))
+
+    def test_bad_cap_is_a_value_error(self):
+        with self.assertRaises(ValueError):
+            self._crop(b"face-a", cap=0)
+
+
+def _tiny_png(width=2, height=2):
+    """Минимальный PNG без PIL/numpy: RGB-строки с фильтром 0."""
+    def chunk(kind, body):
+        return (len(body).to_bytes(4, "big") + kind + body
+                + zlib.crc32(kind + body).to_bytes(4, "big"))
+
+    raw = b"".join(b"\x00" + b"\x80\x40\x20" * width for _ in range(height))
+    header = (width.to_bytes(4, "big") + height.to_bytes(4, "big")
+              + b"\x08\x02\x00\x00\x00")  # 8 бит, RGB
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+@unittest.skipUnless(HAVE_CV2, "cv2 не установлен - интеграция с OpenCV "
+                               "пропущена (в requirements его нет)")
+class TestCv2Integration(unittest.TestCase):
+    """Настоящий cv2, если он появится: декодирование и модели из папки."""
+
+    def test_decodes_png_bytes(self):
+        image = faces._decode_image(_tiny_png(3, 2))
+        self.assertEqual(image.shape[:2], (2, 3))
+
+    def test_models_from_folder_if_present(self):
+        folder = os.environ.get("OMNISTASH_FACE_MODELS")
+        if not folder:
+            self.skipTest("нет OMNISTASH_FACE_MODELS - папка весов не задана")
+        expected = [Path(folder) / faces.DETECTOR_MODEL,
+                    Path(folder) / faces.EMBEDDER_MODEL]
+        if not all(path.is_file() for path in expected):
+            self.skipTest(f"в {folder} нет весов YuNet/SFace")
+        models = faces.FaceModels.load(folder)
+        self.assertEqual(faces.detect_and_embed(_tiny_png(8, 8), models), [])
 
 
 if __name__ == "__main__":

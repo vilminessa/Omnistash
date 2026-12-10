@@ -63,6 +63,29 @@ const List<Map<String, Object?>> kFakeStorages = <Map<String, Object?>>[
   },
 ];
 
+/// Площадки редактора медиатеки (`platforms_list` -> app/api/catalog.py:
+/// id/label/adult/count/hidden/catalog/channels).
+const List<Map<String, Object?>> kFakePlatforms = <Map<String, Object?>>[
+  <String, Object?>{
+    'id': 'youtube', 'label': 'YouTube', 'adult': false, 'count': 5,
+    'hidden': false, 'catalog': true, 'channels': true,
+  },
+  <String, Object?>{
+    'id': 'vk', 'label': 'VK', 'adult': false, 'count': 2,
+    'hidden': false, 'catalog': false, 'channels': false,
+  },
+];
+
+/// Теги площадки (`tags_popular` -> repo.tags_popular: slug/name/platform/n).
+const List<Map<String, Object?>> kFakeTags = <Map<String, Object?>>[
+  <String, Object?>{
+    'slug': 'lofi', 'name': 'lofi', 'platform': 'youtube', 'n': 4,
+  },
+  <String, Object?>{
+    'slug': 'live', 'name': 'live', 'platform': 'youtube', 'n': 2,
+  },
+];
+
 /// Расписание простоев (app/schedule.py: интервал 0 - задача выключена):
 /// строка расписания называет обе задачи выключенными, а не молчит.
 const Map<String, Object?> kIdleSchedule = <String, Object?>{
@@ -143,6 +166,13 @@ class FakeFacade implements Facade, MediaAccess {
     List<Map<String, Object?>>? libraries,
     this.librariesRefusal,
     this.librariesUnread = false,
+    this.previewTotal = 3,
+    this.previewRefusal,
+    this.libraryRefusal,
+    this.platformRows = kFakePlatforms,
+    this.platformsRefusal,
+    this.tagRows = kFakeTags,
+    this.tagsRefusal,
     this.tree,
     this.treeUnread = false,
     this.addFlowState,
@@ -359,6 +389,23 @@ class FakeFacade implements Facade, MediaAccess {
   final List<Map<String, Object?>> _libraries;
   final String? librariesRefusal;
   final bool librariesUnread;
+
+  /// Редактор медиатеки (Б6c): счётчик ответа `library_preview` (null -
+  /// ответ без `total`, §8), отказ превью и общий отказ CRUD-целей текстом
+  /// в поле `error`; площадки и теги - строки `platforms_list`/
+  /// `tags_popular`, их отказ тоже назван.
+  final int? previewTotal;
+  final String? previewRefusal;
+  final String? libraryRefusal;
+  final List<Map<String, Object?>> platformRows;
+  final String? platformsRefusal;
+  final List<Map<String, Object?>> tagRows;
+  final String? tagsRefusal;
+
+  /// Проводка редактора: тело каждого `library_preview` и имя+тело каждой
+  /// CRUD-цели - тест сверяет запросы клиента, а не «по ощущению».
+  final List<Map<String, Object?>> previewRequests = <Map<String, Object?>>[];
+  final List<Map<String, Object?>> libraryRequests = <Map<String, Object?>>[];
 
   /// Снимок дерева в poll (app/api/core.py: poll -> tree) - тот же, что
   /// отдаёт repo.tree; collections в нём подменяются живым списком.
@@ -746,6 +793,15 @@ class FakeFacade implements Facade, MediaAccess {
   int _nextCollectionId() {
     int max = 0;
     for (final Map<String, Object?> item in _collections) {
+      final int id = (item['id'] as num?)?.toInt() ?? 0;
+      if (id > max) max = id;
+    }
+    return max + 1;
+  }
+
+  int _nextLibraryId() {
+    int max = 0;
+    for (final Map<String, Object?> item in _libraries) {
       final int id = (item['id'] as num?)?.toInt() ?? 0;
       if (id > max) max = id;
     }
@@ -1846,6 +1902,104 @@ class FakeFacade implements Facade, MediaAccess {
         }
         if (librariesUnread) return <String, Object?>{'ok': true};
         return <String, Object?>{'ok': true, 'libraries': _libraries};
+      case 'platforms_list':
+        // Форма app/api/catalog.py: {ok, platforms} (реестр площадок);
+        // отказ назван текстом.
+        if (platformsRefusal != null) {
+          return <String, Object?>{'error': platformsRefusal!};
+        }
+        return <String, Object?>{'ok': true, 'platforms': platformRows};
+      case 'tags_popular':
+        // Форма app/api/library.py: {ok, tags} (repo.tags_popular:
+        // slug/name/platform/n); отказ - текстом сервера.
+        if (tagsRefusal != null) {
+          return <String, Object?>{'error': tagsRefusal!};
+        }
+        return <String, Object?>{'ok': true, 'tags': tagRows};
+      case 'library_preview': {
+        // Форма app/api/libraries.py: {ok, total, by_media_type, ...} или
+        // {ok:false, error} компилятора. Тело запроса пишется целиком -
+        // тест сверяет собранную спецификацию.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        previewRequests.add(request);
+        if (previewRefusal != null) {
+          return <String, Object?>{'ok': false, 'error': previewRefusal!};
+        }
+        // null у previewTotal - ответ без счётчика: клиент обязан назвать
+        // его непрочитанным, а не показать ноль (§8).
+        return <String, Object?>{
+          'ok': true,
+          if (previewTotal != null) 'total': previewTotal,
+          'by_media_type': <String, Object?>{},
+          'by_platform': <String, Object?>{},
+          'by_status': <String, Object?>{},
+          'samples': <Object?>[],
+        };
+      }
+      case 'library_create': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        libraryRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (libraryRefusal != null) {
+          return <String, Object?>{'error': libraryRefusal!};
+        }
+        final String title = '${request['name'] ?? ''}'.trim();
+        if (title.isEmpty) {
+          // Тот же отказ repo._library_name, что у сервера.
+          return <String, Object?>{'error': 'медиатеке нужно имя'};
+        }
+        if (_libraries.any((Map<String, Object?> l) => l['name'] == title)) {
+          return <String, Object?>{'error': 'медиатека «$title» уже есть'};
+        }
+        final int id = _nextLibraryId();
+        _libraries.add(<String, Object?>{
+          'id': id, 'name': title, 'preset': 'mixed',
+          'filter': request['filter'], 'sort': null, 'position': id,
+          'total': 0,
+        });
+        return <String, Object?>{'ok': true, 'id': id};
+      }
+      case 'library_edit': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        libraryRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (libraryRefusal != null) {
+          return <String, Object?>{'error': libraryRefusal!};
+        }
+        final int id = request['id'] is num ? (request['id'] as num).toInt() : 0;
+        Map<String, Object?>? row;
+        for (final Map<String, Object?> item in _libraries) {
+          if ((item['id'] as num?)?.toInt() == id) row = item;
+        }
+        if (row == null) {
+          return <String, Object?>{'error': 'медиатека $id не найдена'};
+        }
+        final String title = '${request['name'] ?? ''}'.trim();
+        if (title.isEmpty) {
+          return <String, Object?>{'error': 'медиатеке нужно имя'};
+        }
+        row['name'] = title;
+        if (request.containsKey('filter')) row['filter'] = request['filter'];
+        return <String, Object?>{'ok': true};
+      }
+      case 'library_delete': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        libraryRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (libraryRefusal != null) {
+          return <String, Object?>{'error': libraryRefusal!};
+        }
+        // Тот же отказ app/api/libraries.py без явной галки.
+        if (request['confirm'] != true) {
+          return <String, Object?>{
+            'error': 'Нужно явное подтверждение удаления медиатеки'};
+        }
+        final int id = request['id'] is num ? (request['id'] as num).toInt() : 0;
+        final int before = _libraries.length;
+        _libraries.removeWhere(
+            (Map<String, Object?> l) => (l['id'] as num?)?.toInt() == id);
+        if (_libraries.length == before) {
+          return <String, Object?>{'error': 'Медиатека не найдена'};
+        }
+        return <String, Object?>{'ok': true};
+      }
       case 'collection_create': {
         final Map<String, Object?> request = arg as Map<String, Object?>;
         collectionRequests.add(

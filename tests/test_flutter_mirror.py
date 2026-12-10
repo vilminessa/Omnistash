@@ -606,6 +606,81 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertTrue(any("kLibraryEmptyText" in line for line in problems),
                         problems)
 
+    # -- редактор фильтра медиатеки (Б6c) -----------------------------------
+
+    def test_library_filter_editor_matches_spec_and_scopes(self):
+        """Редактор: поля и операторы компилятора, цели под своими правами."""
+        self.assertEqual(mirror.library_filter_problems(), [],
+                         mirror.library_filter_problems())
+
+    def test_library_filter_media_type_drift_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "'audio', 'image'", "'audio'")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("типы медиа" in line for line in problems), problems)
+
+    def test_library_filter_operator_drift_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "'rating_min': 'gte',", "'rating_min': 'in',")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("rating_min" in line for line in problems), problems)
+
+    def test_library_filter_write_scope_drift_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "const String kFilterWriteScope = 'sources';",
+                        "const String kFilterWriteScope = 'read';")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("kFilterWriteScope" in line for line in problems),
+                        problems)
+
+    def test_library_filter_preview_without_read_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "if (!widget.access.has(kFilterReadScope)) {",
+                        "if (false) {")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("_runPreview" in line and "kFilterReadScope" in line
+                            for line in problems), problems)
+
+    def test_library_filter_preview_without_debounce_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "Duration(milliseconds: kPreviewDebounceMs)",
+                        "Duration.zero")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("debounce" in line for line in problems), problems)
+
+    def test_library_filter_missing_total_as_zero_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "_previewError = kFilterPreviewNoCount;",
+                        "_previewTotal = 0;")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("total" in line for line in problems), problems)
+
+    def test_library_filter_delete_without_confirm_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "'confirm': true", "'confirm': false")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("confirm" in line for line in problems), problems)
+
+    def test_library_filter_delete_count_lost_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "pluralRows(widget.total!)", "'0'")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("N или галка" in line for line in problems),
+                        problems)
+
+    def test_library_filter_chips_wiring_lost_is_named(self):
+        tree = mirror.TREE_FILE.read_text(encoding="utf-8")
+        broken = _patch(tree, "onPressed: onCreate,", "onPressed: () {},")
+        problems = mirror.library_filter_problems(tree_text=broken)
+        self.assertTrue(any("onCreate" in line for line in problems), problems)
+
+    def test_library_filter_invented_label_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = text + "\nconst String kFilterInvented = 'выдумано';\n"
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("kFilterInvented" in line for line in problems),
+                        problems)
+
     def test_column_label_drift_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
         broken = view.replace("(label: 'Название', col: 'title', gate: '')",
@@ -789,7 +864,8 @@ class FlutterMirrorTest(unittest.TestCase):
                      "peers_card.dart", "sas_panel.dart", "queue_view.dart",
                      "sync_view.dart", "first_run.dart",
                      "native.dart", "media_access.dart", "player_screen.dart",
-                     "library_tree.dart", "add_flow.dart"):
+                     "library_tree.dart", "add_flow.dart",
+                     "library_filter.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")

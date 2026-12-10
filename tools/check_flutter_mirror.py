@@ -63,7 +63,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import i18n, settings as settings_module, settings_schema, themes
+from app import i18n, library_filters, settings as settings_module, settings_schema, themes
   # noqa: E402 - путь добавлен выше
 from app.http import scopes  # noqa: E402 - путь добавлен выше
 import build_flutter_l10n as l10n_gen  # noqa: E402 - путь добавлен выше
@@ -122,7 +122,8 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "account_card.dart", "refresh_card.dart", "peers_card.dart",
                     "sas_panel.dart", "queue_view.dart", "sync_view.dart",
                     "first_run.dart", "native.dart", "media_access.dart",
-                    "player_screen.dart", "library_tree.dart", "add_flow.dart")
+                    "player_screen.dart", "library_tree.dart", "add_flow.dart",
+                    "library_filter.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -3639,6 +3640,7 @@ TREE_DELETE_FRAGMENTS = {
 TREE_CLIENT_ONLY = {
     "kTreeLibrariesLabel", "kTreeNoLibraries", "kTreeLibraryIcon",
     "kChipsAria", "kChipsAll", "kLibrariesUnread", "kLibrariesRefusedPrefix",
+    "kChipsCreate", "kChipsEdit",
     "kCollectionCountPending", "kCollectionAddSelected",
     "kCollectionCreateAccept", "kCollectionRenameAccept",
     "kCollectionCreatedPrefix", "kCollectionRenamedPrefix",
@@ -3982,6 +3984,324 @@ def tree_problems(tree_text: str | None = None,
         problems.append(f"library_tree.dart: константы {orphan} не имеют пары в "
                         "таблицах сверки (канон app.js/index.html или названные "
                         "клиентские) - клиент выдумал текст состояния (§8)")
+    return problems
+
+
+# -- редактор фильтра медиатеки (Б6c) -----------------------------------------
+
+FILTER_FILE = LIB / "library_filter.dart"
+LIBRARIES_API = ROOT / "app" / "api" / "libraries.py"
+FILTERS_SRC = ROOT / "app" / "library_filters.py"
+
+# Подписи редактора, которых канон этой ревизии не рисует (в ui_src/app.js
+# медиатеки есть только областью списка, редактор - первый клиент формы), и
+# структурные строки (имена целей и прав, префиксы состояний): каждая
+# `const String` файла обязана иметь пару здесь - проверка ниже не пропустит
+# выдуманный текст (§8).
+FILTER_CLIENT_ONLY = {
+    "kFilterCreateTitle", "kFilterEditTitle", "kFilterNameLabel",
+    "kFilterNameHint", "kFilterMediaTitle", "kFilterPlatformTitle",
+    "kFilterStorageTitle", "kFilterStatusTitle", "kFilterPlatformTagsTitle",
+    "kFilterLocalTagsTitle", "kFilterLocalTagsHint", "kFilterRatingTitle",
+    "kFilterWatchedTitle", "kFilterQueryTitle", "kFilterQueryHint",
+    "kFilterAny", "kFilterWatchedAny", "kFilterWatchedYes",
+    "kFilterWatchedNo", "kFilterSaveLabel", "kFilterCancelLabel",
+    "kFilterDeleteLabel", "kFilterNoPlatforms", "kFilterNoTags",
+    "kFilterDeleteTitlePrefix", "kFilterDeleteTitleSuffix",
+    "kFilterDeleteBodyPrefix", "kFilterDeleteBodyTail",
+    "kFilterDeleteCheck", "kFilterDeleted", "kFilterSavedPrefix",
+    "kFilterDeleteCancelled",
+}
+
+FILTER_KNOWN_EXTRA = {
+    "kSpecMatch", "kFilterReadScope", "kFilterWriteScope",
+    "kLibraryPreviewTarget", "kLibraryCreateTarget", "kLibraryEditTarget",
+    "kLibraryDeleteTarget", "kTagsPopularTarget", "kPlatformsListTarget",
+    "kFilterPreviewPrefix", "kFilterPreviewPending",
+    "kFilterPreviewNoCount", "kFilterPreviewAriaPrefix",
+    "kFilterNoFieldPrefix", "kFilterOtherRulesPrefix", "kFilterCountPending",
+}
+
+
+def dart_string_map(text: str, name: str, source: str) -> dict[str, str]:
+    """Литеральный `const Map<String, String>` Dart (подписи, операторы)."""
+    match = re.search(
+        rf"const Map<String, String> {name} = <String, String>\{{(.*?)\}};",
+        text, flags=re.S)
+    if not match:
+        raise AssertionError(f"в {source} нет карты {name} - сверка потеряла "
+                             "источник")
+    return dict(re.findall(r"'([^']*)':\s*'([^']*)'", match.group(1)))
+
+
+def js_status_order(js: str) -> list[str]:
+    """Порядок статусов фильтра канона (`STATUS_ORDER`, app.js:38-39)."""
+    match = re.search(r"var STATUS_ORDER = \[(.*?)\];", js, flags=re.S)
+    if not match:
+        raise AssertionError("в ui_src/app.js нет STATUS_ORDER - сверка "
+                             "статусов потеряла канон")
+    return re.findall(r"\"([a-z_]+)\"", match.group(1))
+
+
+def js_status_labels(js: str) -> dict[str, str]:
+    """Подписи статусов канона (`statusLabel`, app.js:1234-1241)."""
+    body = _js_body(js, "statusLabel")
+    match = re.search(r"var known = \{(.*?)\};", body, flags=re.S)
+    if not match:
+        raise AssertionError("в statusLabel канона нет карты подписей")
+    return dict(re.findall(r"([a-z_]+):\s*\"([^\"]*)\"", match.group(1)))
+
+
+def repo_media_labels(repo_src: str) -> dict[str, str]:
+    """Подписи типа дорожки сервера (`MEDIA_LABELS`, app/repo.py:41-42)."""
+    match = re.search(r"MEDIA_LABELS = \{(.*?)\}", repo_src, flags=re.S)
+    if not match:
+        raise AssertionError("в app/repo.py нет MEDIA_LABELS - сверка типов "
+                             "медиа потеряла источник")
+    return dict(re.findall(r"\"([a-z]+)\":\s*\"([^\"]*)\"", match.group(1)))
+
+
+# Цели редактора и право, под которым каждая объявлена в app/http/scopes.py.
+FILTER_TARGETS = {
+    "kLibraryPreviewTarget": "read",
+    "kTagsPopularTarget": "read",
+    "kPlatformsListTarget": "read",
+    "kLibraryCreateTarget": "sources",
+    "kLibraryEditTarget": "sources",
+    "kLibraryDeleteTarget": "sources",
+}
+
+# Метод экрана, который проводит цель: тело обязано называть её константой.
+FILTER_TARGET_BODIES = {
+    "kLibraryPreviewTarget": "_runPreview",
+    "kTagsPopularTarget": "_loadTags",
+    "kPlatformsListTarget": "_loadPlatforms",
+    "kLibraryCreateTarget": "_save",
+    "kLibraryEditTarget": "_save",
+    "kLibraryDeleteTarget": "_delete",
+}
+
+
+def library_filter_problems(filter_text: str | None = None,
+                            view_text: str | None = None,
+                            tree_text: str | None = None) -> list[str]:
+    """Редактор медиатеки (Б6c) сверен со спецификацией фильтра и правами.
+
+    Форма фильтра - единственный компилятор app/library_filters.py: поля и
+    операторы формы обязаны быть его белым списком, версия и match - его
+    константами, значения watched - его WATCHED_VALUES. Подписи статусов и
+    типов дорожки - канон app.js/repo.py. Цели editor'а (preview/tags/
+    platforms - read, create/edit/delete - sources) сверяются с SCOPE_OF, и
+    право подписано в теле ДО вызова. Превью не вычисляется на клиенте: тело
+    `_runPreview` шлёт фильтр в библиотеку, называет отказ сервера и не
+    выдаёт ответ без total за ноль; правка коалесится debounce-ом, а ответ
+    старого запроса не затирает новый. Удаление - разрушительный диалог,
+    называющий N, и цель с confirm: true.
+    """
+    if filter_text is None:
+        if not FILTER_FILE.is_file():
+            return ["library_filter.dart не построен: редактор медиатеки "
+                    "(Б6c) отсутствует - фильтр не создать и не поправить"]
+        filter_text = FILTER_FILE.read_text(encoding="utf-8")
+    view = (view_text if view_text is not None
+            else (LIB / "library_view.dart").read_text(encoding="utf-8"))
+    tree = (tree_text if tree_text is not None
+            else (LIB / "library_tree.dart").read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    repo_src = REPO.read_text(encoding="utf-8")
+    problems: list[str] = []
+
+    # Версия и режим - константы компилятора.
+    filters_src = FILTERS_SRC.read_text(encoding="utf-8")
+    if "def compile_filter(" not in filters_src:
+        problems.append("app/library_filters.py не имеет compile_filter - "
+                        "сверка редактора потеряла компилятор")
+    libraries_api = LIBRARIES_API.read_text(encoding="utf-8")
+    for target in ("library_preview", "library_create", "library_edit",
+                   "library_delete"):
+        if f"def {target}(" not in libraries_api:
+            problems.append(f"app/api/libraries.py не имеет {target} - "
+                            "сверка редактора потеряла источник цели")
+    version = re.search(r"const int kSpecVersion = (\d+);", filter_text)
+    if not version:
+        problems.append("library_filter.dart: нет kSpecVersion - версия "
+                        "спецификации не названа")
+    elif int(version.group(1)) != library_filters.SPEC_VERSION:
+        problems.append(f"library_filter.dart: kSpecVersion "
+                        f"{version.group(1)} != SPEC_VERSION "
+                        f"{library_filters.SPEC_VERSION}")
+    spec_match = dart_text_constant(filter_text, "kSpecMatch",
+                                    "library_filter.dart")
+    if spec_match not in library_filters.MATCH_MODES:
+        problems.append(f"library_filter.dart: kSpecMatch {spec_match!r} не "
+                        f"из MATCH_MODES {library_filters.MATCH_MODES}")
+
+    # Тип дорожки: значения компилятора, подписи сервера.
+    types = dart_string_list(filter_text, "kMediaTypeOrder",
+                             "library_filter.dart")
+    if types != list(library_filters.MEDIA_TYPES):
+        problems.append(f"library_filter.dart: типы медиа {types} != "
+                        f"MEDIA_TYPES {list(library_filters.MEDIA_TYPES)}")
+    expected_media = repo_media_labels(repo_src)
+    got_media = dart_string_map(filter_text, "kMediaTypeLabels",
+                                "library_filter.dart")
+    if got_media != expected_media:
+        problems.append(f"library_filter.dart: подписи типов {got_media} != "
+                        f"MEDIA_LABELS app/repo.py {expected_media} - тип "
+                        "назван другими словами")
+
+    # Статусы: порядок и подписи канона app.js.
+    expected_status = js_status_order(js_text)
+    got_status = dart_string_list(filter_text, "kStatusOrder",
+                                  "library_filter.dart")
+    if got_status != expected_status:
+        problems.append(f"library_filter.dart: порядок статусов {got_status} "
+                        f"!= STATUS_ORDER канона {expected_status}")
+    expected_labels = js_status_labels(js_text)
+    got_labels = dart_string_map(filter_text, "kStatusLabels",
+                                 "library_filter.dart")
+    if got_labels != expected_labels:
+        problems.append(f"library_filter.dart: подписи статусов {got_labels} "
+                        f"!= statusLabel канона {expected_labels}")
+
+    # Просмотрено - значения компилятора.
+    watched = dart_string_list(filter_text, "kWatchedValues",
+                               "library_filter.dart")
+    if watched != list(library_filters.WATCHED_VALUES):
+        problems.append(f"library_filter.dart: watched {watched} != "
+                        f"WATCHED_VALUES {list(library_filters.WATCHED_VALUES)}")
+
+    # Поля формы и операторы - белый список FIELD_SPECS.
+    ops = dart_string_map(filter_text, "kFilterOps", "library_filter.dart")
+    for field, op in sorted(ops.items()):
+        if field not in library_filters.FIELD_SPECS:
+            problems.append(f"library_filter.dart: поле {field!r} не из "
+                            "FIELD_SPECS - сервер отказал бы правилу")
+            continue
+        allowed = library_filters.FIELD_SPECS[field][0]
+        if op not in allowed:
+            problems.append(f"library_filter.dart: оператор {op!r} не "
+                            f"применим к {field!r} (допустимы {allowed})")
+    spec_body = _dart_body(filter_text, "toSpec", "library_filter.dart")
+    built = set(re.findall(r"add\('([a-z_]+)'", spec_body))
+    if built != set(ops):
+        problems.append(f"library_filter.dart: toSpec строит {sorted(built)}, "
+                        f"а kFilterOps объявляет {sorted(ops)} - поле "
+                        "потеряно или выдумано")
+    if "'op': kFilterOps[field]" not in spec_body:
+        problems.append("library_filter.dart: правило пишет оператор не из "
+                        "kFilterOps - клиент выдумал бы оператор")
+    take_body = _dart_body(filter_text, "_take", "library_filter.dart")
+    parsed = set(re.findall(r"case '([a-z_]+)':", take_body))
+    if parsed != set(ops):
+        problems.append(f"library_filter.dart: _take читает {sorted(parsed)}, "
+                        f"а kFilterOps объявляет {sorted(ops)} - сохранённое "
+                        "правило не вернулось бы в форму")
+
+    # Цели: метод сервера, право SCOPE_OF и подпись права до вызова.
+    read_scope = dart_text_constant(filter_text, "kFilterReadScope",
+                                    "library_filter.dart")
+    write_scope = dart_text_constant(filter_text, "kFilterWriteScope",
+                                     "library_filter.dart")
+    for name, expected in FILTER_TARGETS.items():
+        target = dart_text_constant(filter_text, name, "library_filter.dart")
+        actual = scopes.scope_for(target)
+        if actual is None:
+            problems.append(f"library_filter.dart: цель {target} не "
+                            "экспортируется по HTTP (app/http/scopes.py)")
+            continue
+        if actual != expected:
+            problems.append(f"library_filter.dart: {name} - цель {target} под "
+                            f"правом {actual!r}, а редактор ждёт {expected!r}")
+        body_name = FILTER_TARGET_BODIES[name]
+        body = _dart_body(filter_text, body_name, "library_filter.dart")
+        if name not in body:
+            problems.append(f"library_filter.dart: {body_name} не проводит "
+                            f"{name} - кнопка ничего не сделала бы")
+    if read_scope != "read":
+        problems.append("library_filter.dart: kFilterReadScope != read - "
+                        "превью читает библиотеку не под тем правом")
+    if write_scope != "sources":
+        problems.append("library_filter.dart: kFilterWriteScope != sources - "
+                        "запись медиатеки не под тем правом")
+    for body_name, scope_name in (("_loadOptions", "kFilterReadScope"),
+                                  ("_runPreview", "kFilterReadScope"),
+                                  ("_save", "kFilterWriteScope"),
+                                  ("_delete", "kFilterWriteScope")):
+        body = _dart_body(filter_text, body_name, "library_filter.dart")
+        if f"access.has({scope_name})" not in body:
+            problems.append(f"library_filter.dart: {body_name} не подписывает "
+                            f"{scope_name} до запроса (§4)")
+
+    # Превью - сервер, не клиент: отказ его текстом, ответ без total не ноль,
+    # старый ответ не затирает новый, правка коалесится.
+    preview = _dart_body(filter_text, "_runPreview", "library_filter.dart")
+    for needle, reason in (
+        ("_refusalOf", "отказ сервера не назван его текстом"),
+        ("kFilterPreviewNoCount", "ответ без total не назван непрочитанным"),
+        ("_previewError", "отказ превью не выводится в подпись"),
+        ("seq != _previewSeq", "ответ старого запроса затирает новый"),
+    ):
+        if needle not in preview:
+            problems.append(f"library_filter.dart: _runPreview - {reason}")
+    changed = _dart_body(filter_text, "_changed", "library_filter.dart")
+    if "kPreviewDebounceMs" not in changed or "Timer(" not in changed:
+        problems.append("library_filter.dart: правка не коалесится "
+                        "debounce-таймером - превью на каждое нажатие")
+    line = _dart_body(filter_text, "_previewLine", "library_filter.dart")
+    if "kFilterPreviewPending" not in line:
+        problems.append("library_filter.dart: ожидание превью не названо - "
+                        "пустота выглядела бы нулём")
+
+    # Удаление: N назван, галка обязательна, цель с confirm.
+    delete = _dart_body(filter_text, "_delete", "library_filter.dart")
+    if "'confirm': true" not in delete:
+        problems.append("library_filter.dart: library_delete без "
+                        "confirm: true - сервер отказал бы (app/api/libraries.py)")
+    if "LibraryDeleteDialog(" not in delete:
+        problems.append("library_filter.dart: удаление без разрушительного "
+                        "диалога - цель ушла бы без подтверждения")
+    for needle in ("kFilterDeleteTitlePrefix", "widget.name",
+                   "kFilterDeleteTitleSuffix", "pluralRows(widget.total!)",
+                   "kFilterCountPending", "onPressed: _checked ?"):
+        if needle not in filter_text:
+            problems.append(f"library_filter.dart: диалог удаления не держит "
+                            f"{needle} - N или галка подтверждения потеряны")
+
+    # Экран: полоса ведёт редактор, сохранение перечитывает список и открывает
+    # медиатеку, удаление возвращает пул.
+    chips_start = tree.find("class LibraryChips")
+    chips = tree[chips_start:] if chips_start >= 0 else ""
+    for needle in ("onPressed: onCreate",
+                   "onPressed: () => onEdit(selected)",
+                   "kChipsCreate", "kChipsEdit"):
+        if needle not in chips:
+            problems.append(f"library_tree.dart: полоса чипсов не держит "
+                            f"{needle} - редактор не открыть")
+    editor = _dart_body(view, "_openLibraryEditor", "library_view.dart")
+    for needle, reason in (
+        ("LibraryFilterDialog(", "редактор не встроен"),
+        ("_loadLibraries()", "после сохранения полоса не перечитана"),
+        ("_openScope(", "созданная медиатека не открыта / удалённая не снята"),
+        ("kFilterDeleted", "удаление не названо"),
+        ("kFilterSavedPrefix", "сохранение не названо"),
+    ):
+        if needle not in editor:
+            problems.append(f"library_view.dart: _openLibraryEditor - {reason}")
+    for needle in ("onCreate: () => _openLibraryEditor()",
+                   "onEdit: (Map<String, Object?> library) =>"):
+        if needle not in view:
+            problems.append(f"library_view.dart: полоса не передаёт {needle} "
+                            "редактору")
+
+    # Константы без пары в таблицах сверки - выдуманный текст (§8).
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", filter_text)
+    known = set(FILTER_CLIENT_ONLY) | FILTER_KNOWN_EXTRA
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"library_filter.dart: константы {orphan} не имеют "
+                        "пары в таблицах сверки (канон app.js/repo.py или "
+                        "названные клиентские) - клиент выдумал текст (§8)")
     return problems
 
 
@@ -6661,6 +6981,7 @@ def problems() -> list[str]:
     out += sync_problems()
     out += first_run_problems()
     out += tree_problems()
+    out += library_filter_problems()
     out += add_problems()
     out += native_problems()
     out += peers_problems()

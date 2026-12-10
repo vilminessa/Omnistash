@@ -50,6 +50,37 @@ PLATFORMS: tuple = (
         "account": True,     # часть клипов требует входа (куки аккаунта)
         "token_capability": None,
     },
+    {
+        # Kemono-семейство: архив постов авторов с разных платных площадок
+        # (patreon, fanbox, twitter и т. п.) - свой HTTP-адаптер в sources.
+        # kemono.su/.party больше не резолвятся - живой домен .cr.
+        "id": "kemono",
+        "label": "Kemono",
+        "domains": ("kemono.cr",),
+        # Контент смешанный и площадка его не гейтит: помечаем взрослой,
+        # чтобы гейт 18+ решал сам пользователь.
+        "adult": True,
+        "account": False,
+        "token_capability": None,
+    },
+    {
+        # Coomer - та же схема API, но контент только взрослый.
+        "id": "coomer",
+        "label": "Coomer",
+        "domains": ("coomer.st",),
+        "adult": True,
+        "account": False,
+        "token_capability": None,
+    },
+    {
+        # Pawchive: .st - зеркало сайта (медиа отдаётся только с .pw).
+        "id": "pawchive",
+        "label": "Pawchive",
+        "domains": ("pawchive.pw", "pawchive.st"),
+        "adult": True,
+        "account": False,
+        "token_capability": None,
+    },
 )
 
 _BY_ID = {item["id"]: item for item in PLATFORMS}

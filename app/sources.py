@@ -13,15 +13,23 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import time
+import urllib.error
+import urllib.request
+from urllib.parse import quote
 
 import yt_dlp
 
+from . import __version__
 from . import bypass
 from . import google_auth
 from . import metadata
-from .metadata import PLATFORM, flat_entry, normalize_playlist
-from .util import QuietLogger, clean_text, to_text
+from .metadata import (KEMONO_PLATFORMS, PLATFORM, flat_entry,
+                       kemono_channel_id, kemono_channel_url,
+                       kemono_video_id, normalize_playlist,
+                       split_kemono_channel_id, split_kemono_video_id)
+from .util import QuietLogger, clean_text, iso_date, to_int, to_text
 
 CHUNK = 100        # записей на запрос (быстрый плоский синк)
 DEEP_CHUNK = 25    # записей на запрос в полном режиме: каждый чанк в десятки
@@ -275,6 +283,12 @@ def fetch_video(url: str, *, settings: dict | None = None, stop=None,
     kind отказа сохраняется в FetchError - интерфейс ветвит подсказки честно.
     """
     settings = settings or {}
+    classified = metadata.classify_url(url)
+    if (classified.get("platform") in KEMONO_PLATFORMS
+            and classified.get("kind") == "video"):
+        # Kemono-семейство: свой HTTP JSON адаптер вместо yt-dlp.
+        return _kemono_video_info(url, str(classified["platform"]),
+                                  classified, settings)
     opts = {
         "noplaylist": True,           # одиночное видео, даже если в ссылке list
         "skip_download": True,
@@ -339,6 +353,459 @@ def classify(url: str) -> dict:
     return info
 
 
+# ---------------------------------------------------------------------- #
+#  Kemono-семейство: HTTP JSON адаптер (kemono.cr / coomer.st / pawchive)
+# ---------------------------------------------------------------------- #
+# API живёт на /api/v1: список постов канала - offset-пагинация по 50,
+# одиночный пост, профиль и лента тега/поиска. У kemono/coomer конверты
+# ({count, true_count, posts}; {post, attachments, previews, videos, props}),
+# у pawchive - голые массив/объект. Это не yt-dlp-путь: разбор JSON и
+# ошибки сервера свои, зато метаданные поста полные без капчи.
+
+KEMONO_API = "/api/v1"
+KEMONO_PAGE = 50           # шаг offset-пагинации площадки
+KEMONO_MAX_PAGES = 1000     # защита от зацикливания (50 000 постов)
+# Медиахост требует идентифицируемый User-Agent (≤1 rps, ≤5 скачиваний):
+# честный UA с версией и контактом проекта - им же ходим и в API.
+KEMONO_USER_AGENT = (f"Omnistash/{__version__} "
+                     "(+https://github.com/vilminessa/Omnistash)")
+KEMONO_INTERVAL = 1.0      # секунд между запросами: не чаще 1 rps
+KEMONO_MEDIA_PARALLEL = 5  # одновременных скачиваний медиа - предел площадки
+
+_KEMONO_VIDEO_EXT = {"mp4", "webm", "mkv", "mov", "m4v", "avi", "wmv", "ts"}
+_KEMONO_AUDIO_EXT = {"mp3", "m4a", "ogg", "opus", "wav", "flac", "aac"}
+_KEMONO_IMAGE_EXT = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "avif"}
+
+_kemono_last_request = 0.0
+
+
+def _kemono_pause() -> None:
+    """Не чаще KEMONO_INTERVAL: вежливость к площадке (≤1 rps)."""
+    global _kemono_last_request
+    if KEMONO_INTERVAL > 0:
+        wait = KEMONO_INTERVAL - (time.monotonic() - _kemono_last_request)
+        if wait > 0:
+            time.sleep(wait)
+    _kemono_last_request = time.monotonic()
+
+
+def kemono_headers(platform: str) -> dict:
+    """Заголовки запроса к API и медиахосту.
+
+    kemono.cr/coomer.st без `Accept: text/css` отвечают 403 (так устроена
+    их защита): при этом тело ответа - JSON с Content-Type text/css.
+    pawchive этот заголовок не требует - просим обычный JSON.
+    """
+    return {"User-Agent": KEMONO_USER_AGENT,
+            "Accept": ("text/css" if str(platform) in ("kemono", "coomer")
+                       else "application/json")}
+
+
+def kemono_media_headers() -> dict:
+    """Заголовки скачивания медиа: только честный UA.
+
+    Медиахост требует идентифицируемый User-Agent (≤1 rps, ≤5
+    одновременно): Accept: text/css - хак API, файлам он не нужен.
+    """
+    return {"User-Agent": KEMONO_USER_AGENT}
+
+
+def _kemono_open(url: str, headers: dict, timeout: float):
+    """Один HTTP-запрос (тесты подменяют сеть здесь, не трогая urllib)."""
+    request = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _kemono_timeout(settings: dict | None) -> float:
+    try:
+        value = int((settings or {}).get("socket_timeout") or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return float(min(max(value, 10), 30))
+
+
+def _kemono_get(url: str, platform: str, settings: dict | None = None):
+    """JSON с площадки; отказы - FetchError с честным kind."""
+    _kemono_pause()
+    try:
+        with _kemono_open(url, kemono_headers(platform),
+                          _kemono_timeout(settings)) as got:
+            payload = got.read()
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        exc.close()       # тело ошибки не читаем: не держим ответ открытым
+        if code == 404:
+            raise FetchError(
+                "Площадка не нашла пост или канал (404): удалён или ссылка "
+                "неверна", kind="unavailable") from exc
+        if code in (403, 429):
+            raise FetchError(
+                f"Площадка отклонила запрос ({code}): подождите или смените "
+                "сеть", kind="blocked") from exc
+        raise FetchError(f"Площадка ответила ошибкой {code}: {exc.reason}",
+                         kind="network" if code >= 500 else "blocked") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        detail = clean_text(getattr(exc, "reason", exc))
+        raise FetchError(f"Площадка не ответила: {detail}",
+                         kind="blocked") from exc
+    try:
+        return json.loads(payload.decode("utf-8", "replace"))
+    except json.JSONDecodeError as exc:
+        raise FetchError("Площадка вернула не JSON - изменился формат API?",
+                         kind="empty") from exc
+
+
+def _kemono_base(platform: str) -> str:
+    return f"https://{metadata.kemono_host(platform)}"
+
+
+def _kemono_user_api(platform: str, service: str, creator: str, *,
+                     offset: int = 0, profile: bool = False) -> str:
+    url = (f"{_kemono_base(platform)}{KEMONO_API}/{quote(service, safe='')}"
+           f"/user/{quote(creator, safe='')}")
+    if profile:
+        return url + "/profile"
+    return url + (f"?o={int(offset)}" if offset else "")
+
+
+def _kemono_post_api(platform: str, service: str, creator: str,
+                     post: str) -> str:
+    return (f"{_kemono_base(platform)}{KEMONO_API}/{quote(service, safe='')}"
+            f"/user/{quote(creator, safe='')}/post/{quote(post, safe='')}")
+
+
+def _kemono_posts_api(platform: str, *, tag=None, query=None,
+                      offset: int = 0) -> str:
+    url = f"{_kemono_base(platform)}{KEMONO_API}/posts"
+    params = []
+    if tag:
+        params.append("tag=" + quote(str(tag), safe=""))
+    if query:
+        params.append("q=" + quote(str(query), safe=""))
+    if offset:
+        params.append(f"o={int(offset)}")
+    return url + (("?" + "&".join(params)) if params else "")
+
+
+def _kemono_page_posts(data) -> tuple[list[dict], int]:
+    """Посты и заявленный итог одной страницы (оба конверта).
+
+    kemono/coomer: {count, true_count, posts}; count урезан 50 000,
+    true_count полный - предпочитаем его. pawchive: голый массив,
+    итог неизвестен (0 - «пока не назван»).
+    """
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)], 0
+    if isinstance(data, dict):
+        raw = data.get("posts")
+        posts = ([item for item in raw if isinstance(item, dict)]
+                 if isinstance(raw, list) else [])
+        total = (to_int(data.get("true_count"))
+                 or to_int(data.get("count")) or 0)
+        return posts, total
+    return [], 0
+
+
+def _kemono_list(url_of, platform: str, settings: dict | None = None,
+                 on_progress=None, stop=None) -> list[dict]:
+    """Все посты offset-страницами по KEMONO_PAGE (оба конверта).
+
+    short page = конец списка: итог площадки для этого не нужен (у
+    pawchive его нет вовсе), а count у kemono урезан.
+    """
+    posts: list[dict] = []
+    total = 0
+    for page in range(KEMONO_MAX_PAGES):
+        if stop_requested(stop):
+            raise Aborted()
+        data = _kemono_get(url_of(page * KEMONO_PAGE), platform, settings)
+        got, declared = _kemono_page_posts(data)
+        if declared:
+            total = declared
+        posts.extend(got)
+        if on_progress:
+            on_progress(len(posts), total)
+        if len(got) < KEMONO_PAGE:
+            break
+    return posts
+
+
+def kemono_profile(platform: str, service: str, creator: str,
+                   settings: dict | None = None) -> dict:
+    """Профиль автора: post_count, name, public_id (не объект - пусто)."""
+    data = _kemono_get(_kemono_user_api(platform, service, creator,
+                                       profile=True), platform, settings)
+    return data if isinstance(data, dict) else {}
+
+
+def kemono_channel_posts(platform: str, service: str, creator: str,
+                         settings: dict | None = None, on_progress=None,
+                         stop=None) -> list[dict]:
+    """Все посты канала (offset-пагинация по 50)."""
+    return _kemono_list(
+        lambda offset: _kemono_user_api(platform, service, creator,
+                                        offset=offset),
+        platform, settings, on_progress, stop)
+
+
+def kemono_tag_posts(platform: str, tag: str, settings: dict | None = None,
+                     on_progress=None, stop=None) -> list[dict]:
+    return _kemono_list(
+        lambda offset: _kemono_posts_api(platform, tag=tag, offset=offset),
+        platform, settings, on_progress, stop)
+
+
+def kemono_search_posts(platform: str, query: str,
+                        settings: dict | None = None,
+                        on_progress=None, stop=None) -> list[dict]:
+    return _kemono_list(
+        lambda offset: _kemono_posts_api(platform, query=query, offset=offset),
+        platform, settings, on_progress, stop)
+
+
+def kemono_post(platform: str, service: str, creator: str, post_id: str,
+                settings: dict | None = None) -> dict:
+    """Один пост целиком: post + attachments/previews/videos (оба конверта)."""
+    data = _kemono_get(_kemono_post_api(platform, service, creator, post_id),
+                       platform, settings)
+    if not isinstance(data, dict):
+        return {}
+    if isinstance(data.get("post"), dict):
+        post = dict(data["post"])
+        for key in ("attachments", "previews", "videos", "props"):
+            if data.get(key) is not None:
+                post[key] = data[key]
+        return post
+    return dict(data)
+
+
+def kemono_media_url(platform: str, path, *, server=None,
+                     thumb: bool = False) -> str | None:
+    """URL файла: server+path (pawchive) или /data<path> (302 на nN-хосты).
+
+    Миниатюра - /thumbnail/data<path>. server - готовое поле медиахоста
+    (pawchive); у остальных его нет, и путь строим от домена площадки.
+    """
+    path = to_text(path)
+    if not path:
+        return None
+    if not path.startswith("/"):
+        path = "/" + path
+    server = to_text(server)
+    if server:
+        base = (server if server.startswith(("http://", "https://"))
+                else "https://" + server)
+        return base.rstrip("/") + path
+    prefix = "/thumbnail/data" if thumb else "/data"
+    return f"https://{metadata.kemono_host(platform)}{prefix}{path}"
+
+
+def _kemono_ext(path: str) -> str:
+    name = str(path or "").rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def kemono_files(post: dict, platform: str) -> list[dict]:
+    """Файлы поста: file + attachments, с URL и типом по расширению.
+
+    kind: video/audio/image/text - текстовый файл честно называется
+    текстовым (не медиа), а не выдаётся за видео.
+    """
+    raw: list[dict] = []
+    file = post.get("file")
+    if isinstance(file, dict) and to_text(file.get("path")):
+        raw.append(file)
+    attachments = post.get("attachments")
+    if isinstance(attachments, list):
+        raw.extend(item for item in attachments
+                   if isinstance(item, dict) and to_text(item.get("path")))
+    out = []
+    for item in raw:
+        path = to_text(item.get("path"))
+        ext = _kemono_ext(path)
+        kind = ("video" if ext in _KEMONO_VIDEO_EXT
+                else "audio" if ext in _KEMONO_AUDIO_EXT
+                else "image" if ext in _KEMONO_IMAGE_EXT
+                else "text")
+        out.append({"name": to_text(item.get("name"))
+                    or path.rsplit("/", 1)[-1],
+                    "path": path, "ext": ext, "kind": kind,
+                    "url": kemono_media_url(platform, path,
+                                            server=item.get("server"))})
+    return out
+
+
+def _kemono_primary(files: list[dict]) -> dict | None:
+    """Главный файл: первый видео по расширению, иначе аудио/картинка/текст."""
+    for kind in ("video", "audio", "image"):
+        for item in files:
+            if item["kind"] == kind:
+                return item
+    return files[0] if files else None
+
+
+def _kemono_thumb(post: dict, platform: str) -> str | None:
+    """Миниатюра: previews[0].server+path, иначе /thumbnail/data<path>."""
+    previews = post.get("previews")
+    if (isinstance(previews, list) and previews
+            and isinstance(previews[0], dict)):
+        preview = previews[0]
+        url = kemono_media_url(platform, preview.get("path"),
+                               server=preview.get("server"), thumb=True)
+        if url:
+            return url
+    file = post.get("file")
+    if isinstance(file, dict):
+        return kemono_media_url(platform, file.get("path"), thumb=True)
+    return None
+
+
+def _kemono_info(post: dict, platform: str,
+                 profile: dict | None = None) -> dict:
+    """Пост API -> info-dict общего конвейера (flat_entry/normalize_video).
+
+    remote_id составной (service:creator:post), канал - тоже составной id;
+    content, file, attachments, previews и tags остаются в raw_json
+    через slim_info.
+    """
+    service = to_text(post.get("service")) or ""
+    creator = to_text(post.get("user")) or ""
+    post_id = to_text(post.get("id")) or ""
+    remote_id = kemono_video_id(service, creator, post_id)
+    if not remote_id:
+        return {}
+    files = kemono_files(post, platform)
+    primary = _kemono_primary(files)
+    channel_id = kemono_channel_id(service, creator)
+    info = {
+        "id": remote_id,
+        "extractor": platform,
+        "title": to_text(post.get("title")) or f"Пост {post_id}",
+        "description": to_text(post.get("content")),
+        "upload_date": iso_date(post.get("published")),
+        "thumbnail": _kemono_thumb(post, platform),
+        "webpage_url": metadata.video_url(platform, remote_id),
+        "channel_id": channel_id,
+        "channel": (to_text((profile or {}).get("name"))
+                    or to_text(post.get("user"))),
+        "uploader": creator,
+        "files": files,
+        "file_count": len(files),
+    }
+    tags = post.get("tags")
+    if isinstance(tags, list):
+        info["tags"] = [str(tag) for tag in tags]
+    if primary:
+        info["url"] = primary.get("url")
+        info["ext"] = primary.get("ext")
+        if primary["kind"] in ("audio", "image"):
+            info["media_kind"] = primary["kind"]
+        elif primary["kind"] == "text":
+            info["format_note"] = "текстовый файл (не медиа)"
+    return info
+
+
+def _snapshot_kemono(url: str, platform: str, classified: dict, *,
+                     settings: dict | None, on_progress, stop) -> dict:
+    """Канал Kemono: профиль + все посты offset-страницами."""
+    parts = split_kemono_channel_id(classified.get("channel_id"))
+    if not parts:
+        raise FetchError("Ссылка не оказалась каналом Kemono",
+                         kind="unsupported")
+    service, creator = parts
+    profile = kemono_profile(platform, service, creator, settings)
+    posts = kemono_channel_posts(platform, service, creator, settings,
+                                 on_progress=on_progress, stop=stop)
+    channel_id = kemono_channel_id(service, creator)
+    name = to_text(profile.get("name")) or creator
+    playlist = normalize_playlist(
+        {"id": channel_id, "title": name,
+         "webpage_url": kemono_channel_url(platform, channel_id),
+         "playlist_count": to_int(profile.get("post_count")) or len(posts),
+         "channel_id": channel_id, "channel": name, "uploader": creator},
+        kind="uploads", platform=platform)
+    entries: list[dict] = []
+    seen: set[str] = set()
+    for post in posts:
+        info = _kemono_info(post, platform, profile)
+        remote_id = info.get("id")
+        if not remote_id or remote_id in seen:
+            continue
+        seen.add(remote_id)
+        entries.append(flat_entry(info, len(entries) + 1, platform=platform))
+    if not entries:
+        raise FetchError("Канал пуст или все посты недоступны", kind="empty")
+    total = to_int(profile.get("post_count")) or len(entries)
+    return {"playlist": playlist, "entries": entries,
+            "total": total, "url": url}
+
+
+def _kemono_video_info(url: str, platform: str, classified: dict,
+                       settings: dict | None) -> dict:
+    """Один пост Kemono - info-dict для _snapshot_video и refresh метаданных."""
+    parts = split_kemono_video_id(classified.get("video_id"))
+    if not parts:
+        raise FetchError("Ссылка не оказалась постом Kemono",
+                         kind="unsupported")
+    service, creator, post_id = parts
+    post = kemono_post(platform, service, creator, post_id, settings)
+    if not post:
+        raise FetchError("Площадка не вернула описание поста", kind="empty")
+    profile: dict = {}
+    try:
+        profile = kemono_profile(platform, service, creator, settings)
+    except FetchError:
+        # Имя автора - украшение карточки: сам пост уже получен.
+        profile = {}
+    info = _kemono_info(post, platform, profile)
+    if not info:
+        raise FetchError("Площадка не вернула описание поста", kind="empty")
+    return info
+
+
+def fetch_kemono_listing(platform: str, *, tag: str = "", query: str = "",
+                         settings: dict | None = None, on_progress=None,
+                         stop=None) -> dict:
+    """Посты тега/поиска - снапшот в общем формате.
+
+    add-flow тег/поиск пока не принимает (SUPPORTED - только playlist/
+    channel/video), поэтому classify честно отдаёт unknown; адаптер же
+    список умеет - это точка входа для будущих каталога/UI.
+    """
+    platform = str(platform or "").lower()
+    if platform not in KEMONO_PLATFORMS:
+        raise FetchError(f"Не Kemono-площадка: {platform}",
+                         kind="unsupported")
+    tag = str(tag or "").strip()
+    query = str(query or "").strip()
+    if not tag and not query:
+        raise FetchError("Нужен тег или поисковый запрос", kind="unsupported")
+    if tag:
+        posts = kemono_tag_posts(platform, tag, settings,
+                                 on_progress=on_progress, stop=stop)
+    else:
+        posts = kemono_search_posts(platform, query, settings,
+                                    on_progress=on_progress, stop=stop)
+    remote_id = ("tag:" + tag) if tag else ("q:" + query)
+    page = f"{_kemono_base(platform)}/posts"
+    page += ("?tag=" if tag else "?q=") + quote(tag or query, safe="")
+    playlist = normalize_playlist(
+        {"id": remote_id, "title": ("#" + tag) if tag else query,
+         "webpage_url": page},
+        kind=("tag" if tag else "search"), platform=platform)
+    entries: list[dict] = []
+    seen: set[str] = set()
+    for post in posts:
+        info = _kemono_info(post, platform)
+        post_id = info.get("id")
+        if not post_id or post_id in seen:
+            continue
+        seen.add(post_id)
+        entries.append(flat_entry(info, len(entries) + 1, platform=platform))
+    return {"playlist": playlist, "entries": entries,
+            "total": len(entries), "url": page}
+
+
 @contextlib.contextmanager
 def _account_cookiefile(account_id):
     """Куки аккаунта источника на время снапшота (см. google_auth).
@@ -385,6 +852,11 @@ def fetch_snapshot(url: str, *, settings: dict | None = None,
                                on_progress=on_progress, stop=stop,
                                account_id=account_id, log=log,
                                attempt_chain=attempt_chain)
+    if platform in KEMONO_PLATFORMS:
+        # Kemono-канал: свой HTTP JSON адаптер; куки аккаунта не нужны
+        # (account=False в реестре площадок).
+        return _snapshot_kemono(url, platform, info, settings=settings,
+                                on_progress=on_progress, stop=stop)
 
     with _account_cookiefile(account_id) as cookiefile:
         return _snapshot(url, kind, platform=platform, settings=settings,

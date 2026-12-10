@@ -1,0 +1,56 @@
+"""Реестр площадок: записи Kemono-семейства (kemono/coomer/pawchive).
+
+Юр-флаги - та же нейтральная механика, что у прочих площадок: adult
+включает гейт 18+, account подсказывает вход, token_capability - что
+площадка принимает вместо «подтвердите, что не бот».
+"""
+
+import unittest
+
+from app import platforms
+
+
+class TestKemonoFamilyRegistry(unittest.TestCase):
+    def test_entries(self):
+        expected = {
+            "kemono": ("Kemono", ("kemono.cr",)),
+            "coomer": ("Coomer", ("coomer.st",)),
+            "pawchive": ("Pawchive", ("pawchive.pw", "pawchive.st")),
+        }
+        for platform_id, (label, domains) in expected.items():
+            item = platforms.by_id(platform_id)
+            self.assertIsNotNone(item, platform_id)
+            self.assertEqual(item["label"], label)
+            self.assertEqual(tuple(item["domains"]), domains, platform_id)
+            # Смешанный контент без гейта площадки - помечаем взрослой;
+            # adult-вкладка и гейт 18+ решают сами.
+            self.assertTrue(item["adult"], platform_id)
+            self.assertFalse(item["account"], platform_id)
+            self.assertIsNone(item["token_capability"], platform_id)
+
+    def test_host_matching(self):
+        cases = {
+            "kemono.cr": "kemono",
+            "www.kemono.cr": "kemono",
+            "coomer.st": "coomer",
+            "pawchive.pw": "pawchive",
+            "pawchive.st": "pawchive",
+            "n1.pawchive.pw": "pawchive",
+        }
+        for host, expected in cases.items():
+            self.assertEqual(platforms.by_host(host)["id"], expected, host)
+        # Зеркала, которые больше не резолвятся, - не площадка.
+        self.assertIsNone(platforms.by_host("kemono.su"))
+        self.assertIsNone(platforms.by_host("kemono.party"))
+        self.assertIsNone(platforms.by_host("coomer.su"))
+
+    def test_adult_flags(self):
+        for platform_id in ("kemono", "coomer", "pawchive"):
+            self.assertTrue(platforms.is_adult(platform_id), platform_id)
+            self.assertIn(platform_id, platforms.adult_ids())
+        self.assertIn("pornhub", platforms.adult_ids())
+        self.assertFalse(platforms.is_adult("youtube"))
+
+
+if __name__ == "__main__":
+    unittest.main()

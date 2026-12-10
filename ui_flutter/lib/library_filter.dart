@@ -1,0 +1,1049 @@
+/// Редактор фильтра медиатеки (Б6c): диалог создания/правки и удаления.
+///
+/// Спецификация фильтра - единственный компилятор app/library_filters.py
+/// (поля FIELD_SPECS, операторы OPERATORS, версия 1 и плоское И match=all).
+/// Клиент фильтр НЕ исполняет: «Подходит: N» считает сервер целью
+/// `library_preview` (app/api/libraries.py -> repo.library_preview), и отказ
+/// его компилятора показывается ЕГО текстом - клиент причину не угадывает.
+/// Сохранение и удаление - `library_create`/`library_edit`/`library_delete`
+/// (удаление только с `confirm: true`; app/api/libraries.py отражает это
+/// отказом без галки).
+///
+/// Канон UI этой ревизии редактор не рисует: в ui_src/app.js медиатеки есть
+/// только областью списка, поэтому подписи редактора клиентские и перечислены
+/// в таблицах mirror-стража (tools/check_flutter_mirror.py). Тексты, которые
+/// канон всё же держит (подписи статусов `statusLabel`, порядок
+/// `STATUS_ORDER`, подписи типов дорожки `repo.MEDIA_LABELS`), повторяются
+/// здесь и сверяются стражем с источником - не выдуманы.
+///
+/// Форма правил:
+/// - одно правило на поле: значения одного правила сервер соединяет через
+///   ИЛИ, правила - через И (app/library_filters.py). Поэтому несколько
+///   выбранных тегов площадки - одно правило `platform_tag in [...]`, а не
+///   набор правил: семантика сервера сохранена;
+/// - правила, которые редактор не строит (channel, playlist, collection,
+///   даты, `has_file`, правила с `not`, второе правило того же поля),
+///   сохраняются как есть и возвращаются в том же порядке - сохранение
+///   медиатеки не теряет фильтра, которого редактор не понимает;
+/// - значения читаются только из спецификации: редактор ничего не
+///   досчитывает на клиенте.
+///
+/// Непрочитанное не выдаётся за пустое (§8): ожидание превью названо, ответ
+/// без `total` - непрочитанным счётчиком (не нулём), отказ сервера - его
+/// текстом; списки площадок и тегов без поля тоже названы, а не пусты.
+///
+/// Права подписываются ДО запроса (§4): превью, площадки и теги - `read`,
+/// создание/правка/удаление - `sources` (app/http/scopes.py). Без права
+/// цель не уходит на сервер, причина называется текстом i18n `http.scope`.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'access.dart';
+import 'api_client.dart';
+import 'bulk_bar.dart' show kAcceptLabel, kDeclineLabel, pluralRows;
+import 'dialog_trap.dart';
+import 'theme.dart';
+import 'video_card.dart' show kNoStoragesText, storageLabel;
+
+// -- спецификация фильтра (app/library_filters.py) ---------------------------
+
+/// Версия и режим спецификации - app/library_filters.py: SPEC_VERSION и
+/// MATCH_MODES (v1 - только плоское И). Страж сверяет.
+const int kSpecVersion = 1;
+const String kSpecMatch = 'all';
+
+/// Поля, которые строит редактор, и оператор каждого - белый список
+/// FIELD_SPECS: имя поля и оператор уходят серверу, а не в SQL (страж
+/// сверяет пары с app/library_filters.py).
+const Map<String, String> kFilterOps = <String, String>{
+  'media_type': 'in',
+  'platform': 'in',
+  'storage': 'in',
+  'status': 'in',
+  'platform_tag': 'in',
+  'user_tag': 'contains',
+  'rating_min': 'gte',
+  'watched': 'eq',
+  'query': 'match',
+};
+
+/// Цели редактора: чтение - `read`, запись и удаление - `sources`
+/// (app/http/scopes.py).
+const String kFilterReadScope = 'read';
+const String kFilterWriteScope = 'sources';
+const String kLibraryPreviewTarget = 'library_preview';
+const String kLibraryCreateTarget = 'library_create';
+const String kLibraryEditTarget = 'library_edit';
+const String kLibraryDeleteTarget = 'library_delete';
+const String kTagsPopularTarget = 'tags_popular';
+const String kPlatformsListTarget = 'platforms_list';
+
+/// Коалесинг превью: правка чипса/текста не шлёт запрос на каждое нажатие -
+/// один вызов через срок (число клиента, в каноне редактора нет).
+const int kPreviewDebounceMs = 400;
+
+/// Лимит тегов площадки - тот же `{limit: 40}`, что зовёт канон
+/// (`renderLibTags`/`phTags`, ui_src/app.js:6021,6095).
+const int kTagsPopularLimit = 40;
+
+/// Тип дорожки: значения - app/library_filters.py MEDIA_TYPES, подписи -
+/// app/repo.py MEDIA_LABELS (страж сверяет оба).
+const List<String> kMediaTypeOrder = <String>['video', 'audio', 'image'];
+const Map<String, String> kMediaTypeLabels = <String, String>{
+  'video': 'видео',
+  'audio': 'аудио',
+  'image': 'изображение',
+};
+
+/// Статусы строки: порядок канона `STATUS_ORDER` и подписи `statusLabel`
+/// (ui_src/app.js:38-39,1234-1241), страж сверяет.
+const List<String> kStatusOrder = <String>[
+  'known', 'queued', 'downloading', 'downloaded', 'failed', 'missing',
+  'unavailable',
+];
+const Map<String, String> kStatusLabels = <String, String>{
+  'known': 'в индексе',
+  'queued': 'в очереди',
+  'downloading': 'качается',
+  'downloaded': 'скачано',
+  'failed': 'ошибка',
+  'missing': 'файл пропал',
+  'unavailable': 'удалено на площадке',
+};
+
+/// Значения `watched` - app/library_filters.py WATCHED_VALUES.
+const List<String> kWatchedValues = <String>['any', 'yes', 'no'];
+
+/// Шкала рейтинга - пять звёзд канона (`starButtons` app.js:3794-3801).
+const List<int> kRatingValues = <int>[1, 2, 3, 4, 5];
+
+// -- подписи диалога (клиентские: канон редактор не рисует) -------------------
+
+const String kFilterCreateTitle = 'Новая медиатека';
+const String kFilterEditTitle = 'Медиатека';
+const String kFilterNameLabel = 'Название';
+const String kFilterNameHint = 'как вкладка в полосе медиатек';
+const String kFilterMediaTitle = 'Тип медиа';
+const String kFilterPlatformTitle = 'Площадка';
+const String kFilterStorageTitle = 'Хранилище';
+const String kFilterStatusTitle = 'Статус';
+const String kFilterPlatformTagsTitle = 'Теги площадки';
+const String kFilterLocalTagsTitle = 'Локальные теги';
+const String kFilterLocalTagsHint = 'через запятую: рок, живой';
+const String kFilterRatingTitle = 'Рейтинг не ниже';
+const String kFilterWatchedTitle = 'Просмотрено';
+const String kFilterQueryTitle = 'Поиск';
+const String kFilterQueryHint = 'по названию, каналу, описанию';
+const String kFilterAny = 'любой';
+const String kFilterWatchedAny = 'любое';
+const String kFilterWatchedYes = 'просмотрено';
+const String kFilterWatchedNo = 'не просмотрено';
+const String kFilterSaveLabel = 'Сохранить';
+const String kFilterCancelLabel = 'Отмена';
+const String kFilterDeleteLabel = 'Удалить медиатеку';
+const String kFilterNoPlatforms = 'площадок нет';
+const String kFilterNoTags = 'тегов площадки нет';
+
+/// Непрочитанное превью: ожидание названо, ответ без счётчика - не ноль.
+const String kFilterPreviewPrefix = 'Подходит: ';
+const String kFilterPreviewPending = 'считаю подходящие строки…';
+const String kFilterPreviewNoCount =
+    'ответ превью без счётчика total - это не ноль';
+const String kFilterPreviewAriaPrefix = 'превью фильтра: ';
+
+/// Ответ цели без нужного поля - непрочитанный, а не пустой список (§8).
+const String kFilterNoFieldPrefix = 'ответ сервера без поля ';
+
+/// Правила вне редактора сохранены как есть: человек видит, что фильтр
+/// сложнее формы, и сохранение их не теряет.
+const String kFilterOtherRulesPrefix = 'правил вне редактора сохранено: ';
+
+/// Удаление: диалог называет медиатеку и N подходящих строк (§3.7), цель
+/// уходит только с галкой (`confirm: true`).
+const String kFilterDeleteTitlePrefix = 'Удалить медиатеку «';
+const String kFilterDeleteTitleSuffix = '»?';
+const String kFilterDeleteBodyPrefix =
+    'Медиатека - сохранённый фильтр: удаляются только её правила и вкладка, '
+    'строки видео и файлы на диске НЕ трогаются. Сейчас под фильтр подходит ';
+const String kFilterDeleteBodyTail = '.';
+const String kFilterDeleteCheck =
+    'Подтверждаю: удалить медиатеку (строки и файлы остаются)';
+const String kFilterCountPending = 'счётчик не прочитан';
+const String kFilterDeleted = 'Медиатека удалена';
+const String kFilterSavedPrefix = 'Медиатека сохранена: ';
+const String kFilterDeleteCancelled = 'Удаление медиатеки отменено';
+
+/// Отказ фасада лежит в ответе 200 полем `error` (тот же канон, что у папок):
+/// причина называется текстом сервера.
+String? _refusalOf(Map<String, Object?> res) {
+  final Object? error = res['error'];
+  return error is String && error.isNotEmpty ? error : null;
+}
+
+/// Строка таблицы из ответа фасада: не-объекты пропускаются, а не падают.
+List<Map<String, Object?>> _rowsOf(Object? raw) => <Map<String, Object?>>[
+      if (raw is List)
+        for (final Object? item in raw)
+          if (item is Map) Map<String, Object?>.from(item),
+    ];
+
+/// Теги «через запятую»: пустые куски не становятся тегом.
+List<String> splitTags(String raw) => <String>[
+      for (final String part in raw.split(','))
+        if (part.trim().isNotEmpty) part.trim(),
+    ];
+
+/// Состояние редактора: поля формы и правила, которых форма не строит.
+///
+/// Спецификация читается `fromSpec` и пишется `toSpec`; ни одно значение
+/// не вычисляется на клиенте - это только форма запроса к серверу.
+class LibraryFilterState {
+  LibraryFilterState();
+
+  /// Прочитать сохранённый фильтр медиатеки (Map из libraries_list).
+  /// Чужие правила сохраняются в [otherRules] и вернутся из [toSpec] как
+  /// есть: редактор не теряет фильтра, которого не понимает.
+  factory LibraryFilterState.fromSpec(Object? raw) {
+    final LibraryFilterState state = LibraryFilterState();
+    if (raw is! Map) return state;
+    final Object? rules = raw['rules'];
+    if (rules is! List) return state;
+    final Set<String> seen = <String>{};
+    for (final Object? item in rules) {
+      if (item is! Map) {
+        state.otherRules.add(item);
+        continue;
+      }
+      final Map<String, Object?> rule = Map<String, Object?>.from(item);
+      final Object? field = rule['field'];
+      final Object? values = rule['values'];
+      final List<Object?> list =
+          values is List ? List<Object?>.from(values) : const <Object?>[];
+      final String op = '${rule['op'] ?? ''}';
+      // `not` редактор не строит: инверсия правила осталась бы за формой и
+      // сохранение подменило бы её положительной - правило идёт как есть.
+      final bool editable = rule['not'] != true &&
+          field is String &&
+          seen.add(field) &&
+          state._take(field, op, list);
+      if (!editable) state.otherRules.add(rule);
+    }
+    return state;
+  }
+
+  final Set<String> mediaTypes = <String>{};
+  final Set<String> platforms = <String>{};
+  final Set<String> storages = <String>{};
+  final Set<String> statuses = <String>{};
+  final Set<String> platformTags = <String>{};
+  final Set<String> localTags = <String>{};
+  int? ratingMin;
+  String watched = 'any';
+  String query = '';
+
+  /// Правила, которые форма не строит: сохраняются как пришли.
+  final List<Object?> otherRules = <Object?>[];
+
+  int get otherRuleCount => otherRules.length;
+
+  bool _take(String field, String op, List<Object?> values) {
+    switch (field) {
+      case 'media_type':
+        if (op != 'in') return false;
+        mediaTypes.addAll(values.whereType<String>());
+        return true;
+      case 'platform':
+        if (op != 'in') return false;
+        platforms.addAll(values.whereType<String>());
+        return true;
+      case 'storage':
+        if (op != 'in') return false;
+        storages.addAll(values.whereType<String>());
+        return true;
+      case 'status':
+        if (op != 'in') return false;
+        statuses.addAll(values.whereType<String>());
+        return true;
+      case 'platform_tag':
+        if (op != 'in') return false;
+        platformTags.addAll(values.whereType<String>());
+        return true;
+      case 'user_tag':
+        if (op != 'contains') return false;
+        localTags.addAll(values.whereType<String>());
+        return true;
+      case 'rating_min':
+        final Object? first = values.length == 1 ? values.first : null;
+        if (op != 'gte' || first is! num) return false;
+        ratingMin = first.toInt();
+        return true;
+      case 'watched':
+        final Object? first = values.length == 1 ? values.first : null;
+        if (op != 'eq' || first is! String ||
+            !kWatchedValues.contains(first)) {
+          return false;
+        }
+        watched = first;
+        return true;
+      case 'query':
+        final Object? first = values.length == 1 ? values.first : null;
+        if (op != 'match' || first is! String) return false;
+        query = first;
+        return true;
+    }
+    return false;
+  }
+
+  List<Object?> _sorted(Set<String> values) =>
+      values.toList()..sort();
+
+  /// Спецификация для сервера: version/match и по правилу на заполненное
+  /// поле, затем сохранённые чужие правила в прежнем порядке.
+  Map<String, Object?> toSpec() {
+    final List<Object?> rules = <Object?>[];
+    void add(String field, List<Object?> values) {
+      if (values.isEmpty) return;
+      rules.add(<String, Object?>{
+        'field': field,
+        'op': kFilterOps[field],
+        'values': values,
+      });
+    }
+
+    add('media_type', _sorted(mediaTypes));
+    add('platform', _sorted(platforms));
+    add('storage', _sorted(storages));
+    add('status', _sorted(statuses));
+    add('platform_tag', _sorted(platformTags));
+    add('user_tag', _sorted(localTags));
+    if (ratingMin != null) add('rating_min', <Object?>[ratingMin]);
+    if (watched != 'any') add('watched', <Object?>[watched]);
+    final String text = query.trim();
+    if (text.isNotEmpty) add('query', <Object?>[text]);
+    rules.addAll(otherRules);
+    return <String, Object?>{
+      'version': kSpecVersion,
+      'match': kSpecMatch,
+      'rules': rules,
+    };
+  }
+}
+
+/// Итог диалога: сохранено (создано/изменено) или удалено.
+enum LibraryFilterAction { saved, deleted }
+
+class LibraryFilterOutcome {
+  const LibraryFilterOutcome.saved({this.id, this.name = ''})
+      : action = LibraryFilterAction.saved;
+
+  const LibraryFilterOutcome.deleted({this.id})
+      : action = LibraryFilterAction.deleted,
+        name = '';
+
+  final LibraryFilterAction action;
+
+  /// id медиатеки: у сохранения - новый или прежний, у удаления - удалённый.
+  final int? id;
+  final String name;
+}
+
+/// Диалог создания/правки медиатеки: форма фильтра, живое превью сервера и
+/// сохранение с его же валидацией (отказ остаётся в форме текстом).
+class LibraryFilterDialog extends StatefulWidget {
+  const LibraryFilterDialog({
+    super.key,
+    required this.facade,
+    required this.access,
+    this.library,
+    this.storages = const <Map<String, Object?>>[],
+  });
+
+  final Facade facade;
+  final Access access;
+
+  /// Строка libraries_list (id, name, filter, total) - null: новая.
+  final Map<String, Object?>? library;
+
+  /// Хранилища из `storages_list` (владелец экрана уже прочитал их под
+  /// `read`): секция хранилища - тот же список, что панель скачивания.
+  final List<Map<String, Object?>> storages;
+
+  @override
+  State<LibraryFilterDialog> createState() => _LibraryFilterDialogState();
+}
+
+class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _localTags;
+  late final TextEditingController _query;
+  late LibraryFilterState _filter;
+  Timer? _debounce;
+
+  /// Номер запроса превью: ответ старого запроса не затирает новый результат
+  /// (правка во время ответа не показывает чужое число).
+  int _previewSeq = 0;
+  int? _previewTotal;
+  String? _previewError;
+
+  String? _notice;
+  bool _busy = false;
+
+  List<Map<String, Object?>> _platforms = const <Map<String, Object?>>[];
+  List<Map<String, Object?>> _tags = const <Map<String, Object?>>[];
+  String? _platformsError;
+  String? _tagsError;
+
+  @override
+  void initState() {
+    super.initState();
+    _filter = LibraryFilterState.fromSpec(widget.library?['filter']);
+    final Object? name = widget.library?['name'];
+    _name = TextEditingController(text: name is String ? name : '');
+    _localTags =
+        TextEditingController(text: _filter.localTags.join(', '));
+    _query = TextEditingController(text: _filter.query);
+    _loadOptions();
+    // Открытие диалога сразу показывает счётчик: ждать правки нечего.
+    _runPreview();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _name.dispose();
+    _localTags.dispose();
+    _query.dispose();
+    super.dispose();
+  }
+
+  /// Площадки и теги площадки - цели `read`: право подписано до запроса,
+  /// без него отказ называется в секциях, а списки не выдаются пустыми.
+  Future<void> _loadOptions() async {
+    if (!widget.access.has(kFilterReadScope)) {
+      final String denial = widget.access.denial(kFilterReadScope);
+      setState(() {
+        _platformsError = denial;
+        _tagsError = denial;
+      });
+      return;
+    }
+    await Future.wait<void>(<Future<void>>[_loadPlatforms(), _loadTags()]);
+  }
+
+  Future<void> _loadPlatforms() async {
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call(kPlatformsListTarget, null);
+      if (!mounted) return;
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() => _platformsError = refusal);
+        return;
+      }
+      if (res['platforms'] is! List) {
+        setState(() => _platformsError = '$kFilterNoFieldPrefix platforms');
+        return;
+      }
+      setState(() {
+        _platforms = _rowsOf(res['platforms']);
+        _platformsError = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _platformsError = '$error');
+    }
+  }
+
+  Future<void> _loadTags() async {
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          kTagsPopularTarget, <String, Object?>{'limit': kTagsPopularLimit});
+      if (!mounted) return;
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() => _tagsError = refusal);
+        return;
+      }
+      if (res['tags'] is! List) {
+        setState(() => _tagsError = '$kFilterNoFieldPrefix tags');
+        return;
+      }
+      setState(() {
+        _tags = _rowsOf(res['tags']);
+        _tagsError = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _tagsError = '$error');
+    }
+  }
+
+  /// Правка формы: прежний счётчик снимается сразу (старое число не
+  /// выдаётся за новое), запрос коалесится сроком [kPreviewDebounceMs].
+  void _changed([VoidCallback? change]) {
+    // Ответ уже ушедшего запроса тоже становится старым: форма изменилась, и
+    // его число нельзя показывать как текущее (seq растёт и здесь, не только
+    // в _runPreview).
+    _previewSeq += 1;
+    setState(() {
+      change?.call();
+      _previewTotal = null;
+      _previewError = null;
+    });
+    _debounce?.cancel();
+    _debounce = Timer(
+        Duration(milliseconds: kPreviewDebounceMs), _runPreview);
+  }
+
+  /// Превью - только сервер: фильтр собирается формой и уходит в
+  /// `library_preview`; отказ компилятора показывается его текстом, ответ
+  /// без `total` - непрочитанным счётчиком, не нулём (§8).
+  Future<void> _runPreview() async {
+    final int seq = ++_previewSeq;
+    if (!widget.access.has(kFilterReadScope)) {
+      setState(() => _previewError = widget.access.denial(kFilterReadScope));
+      return;
+    }
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          kLibraryPreviewTarget,
+          <String, Object?>{'filter': _filter.toSpec()});
+      if (!mounted || seq != _previewSeq) return;
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() {
+          _previewError = refusal;
+          _previewTotal = null;
+        });
+        return;
+      }
+      final Object? total = res['total'];
+      setState(() {
+        if (total is num) {
+          _previewTotal = total.toInt();
+          _previewError = null;
+        } else {
+          _previewTotal = null;
+          _previewError = kFilterPreviewNoCount;
+        }
+      });
+    } catch (error) {
+      if (!mounted || seq != _previewSeq) return;
+      setState(() {
+        _previewError = '$error';
+        _previewTotal = null;
+      });
+    }
+  }
+
+  /// Сохранение: право `sources` подписано до запроса; сервер - валидатор
+  /// (пустое имя, дубль, плохое правило), его отказ остаётся в форме
+  /// текстом и диалог не закрывается.
+  Future<void> _save() async {
+    if (_busy) return;
+    if (!widget.access.has(kFilterWriteScope)) {
+      setState(() => _notice = widget.access.denial(kFilterWriteScope));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    final String name = _name.text.trim();
+    final Map<String, Object?> filter = _filter.toSpec();
+    final Map<String, Object?>? library = widget.library;
+    try {
+      final Map<String, Object?> res = library == null
+          ? await widget.facade.call(kLibraryCreateTarget,
+              <String, Object?>{'name': name, 'filter': filter})
+          : await widget.facade.call(kLibraryEditTarget, <String, Object?>{
+              'id': library['id'],
+              'name': name,
+              'filter': filter,
+            });
+      if (!mounted) return;
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() {
+          _notice = refusal;
+          _busy = false;
+        });
+        return;
+      }
+      final Object? id = library == null ? res['id'] : library['id'];
+      Navigator.of(context).pop(LibraryFilterOutcome.saved(
+          id: id is num ? id.toInt() : null, name: name));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _notice = '$error';
+        _busy = false;
+      });
+    }
+  }
+
+  /// Удаление: разрушительный диалог §3.7/§3.8 называет медиатеку и N
+  /// (последнее превью, иначе счётчик libraries_list, иначе «не прочитан»);
+  /// цель уходит только после галки и всегда с `confirm: true`.
+  Future<void> _delete() async {
+    final Map<String, Object?>? library = widget.library;
+    if (library == null || _busy) return;
+    if (!widget.access.has(kFilterWriteScope)) {
+      setState(() => _notice = widget.access.denial(kFilterWriteScope));
+      return;
+    }
+    final Object? listed = library['total'];
+    final int? total = _previewTotal ??
+        (listed is num ? listed.toInt() : null);
+    final Object? rawName = library['name'];
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть диалог удаления медиатеки',
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      requestFocus: false,
+      routeSettings: const RouteSettings(name: 'library-delete'),
+      builder: (BuildContext context) => LibraryDeleteDialog(
+        name: rawName is String && rawName.isNotEmpty ? rawName : '${library['id']}',
+        total: total,
+      ),
+    );
+    if (ok != true) {
+      if (mounted) setState(() => _notice = kFilterDeleteCancelled);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          kLibraryDeleteTarget,
+          <String, Object?>{'id': library['id'], 'confirm': true});
+      if (!mounted) return;
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() {
+          _notice = refusal;
+          _busy = false;
+        });
+        return;
+      }
+      final Object? id = library['id'];
+      Navigator.of(context).pop(LibraryFilterOutcome.deleted(
+          id: id is num ? id.toInt() : null));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _notice = '$error';
+        _busy = false;
+      });
+    }
+  }
+
+  Widget _section(BuildContext context, String title, Widget child,
+      {String? hint}) {
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: kMetrics.s3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(title, style: theme.textTheme.labelMedium),
+          if (hint != null)
+            Text(hint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant)),
+          SizedBox(height: kMetrics.s1),
+          child,
+        ],
+      ),
+    );
+  }
+
+  Widget _muted(BuildContext context, String text) {
+    final ThemeData theme = Theme.of(context);
+    return Text(text,
+        style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant));
+  }
+
+  Widget _errorText(BuildContext context, String text) {
+    final ThemeData theme = Theme.of(context);
+    return Text(text,
+        style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.error));
+  }
+
+  /// Ряд чипсов-значений одного поля: выбранное значение уходит в правило.
+  Widget _chipGroup(
+    BuildContext context, {
+    required List<({String value, String label})> options,
+    required Set<String> chosen,
+    required void Function(String value, bool selected) onSelected,
+    String? emptyText,
+  }) {
+    if (options.isEmpty) {
+      return emptyText == null
+          ? const SizedBox.shrink()
+          : _muted(context, emptyText);
+    }
+    return Wrap(
+      spacing: kMetrics.s2,
+      runSpacing: kMetrics.s2,
+      children: <Widget>[
+        for (final ({String value, String label}) option in options)
+          FilterChip(
+            label: Text(option.label),
+            selected: chosen.contains(option.value),
+            onSelected: (bool on) => onSelected(option.value, on),
+          ),
+      ],
+    );
+  }
+
+  Widget _previewLine(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final String? error = _previewError;
+    final int? total = _previewTotal;
+    final String text = error ??
+        (total != null ? '$kFilterPreviewPrefix$total' : kFilterPreviewPending);
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      label: '$kFilterPreviewAriaPrefix$text',
+      child: Semantics(
+        excludeSemantics: true,
+        child: Text(text,
+            style: theme.textTheme.bodyMedium?.copyWith(
+                color: error != null
+                    ? theme.colorScheme.error
+                    : theme.colorScheme.onSurface)),
+      ),
+    );
+  }
+
+  List<({String value, String label})> _platformOptions() =>
+      <({String value, String label})>[
+        for (final Map<String, Object?> item in _platforms)
+          if (item['id'] != null)
+            (
+              value: '${item['id']}',
+              label: item['label'] is String && (item['label'] as String).isNotEmpty
+                  ? item['label'] as String
+                  : '${item['id']}',
+            ),
+      ];
+
+  List<({String value, String label})> _storageOptions() =>
+      <({String value, String label})>[
+        for (final Map<String, Object?> item in widget.storages)
+          if (item['id'] != null)
+            (value: '${item['id']}', label: storageLabel(item)),
+      ];
+
+  List<({String value, String label})> _tagOptions() =>
+      <({String value, String label})>[
+        for (final Map<String, Object?> item in _tags)
+          if (item['slug'] is String)
+            (
+              value: item['slug'] as String,
+              label: '${item['name'] ?? item['slug']}'
+                  '${item['n'] is num ? ' (${(item['n'] as num).toInt()})' : ''}',
+            ),
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool editing = widget.library != null;
+    return DialogScaffold(
+        title: editing ? kFilterEditTitle : kFilterCreateTitle,
+        exitName: 'decline',
+        showExitIcon: false,
+        onExit: () => Navigator.of(context).pop(),
+        body: (BuildContext context, DialogTrap trap) => <Widget>[
+          TextField(
+            key: const Key('library-filter-name'),
+            controller: _name,
+            focusNode: trap.node('name'),
+            decoration: InputDecoration(
+              labelText: kFilterNameLabel,
+              hintText: kFilterNameHint,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          SizedBox(height: kMetrics.s3),
+          _previewLine(context),
+          if (_filter.otherRuleCount > 0)
+            Padding(
+              padding: EdgeInsets.only(top: kMetrics.s1),
+              child: _muted(context,
+                  '$kFilterOtherRulesPrefix${_filter.otherRuleCount}'),
+            ),
+          Divider(color: theme.colorScheme.outlineVariant),
+          _section(
+            context,
+            kFilterMediaTitle,
+            _chipGroup(
+              context,
+              options: <({String value, String label})>[
+                for (final String value in kMediaTypeOrder)
+                  (value: value, label: kMediaTypeLabels[value] ?? value),
+              ],
+              chosen: _filter.mediaTypes,
+              onSelected: (String value, bool on) => _changed(() {
+                if (on) {
+                  _filter.mediaTypes.add(value);
+                } else {
+                  _filter.mediaTypes.remove(value);
+                }
+              }),
+            ),
+          ),
+          _section(
+            context,
+            kFilterPlatformTitle,
+            _platformsError != null
+                ? _errorText(context, _platformsError!)
+                : _chipGroup(
+                    context,
+                    options: _platformOptions(),
+                    chosen: _filter.platforms,
+                    emptyText: kFilterNoPlatforms,
+                    onSelected: (String value, bool on) => _changed(() {
+                      if (on) {
+                        _filter.platforms.add(value);
+                      } else {
+                        _filter.platforms.remove(value);
+                      }
+                    }),
+                  ),
+          ),
+          _section(
+            context,
+            kFilterStorageTitle,
+            _chipGroup(
+              context,
+              options: _storageOptions(),
+              chosen: _filter.storages,
+              emptyText: kNoStoragesText,
+              onSelected: (String value, bool on) => _changed(() {
+                if (on) {
+                  _filter.storages.add(value);
+                } else {
+                  _filter.storages.remove(value);
+                }
+              }),
+            ),
+          ),
+          _section(
+            context,
+            kFilterStatusTitle,
+            _chipGroup(
+              context,
+              options: <({String value, String label})>[
+                for (final String value in kStatusOrder)
+                  (value: value, label: kStatusLabels[value] ?? value),
+              ],
+              chosen: _filter.statuses,
+              onSelected: (String value, bool on) => _changed(() {
+                if (on) {
+                  _filter.statuses.add(value);
+                } else {
+                  _filter.statuses.remove(value);
+                }
+              }),
+            ),
+          ),
+          _section(
+            context,
+            kFilterPlatformTagsTitle,
+            _tagsError != null
+                ? _errorText(context, _tagsError!)
+                : _chipGroup(
+                    context,
+                    options: _tagOptions(),
+                    chosen: _filter.platformTags,
+                    emptyText: kFilterNoTags,
+                    onSelected: (String value, bool on) => _changed(() {
+                      if (on) {
+                        _filter.platformTags.add(value);
+                      } else {
+                        _filter.platformTags.remove(value);
+                      }
+                    }),
+                  ),
+          ),
+          _section(
+            context,
+            kFilterLocalTagsTitle,
+            TextField(
+              key: const Key('library-filter-local-tags'),
+              controller: _localTags,
+              focusNode: trap.node('localTags'),
+              decoration: InputDecoration(
+                hintText: kFilterLocalTagsHint,
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (String raw) => _changed(() {
+                _filter.localTags
+                  ..clear()
+                  ..addAll(splitTags(raw));
+              }),
+            ),
+          ),
+          _section(
+            context,
+            kFilterRatingTitle,
+            Wrap(
+              spacing: kMetrics.s2,
+              runSpacing: kMetrics.s2,
+              children: <Widget>[
+                ChoiceChip(
+                  label: const Text(kFilterAny),
+                  selected: _filter.ratingMin == null,
+                  onSelected: (_) => _changed(() => _filter.ratingMin = null),
+                ),
+                for (final int value in kRatingValues)
+                  ChoiceChip(
+                    label: Text('$value'),
+                    selected: _filter.ratingMin == value,
+                    onSelected: (_) => _changed(
+                        () => _filter.ratingMin = _filter.ratingMin == value
+                            ? null
+                            : value),
+                  ),
+              ],
+            ),
+          ),
+          _section(
+            context,
+            kFilterWatchedTitle,
+            Wrap(
+              spacing: kMetrics.s2,
+              runSpacing: kMetrics.s2,
+              children: <Widget>[
+                for (final String value in kWatchedValues)
+                  ChoiceChip(
+                    label: Text(switch (value) {
+                      'yes' => kFilterWatchedYes,
+                      'no' => kFilterWatchedNo,
+                      _ => kFilterWatchedAny,
+                    }),
+                    selected: _filter.watched == value,
+                    onSelected: (_) =>
+                        _changed(() => _filter.watched = value),
+                  ),
+              ],
+            ),
+          ),
+          _section(
+            context,
+            kFilterQueryTitle,
+            TextField(
+              key: const Key('library-filter-query'),
+              controller: _query,
+              focusNode: trap.node('query'),
+              decoration: InputDecoration(
+                hintText: kFilterQueryHint,
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (String value) =>
+                  _changed(() => _filter.query = value),
+            ),
+          ),
+          if (_notice != null) dialogNotice(context, _notice!),
+        ],
+        actions: (BuildContext context, DialogTrap trap) => <Widget>[
+          if (editing)
+            OutlinedButton(
+              focusNode: trap.node('delete'),
+              style: OutlinedButton.styleFrom(
+                  foregroundColor: theme.colorScheme.error),
+              onPressed: _busy ? null : _delete,
+              child: const Text(kFilterDeleteLabel),
+            ),
+          FilledButton(
+            focusNode: trap.node('accept'),
+            onPressed: _busy ? null : _save,
+            child: const Text(kFilterSaveLabel),
+          ),
+          OutlinedButton(
+            focusNode: trap.node('decline'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text(kFilterCancelLabel),
+          ),
+        ],
+    );
+  }
+}
+
+/// Разрушительный диалог удаления медиатеки по механизму §3.8: заголовок и
+/// тело называют имя и N подходящих строк, галка обязательна, «Принять» до
+/// неё неактивна, вход - «Отклонить».
+class LibraryDeleteDialog extends StatefulWidget {
+  const LibraryDeleteDialog({super.key, required this.name, this.total});
+
+  final String name;
+
+  /// Сколько строк подходит фильтру; null - счётчик не прочитан, N не
+  /// выдумывается нулём (§8).
+  final int? total;
+
+  @override
+  State<LibraryDeleteDialog> createState() => _LibraryDeleteDialogState();
+}
+
+class _LibraryDeleteDialogState extends State<LibraryDeleteDialog> {
+  bool _checked = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final String count = widget.total == null
+        ? kFilterCountPending
+        : pluralRows(widget.total!);
+    return DialogScaffold(
+      title: '$kFilterDeleteTitlePrefix${widget.name}'
+          '$kFilterDeleteTitleSuffix',
+      exitName: 'decline',
+      showExitIcon: false,
+      onExit: () => Navigator.of(context).pop(false),
+      body: (BuildContext context, DialogTrap trap) => <Widget>[
+        Text('$kFilterDeleteBodyPrefix$count$kFilterDeleteBodyTail',
+            style: theme.textTheme.bodySmall),
+        SizedBox(height: kMetrics.s3),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Checkbox(
+              value: _checked,
+              focusNode: trap.node('check'),
+              onChanged: (bool? value) =>
+                  setState(() => _checked = value ?? false),
+            ),
+            Expanded(
+              child: Text(kFilterDeleteCheck,
+                  style: theme.textTheme.bodySmall),
+            ),
+          ],
+        ),
+      ],
+      actions: (BuildContext context, DialogTrap trap) => <Widget>[
+        FilledButton(
+          focusNode: trap.node('accept'),
+          onPressed: _checked ? () => Navigator.of(context).pop(true) : null,
+          child: const Text(kAcceptLabel),
+        ),
+        OutlinedButton(
+          focusNode: trap.node('decline'),
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text(kDeclineLabel),
+        ),
+      ],
+    );
+  }
+}

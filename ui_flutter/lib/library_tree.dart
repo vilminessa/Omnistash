@@ -81,6 +81,12 @@ const String kTreeLibraryIcon = '📚';
 const String kChipsAria = 'Медиатеки';
 const String kChipsAll = 'Все';
 
+/// Цели полосы: «+ медиатека» открывает редактор новой медиатеки,
+/// «Редактировать» - фильтр выбранной (у канона полосы нет; подписи
+/// клиентские и названы в таблицах mirror-стража).
+const String kChipsCreate = '+ медиатека';
+const String kChipsEdit = 'Редактировать';
+
 /// Непрочитанный список медиатек называет источник и не притворяется пустым
 /// (§8); отказ сервера печатается его текстом после префикса.
 const String kLibrariesUnread =
@@ -402,6 +408,8 @@ class LibraryChips extends StatelessWidget {
     required this.unread,
     required this.scope,
     required this.onScope,
+    required this.onCreate,
+    required this.onEdit,
   });
 
   /// Строки `libraries_list` (id, name, total, filter) или null - ответ ещё
@@ -416,6 +424,14 @@ class LibraryChips extends StatelessWidget {
   final Map<String, Object?> scope;
 
   final ValueChanged<Map<String, Object?>> onScope;
+
+  /// «+ медиатека»: открыть редактор новой медиатеки (право `sources`
+  /// подписывает хозяин экрана до цели).
+  final VoidCallback onCreate;
+
+  /// «Редактировать» выбранной медиатеки: строка libraries_list выбранной
+  /// области отдаётся редактору (id, имя, сохранённый фильтр).
+  final ValueChanged<Map<String, Object?>> onEdit;
 
   Widget _chip(
     BuildContext context, {
@@ -448,11 +464,25 @@ class LibraryChips extends StatelessWidget {
     return total == null ? name : '$name · $total';
   }
 
+  /// Строка libraries_list выбранной области: без неё редактор не знает
+  /// сохранённого фильтра, и «Редактировать» не показывается (непрочитанное
+  /// названо текстом полосы, а не пустой формой).
+  Map<String, Object?>? _selectedOf(List<Map<String, Object?>>? items) {
+    if (scope['type'] != 'library' || items == null) return null;
+    final int? id = _int(scope['id']);
+    if (id == null) return null;
+    for (final Map<String, Object?> lib in items) {
+      if (_int(lib['id']) == id) return lib;
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final List<Map<String, Object?>>? items = libraries;
     final String? reason = unread;
+    final Map<String, Object?>? selected = _selectedOf(items);
     return Semantics(
       container: true,
       label: kChipsAria,
@@ -488,6 +518,17 @@ class LibraryChips extends StatelessWidget {
                       color: reason == null
                           ? theme.colorScheme.onSurfaceVariant
                           : theme.colorScheme.error)),
+            ActionChip(
+              label: const Text(kChipsCreate),
+              onPressed: onCreate,
+              visualDensity: VisualDensity.compact,
+            ),
+            if (selected != null)
+              ActionChip(
+                label: const Text(kChipsEdit),
+                onPressed: () => onEdit(selected),
+                visualDensity: VisualDensity.compact,
+              ),
           ],
         ),
       ),

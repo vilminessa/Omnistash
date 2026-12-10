@@ -1767,6 +1767,72 @@ tests.test_flutter_mirror` - Ran 276, OK.
 `tools/run_capped.py`); `python tools/check_flutter_mirror.py` - exit 0;
 `python -m unittest tests.test_flutter_mirror` - Ran 280, OK.
 
+**Б6c - редактор фильтра медиатеки (Flutter):**
+
+- `lib/library_filter.dart` - диалог создания/правки медиатеки и
+  разрушительный диалог удаления. Секции: «Тип медиа» (чипсы video/audio/
+  image), «Площадка» (`platforms_list`), «Хранилище» (тот же `storages_list`,
+  что панель скачивания), «Статус» (порядок `STATUS_ORDER` и подписи
+  `statusLabel` канона app.js), «Теги площадки» (`tags_popular`, подпись
+  «имя (n)» канона), «Локальные теги» (`user_tag contains` через запятую),
+  «Рейтинг не ниже» (1-5, шкала звёзд канона), «Просмотрено»
+  (any/yes/no - `WATCHED_VALUES`) и «Поиск» (`query match`).
+  `LibraryFilterState.fromSpec`/`toSpec` собирают спецификацию
+  app/library_filters.py: version 1, match all, одно правило на поле с
+  оператором из `kFilterOps` (белый список FIELD_SPECS). Правила, которых
+  форма не строит (channel/playlist/collection/даты/`has_file`, `not`,
+  второе правило поля), сохраняются как есть и возвращаются в том же
+  порядке - сохранение не срезает фильтр, которого редактор не понимает;
+  число таких правил названо в диалоге.
+- Живое превью: «Подходит: N» считает ТОЛЬКО сервер (`library_preview` под
+  `read`), клиент фильтр не исполняет; правка коалесится debounce-таймером
+  `kPreviewDebounceMs`, ответ старого запроса не затирает новый (номер
+  запроса), ожидание названо, ответ без `total` - непрочитанный счётчик
+  (не ноль), отказ компилятора - его текстом.
+- Сохранение - `library_create {name, filter}` / `library_edit {id, name,
+  filter}` под `sources`: сервер валидирует (пустое имя, дубль, плохое
+  правило), его отказ остаётся в форме текстом и диалог не закрывается.
+  Удаление - диалог §3.7/§3.8, называющий медиатеку и N (последнее превью,
+  иначе счётчик `libraries_list`, иначе «счётчик не прочитан»), галка
+  обязательна, «Принять» до неё неактивна, цель уходит с `confirm: true`.
+- `lib/library_tree.dart` - полоса чипсов: «+ медиатека» (всегда) и
+  «Редактировать» у выбранной медиатеки (строка `libraries_list` отдаётся
+  редактору; без прочитанного списка кнопки нет - пустая форма не
+  открывается). Подписи клиентские: канон этой ревизии редактор не рисует.
+- `lib/library_view.dart` - `_openLibraryEditor`: после сохранения полоса
+  перечитывается, новая медиатека открывается, правка текущей перечитывает
+  список под новым фильтром; удаление текущей области возвращает пул.
+- `test/fake_facade.dart` - цели `library_preview` (тело запроса пишется в
+  `previewRequests`, `previewTotal: null` - ответ без счётчика, отказ
+  `previewRefusal`), `library_create/edit/delete` (живой список правится,
+  проводка в `libraryRequests`, отказ `libraryRefusal`, удаление без
+  `confirm` отказано текстом сервера), `platforms_list` и `tags_popular`.
+- `test/library_filter_test.dart` - 12 проверок: чтение/запись правил и
+  сохранение чужих правил, debounce серии правок одним запросом, отказ
+  превью его текстом, ответ без счётчика назван, `library_create` со
+  спецификацией и открытием медиатеки, отказ валидации без закрытия формы,
+  `library_edit {id, name, filter}`, удаление с N/галкой/`confirm: true` и
+  возвратом пула, отсутствие права `sources` (цель не ушла), отсутствие
+  права `read` (превью не ушло), «Редактировать» только у выбранной.
+- `tools/check_flutter_mirror.py` - `library_filter_problems`: поля и
+  операторы формы против FIELD_SPECS, версия/match и `WATCHED_VALUES` против
+  компилятора, подписи типов против `MEDIA_LABELS` app/repo.py, статусы
+  против `STATUS_ORDER`/`statusLabel` app.js, цели и права против SCOPE_OF с
+  подписью до запроса, `_runPreview` шлёт серверу (отказ назван, `total` не
+  ноль, старый ответ не затирает новый), debounce, удаление с `confirm` и
+  N, полоса ведёт редактор, сохранение перечитывает список; клиентские
+  подписи - в `FILTER_CLIENT_ONLY`. Файл внесён в `PRODUCTION_FILES`.
+- `tests/test_flutter_mirror.py` - 10 guard-тестов редактора (паритет и
+  подмены: сдвинутый тип медиа, чужой оператор, изменённое право записи,
+  потерянная подпись права у превью, снятый debounce, `total` как ноль,
+  `confirm` без галки, потерянный N диалога, разорванная проводка полосы,
+  выдуманная подпись).
+
+Меры шага: `flutter analyze` - No issues found; `flutter test` - 335
+проверок, All tests passed (peak 2397 MB под потолком 4096 через
+`tools/run_capped.py`); `python tools/check_flutter_mirror.py` - exit 0;
+`python -m unittest tests.test_flutter_mirror` - Ran 310, OK.
+
 **W6 - флоу добавления источника и скан во Flutter (прогон 10.12.2026):**
 
 - `lib/add_flow.dart` - `AddSourceDialog` по канону оверлея добавления

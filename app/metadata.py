@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import platforms as platforms_mod
 from .util import iso_date, norm_title, to_int, to_text
@@ -39,6 +39,19 @@ _AUDIO_HOSTS = {"soundcloud.com": "soundcloud", "bandcamp.com": "bandcamp"}
 
 # Extractors yt-dlp, запись которых - аудиодорожка (не видеопоток).
 _AUDIO_EXTRACTORS = {"soundcloud", "bandcamp"}
+
+# Kemono-семейство (kemono.cr / coomer.st / pawchive.pw): площадки с общей
+# схемой URL и API. remote_id составной - "<service>:<creator>:<post>"
+# (у канала "<service>:<creator>"): id поста уникален только в пределах
+# сервиса, а creator в пути может percent-encoded.
+KEMONO_PLATFORMS = ("kemono", "coomer", "pawchive")
+_KEMONO_HOSTS = {"kemono": "kemono.cr", "coomer": "coomer.st",
+                 "pawchive": "pawchive.pw"}
+# Первый сегмент пути, который не может быть названием сервиса (patreon и
+# пр.): служебные страницы площадки.
+_KEMONO_RESERVED = {"posts", "post", "api", "data", "thumbnail", "static",
+                    "assets", "account", "login", "signup", "logout",
+                    "artists", "favicon.ico"}
 
 
 def audio_host_of(url: str) -> str | None:
@@ -70,6 +83,20 @@ def _audio_hint(info: dict) -> bool:
     acodec = to_text(info.get("acodec"))
     vcodec = info.get("vcodec")
     return bool(acodec) and (vcodec is None or str(vcodec) == "NoneType")
+
+
+def _media_hint(info: dict) -> str | None:
+    """Тип дорожки записи: явный media_kind адаптера или честный hint yt-dlp.
+
+    Явное значение приходит от адаптеров, которые сами разобрали файлы
+    (Kemono: пост может быть картинкой или аудио). None - «не известно».
+    """
+    if not isinstance(info, dict):
+        return None
+    explicit = str(info.get("media_kind") or "").lower()
+    if explicit in ("audio", "image"):
+        return explicit
+    return "audio" if _audio_hint(info) else None
 
 
 def _classify_soundcloud(parsed, result: dict) -> dict:
@@ -127,6 +154,69 @@ def _classify_bandcamp(parsed, query: dict, result: dict) -> dict:
     return result
 
 
+def kemono_host(platform: str) -> str:
+    """Основной домен Kemono-семейства (у pawchive зеркало .st - не медиа)."""
+    return _KEMONO_HOSTS.get(str(platform or ""), _KEMONO_HOSTS["kemono"])
+
+
+def kemono_channel_id(service, creator) -> str | None:
+    """Составной id канала: «<service>:<creator>» (None - части нет)."""
+    service = str(service or "").strip().lower()
+    creator = str(creator or "").strip()
+    if not service or not creator:
+        return None
+    return f"{service}:{creator}"
+
+
+def kemono_video_id(service, creator, post) -> str | None:
+    """Составной id поста: «<service>:<creator>:<post>».
+
+    id поста уникален только в пределах сервиса, поэтому без service и
+    creator он не идентифицирует запись.
+    """
+    channel = kemono_channel_id(service, creator)
+    post = str(post or "").strip()
+    if not channel or not post:
+        return None
+    return f"{channel}:{post}"
+
+
+def split_kemono_channel_id(remote_id) -> tuple[str, str] | None:
+    """Обратный разбор «<service>:<creator>» -> (service, creator).
+
+    creator берёт остаток строки: двоеточия в нём допустимы, схема от
+    этого не ломается.
+    """
+    service, sep, creator = str(remote_id or "").partition(":")
+    if not sep or not service or not creator:
+        return None
+    return service, creator
+
+
+def split_kemono_video_id(remote_id) -> tuple[str, str, str] | None:
+    """Обратный разбор «<service>:<creator>:<post>».
+
+    Первая часть - service, последняя - post, всё между ними - creator
+    (он может содержать двоеточия): смена схемы id разбирается здесь.
+    """
+    parts = str(remote_id or "").split(":")
+    if len(parts) < 3 or not parts[0] or not parts[-1]:
+        return None
+    creator = ":".join(parts[1:-1])
+    if not creator:
+        return None
+    return parts[0], creator, parts[-1]
+
+
+def kemono_channel_url(platform: str, channel_id) -> str | None:
+    """Канонический URL канала: https://<host>/<service>/user/<creator>."""
+    parts = split_kemono_channel_id(channel_id)
+    if not parts:
+        return None
+    service, creator = parts
+    return (f"https://{kemono_host(platform)}/{quote(service, safe='')}"
+            f"/user/{quote(creator, safe='')}")
+
 
 def video_key(platform: str, remote_id: str) -> str:
     """Стабильный ключ записи: «youtube:dQw4w9WgXcQ»."""
@@ -180,6 +270,18 @@ def channel_ref(info: dict, platform: str = PLATFORM) -> dict | None:
     repo умеет переносить такие записи на настоящий канал.
     """
     if not isinstance(info, dict):
+        return None
+    if platform in KEMONO_PLATFORMS:
+        # Kemono: канал адресуется составным id «service:creator»; без него
+        # title-фолбэк создал бы канал-призрак - честно None.
+        channel_id = to_text(info.get("channel_id"))
+        if channel_id and split_kemono_channel_id(channel_id):
+            return {"platform": platform, "remote_id": channel_id,
+                    "title": (to_text(info.get("channel"))
+                              or to_text(info.get("uploader"))),
+                    "handle": to_text(info.get("uploader")),
+                    "url": kemono_channel_url(platform, channel_id),
+                    "fallback": False}
         return None
     channel_id = to_text(info.get("channel_id"))
     if channel_id and _CHANNEL_ID_RE.match(channel_id):
@@ -245,7 +347,7 @@ def normalize_video(info: dict, platform: str = PLATFORM, origin: str = "yt-dlp"
         "platform_tags": _platform_tags(info),
         # Тип дорожки (E0): 'audio' по честным признакам info (см. _audio_hint),
         # None - «не известно» (площадка про тип молчит, coalesce не трогает).
-        "media_kind": "audio" if _audio_hint(info) else None,
+        "media_kind": _media_hint(info),
     }
 
 
@@ -300,6 +402,14 @@ def video_url(platform: str, remote_id: str) -> str | None:
     if platform == "vk":
         # remote_id = owner_id_video_id (напр. -101_12345)
         return f"https://vk.com/video{remote_id}"
+    if platform in KEMONO_PLATFORMS:
+        # remote_id = service:creator:post - канонический адрес поста.
+        parts = split_kemono_video_id(remote_id)
+        if not parts:
+            return None
+        service, creator, post = parts
+        return (f"https://{kemono_host(platform)}/{quote(service, safe='')}"
+                f"/user/{quote(creator, safe='')}/post/{quote(post, safe='')}")
     return f"https://www.youtube.com/watch?v={remote_id}"
 
 
@@ -359,8 +469,13 @@ def flat_entry(entry, position: int, platform: str = PLATFORM) -> dict:
         # полный.
         "raw": slim_info(entry),
         "unavailable": not bool(remote_id),
-        "webpage_url": to_text(entry.get("url")) or (
-            f"https://www.youtube.com/watch?v={remote_id}" if remote_id else None),
+        # webpage_url важнее url: у адаптеров url - прямая ссылка на медиа,
+        # а identity записи - страница поста (Kemono; у yt-dlp-записей
+        # webpage_url обычно нет, поведение не меняется).
+        "webpage_url": (to_text(entry.get("webpage_url"))
+                        or to_text(entry.get("url"))
+                        or (f"https://www.youtube.com/watch?v={remote_id}"
+                            if remote_id else None)),
         "channel": channel_ref(entry, platform),
         # Теги площадки (PH2): строки площадки; None = в источнике их не
         # было (не трогаем связи), [] = площадка явно вернула пусто.
@@ -368,7 +483,7 @@ def flat_entry(entry, position: int, platform: str = PLATFORM) -> dict:
         # Тип дорожки (E0): тот же честный hint, что в normalize_video.
         # None - «не известно» (площадка про тип молчит), и coalesce
         # в upsert_video оставляет прежнее значение строки.
-        "media_kind": "audio" if _audio_hint(entry) else None,
+        "media_kind": _media_hint(entry),
     }
 
 
@@ -445,6 +560,8 @@ def classify_url(url: str) -> dict:
         return _classify_ph(parsed, query, result)
     if platform == "vk":
         return _classify_vk(parsed, query, result)
+    if platform in KEMONO_PLATFORMS:
+        return _classify_kemono(parsed, query, result)
 
     playlist_id = (query.get("list") or [None])[0]
     if playlist_id and _PLAYLIST_ID_RE.match(str(playlist_id)):
@@ -524,4 +641,37 @@ def _classify_ph(parsed, query: dict, result: dict) -> dict:
     if viewkey and _PH_VIEWKEY_RE.match(str(viewkey)):
         result["video_id"] = str(viewkey)
         result["kind"] = "video"
+    return result
+
+
+def _classify_kemono(parsed, query: dict, result: dict) -> dict:
+    """Kemono-правила классификации (kemono.cr / coomer.st / pawchive).
+
+    Формы: `/<service>/user/<creator>/post/<post>` - пост (video,
+    video_id = service:creator:post); `/<service>/user/<creator>` - канал
+    (channel_id = service:creator); `/posts?tag=<tag>` и `/posts?q=<q>` -
+    тег/поиск. Тег и поиск add-flow пока не принимает (sources.SUPPORTED -
+    только playlist/channel/video), поэтому они честно unknown: сам
+    адаптер список тега умеет, но очередь добавления - нет.
+    """
+    path = parsed.path or ""
+    match = re.match(r"^/([^/]+)/user/([^/?#]+)/post/([^/?#]+)/?$", path)
+    if match:
+        service, creator, post = (unquote(part) for part in match.groups())
+        result["video_id"] = kemono_video_id(service, creator, post)
+        result["kind"] = "video"
+        return result
+    match = re.match(r"^/([^/]+)/user/([^/?#]+)/?$", path)
+    if match and match.group(1).lower() not in _KEMONO_RESERVED:
+        service, creator = (unquote(part) for part in match.groups())
+        result["channel_id"] = kemono_channel_id(service, creator)
+        result["handle"] = creator
+        result["kind"] = "channel"
+        return result
+    if path.rstrip("/") == "/posts":
+        tag = (query.get("tag") or [None])[0]
+        if tag:
+            result["tag"] = unquote(str(tag))
+        # q (поиск) в result не кладётся: поля для него нет, а kind всё
+        # равно unknown - очередь добавления тег/поиск не умеет.
     return result
