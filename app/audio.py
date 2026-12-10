@@ -48,7 +48,8 @@ HEADER_READ_BYTES = 64 * 1024
 TAG_BLOCK_MAX_BYTES = 1 * 1024 * 1024
 
 COVER_MIME_EXT = {"image/jpeg": ".jpg", "image/png": ".png",
-                  "image/webp": ".webp", "image/gif": ".gif"}
+                  "image/webp": ".webp", "image/gif": ".gif",
+                  "image/bmp": ".bmp"}
 
 # Кэш находки ffprobe: {ключ: путь|None}. Ключ - путь+mtime exe-файла,
 # как в downloader.available_transcoders: переустановили ffmpeg -> проба

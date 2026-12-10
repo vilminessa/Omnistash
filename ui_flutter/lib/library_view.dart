@@ -89,6 +89,17 @@ const int kPageLimit = 120;
 /// сверяется tools/check_flutter_mirror.py - молча не «по памяти клиента».
 const int kPollIntervalMs = 500;
 
+/// Пустая медиатека: подпись и сохранённый фильтр, а не пустой экран.
+/// Редактор фильтра - следующий этап, поэтому фильтр назван сырой
+/// спецификацией (поле оператор [значения], правила через «И»), а не
+/// выдуманными человеческими подписями.
+const String kLibraryEmptyText = 'ничего не подходит';
+const String kLibraryFilterPrefix = 'фильтр: ';
+const String kLibraryFilterNone = 'пустой - медиатека показывает все строки';
+const String kLibraryFilterUnread = 'не прочитан: libraries_list не ответил';
+/// Причина непрочитанного списка медиатек, когда ответ пришёл без поля.
+const String kLibrariesNoField = 'ответ сервера без поля libraries';
+
 /// Сортируемые колонки списка - тот же порядок, подписи, ключи и гейты,
 /// что `LIST_COLS` в ui_src/app.js:3170 (колонка `check` без sortable в
 /// сверке исключена - она не сортируется, это названо в страже). Запись:
@@ -183,6 +194,17 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// прочитан: дерево называет это текстом, а не пустыми группами (§8).
   Map<String, Object?>? _tree;
 
+  /// Медиатеки полосы чипсов и подписи пустой медиатеки - ответ
+  /// `libraries_list` (app/api/libraries.py). null - ещё не прочитан (§8);
+  /// отказ назван в [_librariesError] текстом сервера.
+  List<Map<String, Object?>>? _libraries;
+  String? _librariesError;
+
+  /// Подпись снимка `tree.libraries` из poll: изменилась (создание, удаление,
+  /// новый счётчик) - полоса перечитывает libraries_list, чтобы чипсы не
+  /// расходились с деревом.
+  String _librariesStamp = '';
+
   /// Права ключа (GET /whoami): плееру нужен `read` (путь файла читает
   /// `get_video`), отсутствие права называется текстом до вызова, а не
   /// молча уходит в 403.
@@ -266,6 +288,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     _loadFirst();
     _loadAccess();
     _loadStorages();
+    _loadLibraries();
     _poll = Timer.periodic(Duration(milliseconds: kPollIntervalMs), (_) => _pollJournal());
   }
 
@@ -320,6 +343,52 @@ class _LibraryHomeState extends State<LibraryHome> {
     } catch (error) {
       setState(() => _notice = 'хранилища не прочитаны: $error');
     }
+  }
+
+  /// Медиатеки полосы чипсов и подписи пустой медиатеки: `libraries_list`
+  /// домена app/api/libraries.py под правом read. Отказ называется текстом
+  /// сервера, отсутствие поля - непрочитанным, а не пустым списком (§8).
+  Future<void> _loadLibraries() async {
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call('libraries_list', null);
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        if (mounted) setState(() => _librariesError = refusal);
+        return;
+      }
+      final Object? raw = res['libraries'];
+      if (raw is! List) {
+        if (mounted) setState(() => _librariesError = kLibrariesNoField);
+        return;
+      }
+      final List<Map<String, Object?>> items = <Map<String, Object?>>[
+        for (final Object? item in raw)
+          if (item is Map) Map<String, Object?>.from(item),
+      ];
+      if (mounted) {
+        setState(() {
+          _libraries = items;
+          _librariesError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _librariesError = '$error');
+    }
+  }
+
+  /// Снимок `tree.libraries` изменился - перечитать `libraries_list`:
+  /// чипсы называют те же медиатеки и счётчики, что дерево, а не старый ответ.
+  void _syncLibrariesFromTree(Map<String, Object?> tree) {
+    final Object? raw = tree['libraries'];
+    final String stamp = raw is List
+        ? raw.map((Object? node) => node is Map
+            ? '${node['id']}:${node['name']}:${node['count']}:${node['error'] ?? ''}'
+            : '').join('|')
+        : '';
+    if (stamp == _librariesStamp) return;
+    _librariesStamp = stamp;
+    _loadLibraries();
   }
 
   /// Узел фокуса цели панели (создаётся один раз на подпись).
@@ -386,6 +455,10 @@ class _LibraryHomeState extends State<LibraryHome> {
         // имеет смысла (id папок другого бэкенда увели бы список в пустоту).
         _scope = <String, Object?>{'type': 'pool'};
         _tree = null;
+        // Полоса медиатек принадлежит фасаду: чужие id открыли бы не ту область.
+        _libraries = null;
+        _librariesError = null;
+        _librariesStamp = '';
         // Обложки принадлежат фасаду: кэш и очередь прежнего транспорта не
         // имеют смысла (битые id остались бы пустышками навсегда).
         _thumbs.clear();
@@ -396,6 +469,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       _loadFirst();
       _loadAccess();
       _loadStorages();
+      _loadLibraries();
       return;
     }
     final col = widget.settings['sort_col'];
@@ -655,13 +729,16 @@ class _LibraryHomeState extends State<LibraryHome> {
       final res = await widget.facade.call('poll', <String, Object?>{'since': 0});
       final logs = (res['logs'] as List?)?.cast<String>() ?? const <String>[];
       final Object? tree = res[kTreeKey];
+      final Map<String, Object?>? snapshot =
+          tree is Map ? Map<String, Object?>.from(tree) : null;
       setState(() {
         _journal = logs.isEmpty ? 'журнал пуст' : logs.last;
         // Дерево приходит тем же снимком (app/api/core.py: poll -> tree);
         // отсутствие поля оставляет прежний снимок: прочитанное не
         // превращается в пустое (§8).
-        if (tree is Map) _tree = Map<String, Object?>.from(tree);
+        if (snapshot != null) _tree = snapshot;
       });
+      if (snapshot != null) _syncLibrariesFromTree(snapshot);
     } catch (error) {
       setState(() => _journal = 'журнал не прочитан: $error');
     }
@@ -688,6 +765,68 @@ class _LibraryHomeState extends State<LibraryHome> {
       _total = 0;
     });
     _loadFirst();
+  }
+
+  /// Фильтр медиатеки из libraries_list по id (null - строка не прочитана).
+  Object? _libraryFilterOf(int id) {
+    for (final Map<String, Object?> item in
+        _libraries ?? const <Map<String, Object?>>[]) {
+      final Object? rawId = item['id'];
+      if (rawId is num && rawId.toInt() == id) return item['filter'];
+    }
+    return null;
+  }
+
+  /// Подпись фильтра пустой медиатеки: сохранённая спецификация читается
+  /// как есть (поле оператор [значения], правила через «И») - редактор
+  /// фильтра с человеческими подписями следующий этап, и выдумывать их здесь
+  /// нельзя. Пустой фильтр назван: медиатека показывает все строки, и
+  /// пустой список значит пустую библиотеку, а не отсечённый фильтр.
+  String _filterSummary(Object? filter) {
+    if (filter is! Map) return kLibraryFilterUnread;
+    final Object? rules = filter['rules'];
+    if (rules is! List || rules.isEmpty) return kLibraryFilterNone;
+    final List<String> parts = <String>[];
+    for (final Object? rule in rules) {
+      if (rule is! Map) {
+        parts.add('?');
+        continue;
+      }
+      final Object? values = rule['values'];
+      final String value = values is List
+          ? values.map((Object? item) => '$item').join(', ')
+          : '${values ?? ''}';
+      parts.add('${rule['not'] == true ? 'не ' : ''}${rule['field'] ?? '?'} '
+          '${rule['op'] ?? '?'} [$value]');
+    }
+    return parts.join(' И ');
+  }
+
+  /// Пустая медиатека: «ничего не подходит» и фильтр вместо пустого экрана.
+  /// Отказ списка рисуется полосой ошибки выше - здесь только честный
+  /// пустой результат.
+  Widget _emptyLibrary(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Object? id = _scope['id'];
+    final int libraryId = id is num ? id.toInt() : 0;
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.all(kMetrics.s4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(kLibraryEmptyText, style: theme.textTheme.bodyMedium),
+            SizedBox(height: kMetrics.s1),
+            Text(
+                '$kLibraryFilterPrefix'
+                '${_filterSummary(_libraryFilterOf(libraryId))}',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant)),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Узел коллекции из снимка дерева (канон `collectionNode` app.js:1483).
@@ -1428,6 +1567,10 @@ class _LibraryHomeState extends State<LibraryHome> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final more = _rows.length < _total;
+    // Пустая медиатека: честный пустой результат (не отказ и не загрузка) -
+    // подпись и фильтр вместо пустого экрана.
+    final bool libraryEmpty = _scope['type'] == 'library' &&
+        !_loading && _error == null && _rows.isEmpty;
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: _LibraryBody(
@@ -1449,6 +1592,15 @@ class _LibraryHomeState extends State<LibraryHome> {
                     onScope: _selectScope,
                     onCreate: _createCollection,
                   ),
+                ),
+                // Полоса медиатек - быстрый переход, синхронный с деревом:
+                // оба читают и пишут одну область `_scope`, чипс подсвечен
+                // тем же выбором, что узел.
+                LibraryChips(
+                  libraries: _libraries,
+                  unread: _librariesError,
+                  scope: _scope,
+                  onScope: _selectScope,
                 ),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
@@ -1564,7 +1716,9 @@ class _LibraryHomeState extends State<LibraryHome> {
               Expanded(
                 child: _loading
                     ? Center(child: Text('загрузка списка…', style: theme.textTheme.bodySmall))
-                    : LayoutBuilder(
+                    : libraryEmpty
+                        ? _emptyLibrary(context)
+                        : LayoutBuilder(
                         builder: (BuildContext context, BoxConstraints constraints) {
                           if (_viewMode == 'grid') {
                             return _buildTiles(context, constraints.maxWidth);

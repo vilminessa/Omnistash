@@ -134,6 +134,9 @@ class FakeFacade implements Facade, MediaAccess {
     this.adultConfirm = false,
     List<Map<String, Object?>> collections = const <Map<String, Object?>>[],
     this.collectionsRefusal,
+    List<Map<String, Object?>>? libraries,
+    this.librariesRefusal,
+    this.librariesUnread = false,
     this.tree,
     this.treeUnread = false,
     this.collectionRefusal,
@@ -205,6 +208,7 @@ class FakeFacade implements Facade, MediaAccess {
     this.certSha256,
   }) : _http = httpMode, _state = serveState,
        _collections = _initialCollections(collections, tree),
+       _libraries = _initialLibraries(libraries, tree),
        _ffmpeg = ffmpegState == null
            ? null
            : Map<String, Object?>.from(ffmpegState),
@@ -333,6 +337,15 @@ class FakeFacade implements Facade, MediaAccess {
   /// (иначе дерево зависло бы на старом снимке после создания папки).
   final List<Map<String, Object?>> _collections;
   final String? collectionsRefusal;
+
+  /// Медиатеки (`libraries_list` -> repo.libraries_list: id, name, preset,
+  /// filter, total) и отказ чтения; `librariesUnread` оставляет поле
+  /// непрочитанным, как ответ без него (§8). Без явного списка - узлы
+  /// переданного дерева (счётчик `count` -> `total`): дерево и полоса
+  /// чипсов называют одни медиатеки.
+  final List<Map<String, Object?>> _libraries;
+  final String? librariesRefusal;
+  final bool librariesUnread;
 
   /// Снимок дерева в poll (app/api/core.py: poll -> tree) - тот же, что
   /// отдаёт repo.tree; collections в нём подменяются живым списком.
@@ -661,6 +674,29 @@ class FakeFacade implements Facade, MediaAccess {
     return <Map<String, Object?>>[
       for (final Object? item in nodes)
         if (item is Map) Map<String, Object?>.from(item),
+    ];
+  }
+
+  /// Живой список медиатек: явный `libraries` или узлы переданного дерева -
+  /// один источник для libraries_list и chips (tree.libraries отдаёт `count`,
+  /// libraries_list - `total`; перевод назван здесь).
+  static List<Map<String, Object?>> _initialLibraries(
+      List<Map<String, Object?>>? given, Map<String, Object?>? tree) {
+    if (given != null) {
+      return <Map<String, Object?>>[
+        for (final Map<String, Object?> item in given)
+          Map<String, Object?>.from(item),
+      ];
+    }
+    final Object? nodes = tree?['libraries'];
+    if (nodes is! List) return <Map<String, Object?>>[];
+    return <Map<String, Object?>>[
+      for (final Object? item in nodes)
+        if (item is Map)
+          <String, Object?>{
+            ...Map<String, Object?>.from(item),
+            'total': item['count'] ?? item['total'] ?? 0,
+          },
     ];
   }
 
@@ -1638,6 +1674,14 @@ class FakeFacade implements Facade, MediaAccess {
           return <String, Object?>{'error': collectionsRefusal!};
         }
         return <String, Object?>{'ok': true, 'collections': _collections};
+      case 'libraries_list':
+        // Форма app/api/libraries.py: {ok, libraries} (строки repo.libraries_list);
+        // отказ - текст в error, librariesUnread - ответ без поля (§8).
+        if (librariesRefusal != null) {
+          return <String, Object?>{'error': librariesRefusal!};
+        }
+        if (librariesUnread) return <String, Object?>{'ok': true};
+        return <String, Object?>{'ok': true, 'libraries': _libraries};
       case 'collection_create': {
         final Map<String, Object?> request = arg as Map<String, Object?>;
         collectionRequests.add(

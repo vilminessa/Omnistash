@@ -3628,10 +3628,13 @@ TREE_DELETE_FRAGMENTS = {
 
 # Клиентские подписи, у которых нет строки канона (названы, а не молча):
 # группа медиатек не рисуется браузером этой ревизии (сервер её отдаёт,
-# app/repo.py:1211-1217), у «+» нет текста (только title), диалоги имени и
-# сводки - форма клиента, непрочитанный счётчик - честная подпись §8.
+# app/repo.py:1211-1217), полоса медиатек над списком - тоже клиентская
+# (канон держит медиатеки только узлами дерева), у «+» нет текста
+# (только title), диалоги имени и сводки - форма клиента, непрочитанный
+# счётчик и непрочитанные медиатеки - честные подписи §8.
 TREE_CLIENT_ONLY = {
     "kTreeLibrariesLabel", "kTreeNoLibraries", "kTreeLibraryIcon",
+    "kChipsAria", "kChipsAll", "kLibrariesUnread", "kLibrariesRefusedPrefix",
     "kCollectionCountPending", "kCollectionAddSelected",
     "kCollectionCreateAccept", "kCollectionRenameAccept",
     "kCollectionCreatedPrefix", "kCollectionRenamedPrefix",
@@ -3929,6 +3932,40 @@ def tree_problems(tree_text: str | None = None,
     if f'aria-label="{dart_text_constant(tree_text, "kTreeAria", "library_tree.dart")}"' not in html:
         problems.append("library_tree.dart: kTreeAria != aria-label дерева "
                         "(index.html:91)")
+
+    # Полоса медиатек: источник - libraries_list домена libraries под правом
+    # read; отказ назван текстом; чипсы и дерево ведут одну область, а пустая
+    # медиатека называет фильтр, а не показывает пустой экран.
+    if "LibraryChips(" not in view:
+        problems.append("library_view.dart не строит LibraryChips - полоса "
+                        "медиатек не видна")
+    if "call('libraries_list'" not in view:
+        problems.append("library_view.dart не читает libraries_list - чипсы "
+                        "медиатек не имеют источника (app/api/libraries.py)")
+    libraries_api = (ROOT / "app" / "api" / "libraries.py").read_text(encoding="utf-8")
+    if "def libraries_list(" not in libraries_api:
+        problems.append("app/api/libraries.py не имеет libraries_list - сверка "
+                        "полосы медиатек потеряла источник")
+    if scopes.scope_for("libraries_list") != "read":
+        problems.append("libraries_list не под правом read - полоса медиатек "
+                        "читала бы список без подписанного права")
+    if "unread: _librariesError" not in view:
+        problems.append("library_view.dart не передаёт отказ библиотек в "
+                        "LibraryChips - непрочитанное выглядело бы пустой полосой")
+    if "onScope: _selectScope" not in view:
+        problems.append("library_view.dart не ведёт чипсы той же областью, что "
+                        "дерево - полоса и дерево разошлись бы")
+    try:
+        empty_body = _dart_body(view, "_emptyLibrary", "library_view.dart")
+    except AssertionError:
+        problems.append("library_view.dart: пустая медиатека не имеет вида "
+                        "(нет _emptyLibrary) - пустой экран выглядел бы ответом")
+    else:
+        for needle in ("kLibraryEmptyText", "kLibraryFilterPrefix"):
+            if needle not in empty_body:
+                problems.append(f"library_view.dart: пустая медиатека не читает "
+                                f"{needle} - пусто не отличить от «не подходит»")
+
 
     # Константы без пары в таблицах сверки - выдуманный текст (§8).
     declared = re.findall(r"const String (\w+) =\s*r?'[^']*", tree_text)

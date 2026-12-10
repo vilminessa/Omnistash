@@ -11,6 +11,8 @@ import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/bulk_bar.dart' show kAcceptLabel;
 import 'package:omnistash_ui/library_tree.dart';
+import 'package:omnistash_ui/library_view.dart'
+    show kLibraryEmptyText, kLibraryFilterNone, kPageLimit;
 
 import 'fake_facade.dart';
 import 'harness.dart';
@@ -38,6 +40,21 @@ Map<String, Object?> treeFixture() => <String, Object?>{
     },
   ],
 };
+
+/// Строка `libraries_list` (app/repo.py: id, name, preset, filter, sort,
+/// position, created_at, updated_at, total) - фильтр пуст, если не задан.
+Map<String, Object?> library(int id, String name,
+        {int total = 0, Map<String, Object?>? filter, String? error}) =>
+    <String, Object?>{
+      'id': id,
+      'name': name,
+      'preset': 'mixed',
+      'filter': filter ?? <String, Object?>{},
+      'sort': null,
+      'position': id,
+      'total': total,
+      'error': ?error,
+    };
 
 Future<void> pumpLibrary(WidgetTester tester, FakeFacade facade) async {
   await tester.pumpWidget(OmnistashApp(facade: facade));
@@ -315,5 +332,184 @@ void main() {
         reason: 'без права sources цель ушла на сервер');
     expect(find.textContaining(kScopeDeniedText), findsOneWidget,
         reason: 'отказ по праву не назван текстом i18n http.scope');
+  });
+
+  // -- полоса медиатек (Б6b): чипсы из libraries_list ------------------------
+
+  testWidgets('чипсы медиатек рисуются из libraries_list со счётчиками',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        libraries: <Map<String, Object?>>[
+          library(6, 'Фильмы', total: 12),
+          library(7, 'Музыка', total: 3),
+        ]);
+    await pumpLibrary(tester, facade);
+
+    expect(find.widgetWithText(ChoiceChip, 'Фильмы · 12'), findsOneWidget,
+        reason: 'чипс медиатеки не назван счётчиком из libraries_list total');
+    expect(find.widgetWithText(ChoiceChip, 'Музыка · 3'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, kChipsAll), findsOneWidget,
+        reason: 'чипса «Все» нет - фильтр медиатеки не снять быстро');
+  });
+
+  testWidgets('выбор чипса открывает медиатеку и подсвечивает узел дерева',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        libraries: <Map<String, Object?>>[
+          library(5, 'Медиатека В', total: 9),
+        ]);
+    await pumpLibrary(tester, facade);
+
+    await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Медиатека В · 9'));
+
+    expect(facade.scopeRequests.last,
+        <String, Object?>{'type': 'library', 'id': 5},
+        reason: 'чипс не отправил scope медиатеки в list_videos');
+    final flags = tester
+        .getSemantics(find.bySemanticsLabel('Медиатека В, 9'))
+        .flagsCollection;
+    expect(flags.isSelected.toBoolOrNull(), true,
+        reason: 'узел дерева не подсвечен после выбора чипса - '
+            'полоса и дерево разошлись');
+    handle.dispose();
+  });
+
+  testWidgets('выбор медиатеки в дереве подсвечивает чипс', (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+
+    await tapVisible(tester, find.text('Медиатека В'));
+
+    final ChoiceChip chip = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, 'Медиатека В · 9'));
+    expect(chip.selected, true,
+        reason: 'чипс не подсвечен после выбора медиатеки в дереве');
+  });
+
+  testWidgets('чипс «Все» возвращает область пула', (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+    await tapVisible(tester, find.text('Медиатека В'));
+
+    await tapVisible(tester, find.widgetWithText(ChoiceChip, kChipsAll));
+
+    expect(facade.scopeRequests.last, <String, Object?>{'type': 'pool'},
+        reason: '«Все» не снял фильтр медиатеки');
+  });
+
+  testWidgets('пустая медиатека называет фильтр, а не пустой экран',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        libraries: <Map<String, Object?>>[
+          library(5, 'Медиатека В', total: 0, filter: <String, Object?>{
+            'version': 1,
+            'match': 'all',
+            'rules': <Map<String, Object?>>[
+              <String, Object?>{
+                'field': 'platform', 'op': 'in',
+                'values': <String>['youtube'],
+              },
+            ],
+          }),
+        ]);
+    await pumpLibrary(tester, facade);
+    await tapVisible(tester, find.text('Медиатека В'));
+
+    expect(find.text(kLibraryEmptyText), findsOneWidget,
+        reason: 'пустая медиатека не названа - пустой экран выглядит отказом');
+    expect(find.textContaining('platform in [youtube]'), findsOneWidget,
+        reason: 'фильтр медиатеки не назван: «пусто» не отличить от '
+            '«не подходит»');
+  });
+
+  testWidgets('пустой фильтр медиатеки назван, а не скрыт', (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        libraries: <Map<String, Object?>>[
+          library(5, 'Медиатека В', total: 0),
+        ]);
+    await pumpLibrary(tester, facade);
+    await tapVisible(tester, find.text('Медиатека В'));
+
+    expect(find.textContaining(kLibraryFilterNone), findsOneWidget,
+        reason: 'пустой фильтр не назван - непонятно, почему медиатека пуста');
+  });
+
+  testWidgets('отказ libraries_list назван текстом, а не пустой полосой',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        librariesRefusal: 'база занята');
+    await pumpLibrary(tester, facade);
+
+    expect(find.textContaining('медиатеки не прочитаны: база занята'),
+        findsOneWidget,
+        reason: 'отказ чтения медиатек проглочен - полоса выглядела бы пустой');
+  });
+
+  testWidgets('ответ без списка медиатек назван непрочитанным',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        librariesUnread: true);
+    await pumpLibrary(tester, facade);
+
+    expect(find.textContaining('медиатеки не прочитаны: ответ сервера без поля'),
+        findsOneWidget,
+        reason: 'отсутствие поля выдано за пустой список медиатек (§8)');
+  });
+
+  testWidgets('отказ list_videos в медиатеке назван текстом', (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        refusal: 'Медиатека не найдена');
+    await pumpLibrary(tester, facade);
+    await tapVisible(tester, find.text('Медиатека В'));
+
+    expect(find.textContaining('Отказ: Медиатека не найдена'), findsOneWidget,
+        reason: 'отказ сервера не назван - пустой список выглядел бы успехом');
+    expect(find.text(kLibraryEmptyText), findsNothing,
+        reason: 'отказ списка выдан за честный пустой результат медиатеки');
+  });
+
+  testWidgets('догрузка и перечитывание медиатеки шлют её scope',
+      (tester) async {
+    final facade = FakeFacade(
+        tree: treeFixture(), total: 130,
+        storages: <Map<String, Object?>>[storage('main')],
+        defaultStorage: 'main',
+        pages: <List<Map<String, Object?>>>[
+          List<Map<String, Object?>>.generate(kPageLimit, (i) => row(i)),
+          List<Map<String, Object?>>.generate(10, (i) => row(kPageLimit + i)),
+        ]);
+    await pumpLibrary(tester, facade);
+    await tapVisible(tester, find.text('Медиатека В'));
+    final int mark = facade.scopeRequests.length;
+
+    // Перечитывание: выбор строки и «Скачать» перечитывают загруженные
+    // страницы (downloadSelection -> renderGrid(true)).
+    await tester.tap(find
+        .descendant(of: find.byType(ListView), matching: find.byType(Checkbox))
+        .first);
+    await pumpFrames(tester);
+    // Панель выделения живёт в прокручиваемой шапке: цель показывается, как
+    // её показал бы человек (иначе тап попадает в строку под ней).
+    await tester.ensureVisible(barButton('Скачать'));
+    await tester.pump();
+    await tester.tap(barButton('Скачать'));
+    await pumpFrames(tester);
+
+    // Догрузка: вторая страница под тем же фильтром.
+    await tester.drag(find.byType(ListView), const Offset(0.0, -2500.0));
+    await pumpFrames(tester);
+    await tester.drag(find.byType(ListView), const Offset(0.0, -2500.0));
+    await pumpFrames(tester);
+    await tester.tap(find.text('Ещё (10)'));
+    await pumpFrames(tester);
+
+    expect(facade.scopeRequests.length, greaterThan(mark + 1),
+        reason: 'ни догрузки, ни перечитывания не было - тест потерял вызовы');
+    for (final Map<String, Object?>? scope
+        in facade.scopeRequests.skip(mark)) {
+      expect(scope, <String, Object?>{'type': 'library', 'id': 5},
+          reason: 'запрос списка ушёл без scope медиатеки - чужая страница');
+    }
   });
 }

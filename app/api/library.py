@@ -134,8 +134,7 @@ class LibraryMixin:
         """
         kind_row = self.db.conn.execute(
             "SELECT media_kind FROM videos WHERE id=?", (video_id,)).fetchone()
-        media = ("аудио" if kind_row and kind_row["media_kind"] == "audio"
-                 else "видео")
+        media = repo.media_label(kind_row["media_kind"] if kind_row else None)
         row = self.db.conn.execute(
             """SELECT path FROM files
                 WHERE video_id=? AND kind='video' AND missing=0

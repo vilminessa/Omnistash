@@ -52,7 +52,10 @@ MEDIA_MIME = {
     ".bmp": "image/bmp",
 }
 THUMB_MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-              ".webp": "image/webp", ".avif": "image/avif"}
+              ".webp": "image/webp", ".avif": "image/avif",
+              # Обложка из тега может быть gif/bmp (COVER_MIME_EXT в audio.py):
+              # без этих строк /thumb отдавал бы её как octet-stream.
+              ".gif": "image/gif", ".bmp": "image/bmp"}
 
 RANGE = re.compile(r"(\d*)-(\d*)")
 

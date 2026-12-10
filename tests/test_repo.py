@@ -353,6 +353,22 @@ class TestListVideosSort(RepoCase):
                          ["альфа", "Бета"])
 
 
+    def test_media_label_names_image_not_video(self):
+        """Колонка «Тип»: image - «изображение»; audio/video подписаны как были."""
+        for index, kind in enumerate(("video", "audio", "image"), start=1):
+            vid, _ = repo.upsert_video(self.conn, {
+                "platform": "youtube", "remote_id": f"vid{index:09d}",
+                "key": f"youtube:vid{index:09d}", "title": kind})
+            if kind != "video":
+                repo.set_media_kind(self.conn, vid, kind)
+        labels = {row["title"]: row["media_label"]
+                  for row in repo.list_videos(self.conn)["rows"]}
+        self.assertEqual(labels, {"video": "видео", "audio": "аудио",
+                                  "image": "изображение"})
+        samples = {row["title"]: row["media_label"]
+                   for row in repo.library_preview(self.conn)["samples"]}
+        self.assertEqual(samples, labels, "превью медиатеки подписывает тип иначе")
+
     def test_title_is_case_insensitive(self):
         self._seed()
         # Русская локаль без учёта регистра: «альфа» < «Бета» < «Гамма».

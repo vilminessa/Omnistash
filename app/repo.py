@@ -38,6 +38,14 @@ STATUS_LABELS = {
 KIND_LABELS = {"uploads": "загрузки канала", "remote": "плейлист",
                "local": "подборка", "mix": "микс"}
 
+# Подпись типа дорожки для колонки «Тип»: картинка - не видео.
+MEDIA_LABELS = {"video": "видео", "audio": "аудио", "image": "изображение"}
+
+
+def media_label(media_kind: str | None) -> str:
+    """Подпись типа дорожки (audio/video/image); неизвестный тип - видео."""
+    return MEDIA_LABELS.get(str(media_kind or ""), "видео")
+
 
 def _media_kind_value(data: dict) -> str | None:
     """Тип строки для записи из площадки: 'audio' или None.
@@ -584,8 +592,7 @@ def library_preview(conn: sqlite3.Connection, spec=None) -> dict:
              LIMIT ?""", [*args, LIBRARY_SAMPLE_LIMIT])]
     for row in samples:
         row["status_label"] = STATUS_LABELS.get(row["status"], row["status"])
-        row["media_label"] = ("аудио" if row.get("media_kind") == "audio"
-                              else "видео")
+        row["media_label"] = media_label(row.get("media_kind"))
     return {
         "total": int(conn.execute(
             f"SELECT COUNT(*) n FROM videos v {where}", args).fetchone()["n"]),
@@ -1703,8 +1710,7 @@ def list_videos(conn: sqlite3.Connection, *, scope: dict | None = None,
         row["status_label"] = STATUS_LABELS.get(row["status"], row["status"])
         # Подпись типа дорожки для колонки «Тип» (E0): окно рисует её
         # прямо из строки выборки, без ветвления по media_kind.
-        row["media_label"] = ("аудио" if row.get("media_kind") == "audio"
-                              else "видео")
+        row["media_label"] = media_label(row.get("media_kind"))
 
     # Теги страницы одним запросом (PH4: колонка сетки «Теги»).
     ids = [row["id"] for row in rows]

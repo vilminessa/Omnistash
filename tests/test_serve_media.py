@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from app import audio as audio_mod
 from app import i18n, repo
 from app.http import audit as serve_audit
 from app.http import media as serve_media
@@ -614,6 +615,16 @@ class TestMediaHelpers(unittest.TestCase):
         self.assertEqual(serve_media.mime_for("a.xyz", serve_media.MEDIA_MIME, "?"), "?",
                          "неизвестный тип отдаётся как есть - плеер сам скажет")
 
+    def test_thumb_mime_covers_cover_types(self):
+        """Обложка из тега отдаётся /thumb своим типом: gif/bmp - не octet-stream."""
+        for mime, ext in audio_mod.COVER_MIME_EXT.items():
+            self.assertEqual(serve_media.THUMB_MIME.get(ext), mime,
+                             f"{mime}: THUMB_MIME не знает {ext}")
+        self.assertEqual(serve_media.mime_for("cover.gif", serve_media.THUMB_MIME, "?"),
+                         "image/gif")
+        self.assertEqual(serve_media.mime_for("cover.bmp", serve_media.THUMB_MIME, "?"),
+                         "image/bmp")
+
     def test_byte_route_maps_ids(self):
         self.assertEqual(serve_http.byte_route("/media/12"), ("media", "12"))
         self.assertEqual(serve_http.byte_route("/thumb/7"), ("thumb", "7"))
@@ -627,7 +638,8 @@ class TestMediaHelpers(unittest.TestCase):
         for key in ("http.thumb_missing", "http.file_missing", "http.subs_missing",
                     "http.subs_format", "http.range", "http.hls_codec",
                     "http.hls_encoder", "http.hls_no_ffmpeg", "http.hls_probe_failed",
-                    "http.hls_failed", "http.hls_busy", "http.hls_segment"):
+                    "http.hls_failed", "http.hls_busy", "http.hls_segment",
+                    "http.hls_image"):
             self.assertTrue(i18n.has(key), f"{key} нет в словаре")
             self.assertTrue(i18n.t(key, "ru"), f"{key} без русской подписи")
             en = i18n.t(key, "en")

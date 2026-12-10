@@ -72,6 +72,21 @@ const String kTreePlaylistIcon = '☰';
 const String kTreeCollectionIcon = '📁';
 const String kTreeLibraryIcon = '📚';
 
+/// Полоса медиатек над списком - быстрый переход в область медиатеки.
+/// Канон этой ревизии её не рисует (медиатеки в браузере - только узлы
+/// дерева), поэтому подписи полосы клиентские и названы в таблицах
+/// mirror-стража. «Все» снимает фильтр медиатеки (область пула), чипс
+/// медиатеки открывает её scope - тот же `state.scope`, что у дерева,
+/// поэтому полоса и дерево не расходятся.
+const String kChipsAria = 'Медиатеки';
+const String kChipsAll = 'Все';
+
+/// Непрочитанный список медиатек называет источник и не притворяется пустым
+/// (§8); отказ сервера печатается его текстом после префикса.
+const String kLibrariesUnread =
+    'медиатеки не прочитаны - жду ответа сервера (libraries_list)';
+const String kLibrariesRefusedPrefix = 'медиатеки не прочитаны: ';
+
 /// Непрочитанное дерево называет источник и не притворяется пустыми группами
 /// (§8: молчание не читается ответом).
 const String kTreeUnread =
@@ -369,6 +384,112 @@ class LibraryTree extends StatelessWidget {
       child: SingleChildScrollView(
         padding: EdgeInsets.all(kMetrics.s2),
         child: body,
+      ),
+    );
+  }
+}
+
+/// Полоса медиатек: «Все» и по чипсу на медиатеку из `libraries_list`.
+///
+/// Счётчик чипса - `total` строки (тот же COUNT фильтра, что отдаёт
+/// libraries_list); ошибка фильтра медиатеки названа подсказкой, как у узла
+/// дерева. Выбранный чипс - текущая область списка ([scope]): выбор в дереве
+/// подсвечивает чипс, выбор чипса подсвечивает узел дерева.
+class LibraryChips extends StatelessWidget {
+  const LibraryChips({
+    super.key,
+    required this.libraries,
+    required this.unread,
+    required this.scope,
+    required this.onScope,
+  });
+
+  /// Строки `libraries_list` (id, name, total, filter) или null - ответ ещё
+  /// не прочитан (или отказ назван в [unread]).
+  final List<Map<String, Object?>>? libraries;
+
+  /// Причина отказа чтения `libraries_list` (текст сервера или названная
+  /// причина); null - отказа нет, список ещё в пути.
+  final String? unread;
+
+  /// Текущая область списка - активный чипс.
+  final Map<String, Object?> scope;
+
+  final ValueChanged<Map<String, Object?>> onScope;
+
+  Widget _chip(
+    BuildContext context, {
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    String? error,
+  }) {
+    final String themeId = themeIdOf(context);
+    Widget chip = ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      // Та же роль выбранного, что у узла дерева: полоса и дерево
+      // подсвечивают одну область одним цветом темы.
+      selectedColor: roleColor(themeId, 'selected'),
+      onSelected: (_) => onTap(),
+      visualDensity: VisualDensity.compact,
+    );
+    if (error != null && error.isNotEmpty) {
+      chip = Tooltip(message: error, child: chip);
+    }
+    return chip;
+  }
+
+  /// Подпись чипса: имя и счётчик строк; счётчика нет - только имя (ноль не
+  /// выдумывается, §8).
+  String _labelOf(Map<String, Object?> lib) {
+    final String name = _name(lib['name']);
+    final int? total = _int(lib['total']);
+    return total == null ? name : '$name · $total';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final List<Map<String, Object?>>? items = libraries;
+    final String? reason = unread;
+    return Semantics(
+      container: true,
+      label: kChipsAria,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+            horizontal: kMetrics.s4, vertical: kMetrics.s1),
+        child: Wrap(
+          spacing: kMetrics.s2,
+          runSpacing: kMetrics.s2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            _chip(context,
+                label: kChipsAll,
+                selected: scope['type'] == 'pool',
+                onTap: () => onScope(scopeOf('pool'))),
+            if (items != null)
+              for (final Map<String, Object?> lib in items)
+                _chip(context,
+                    label: _labelOf(lib),
+                    selected: scope['type'] == 'library' &&
+                        _int(lib['id']) != null &&
+                        _int(lib['id']) == _int(scope['id']),
+                    onTap: () => onScope(scopeOf('library', lib['id'])),
+                    error: lib['error'] is String
+                        ? lib['error'] as String
+                        : null)
+            else
+              Text(
+                  reason == null
+                      ? kLibrariesUnread
+                      : '$kLibrariesRefusedPrefix$reason',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                      color: reason == null
+                          ? theme.colorScheme.onSurfaceVariant
+                          : theme.colorScheme.error)),
+          ],
+        ),
       ),
     );
   }

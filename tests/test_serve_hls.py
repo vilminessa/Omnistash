@@ -311,6 +311,26 @@ class HlsCase(GuiCase):
                       "отказ не называет, какой энкодер нужен")
         self.assertEqual(self.builds, [], "ffmpeg запущен без энкодера")
 
+    def test_image_row_is_refused_without_ffmpeg(self):
+        """Картинка - не видео: HLS не строится даже с включённым перекодированием."""
+        vid = self.video("hls-image", "фото")
+        self.track(vid, name="photo.jpg", data=b"\xff\xd8\xff" + b"jpeg" * 100)
+        self.assertEqual(repo.set_media_kind(self.conn, vid, "image"), 1)
+        self.kinds = {"video": "mjpeg", "audio": None}
+        self.api.save_setting({"key": "serve_hls_transcode", "value": True})
+        for name in (serve_hls.PLAYLIST_NAME, "seg0.ts"):
+            status, _, body = self.get(f"/hls/{vid}/{name}",
+                                       token=self.viewer.value)
+            self.assertEqual(status, 400, f"{name}: {self.problem(body)}")
+            payload = self.problem(body)
+            self.assertEqual(payload.get("code"), "hls")
+            self.assertIn(i18n.t("http.hls_image", "ru"), payload.get("error", ""),
+                          f"{name}: отказ не говорит, что изображение не играет")
+        self.assertEqual(self.builds, [], "ffmpeg запущен для картинки")
+        self.assertEqual(self.probes, [], "проба запущена для картинки")
+        self.assertEqual(self.server._viewers.count(), 0,
+                         "отказ по картинке занял место зрителя")
+
     def test_missing_tools_are_named_not_silent(self):
         vid = self.video("hls-notools", "дорожка")
         self.track(vid)

@@ -383,6 +383,8 @@ _TEXTS: dict = {
                       "en": "remux of this video is already running - wait"},
     "http.hls_segment": {"ru": "плейлист или сегмент не найдены в кеше",
                          "en": "playlist or segment not found in the cache"},
+    "http.hls_image": {"ru": "изображение не воспроизводится через HLS - это не видео",
+                       "en": "an image does not play over HLS - it is not a video"},
     # Страница воспроизведения клиента (S4) и её подписи: отказ называет
     # состояние строки, а не пустой плеер.
     "http.watch_missing": {"ru": "страница воспроизведения не собрана "

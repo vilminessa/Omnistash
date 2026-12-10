@@ -1702,7 +1702,7 @@ test` - 272 проверки, All tests passed (peak 2222 MB под потолк
   непрочитанным), живой список папок один для `collections_list`, дерева и
   `collection_*`; отказ папки - текстом; проводка записана в
   `collectionRequests` и `scopeRequests`.
-- `test/library_tree_test.dart` - 14 проверок: группы и счётчики, непрочитанное
+- `test/library_tree_test.dart` - 24 проверки (14 W6 + 10 Б6b ниже): группы и счётчики, непрочитанное
   названо, пустые группы каноном, поле группы непрочитано, выбор
   канала/медиатеки меняет scope, панель папки с N, создание, переименование,
   удаление (диалог с N, «Принять» до галки неактивна, область возвращается в
@@ -1714,7 +1714,7 @@ test` - 272 проверки, All tests passed (peak 2222 MB под потолк
   против `app/api/library.py`, подпись права и `scope` в каждом запросе
   списка, непрочитанное не пустое, тексты против app.js/index.html); файл в
   `PRODUCTION_FILES`.
-- `tests/test_flutter_mirror.py` - 8 guard-тестов дерева (паритет и tamper:
+- `tests/test_flutter_mirror.py` - 13 guard-тестов дерева (8 W6 + 5 Б6b; паритет и tamper:
   сдвинутая область, сменённое право, непрочитанное как «нет каналов»,
   выдуманное поле узла, тело create, потерянный scope, edit без add).
 
@@ -1722,3 +1722,45 @@ test` - 272 проверки, All tests passed (peak 2222 MB под потолк
 tests passed (peak 2336 MB под потолком 4096 через `tools/run_capped.py`);
 `python tools/check_flutter_mirror.py` - exit 0; `python -m unittest
 tests.test_flutter_mirror` - Ran 276, OK.
+
+**Б6b - медиатеки в Flutter-библиотеке (scope, полоса, пустая, отказы):**
+
+- `lib/library_view.dart` - область медиатеки уходила во все три запроса
+  списка уже с W6 (`_loadFirst`, `_loadMore`, `_reloadLoadedPages` шлют
+  `'scope': _scope`; mirror-страж сверяет каждый) - Б6b довёл полосу и
+  честные подписи:
+  - полоса `LibraryChips` под деревом: «Все» (область пула) и чипс каждой
+    медиатеки из `libraries_list` (app/api/libraries.py) со счётчиком
+    `total`; выбранный чипс - текущая область `_scope`, одна с деревом
+    (выбор в дереве подсвечивает чипс и наоборот);
+  - список медиатек перечитывается, когда меняется снимок `tree.libraries`
+    из poll (подпись id/name/count/error): полоса не показывает старый ответ;
+  - пустая медиатека (scope library, строк нет, отказа нет) называет
+    «ничего не подходит» и фильтр строкой `поле оператор [значения]` через
+    «И»; пустой фильтр назван («показывает все строки»). Редактор фильтра -
+    следующий этап, человеческие подписи не выдумываются;
+  - непрочитанный `libraries_list` (отказ сервера, ответ без поля) назван
+    текстом в полосе; отказ `list_videos` - прежней полосой «Отказ: …».
+- `lib/library_tree.dart` - `LibraryChips` и клиентские подписи полосы
+  (`kChipsAria`, `kChipsAll`, `kLibrariesUnread`, `kLibrariesRefusedPrefix`):
+  канон этой ревизии полосу не рисует, страж держит их список.
+- `test/fake_facade.dart` - `libraries_list` в форме домена: строки из
+  `libraries` (или узлы `tree.libraries`, `count` -> `total`), отказ
+  `librariesRefusal`, ответ без поля - `librariesUnread`.
+- `test/library_tree_test.dart` - 24 проверки (прежние 14 + 10 полосы):
+  чипсы со счётчиками, выбор чипса шлёт scope и подсвечивает дерево, выбор
+  дерева подсвечивает чипс, «Все» возвращает пул, пустая медиатека с
+  фильтром, пустой фильтр, отказ `libraries_list`, ответ без поля, отказ
+  `list_videos` в медиатеке, догрузка и перечитывание шлют scope медиатеки.
+- `tools/check_flutter_mirror.py` - `tree_problems`: полоса построена и
+  читает `libraries_list` (цель под правом read), отказ передан в чипсы,
+  чипсы ведёт та же `_selectScope`, пустая медиатека называет подпись и
+  фильтр; подписи полосы - в `TREE_CLIENT_ONLY`.
+- `tests/test_flutter_mirror.py` - 13 guard-тестов дерева (+5 Б6b: потерян
+  scope в перечитывании, потеряна полоса, замолчанный отказ, безымянная
+  пустая медиатека).
+
+Меры шага: `flutter analyze` - No issues found; `flutter test` - 297
+проверок, All tests passed (peak 2151 MB под потолком 4096 через
+`tools/run_capped.py`); `python tools/check_flutter_mirror.py` - exit 0;
+`python -m unittest tests.test_flutter_mirror` - Ran 280, OK.

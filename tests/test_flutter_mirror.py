@@ -576,6 +576,36 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertTrue(any("collection_edit" in line and "add" in line
                             for line in problems), problems)
 
+    def test_tree_reload_scope_lost_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "{'scope': _scope, 'offset': offset,",
+                        "{'offset': offset,")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("_reloadLoadedPages" in line and "scope" in line
+                            for line in problems), problems)
+
+    def test_tree_chips_lost_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "LibraryChips(", "SizedBox(")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("LibraryChips" in line for line in problems),
+                        problems)
+
+    def test_tree_chips_unread_silenced_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "unread: _librariesError,", "unread: null,")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("непрочитанное" in line for line in problems),
+                        problems)
+
+    def test_tree_empty_library_unnamed_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "Text(kLibraryEmptyText,",
+                        "Text('',")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("kLibraryEmptyText" in line for line in problems),
+                        problems)
+
     def test_column_label_drift_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
         broken = view.replace("(label: 'Название', col: 'title', gate: '')",

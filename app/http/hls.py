@@ -325,6 +325,12 @@ def serve(handler, video_id: str, rest: str) -> None:
         handler.respond_problem(404, reason or handler.text("http.file_missing"),
                                 "missing", target=video_id, route="hls")
         return
+    if row.get("media_kind") == "image":
+        # Картинка - не видео: HLS из стоп-кадра был бы «воспроизведением»
+        # фотографии. Отказ до пробы и ffmpeg (и до занятия места зрителя).
+        handler.respond_problem(400, handler.text("http.hls_image"), "hls",
+                                target=video_id, route="hls")
+        return
     try:
         name, error = handler.hls_builder.ready(handler.api, key, row,
                                                 handler.settings())
@@ -360,11 +366,16 @@ def serve(handler, video_id: str, rest: str) -> None:
 
 
 def _media_row(conn, video_id: int) -> tuple[dict | None, str]:
-    """Файл дорожки строки (video kind) + честная причина пропажи."""
+    """Файл дорожки строки (video kind) + честная причина пропажи.
+
+    media_kind едет в строке: картинка хранит байты ролью kind='video', но
+    HLS из неё не строится - маршрут отказывает по типу до ffmpeg.
+    """
     row = conn.execute(
-        """SELECT id, path, size, hash, mtime, missing FROM files
-            WHERE video_id=? AND kind='video' AND missing=0
-            ORDER BY id LIMIT 1""", (video_id,)).fetchone()
+        """SELECT f.id, f.path, f.size, f.hash, f.mtime, f.missing, v.media_kind
+             FROM files f JOIN videos v ON v.id=f.video_id
+            WHERE f.video_id=? AND f.kind='video' AND f.missing=0
+            ORDER BY f.id LIMIT 1""", (video_id,)).fetchone()
     if not row:
         known = conn.execute(
             "SELECT COUNT(*) n FROM files WHERE video_id=? AND kind='video'",
