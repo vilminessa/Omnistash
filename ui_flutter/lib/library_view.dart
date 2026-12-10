@@ -57,15 +57,20 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'access.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart';
 import 'grid_cells.dart';
+import 'media_access.dart';
+import 'native.dart';
 import 'player.dart';
+import 'player_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
 import 'video_card.dart';
@@ -124,6 +129,8 @@ class LibraryHome extends StatefulWidget {
     required this.facade,
     this.settings = const <String, Object?>{},
     this.opener,
+    this.media,
+    this.engineFactory,
   });
 
   final Facade facade;
@@ -133,9 +140,18 @@ class LibraryHome extends StatefulWidget {
   /// и сохранённый порядок (`sort_col`, `sort_dir`).
   final Map<String, Object?> settings;
 
-  /// Открытие адресов (страница плеера `/watch/<id>`, адрес площадки). По
-  /// умолчанию - системный браузер; тест подменяет его и сверяет URL.
+  /// Открыватель адресов и нативных целей окна (W6): страница плеера
+  /// `/watch/<id>` и адрес площадки - системный браузер; папка, файл и
+  /// журнал - нативные цели (native.dart). По умолчанию - `BrowserOpener`
+  /// (он же `NativeOpener`); тест подменяет его и сверяет точный URL/путь.
   final UrlOpener? opener;
+
+  /// Байтовые маршруты сервера для экрана плеера (медиа, субтитры, обложки,
+  /// HLS), ключ и пин. `null` - плеер назовёт отказ, а не откроет пустоту.
+  final MediaAccess? media;
+
+  /// Фабрика движка плеера; `null` - нативный mpv. Тест подменяет её фейком.
+  final PlayerEngineFactory? engineFactory;
 
   @override
   State<LibraryHome> createState() => _LibraryHomeState();
@@ -156,8 +172,9 @@ class _LibraryHomeState extends State<LibraryHome> {
   bool _loading = true;
   Timer? _poll;
 
-  /// Права ключа (GET /whoami): цель «Открыть» подписывается до перехода,
-  /// отсутствие `watch` называется текстом, а не молча уходит в 403.
+  /// Права ключа (GET /whoami): плееру нужен `read` (путь файла читает
+  /// `get_video`), отсутствие права называется текстом до вызова, а не
+  /// молча уходит в 403.
   Access? _access;
 
   /// Хранилища для панели выделения: тот же `storages_list` под `read`,
@@ -899,7 +916,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       _cardOpen = true;
       _openRowId = id;
     });
-    await showDialog<void>(
+    final VideoCardOutcome? outcome = await showDialog<VideoCardOutcome>(
       context: context,
       // Затемнение под карточкой - --veil темы из реестра; барьер гасит
       // список (эквивалент overlay + aria-modal в ui_src/index.html).
@@ -933,6 +950,12 @@ class _LibraryHomeState extends State<LibraryHome> {
       _cardOpen = false;
       _openRowId = null;
     });
+    if (outcome == VideoCardOutcome.play) {
+      // Карточка закрыта (её pop случился выше), маршрут плеера - отдельный:
+      // вкладывать его в диалог нельзя (§3.8).
+      await _openPlayer(id);
+      if (!mounted) return;
+    }
     // Возврат фокуса на инициатора (ui_src/app.js: dialogLeave): в браузере
     // возврат происходит, когда оверлей скрыт (MutationObserver по hidden),
     // поэтому и здесь он после кадра, когда маршрут диалога снят - немедленный
@@ -951,24 +974,64 @@ class _LibraryHomeState extends State<LibraryHome> {
     });
   }
 
-  /// Двойной клик/Ctrl+Enter: страница сервера `/watch/<id>` в системном
-  /// браузере. Право `watch` подписывается до перехода (тот же
-  /// `routeReason("media")` в ui_src/app.js:3443), отказ называется.
-  /// Системный плеер по файлу на диске (`open_file`) - нативная цель окна
-  /// (app/http/scopes.py: NATIVE), Flutter-окно поверх HTTP её не вызывает.
+  /// Двойной клик/Ctrl+Enter и play плитки: встроенный плеер Choreia
+  /// полноэкранным маршрутом (`player_screen.dart`). Право `read` подписано до
+  /// чтения строки, `watch` плеер подписывает до байтов сам; страница сервера
+  /// `/watch/<id>` остаётся запасным выходом внутри плеера («Открыть в
+  /// браузере»).
   Future<void> _play(int id) async {
     final access = _access;
     if (access == null) {
       setState(() => _notice = 'права не прочитаны: плеер не открывается');
       return;
     }
-    if (!access.has('watch')) {
-      setState(() => _notice = access.denial('watch'));
+    if (!access.has('read')) {
+      setState(() => _notice = access.denial('read'));
       return;
     }
-    final url = widget.facade.watchUrl(id);
-    final failure = await (widget.opener ?? const BrowserOpener()).open(url);
-    setState(() => _notice = failure ?? 'плеер открыт: $url');
+    await _openPlayer(id);
+  }
+
+  /// Полноэкранный маршрут плеера: список остаётся под ним, права и адреса
+  /// байтов передаются снимком этого экрана. Карточка, попросившая плеер,
+  /// уже закрыта ([VideoCardOutcome.play] возвращается после её pop).
+  Future<void> _openPlayer(int id) async {
+    final access = _access;
+    final media = widget.media;
+    if (access == null) {
+      setState(() => _notice = 'права не прочитаны: плеер не открывается');
+      return;
+    }
+    if (media == null) {
+      setState(() => _notice = 'адрес медиа не назван: плеер не открывается '
+          '(фасад не умеет отдавать /media)');
+      return;
+    }
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      settings: const RouteSettings(name: 'player'),
+      builder: (BuildContext context) => PlayerScreen(
+        videoId: id,
+        facade: widget.facade,
+        media: media,
+        access: access,
+        opener: widget.opener ?? const BrowserOpener(),
+        engineFactory: widget.engineFactory,
+      ),
+    ));
+  }
+
+  /// «Файл журнала» - нативная цель `open_log` (канон `#log-open`,
+  /// ui_src/index.html:499): окно само открывает omnistash.log ассоциацией
+  /// Windows (native.dart). Успех называет путь - канон печатает
+  /// `«Журнал: <path>»` из ответа цели (ui_src/app.js:7363); отказ (журнала
+  /// нет, процесс не запустился) называется в полосе ответа, а не глотается.
+  Future<void> _openLog() async {
+    final LogOpen result =
+        await (widget.opener ?? const BrowserOpener()).openLog();
+    if (!mounted) return;
+    setState(() => _notice =
+        result.failure ?? 'Журнал: ${result.path ?? 'путь не назван'}');
   }
 
   Widget _buildRow(BuildContext context, int index, double availableWidth) {
@@ -1158,163 +1221,267 @@ class _LibraryHomeState extends State<LibraryHome> {
     final more = _rows.length < _total;
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
-      body: Column(
-        children: [
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
-            child: Row(
-              children: [
-                Text('Библиотека', style: theme.textTheme.headlineSmall),
-                const Spacer(),
-                // Цифры табличные (эквивалент --nums из :root): счётчик не
-                // «пляшет» при смене порядка и при выборе строк.
-                Semantics(
-                  label: 'строк в индексе: $_total',
-                  child: Text('${_rows.length} из $_total',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ])),
+      body: _LibraryBody(
+        children: <Widget>[
+          SingleChildScrollView(
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
+                  child: Row(
+                    children: [
+                      Text('Библиотека', style: theme.textTheme.headlineSmall),
+                      const Spacer(),
+                      // Цифры табличные (эквивалент --nums из :root): счётчик не
+                      // «пляшет» при смене порядка и при выборе строк.
+                      Semantics(
+                        label: 'строк в индексе: $_total',
+                        child: Text('${_rows.length} из $_total',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ])),
+                      ),
+                    ],
+                  ),
+                ),
+                // Ряд вида библиотеки канона (`#view-toggle` и `#size-toggle`,
+                // ui_src/index.html:109-124): в DOM он стоит перед панелью
+                // мультивыбора (109 < 173) - здесь тем же порядком. Активная цель
+                // - та, что соответствует настройке (`applyViewState`
+                // app.js:2974-2985), ряд размера скрыт в списке (`hidden = !grid`
+                // app.js:2979 - скрытый контрол не в Tab-обходе). Форма названа
+                // расхождением: канонный toolbar (`display:flex`, контролы
+                // `flex:0 0 auto`, app.css:595-606) не переносится - окно канона
+                // держит минимальную ширину 940, при которой ряд умещается; Flutter
+                // окно такой гарантии не имеет (тестовое 800 px), поэтому ряд
+                // переносится `Wrap` с тем же зазором --s-3, что toolbar.
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+                  child: Wrap(
+                    spacing: kMetrics.s3,
+                    runSpacing: kMetrics.s3,
+                    children: [
+                      viewToggle(context, _viewMode, (String mode) => _setViewMode(mode)),
+                      sizeToggle(context, _tileSize, _viewMode == 'grid',
+                          (String size) => _setTileSize(size)),
+                    ],
+                  ),
+                ),
+                // Панель мультивыбора канона (`sel-bar` index.html:173): в DOM она
+                // стоит перед шапкой колонок (173 < 218) - здесь тем же порядком,
+                // появляется только при nonzero выборе. Узлы целей регистрируются
+                // в канонном DOM-порядке (селект хранилища первым, затем цели):
+                // возврат фокуса после диалога ведёт обход на инициатора (§3.8,
+                // dialogLeave app.js:4810).
+                if (_selected.isNotEmpty)
+                  SelectionBar(
+                    count: _selected.length,
+                    storages: _storages,
+                    storageId: _storageId,
+                    nodes: <String, FocusNode>{
+                      'storage': _barNode('storage'),
+                      'mark': _barNode('mark'),
+                      'bulk': _barNode('bulk'),
+                      'download': _barNode('download'),
+                      'clear': _barNode('clear'),
+                    },
+                    onStorage: (String? id) => setState(() => _storageId = id ?? _storageId),
+                    onMark: () => _openMark(_barNode('mark')),
+                    onBulk: () => _openBulk(_barNode('bulk')),
+                    onDownload: _downloadSelected,
+                    onClear: _clearSelection,
+                  ),
+                if (_error != null)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
+                    child: Text('Отказ: $_error',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error)),
+                  ),
+                if (_persistError != null)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
+                    child: Text(_persistError!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error)),
+                  ),
+                if (_thumbError != null)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
+                    child: Text(_thumbError!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error)),
+                  ),
+              ],
+            ),
+          ),
+          Column(
+            children: <Widget>[
+              // Шапка колонок рисуется только в списке: тот же канон
+              // `$("grid-head").hidden = grid` (app.js:2974-2985) - в режиме
+              // плитки колонок нет, шапка не имеет смысла.
+              if (_viewMode != 'grid')
+                LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) =>
+                      _buildHeader(context, constraints.maxWidth),
+                ),
+              Expanded(
+                child: _loading
+                    ? Center(child: Text('загрузка списка…', style: theme.textTheme.bodySmall))
+                    : LayoutBuilder(
+                        builder: (BuildContext context, BoxConstraints constraints) {
+                          if (_viewMode == 'grid') {
+                            return _buildTiles(context, constraints.maxWidth);
+                          }
+                          return ListView.builder(
+                            itemCount: _rows.length + (more ? 1 : 0),
+                            itemExtent: rowHeight(fontPxOf(context)),
+                            itemBuilder: (BuildContext context, int index) {
+                              if (index >= _rows.length) return _moreCell(context);
+                              // Ширина доступной строке - ширина списка: breakpoint
+                              // узкого экрана канона (`max-width: 900px`) сверяется
+                              // по ней, а не по ширине окна (расхождение формы
+                              // названо в grid_cells.dart).
+                              return _buildRow(context, index, constraints.maxWidth);
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+          SingleChildScrollView(
+            child: Column(
+              children: <Widget>[
+                // Живый регион: эквивалент aria-live у панели журнала - статус
+                // меняется без фокуса и должен быть объявлен AT. Регион отдельным
+                // узлом (`container`), а подпись внутри исключена из семантики,
+                // иначе AT передаёт одно и то же дважды.
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
+                  child: Semantics(
+                    liveRegion: true,
+                    container: true,
+                    label: _notice == null
+                        ? 'ответ действия не назван'
+                        : 'ответ действия: $_notice',
+                    child: Semantics(
+                      excludeSemantics: true,
+                      child: Text(_notice ?? 'действий пока не было',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: _notice == null
+                                  ? theme.colorScheme.onSurfaceVariant
+                                  : theme.colorScheme.error)),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Semantics(
+                          liveRegion: true,
+                          container: true,
+                          label: 'состояние: $_journal',
+                          child: Semantics(
+                            excludeSemantics: true,
+                            child: Text(_journal, style: theme.textTheme.bodySmall),
+                          ),
+                        ),
+                      ),
+                      // Нативная цель open_log канона (#log-open, index.html:499):
+                      // файл журнала открывает само окно (native.dart), отказ
+                      // называется полосой ответа выше.
+                      Tooltip(
+                        message: 'Открыть omnistash.log в ассоциированной программе',
+                        child: TextButton(
+                          onPressed: _openLog,
+                          child: const Text('Файл журнала'),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
-            ),
-          ),
-          // Ряд вида библиотеки канона (`#view-toggle` и `#size-toggle`,
-          // ui_src/index.html:109-124): в DOM он стоит перед панелью
-          // мультивыбора (109 < 173) - здесь тем же порядком. Активная цель
-          // - та, что соответствует настройке (`applyViewState`
-          // app.js:2974-2985), ряд размера скрыт в списке (`hidden = !grid`
-          // app.js:2979 - скрытый контрол не в Tab-обходе). Форма названа
-          // расхождением: канонный toolbar (`display:flex`, контролы
-          // `flex:0 0 auto`, app.css:595-606) не переносится - окно канона
-          // держит минимальную ширину 940, при которой ряд умещается; Flutter
-          // окно такой гарантии не имеет (тестовое 800 px), поэтому ряд
-          // переносится `Wrap` с тем же зазором --s-3, что toolbar.
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
-            child: Wrap(
-              spacing: kMetrics.s3,
-              runSpacing: kMetrics.s3,
-              children: [
-                viewToggle(context, _viewMode, (String mode) => _setViewMode(mode)),
-                sizeToggle(context, _tileSize, _viewMode == 'grid',
-                    (String size) => _setTileSize(size)),
-              ],
-            ),
-          ),
-          // Панель мультивыбора канона (`sel-bar` index.html:173): в DOM она
-          // стоит перед шапкой колонок (173 < 218) - здесь тем же порядком,
-          // появляется только при nonzero выборе. Узлы целей регистрируются
-          // в канонном DOM-порядке (селект хранилища первым, затем цели):
-          // возврат фокуса после диалога ведёт обход на инициатора (§3.8,
-          // dialogLeave app.js:4810).
-          if (_selected.isNotEmpty)
-            SelectionBar(
-              count: _selected.length,
-              storages: _storages,
-              storageId: _storageId,
-              nodes: <String, FocusNode>{
-                'storage': _barNode('storage'),
-                'mark': _barNode('mark'),
-                'bulk': _barNode('bulk'),
-                'download': _barNode('download'),
-                'clear': _barNode('clear'),
-              },
-              onStorage: (String? id) => setState(() => _storageId = id ?? _storageId),
-              onMark: () => _openMark(_barNode('mark')),
-              onBulk: () => _openBulk(_barNode('bulk')),
-              onDownload: _downloadSelected,
-              onClear: _clearSelection,
-            ),
-          // Шапка колонок рисуется только в списке: тот же канон
-          // `$("grid-head").hidden = grid` (app.js:2974-2985) - в режиме
-          // плитки колонок нет, шапка не имеет смысла.
-          if (_viewMode != 'grid')
-            LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints constraints) =>
-                  _buildHeader(context, constraints.maxWidth),
-            ),
-          if (_error != null)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
-              child: Text('Отказ: $_error',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error)),
-            ),
-          if (_persistError != null)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
-              child: Text(_persistError!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error)),
-            ),
-          if (_thumbError != null)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
-              child: Text(_thumbError!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error)),
-            ),
-          Expanded(
-            child: _loading
-                ? Center(child: Text('загрузка списка…', style: theme.textTheme.bodySmall))
-                : LayoutBuilder(
-                    builder: (BuildContext context, BoxConstraints constraints) {
-                      if (_viewMode == 'grid') {
-                        return _buildTiles(context, constraints.maxWidth);
-                      }
-                      return ListView.builder(
-                        itemCount: _rows.length + (more ? 1 : 0),
-                        itemExtent: rowHeight(fontPxOf(context)),
-                        itemBuilder: (BuildContext context, int index) {
-                          if (index >= _rows.length) return _moreCell(context);
-                          // Ширина доступной строке - ширина списка: breakpoint
-                          // узкого экрана канона (`max-width: 900px`) сверяется
-                          // по ней, а не по ширине окна (расхождение формы
-                          // названо в grid_cells.dart).
-                          return _buildRow(context, index, constraints.maxWidth);
-                        },
-                      );
-                    },
-                  ),
-          ),
-          // Живый регион: эквивалент aria-live у панели журнала - статус
-          // меняется без фокуса и должен быть объявлен AT. Регион отдельным
-          // узлом (`container`), а подпись внутри исключена из семантики,
-          // иначе AT передаёт одно и то же дважды.
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
-            child: Semantics(
-              liveRegion: true,
-              container: true,
-              label: _notice == null
-                  ? 'ответ действия не назван'
-                  : 'ответ действия: $_notice',
-              child: Semantics(
-                excludeSemantics: true,
-                child: Text(_notice ?? 'действий пока не было',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: _notice == null
-                            ? theme.colorScheme.onSurfaceVariant
-                            : theme.colorScheme.error)),
-              ),
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
-            child: Semantics(
-              liveRegion: true,
-              container: true,
-              label: 'состояние: $_journal',
-              child: Semantics(
-                excludeSemantics: true,
-                child: Text(_journal, style: theme.textTheme.bodySmall),
-              ),
             ),
           ),
         ],
       ),
     );
+  }
+}
+
+
+/// Минимальная высота списка строк: ниже неё список не сжимается - плитка
+/// с галкой и play-кнопкой остаётся видимой, а прокручивается шапка.
+const double kLibraryListMinHeight = 200;
+
+/// Страница библиотеки точной раскладки: шапка, список, подвал.
+///
+/// Column с Expanded сжимал список в ноль, когда шапка вырастала (панель
+/// целей, отказы) - факт прогона: список 9 px, семантика плитки помечалась
+/// hidden, и `find.bySemanticsLabel` её терял. Здесь шапка и подвал получают
+/// природную высоту, пока список держит [kLibraryListMinHeight]; когда окно
+/// ниже, шапка и подвал прокручиваются внутри своих SingleChildScrollView,
+/// а список сохраняет пол.
+class _LibraryBody extends MultiChildRenderObjectWidget {
+  const _LibraryBody({required super.children});
+
+  @override
+  _RenderLibraryBody createRenderObject(BuildContext context) =>
+      _RenderLibraryBody();
+
+  @override
+  void updateRenderObject(
+      BuildContext context, _RenderLibraryBody renderObject) {}
+}
+
+/// Раскладка _LibraryBody: дети идут сверху вниз, смещения - StackParentData
+/// (RenderStack уже ведёт обход, paint и hit-test детей по смещению).
+class _RenderLibraryBody extends RenderStack {
+  @override
+  void performLayout() {
+    assert(constraints.hasBoundedWidth && constraints.hasBoundedHeight,
+        'страница библиотеки живёт в ограниченном окне Scaffold');
+    final double width = constraints.maxWidth;
+    RenderBox? child = firstChild;
+    final RenderBox chrome = child!;
+    child = childAfter(chrome);
+    final RenderBox list = child!;
+    final RenderBox footer = childAfter(list)!;
+
+    // Подвал - природной высотой, но не выше окна: его собственный
+    // SingleChildScrollView прокрутит остаток.
+    footer.layout(
+      BoxConstraints(maxWidth: width, maxHeight: constraints.maxHeight),
+      parentUsesSize: true,
+    );
+    final double footerH = footer.size.height;
+
+    // Шапка - сначала природной высотой: SingleChildScrollView без границы
+    // высоты ужимается до содержимого.
+    chrome.layout(BoxConstraints(maxWidth: width), parentUsesSize: true);
+    double chromeH = chrome.size.height;
+
+    final double available = math.max(0.0, constraints.maxHeight - footerH);
+    if (available - chromeH < kLibraryListMinHeight) {
+      // Окно не вмещает шапку и пол списка: шапка получает остаток и
+      // прокручивается, список не теряет пол.
+      chromeH = math.max(0.0, available - kLibraryListMinHeight);
+      chrome.layout(BoxConstraints(maxWidth: width, maxHeight: chromeH),
+          parentUsesSize: true);
+      chromeH = chrome.size.height;
+    }
+    final double listH = math.max(0.0, available - chromeH);
+    list.layout(BoxConstraints.tightFor(width: width, height: listH),
+        parentUsesSize: true);
+
+    (chrome.parentData! as StackParentData).offset = Offset.zero;
+    (list.parentData! as StackParentData).offset = Offset(0, chromeH);
+    (footer.parentData! as StackParentData).offset = Offset(0, chromeH + listH);
+    size = constraints.biggest;
   }
 }
 

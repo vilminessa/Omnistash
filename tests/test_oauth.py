@@ -120,14 +120,21 @@ class TestLoopback(unittest.TestCase):
         self.assertTrue(server.done.wait(5))
         self.assertEqual(server.result.get("code"), "abc")
 
-    def test_loopback_state_mismatch_is_recorded(self):
+    def test_loopback_state_mismatch_is_ignored_not_fatal(self):
+        """Чужой state не обрывает ожидание: настоящий возврат ещё впереди."""
         server = self._server("our-state")
         urllib.request.urlopen(
             f"http://127.0.0.1:{server.server_port}/?code=abc&state=other",
             timeout=5).read()
-        self.assertTrue(server.done.wait(5))
-        self.assertTrue(server.result.get("state_mismatch"))
+        self.assertFalse(server.done.wait(0.1),
+                         "чужой state не должен завершать вход")
         self.assertNotIn("code", server.result)
+        # Правильный возврат после него принимается как обычно.
+        urllib.request.urlopen(
+            f"http://127.0.0.1:{server.server_port}/?code=abc&state=our-state",
+            timeout=5).read()
+        self.assertTrue(server.done.wait(5))
+        self.assertEqual(server.result.get("code"), "abc")
 
     def test_loopback_ignores_requests_without_code(self):
         server = self._server()
@@ -205,17 +212,28 @@ class TestRunFlow(ProfileCase):
         self.assertIn("отказал", result["error"])
         self.assertFalse(self.tokens_file().exists())
 
-    def test_flow_state_mismatch_rejects_flow(self):
+    def test_flow_ignores_wrong_state_and_waits_for_real_one(self):
+        """Возврат с чужим state не убивает вход: ждём настоящий redirect."""
+        sent = {"wrong": False}
+
         def opener(url: str) -> None:
             query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
             redirect = query["redirect_uri"][0]
-            urllib.request.urlopen(f"{redirect}?code=code-1&state=wrong-state",
-                                   timeout=5).read()
+            if not sent["wrong"]:
+                sent["wrong"] = True
+                urllib.request.urlopen(f"{redirect}?code=evil&state=wrong-state",
+                                       timeout=5).read()
+            urllib.request.urlopen(
+                f"{redirect}?code=code-1&state={query['state'][0]}",
+                timeout=5).read()
 
-        result = oauth.run_flow("cid", opener=opener, timeout=10)
-        self.assertFalse(result["ok"])
-        self.assertIn("не тот state", result["error"])
-        self.assertFalse(self.tokens_file().exists())
+        with mock.patch.object(oauth, "exchange_code",
+                               return_value={"refresh_token": "rt-1",
+                                             "access_token": "at",
+                                             "scope": "s"}):
+            result = oauth.run_flow("cid", opener=opener, timeout=10)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(oauth.load_tokens()["refresh_token"], "rt-1")
 
     def test_flow_exchange_failure_leaves_no_token(self):
         with mock.patch.object(oauth, "exchange_code",
@@ -313,6 +331,36 @@ class TestTokenEndpoints(ProfileCase):
 
     def test_access_token_none_when_not_signed_in(self):
         self.assertIsNone(oauth.access_token({"oauth_client_id": "cid"}))
+
+    def test_post_non_json_is_flow_error(self):
+        """Прокси/страница ошибки вместо JSON - FlowError, не трейс."""
+        with mock.patch("urllib.request.urlopen",
+                        return_value=io.BytesIO(b"<html>proxy</html>")):
+            with self.assertRaises(oauth.FlowError) as caught:
+                oauth._post("https://x", {})
+        self.assertEqual(caught.exception.kind, "network")
+        self.assertIn("не JSON", str(caught.exception))
+
+    def test_save_tokens_disk_failure_is_flow_error(self):
+        with mock.patch.object(oauth, "atomic_write",
+                               side_effect=OSError("диск недоступен")):
+            with self.assertRaises(oauth.FlowError) as caught:
+                oauth.save_tokens("rt", scope="s", client_id="cid")
+        self.assertIn("не удалось сохранить", str(caught.exception))
+
+    def test_flow_oserror_is_honest_not_raised(self):
+        def opener(url):
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            urllib.request.urlopen(
+                f"{query['redirect_uri'][0]}?code=code-1"
+                f"&state={query['state'][0]}", timeout=5).read()
+
+        with mock.patch.object(oauth, "exchange_code",
+                               side_effect=OSError("диск недоступен")):
+            result = oauth.run_flow("cid", opener=opener, timeout=10)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["kind"], "network")
+        self.assertIn("не завершён", result["error"])
 
 
 class TestStorageAndForget(ProfileCase):

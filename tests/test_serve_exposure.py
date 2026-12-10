@@ -249,13 +249,55 @@ class TestPairing(unittest.TestCase):
         self.assertEqual(self.pairing.state()["active"], 0)
         self.assertNotIn(shown["code"], "\n".join(self.notes))
 
-    def test_expired_code_names_that_no_code_is_active(self):
+    def test_expired_code_is_named_expired(self):
         shown = self.pairing.begin("viewer", minutes=0.2)
         self.pairing._codes[0]["expires"] = time.time() - 1
         got = self.pairing.consume(shown["code"], "127.0.0.1")
-        self.assertIn(i18n.t("http.pair_no_code", "ru"), got.get("error", ""),
-                      "истёкший код = кода уже нет: причина названа явно")
+        self.assertIn(i18n.t("http.pair_expired", "ru"), got.get("error", ""),
+                      "истёкший код назван «не принят» вместо «истёк»")
         self.assertEqual(got.get("code"), "pairing")
+
+    def test_expired_code_of_another_value_is_not_a_match(self):
+        """Истёкший код не срабатывает и не считается совпавшим."""
+        shown = self.pairing.begin("viewer", minutes=0.2)
+        self.pairing._codes[0]["expires"] = time.time() - 1
+        got = self.pairing.consume("000000" if shown["code"] != "000000" else "111111",
+                                   "127.0.0.1")
+        self.assertIn(i18n.t("http.pair_no_code", "ru"), got.get("error", ""),
+                      "истёкший код остался активным для чужого значения")
+
+    def test_begin_with_one_slot_replaces_the_code(self):
+        """max_codes=1: новый код снимает старый (срез [-0:] оставлял оба)."""
+        pairing = serve_pair.Pairing(self.store, max_codes=1)
+        first = pairing.begin("viewer")
+        second = pairing.begin("viewer")
+        self.assertEqual(pairing.state()["active"], 1,
+                         "при max_codes=1 в реестре осталось два кода")
+        self.assertEqual(pairing.consume(first["code"], "127.0.0.1").get("code"),
+                         "pairing", "снятый старый код всё ещё принимается")
+        self.assertTrue(pairing.consume(second["code"], "127.0.0.1").get("ok"),
+                        "новый код не принимается")
+
+    def test_concurrent_consume_issues_exactly_one_key(self):
+        """Один код под восемью потоками: право выдаётся ровно один раз."""
+        import threading
+        shown = self.pairing.begin("viewer")
+        results: list[dict] = []
+        barrier = threading.Barrier(8)
+
+        def worker():
+            barrier.wait()
+            results.append(self.pairing.consume(shown["code"], "127.0.0.1"))
+
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertEqual(sum(1 for result in results if result.get("ok")), 1,
+                         f"код принят больше одного раза: {results}")
+        self.assertEqual(len(self.store.list()), 1,
+                         "одним кодом выдано несколько ключей")
 
     def test_empty_code_is_named(self):
         self.pairing.begin("viewer")
@@ -487,6 +529,21 @@ class TestServePairing(ServeCase):
             server.start()
         self.assertIn(i18n.t("http.allowlist_required", "ru"), str(caught.exception))
         self.assertFalse(server.running, "отказ не должен числиться «поднят»")
+
+    def test_wildcard_mode_on_loopback_starts_without_allowlist(self):
+        """Без согласия wildcard слушает loopback - allowlist тут не нужен."""
+        server = self.extra_server(mode="wildcard", allow_text="", bind="127.0.0.1")
+        server.start()
+        self.assertTrue(server.running,
+                        "loopback-слушатель отказан из-за allowlist режима wildcard")
+
+    def test_expired_code_is_named_over_http(self):
+        code = self.shown_code()
+        self.pairing._codes[0]["expires"] = time.time() - 1
+        status, payload, _, _ = self.request("POST", "/pair", body=[{"code": code}])
+        self.assertEqual(status, 401)
+        self.assertIn(i18n.t("http.pair_expired", "ru"), payload.get("error", ""),
+                      "истёкший код назван «не принят» вместо «истёк»")
 
     def test_broken_allowlist_does_not_start(self):
         server = self.extra_server(mode="wildcard", allow_text="192.168.1.0/33",

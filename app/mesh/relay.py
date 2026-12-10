@@ -27,6 +27,7 @@ request_message - канон подписанного запроса (клиен
 
 from __future__ import annotations
 
+import sqlite3
 import time
 
 from .. import legal
@@ -39,22 +40,68 @@ MIB = 1024 * 1024
 # Окно подписи запроса /request: анти-replay. ts - секунды UNIX, окно
 # симметричное (часы запросчика могут отставать не меньше, чем спешить).
 WINDOW_SECONDS = 300
+# Сколько помним использованные nonce: два окна подписи - запрос старше
+# окна и так отвергается по ts, значит и nonce уже не нужен.
+NONCE_TTL_S = WINDOW_SECONDS * 2
+# Потолок отказов для requester="-": подпись таких запросов не доказана,
+# и неаутентифицированный поток не должен растить журнал без предела.
+DECLINED_ANON_LIMIT = 500
 # Префикс канона подписи: запрос, подписанный для другого маршрута, не
 # должен сойтись здесь, даже если поля совпали.
 REQUEST_PREFIX = "omnistash-relay-request-v1"
 MAX_REMOTE_ID = 128
+NONCE_MIN = 16
+NONCE_MAX = 64
 
 
-def request_message(remote_id: str, size: int, ts: int) -> bytes:
+def request_message(remote_id: str, size: int, ts: int, nonce: str) -> bytes:
     """Канон подписанного запроса /request: префикс и поля по строкам.
 
     Подписывается ровно эта строка, а не JSON: порядок ключей и пробелы
     в теле тогда не важны, а сервер собирает её из уже проверенных полей.
     remote_id не содержит пробельных символов (проверяется при приёме) -
-    иначе граница полей была бы неоднозначной.
+    иначе граница полей была бы неоднозначной. nonce (hex) делает каждый
+    запрос одноразовым: повтор той же подписи в окне отвергается.
     """
-    return (f"{REQUEST_PREFIX}\n{remote_id}\n{int(size)}\n{int(ts)}"
-            ).encode("utf-8")
+    return (f"{REQUEST_PREFIX}\n{remote_id}\n{int(size)}\n{int(ts)}\n"
+            f"{nonce}").encode("utf-8")
+
+
+def nonce_ok(nonce) -> bool:
+    """nonce запроса: hex-строка разумной длины (одноразовый маркер)."""
+    text = str(nonce or "")
+    return (NONCE_MIN <= len(text) <= NONCE_MAX
+            and all(ch in "0123456789abcdef" for ch in text))
+
+
+_NONCE_TABLE = """CREATE TABLE IF NOT EXISTS relay_nonces (
+    nonce TEXT PRIMARY KEY,
+    ts    TEXT NOT NULL)"""
+
+
+def prune_nonces(conn, *, now: float | None = None) -> int:
+    """Забыть nonce старше окна: реплей такого запроса режет проверка ts."""
+    now = time.time() if now is None else now
+    cutoff = _stamp(now - NONCE_TTL_S)
+    cur = conn.execute("DELETE FROM relay_nonces WHERE ts < ?", (cutoff,))
+    return int(cur.rowcount or 0)
+
+
+def remember_nonce(conn, nonce: str, *, now: float | None = None) -> bool:
+    """Отметить nonce использованным; False - он уже был (повтор запроса).
+
+    Хранилище - таблица relay_nonces в рабочей базе: она общая для потоков
+    сервера, переживает перезапуск и не требует отдельного файла. DDL
+    создаётся лениво: журналу relay_nonces не нужен, пока nonce не пришёл.
+    """
+    conn.execute(_NONCE_TABLE)
+    prune_nonces(conn, now=now)
+    try:
+        conn.execute("INSERT INTO relay_nonces (nonce, ts) VALUES (?, ?)",
+                     (str(nonce), _stamp(time.time() if now is None else now)))
+    except sqlite3.IntegrityError:
+        return False
+    return True
 
 
 
@@ -190,6 +237,8 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
         _record(conn, stamp=stamp, requester=requester or "-",
                 remote_id=remote_id, size=size, decision=decision,
                 reason=result["reason"])
+        if not requester:
+            _cap_anonymous(conn)
         if own_tx:
             conn.execute("COMMIT")
         return result
@@ -202,6 +251,23 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
         raise
 
 
+def _cap_anonymous(conn) -> None:
+    """Держать отказы requester="-" в пределе: поток без подписи не растит журнал.
+
+    Удаляются самые старые строки; выдачи и отказы доказанных ключей не
+    трогаются - их квота и история нужны для ответа на обращения.
+    """
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM relay_journal "
+        "WHERE requester='-' AND decision='declined'").fetchone()
+    extra = int(row["n"]) - DECLINED_ANON_LIMIT
+    if extra > 0:
+        conn.execute(
+            "DELETE FROM relay_journal WHERE id IN ("
+            "SELECT id FROM relay_journal WHERE requester='-' "
+            "AND decision='declined' ORDER BY id LIMIT ?)", (extra,))
+
+
 def decline(conn, *, requester: str, remote_id: str = "", size: int = 0,
             reason: str, now: float | None = None) -> None:
     """Записать отказ в журнал: факт, а не только решение admit.
@@ -210,15 +276,19 @@ def decline(conn, *, requester: str, remote_id: str = "", size: int = 0,
     по подписи или окну времени, либо человек снял relay-строку с
     очереди (relay_cancel). Журнал остаётся единственным источником
     ответа на «что я решил и почему», а declined не расходует квоту.
+    Ретеншн и потолок для "-" действуют и здесь: отказные пути
+    вызываются неаутентифицированным потоком.
     """
     now = time.time() if now is None else now
     try:
         size = max(0, int(size))
     except (TypeError, ValueError):
         size = 0
+    prune(conn, now=now)
     _record(conn, stamp=_stamp(now), requester=str(requester or "-"),
             remote_id=str(remote_id or ""), size=size,
             decision="declined", reason=str(reason or ""))
+    _cap_anonymous(conn)
 
 
 def accept(conn, *, requester: str, remote_id: str, size: int,
@@ -259,8 +329,11 @@ def cancel(conn, *, remote_id: str, requester: str | None = None,
     Очередь не помечает строки источником, поэтому relay-строка
     опознаётся парой «есть accepted в журнале» + «строка ещё queued»:
     скачанное, качающееся или поставленное в очередь вручную не
-    трогается - отказ называет причину. Статус возвращается в known
-    (файла локально нет), в журнал дописывается declined.
+    трогается - отказ называет причину. requester (если дан) сужает
+    поиск записи: у одной строки могло быть несколько просителей, и
+    отказ обязан относиться к названному, а не к последнему вообще.
+    Статус возвращается в known (файла локально нет), в журнал
+    дописывается declined.
     """
     from .. import repo
 
@@ -272,10 +345,17 @@ def cancel(conn, *, remote_id: str, requester: str | None = None,
         (remote_id,)).fetchone()
     if row is None:
         return {"ok": False, "reason": "строки нет в библиотеке"}
-    last = conn.execute(
-        "SELECT requester, size FROM relay_journal WHERE remote_id=? "
-        "AND decision='accepted' ORDER BY id DESC LIMIT 1",
-        (remote_id,)).fetchone()
+    if requester:
+        last = conn.execute(
+            "SELECT requester, size FROM relay_journal WHERE remote_id=? "
+            "AND decision='accepted' AND requester=? "
+            "ORDER BY id DESC LIMIT 1",
+            (remote_id, str(requester))).fetchone()
+    else:
+        last = conn.execute(
+            "SELECT requester, size FROM relay_journal WHERE remote_id=? "
+            "AND decision='accepted' ORDER BY id DESC LIMIT 1",
+            (remote_id,)).fetchone()
     if last is None:
         return {"ok": False, "reason": "relay-запроса по строке не было"}
     status = str(row["status"] or "")

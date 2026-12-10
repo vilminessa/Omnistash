@@ -27,6 +27,7 @@ import hashlib
 import socket
 import ssl
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .. import i18n
@@ -47,6 +48,15 @@ from .tokens import TokenStore, TokenStoreError
 MAX_BODY_BYTES = 1_000_000
 CHUNK = 256 * 1024
 HANDSHAKE_TIMEOUT = channel_mod.HANDSHAKE_TIMEOUT
+# Потолок одновременных соединений: поток на соединение не растёт без предела
+# (медленный чужак держит не accept-цикл, а один поток из пула).
+MAX_CONNECTIONS = 64
+# Срок одного чтения/записи в обработчике: медленный клиент не держит поток
+# вечно ни на заголовках, ни на теле, ни на отдаче байтов.
+REQUEST_TIMEOUT = 60.0
+# Общий срок чтения тела запроса: медленная отправка кусками не растягивает
+# его до бесконечности (срок считается от начала чтения тела).
+BODY_TIMEOUT = 30.0
 
 # Байтовые маршруты (§3): путь -> (маршрут, id). `/hls/<id>/<имя>` -
 # плейлист и сегменты из кеша (http.hls, S3).
@@ -104,24 +114,44 @@ def bind_address(value) -> str:
 
 
 def _san_hosts(bind: str) -> list:
-    """Имена сертификата для браузера: localhost + адрес привязки.
+    """Имена сертификата для браузера: localhost + адреса, по которым войдут.
 
     Браузер верифицирует SAN (CN больше не читается), поэтому SAN обязан
     содержать то, по которому человек открывает страницу. IP передаётся
     строкой: SAN строит channel._san_extension (тип IP там же).
+
+    Привязка на 0.0.0.0 («обычный порт») сама по себе не адрес для входа:
+    человек откроет страницу по адресу интерфейса (LAN/Tailscale), поэтому в
+    SAN идут все IPv4-адреса машины, а не только localhost (иначе браузер
+    отказал бы «сертификат не для этого адреса»).
     """
-    hosts = ["localhost"]
-    if bind and bind != "0.0.0.0":
+    hosts = ["localhost", "127.0.0.1"]
+    if bind == bind_rule.WILDCARD:
+        hosts.extend(bind_rule.read_addresses())
+    elif bind:
         hosts.append(bind)
-    return hosts
+    unique: list = []
+    for host in hosts:
+        if host and host not in unique:
+            unique.append(host)
+    return unique
 
 
 class _ServeServer(ThreadingHTTPServer):
-    """TCPServer без getfqdn + TLS на приёме (тот же обход, что mesh)."""
+    """TCPServer без getfqdn + TLS в рабочем потоке (тот же обход, что mesh)."""
 
     allow_reuse_address = True
     ctx: ssl.SSLContext | None = None
     log = staticmethod(lambda message: None)
+    limiter = None            # один лимит полосы на сервер (не на ответ)
+
+    def __init__(self, *args, max_connections: int = MAX_CONNECTIONS, **kwargs):
+        self.max_connections = int(max_connections or 0)
+        # Семафор на соединения: accept-цикл не создаёт поток сверх предела.
+        self.connection_slots = (
+            threading.BoundedSemaphore(self.max_connections)
+            if self.max_connections > 0 else None)
+        super().__init__(*args, **kwargs)
 
     def server_bind(self) -> None:
         if self.allow_reuse_address:
@@ -129,19 +159,48 @@ class _ServeServer(ThreadingHTTPServer):
         self.socket.bind(self.server_address)
         self.server_address = self.socket.getsockname()
 
-    def get_request(self):
-        sock, addr = super().get_request()
-        try:
-            sock.settimeout(HANDSHAKE_TIMEOUT)
-            tls = self.ctx.wrap_socket(sock, server_side=True)
-            tls.settimeout(None)      # раздача байтов - без лимита handshake
-            return tls, addr
-        except (OSError, ssl.SSLError):
+    def process_request(self, request, client_address) -> None:
+        """Принять соединение и запустить поток (без TLS - он в потоке).
+
+        Семафор берётся здесь, в accept-цикле: сверх предела соединение
+        отклоняется сразу, а не копит поток за потоком.
+        """
+        slots = self.connection_slots
+        if slots is not None and not slots.acquire(blocking=False):
+            self.log(f"HTTP-сервер: соединений уже {self.max_connections} - "
+                     f"отказ {client_address[0]}")
             try:
-                sock.close()
+                request.close()
             except OSError:
                 pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            if slots is not None:
+                slots.release()
             raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        """TLS-рукопожатие и весь запрос - в этом потоке, не в accept-цикле.
+
+        Раньше get_request делал wrap_socket прямо в цикле приёма: одно
+        медленное/чужое рукопожатие останавливало ВСЕ следующие соединения,
+        а после рукопожатия таймаут снимался. Теперь приём не ждёт TLS,
+        рукопожатие ограничено HANDSHAKE_TIMEOUT, а запрос - REQUEST_TIMEOUT.
+        """
+        conn = request
+        try:
+            request.settimeout(HANDSHAKE_TIMEOUT)
+            conn = self.ctx.wrap_socket(request, server_side=True)
+            conn.settimeout(REQUEST_TIMEOUT)
+            self.finish_request(conn, client_address)
+        except Exception:  # noqa: BLE001 - отказ соединения не валит сервер
+            self.handle_error(request, client_address)
+        finally:
+            self.shutdown_request(conn)
+            if self.connection_slots is not None:
+                self.connection_slots.release()
 
     def handle_error(self, request, client_address) -> None:
         """Отказ handshake - не авария сервера; разрыв соединения молчим."""
@@ -181,27 +240,56 @@ class _Handler(BaseHTTPRequestHandler):
     allowlists: list = []
     pairing = None            # http.pair.Pairing или None: коды не показываются
     _head_only = False        # HEAD: заголовки без тела (плеер спрашивает Range)
+    _responded = False        # заголовки этого ответа уже ушли клиенту
 
     def log_message(self, *args) -> None:   # noqa: D102 - в stderr не пишем
         pass
 
+    def end_headers(self) -> None:
+        """Пометить «ответ уже начат»: после этого второй HTTP-ответ нельзя."""
+        super().end_headers()
+        self._responded = True
+
+    def finish(self) -> None:
+        """Конец соединения: закрыть соединение базы этого потока.
+
+        Поток обработчика умирает вместе с соединением, а sqlite-соединение
+        на поток иначе оставалось бы в реестре Database до конца процесса.
+        """
+        try:
+            super().finish()
+        finally:
+            db = getattr(self.api, "db", None)
+            if db is not None and hasattr(db, "close_thread"):
+                db.close_thread()
+
     # -- запись ответа -------------------------------------------------------
+
+    def _limiter(self):
+        """Лимит полосы: один на сервер (не свой на каждый ответ)."""
+        shared = getattr(self.server, "limiter", None)
+        return shared if shared is not None else pacing.RateLimiter(self.rate_bps)
 
     def _write(self, code: int, body: bytes, content_type: str,
                extra: dict | None = None) -> None:
         self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if code not in (204, 304):
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
         for name, value in (extra or {}).items():
             self.send_header(name, value)
         self.end_headers()
-        limiter = pacing.RateLimiter(self.rate_bps)
+        if self._head_only or code in (204, 304):
+            # HEAD - только заголовки; 304/204 не несут тела по протоколу.
+            return
+        limiter = self._limiter()
         left = body
         while left:
             piece, left = left[:CHUNK], left[CHUNK:]
             try:
                 self.wfile.write(piece)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                self.close_connection = True
                 return
             limiter.consume(len(piece))
 
@@ -273,7 +361,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._headers(status, content_type, length, extra)
         if self._head_only or length <= 0:
             return
-        limiter = pacing.RateLimiter(self.rate_bps)
+        limiter = self._limiter()
         try:
             with open(path, "rb") as handle:
                 handle.seek(start)
@@ -285,16 +373,23 @@ class _Handler(BaseHTTPRequestHandler):
                     self.wfile.write(piece)
                     limiter.consume(len(piece))
                     left -= len(piece)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
             return
         except OSError as exc:
-            self.log(f"Раздача {route} {target}: файл не читается: {exc}")
+            # Заголовки уже ушли: второй HTTP-ответ писать нельзя - клиент
+            # прочитал бы его как начало тела. Соединение закрывается, а
+            # причина остаётся в журнале сервера.
+            self.close_connection = True
+            self.server.log(f"Раздача {route} {target}: файл не читается: {exc}")
 
     def _headers(self, code: int, content_type: str, length: int,
                  extra: dict | None = None) -> None:
         self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(length))
+        if code not in (204, 304):
+            # У 304 нет тела: Content-Type/Length здесь врали бы клиенту.
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(length))
         for name, value in (extra or {}).items():
             self.send_header(name, value)
         self.end_headers()
@@ -394,6 +489,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._answer(409, {"error": self.text("http.pair_no_code"),
                                "code": "pairing"}, name="pair")
             return
+        wait = self.pairing.blocked(self.addr())
+        if wait > 0:
+            # Тело не читаем: адрес уже заторможен, и мегабайты от него -
+            # работа без права. Соединение закрывается (тело осталось в сокете).
+            self.close_connection = True
+            self._answer(429, {"error": self.text("http.pair_throttle") +
+                                        f" ({int(wait)} с)",
+                               "code": "throttle", "retry_in": int(wait)},
+                         name="pair", scope="pairing",
+                         note=f"перебор: {int(wait)} с")
+            return
         args, kwargs, problem = self._body()
         if problem is not None:
             self._answer(413 if problem.get("code") == "too_large" else 400,
@@ -463,6 +569,11 @@ class _Handler(BaseHTTPRequestHandler):
         self._route()
 
     def _route(self) -> None:
+        self._responded = False
+        # Метка ключа не переживает запрос: одно keep-alive соединение может
+        # и предъявить ключ, и нет - аудит обязан говорить про ЭТОТ запрос.
+        self._token_label = ""
+        self._token_scopes = ()
         path = (self.path or "").partition("?")[0]
         try:
             if not self._client_allowed():
@@ -520,15 +631,24 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._answer(404, {"error": self.text("http.missing"),
                                "code": "missing"}, name=path)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         except Exception as exc:  # noqa: BLE001 - сервер не должен умереть
+            if self._responded:
+                # Заголовки (и, может, часть тела) уже у клиента: второй
+                # HTTP-ответ он прочитал бы как данные. Только закрыть.
+                self.close_connection = True
+                return
             try:
                 self._error(500, f"{type(exc).__name__}: {exc}", "server")
             except Exception:  # noqa: BLE001
                 pass
 
     def do_POST(self) -> None:  # noqa: N802 - имя из http.server
+        self._responded = False
+        self._head_only = False   # HEAD на том же keep-alive не глушит POST
+        self._token_label = ""
+        self._token_scopes = ()
         path = (self.path or "").partition("?")[0]
         name = path[len("/api/"):] if path.startswith("/api/") else ""
         addr = self.addr()
@@ -589,11 +709,14 @@ class _Handler(BaseHTTPRequestHandler):
             code, payload, note = self._dispatch(name)
             self._answer(code, payload, name=name, scope=scope,
                          label=label, note=note)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         except Exception as exc:  # noqa: BLE001 - сервер не должен умереть
             # Причину называем и пишем сразу: 500 без строки в журнале - это
             # «сервер упал, но никто не видел почему».
+            if self._responded:
+                self.close_connection = True
+                return
             try:
                 self.audit.record(name, 500, addr)
                 self._error(500, f"{type(exc).__name__}: {exc}", "server")
@@ -603,6 +726,43 @@ class _Handler(BaseHTTPRequestHandler):
     def _bearer(self) -> str:
         header = self.headers.get("Authorization") or ""
         return header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+
+    def _read_exact(self, length: int, discard: bool = False) -> bytes | None:
+        """Прочитать length байт под общий срок; None - обрыв или таймаут.
+
+        Срок общий на всё тело (BODY_TIMEOUT), а не на каждый recv: клиент,
+        присылающий байт раз в минуту, не держал бы поток часами. При обрыве
+        соединение помечается закрытым - недочитанное тело нельзя оставлять
+        для следующего запроса на этом keep-alive.
+        """
+        deadline = time.monotonic() + BODY_TIMEOUT
+        pieces: list[bytes] = []
+        left = int(length)
+        try:
+            while left > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self.close_connection = True
+                    return None
+                self.connection.settimeout(min(REQUEST_TIMEOUT, remaining))
+                try:
+                    # read1: не больше одного приёма за вызов - срок проверяется
+                    # между кусками, а не после «прочитать всё тело».
+                    piece = self.rfile.read1(min(CHUNK, left))
+                except OSError:
+                    self.close_connection = True
+                    return None
+                if not piece:
+                    break
+                left -= len(piece)
+                if not discard:
+                    pieces.append(piece)
+        finally:
+            try:
+                self.connection.settimeout(REQUEST_TIMEOUT)
+            except OSError:
+                pass
+        return b"".join(pieces)
 
     def _body(self):
         """Аргументы вызова: список позиционных или объект kwargs ({} - пусто).
@@ -614,17 +774,22 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
+        if length < 0:
+            # Отрицательный Content-Length раньше читался как «до EOF»:
+            # клиент держал поток, не закрывая соединение.
+            self.close_connection = True
+            return None, None, {"error": self.text("http.bad_body") +
+                                ": Content-Length < 0", "code": "bad_json"}
         if length > MAX_BODY_BYTES:
             # Читаем и выбрасываем тело, иначе соединение «съедит» следующий запрос.
-            left = length
-            while left > 0:
-                piece = self.rfile.read(min(CHUNK, left))
-                if not piece:
-                    break
-                left -= len(piece)
+            self._read_exact(length, discard=True)
             return None, None, {"error": self.text("http.body_too_large") +
                                 f" ({MAX_BODY_BYTES} байт)", "code": "too_large"}
-        raw = self.rfile.read(length) if length else b""
+        raw = self._read_exact(length) if length else b""
+        if raw is None:
+            return None, None, {"error": self.text("http.bad_body") +
+                                ": тело не прочитано (таймаут или обрыв)",
+                                "code": "bad_json"}
         if not raw.strip():
             return [], {}, None
         try:
@@ -682,6 +847,28 @@ class _Handler(BaseHTTPRequestHandler):
         return 200, result, ""
 
 
+class _SharedRateLimiter:
+    """Один лимит полосы на весь сервер, а не свой на каждый ответ.
+
+    `pacing.RateLimiter` не потокобезопасен, а несколько раздач идут
+    параллельно: без общего замка каждая получала бы полный лимит и сумма
+    была бы в N раз выше настройки. Замок держится и во время паузы -
+    раздачи стоят в одной честной очереди, суммарная скорость = лимиту.
+    """
+
+    def __init__(self, rate_bps: int):
+        self._inner = pacing.RateLimiter(rate_bps)
+        self._lock = threading.Lock()
+
+    @property
+    def rate(self) -> float:
+        return self._inner.rate
+
+    def consume(self, nbytes: int) -> None:
+        with self._lock:
+            self._inner.consume(nbytes)
+
+
 class ServeServer:
     """HTTPS-сервер клиента: start() - фоном рядом с окном, stop() - дожидается."""
 
@@ -725,6 +912,9 @@ class ServeServer:
         self._marker = page_marker if page_marker is not None else {"base": ""}
         self._httpd: _ServeServer | None = None
         self._thread: threading.Thread | None = None
+        # Смена/снятие/подъём слушателя из разных потоков (окно, HTTP-вызов
+        # server_config, закрытие) - один замок на весь цикл stop->build->start.
+        self._lock = threading.RLock()
         # Эфемерный PEM текущего подъёма: Flutter-клиент (W0 форма) пинит
         # DER-хеш всего сертификата - dev-запуск отдаёт его один раз за
         # прогон (app/http/devlaunch.py); материал меняется при каждом старте.
@@ -776,6 +966,10 @@ class ServeServer:
 
     def start(self) -> int:
         """Поднять слушатель. Возвращает порт (повторный вызов - без вреда)."""
+        with self._lock:
+            return self._start_locked()
+
+    def _start_locked(self) -> int:
         if self.running:
             return self.port
         try:
@@ -816,10 +1010,13 @@ class ServeServer:
             nets = bind_rule.parse_allowlist(self._allow_text)
         except ValueError as exc:
             raise ServeError(str(exc)) from exc
-        if self._mode == "wildcard" and not nets:
+        if self._mode == "wildcard" and not nets \
+                and self._bind == bind_rule.WILDCARD:
             # «Обычный порт» без списка адресов открылся бы всему, кто
             # достает порт: это не отказ «молча оставили loopback», а
-            # названная причина, по которой слушатель не поднят.
+            # названная причина, по которой слушатель не поднят. На loopback
+            # (согласия нет - resolve вернул 127.0.0.1) список не нужен:
+            # наружу ничего не уходит.
             raise ServeError(i18n.t("http.allowlist_required", "ru"))
 
         handler = type("_BoundHandler", (_Handler,), {
@@ -846,6 +1043,9 @@ class ServeServer:
         httpd = _ServeServer((self._bind, self._port), handler)
         httpd.daemon_threads = True
         httpd.log = self._log
+        # Один лимит полосы на сервер: параллельные раздачи делят настройку,
+        # а не получают каждая полную.
+        httpd.limiter = _SharedRateLimiter(self._rate_bps)
         # TLS обязателен. Материал эфемерный (память), SAN - адрес привязки,
         # ключ ECDSA: TLS-стек браузера отказывает Ed25519 ещё до решения
         # человека о доверии (app/http/tls.py). Отпечаток SPKI пишем в журнал,
@@ -896,6 +1096,10 @@ class ServeServer:
 
     def stop(self) -> None:
         """Снять слушатель; соединение в середине ответа не валит выход."""
+        with self._lock:
+            self._stop_locked()
+
+    def _stop_locked(self) -> None:
         httpd, self._httpd = self._httpd, None
         thread, self._thread = self._thread, None
         if httpd is not None:

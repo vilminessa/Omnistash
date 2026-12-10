@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import secrets
+import threading
 import time
 from pathlib import Path
 
@@ -62,6 +64,10 @@ class TokenStore:
         self._dirty = False
         self._loaded_at = 0
         self._loaded_raw: bytes | None = None
+        # Обработчики HTTP и окно читают/пишут реестр из разных потоков:
+        # _tokens/_loaded_raw меняются не атомарно, поэтому все входы - под
+        # одним замком (RLock: _save/_reload вызываются внутри issue/verify).
+        self._lock = threading.RLock()
         self._load()
 
     # -- хранение ------------------------------------------------------------
@@ -92,9 +98,10 @@ class TokenStore:
         (не более MAX_TOKENS записей), сравнение байтов дешёвое, а decrypt
         вызывается только когда содержимое действительно изменилось.
         """
-        raw = self._read_raw()
-        if raw != self._loaded_raw:
-            self._load()
+        with self._lock:
+            raw = self._read_raw()
+            if raw != self._loaded_raw:
+                self._load()
 
     def _read_raw(self) -> bytes | None:
         try:
@@ -136,26 +143,39 @@ class TokenStore:
     def _save(self) -> None:
         if not self._dirty:
             return
-        payload = json.dumps({"tokens": [
-            {"id": token.id, "label": token.label, "scopes": list(token.scopes),
-             "created_at": token.created_at, "value": token.value}
-            for token in sorted(self._tokens.values(), key=lambda t: t.created_at)
-        ]}, ensure_ascii=False).encode("utf-8")
-        try:
-            sealed = encrypt(payload)
-        except OSError as exc:
-            raise TokenStoreError(
-                i18n.t("http.tokens_dpapi", "ru") + f": {exc}") from exc
-        try:
-            self._path.write_bytes(sealed)
-        except OSError as exc:
-            raise TokenStoreError(f"файл токенов не записан: {exc}") from exc
-        self._dirty = False
-        self._loaded_at = self._mtime()
-        # Байты, записанные этим экземпляром - то, что он считает прочитанным:
-        # иначе следующий вход перечитал бы и расшифровал файл, который сам же
-        # только что записал (содержимое то же, но DPAPI шифрует с шумом).
-        self._loaded_raw = sealed
+        with self._lock:
+            payload = json.dumps({"tokens": [
+                {"id": token.id, "label": token.label, "scopes": list(token.scopes),
+                 "created_at": token.created_at, "value": token.value}
+                for token in sorted(self._tokens.values(), key=lambda t: t.created_at)
+            ]}, ensure_ascii=False).encode("utf-8")
+            try:
+                sealed = encrypt(payload)
+            except OSError as exc:
+                raise TokenStoreError(
+                    i18n.t("http.tokens_dpapi", "ru") + f": {exc}") from exc
+            # Атомарная замена: читатель (другой поток или процесс) видит либо
+            # старый файл целиком, либо новый - никогда половину DPAPI-блока.
+            # Имя временного файла уникально: два экземпляра не затирают друг
+            # другу недописанный файл.
+            tmp = self._path.with_name(
+                f"{self._path.name}.{os.getpid()}.{threading.get_ident()}."
+                f"{secrets.token_hex(4)}.tmp")
+            try:
+                tmp.write_bytes(sealed)
+                os.replace(tmp, self._path)
+            except OSError as exc:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                raise TokenStoreError(f"файл токенов не записан: {exc}") from exc
+            self._dirty = False
+            self._loaded_at = self._mtime()
+            # Байты, записанные этим экземпляром - то, что он считает прочитанным:
+            # иначе следующий вход перечитал бы и расшифровал файл, который сам же
+            # только что записал (содержимое то же, но DPAPI шифрует с шумом).
+            self._loaded_raw = sealed
 
     # -- права ---------------------------------------------------------------
     # Каждый вход перечитывает реестр, если файл изменился: ключ выдаёт pairing
@@ -163,30 +183,32 @@ class TokenStore:
 
     def issue(self, scopes, label: str = "") -> Token:
         """Выдать ключ с скоупами. Лимит числа ключей - честный отказ."""
-        self._reload_if_changed()
-        granted = normalize_scopes(scopes)
-        if not granted:
-            raise ValueError(i18n.t("http.scopes_none", "ru"))
-        if len(self._tokens) >= self._max:
-            raise TokenStoreError(
-                i18n.t("http.tokens_limit", "ru") + f" ({self._max})")
-        token = Token(secrets.token_hex(8), label or "клиент", granted, _now(),
-                      secrets.token_urlsafe(32))
-        self._tokens[token.value] = token
-        self._dirty = True
-        self._save()
-        return token
+        with self._lock:
+            self._reload_if_changed()
+            granted = normalize_scopes(scopes)
+            if not granted:
+                raise ValueError(i18n.t("http.scopes_none", "ru"))
+            if len(self._tokens) >= self._max:
+                raise TokenStoreError(
+                    i18n.t("http.tokens_limit", "ru") + f" ({self._max})")
+            token = Token(secrets.token_hex(8), label or "клиент", granted, _now(),
+                          secrets.token_urlsafe(32))
+            self._tokens[token.value] = token
+            self._dirty = True
+            self._save()
+            return token
 
     def revoke(self, id: str) -> bool:
         """Отзвать ключ по id. False - такого ключа нет (честно, не молча)."""
-        self._reload_if_changed()
-        for value, token in list(self._tokens.items()):
-            if token.id == id:
-                del self._tokens[value]
-                self._dirty = True
-                self._save()
-                return True
-        return False
+        with self._lock:
+            self._reload_if_changed()
+            for value, token in list(self._tokens.items()):
+                if token.id == id:
+                    del self._tokens[value]
+                    self._dirty = True
+                    self._save()
+                    return True
+            return False
 
     def verify(self, secret: str) -> Token | None:
         """Найти токен по значению (сравнение без измерения времени).
@@ -196,19 +218,22 @@ class TokenStore:
         """
         if not secret:
             return None
-        self._reload_if_changed()
-        needle = secret.encode("utf-8", errors="surrogatepass")
-        for value, token in self._tokens.items():
-            if hmac.compare_digest(value.encode("utf-8"), needle):
-                return token
-        return None
+        with self._lock:
+            self._reload_if_changed()
+            needle = secret.encode("utf-8", errors="surrogatepass")
+            for value, token in self._tokens.items():
+                if hmac.compare_digest(value.encode("utf-8"), needle):
+                    return token
+            return None
 
     def list(self) -> list[dict]:
         """Записи для человека: метки и скоупы, значений токенов нет."""
-        self._reload_if_changed()
-        return [token.public() for token in
-                sorted(self._tokens.values(), key=lambda t: t.created_at)]
+        with self._lock:
+            self._reload_if_changed()
+            return [token.public() for token in
+                    sorted(self._tokens.values(), key=lambda t: t.created_at)]
 
     def count(self) -> int:
-        self._reload_if_changed()
-        return len(self._tokens)
+        with self._lock:
+            self._reload_if_changed()
+            return len(self._tokens)

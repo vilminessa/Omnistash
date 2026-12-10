@@ -293,9 +293,9 @@ class CatalogMixin:
 
     def site_catalog_more(self, request=None) -> dict:
         """Следующая страница каталога (infinite scroll)."""
-        request = dict(request or {})
-        request["page"] = max(int(request.get("page") or 1), 1)
-        return self.site_catalog(request)
+        # page разбирает _cat_args: кривое значение клиента - названный
+        # отказ {"error": ...}, а не ValueError (500) из HTTP-диспетчера.
+        return self.site_catalog(dict(request or {}))
 
     def site_catalog_channels(self, request=None) -> dict:
         """Каналы человека для чипсов каталога (P3): кто добавлен/сохранял.

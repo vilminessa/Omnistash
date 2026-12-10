@@ -46,13 +46,28 @@ class TransferMixin:
         target, error = self._storage_or_error(request.get("target_storage_id"))
         if error:
             return {"error": error}
+        # Атомарный захват: проверка «идёт?» и флаг - под одним замком,
+        # иначе два одновременных старта оба проходят проверку и запускают
+        # два воркера на одних файлах. План считается уже под захватом
+        # (running=True - резерв), при отказе резерв снимается.
         with self._lock:
             if self._migrate.get("running"):
                 return {"error": "Перенос уже идёт"}
-        plan = migrate_mod.plan_move(self.db.conn, ids, target)
+            self._migrate_stop.clear()
+            self._migrate["running"] = True
+        try:
+            plan = migrate_mod.plan_move(self.db.conn, ids, target)
+        except BaseException:
+            with self._lock:
+                self._migrate["running"] = False
+            raise
         if plan.get("error"):
+            with self._lock:
+                self._migrate["running"] = False
             return plan
         if not plan["files"]:
+            with self._lock:
+                self._migrate["running"] = False
             hint = "всё уже лежит в целевом хранилище"
             if plan["conflicts"]:
                 hint = f"конфликтов имён: {len(plan['conflicts'])}"
@@ -60,20 +75,18 @@ class TransferMixin:
                 hint = f"файлов не найдено: {len(plan['missing'])}"
             return {"error": "Нечего переносить: " + hint}
 
-        self._migrate_stop.clear()
         with self._lock:
-            self._migrate = {"running": True, "done": 0,
-                             "total": plan["count"], "bytes_done": 0,
-                             "bytes_total": plan["bytes"], "current": "",
-                             "summary": None, "errors": []}
+            self._migrate.update(
+                running=True, done=0, total=plan["count"], bytes_done=0,
+                bytes_total=plan["bytes"], current="", summary=None, errors=[])
             self._busy = True
             self._status = f"Перенос {plan['count']} файл(ов)"
+            thread = threading.Thread(target=self._migrate_worker,
+                                      args=(plan, target), daemon=True,
+                                      name="omnistash-migrate")
+            self._migrate_thread = thread
         self._log(f"Перенос в «{target['label']}»: {plan['count']} файл(ов), "
                   f"{human_size(plan['bytes'])}, конфликтов {len(plan['conflicts'])}")
-        thread = threading.Thread(target=self._migrate_worker,
-                                  args=(plan, target), daemon=True,
-                                  name="omnistash-migrate")
-        self._migrate_thread = thread
         thread.start()
         return {"ok": True, "count": plan["count"], "bytes": plan["bytes"],
                 "conflict_total": len(plan["conflicts"])}
@@ -124,32 +137,46 @@ class TransferMixin:
 
     def repack_start(self, request=None) -> dict:
         """Начать переупаковку: план пересчитывается на старте."""
+        template = self._current_settings().get("output_template") or ""
+        # Атомарный захват (как у переноса): проверка «идёт?» и флаг под
+        # одним замком; план - уже под резервом running=True.
         with self._lock:
             if self._repack.get("running"):
                 return {"error": "Переупаковка уже идёт"}
-        template = self._current_settings().get("output_template") or ""
-        plan = repack_mod.plan_repack(self.db.conn,
-                                      self._repack_selection(request), template)
+            self._repack_stop.clear()
+            self._repack["running"] = True
+        try:
+            plan = repack_mod.plan_repack(self.db.conn,
+                                          self._repack_selection(request),
+                                          template)
+        except BaseException:
+            with self._lock:
+                self._repack["running"] = False
+            raise
         if plan.get("error"):
+            with self._lock:
+                self._repack["running"] = False
             return plan
         if not plan["count"]:
+            with self._lock:
+                self._repack["running"] = False
             return {"error": "Нечего переупаковывать: всё уже по шаблону "
                              f"(без изменений: {plan['unchanged']})"}
 
-        self._repack_stop.clear()
         with self._lock:
-            self._repack = {"running": True, "done": 0,
-                            "total": sum(1 + len(i["aux"])
-                                         for i in plan["items"]),
-                            "current": "", "summary": None, "error": None}
+            self._repack.update(
+                running=True, done=0,
+                total=sum(1 + len(i["aux"]) for i in plan["items"]),
+                current="", summary=None, error=None, errors=[])
             self._busy = True
             self._status = f"Переупаковка {plan['count']} файл(ов)"
+            thread = threading.Thread(target=self._repack_worker,
+                                      args=(plan,), daemon=True,
+                                      name="omnistash-repack")
+            self._repack_thread = thread
         self._log(f"Переупаковка: {plan['count']} к переименованию, "
                   f"конфликтов {len(plan['conflicts'])}, "
                   f"без метаданных {len(plan['no_meta'])}")
-        thread = threading.Thread(target=self._repack_worker, args=(plan,),
-                                  daemon=True, name="omnistash-repack")
-        self._repack_thread = thread
         thread.start()
         return {"ok": True, "count": plan["count"],
                 "conflict_total": len(plan["conflicts"]),

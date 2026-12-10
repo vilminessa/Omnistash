@@ -27,11 +27,12 @@ class VerifyMixin:
 
     def verify_start(self, request=None) -> dict:
         """Сверить выбранные (или текущую область) файлы с их хешами."""
+        # Проверка «идёт?» и установка флага - под одним замком: иначе два
+        # одновременных старта оба проходят проверку и запускают два воркера.
         with self._lock:
             if self._verify.get("running"):
                 return {"error": "Проверка уже идёт"}
-        self._verify_stop.clear()
-        with self._lock:
+            self._verify_stop.clear()
             self._verify = {"running": True, "done": 0, "total": 0,
                             "current": "", "checked": 0, "filled": 0,
                             "broken": [], "broken_total": 0,
@@ -39,11 +40,11 @@ class VerifyMixin:
                             "summary": None, "error": None}
             self._busy = True
             self._status = "Проверка целостности…"
-        selection = self._repack_selection(request)
-        thread = threading.Thread(target=self._verify_worker,
-                                  args=(selection,), daemon=True,
-                                  name="omnistash-verify")
-        self._verify_thread = thread
+            thread = threading.Thread(
+                target=self._verify_worker,
+                args=(self._repack_selection(request),), daemon=True,
+                name="omnistash-verify")
+            self._verify_thread = thread
         thread.start()
         return {"ok": True}
 

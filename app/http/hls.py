@@ -169,16 +169,18 @@ def write_meta(video_id: int, sig: str, mode: str, kinds: dict) -> None:
 def invalidate(video_id: int, reason: str = "", log=None) -> bool:
     """Сбросить кеш видео (repack, migrate, rebind, удаление строки).
 
-    False - папки не было (не выдумываем «сбросили», чего не было).
+    False - папки не было или она не удалена (не выдумываем «сбросили»,
+    чего не было): запертый на Windows сегмент нельзя назвать сброшенным.
     """
     path = hls_cache_dir() / str(int(video_id))
     if not path.is_dir():
         return False
     try:
-        shutil.rmtree(path, ignore_errors=True)
+        # Без ignore_errors: частичный сброс - это не успех, а «кеш остался».
+        shutil.rmtree(path)
     except OSError as exc:
         if log:
-            log(f"HLS-кеш {video_id} не сброшен ({reason or 'измена файла'}): {exc}")
+            log(f"HLS-кеш {video_id} не сброшен ({reason or 'изменение файла'}): {exc}")
         return False
     if log and reason:
         log(f"HLS-кеш {video_id} сброшен: {reason}")
@@ -209,17 +211,27 @@ class HlsBuilder:
     """Строит кеш HLS под замком на видео: второй зритель ждёт, а не дублирует работу."""
 
     def __init__(self, log=None):
-        self._locks: dict[int, threading.Lock] = {}
+        # Замок на видео + число держателей (строитель и ожидающие): запись
+        # удаляется, когда очередь опустела - иначе словарь рос бы на каждое
+        # видео до конца процесса.
+        self._locks: dict[int, list] = {}
         self._global = threading.Lock()
         self._log = log or (lambda message: None)
 
-    def _lock_for(self, video_id: int) -> threading.Lock:
+    def _lock_for(self, video_id: int) -> list:
         with self._global:
-            lock = self._locks.get(video_id)
-            if lock is None:
-                lock = threading.Lock()
-                self._locks[video_id] = lock
-            return lock
+            entry = self._locks.get(video_id)
+            if entry is None:
+                entry = [threading.Lock(), 0]
+                self._locks[video_id] = entry
+            entry[1] += 1
+            return entry
+
+    def _drop_lock(self, video_id: int, entry: list) -> None:
+        with self._global:
+            entry[1] -= 1
+            if entry[1] <= 0 and self._locks.get(video_id) is entry:
+                del self._locks[video_id]
 
     def ready(self, api, video_id: int, row: dict, settings: dict) -> tuple[str, str]:
         """(имя плейлиста, ошибка). Ошибка называет причину честно.
@@ -230,18 +242,22 @@ class HlsBuilder:
         sig = signature(row)
         if _playlist_ready(video_id, sig):
             return PLAYLIST_NAME, ""
-        lock = self._lock_for(video_id)
-        if not lock.acquire(timeout=WAIT_FOR_BUILD):
-            return "", i18n.t("http.hls_busy", "ru")
+        entry = self._lock_for(video_id)
+        lock = entry[0]
         try:
-            # Проверка внутри замка: пока второй зритель ждал очереди, кеш
-            # уже мог быть построен - перекладывать его заново было бы
-            # двойная работа и ложный «rebuild».
-            if _playlist_ready(video_id, sig):
-                return PLAYLIST_NAME, ""
-            self._build(api, video_id, row, settings)
+            if not lock.acquire(timeout=WAIT_FOR_BUILD):
+                return "", i18n.t("http.hls_busy", "ru")
+            try:
+                # Проверка внутри замка: пока второй зритель ждал очереди, кеш
+                # уже мог быть построен - перекладывать его заново было бы
+                # двойная работа и ложный «rebuild».
+                if _playlist_ready(video_id, sig):
+                    return PLAYLIST_NAME, ""
+                self._build(api, video_id, row, settings)
+            finally:
+                lock.release()
         finally:
-            lock.release()
+            self._drop_lock(video_id, entry)
         if not _playlist_ready(video_id, sig):
             # ffmpeg отказал или плейлист не написан: «не построен», не пусто.
             return "", i18n.t("http.hls_failed", "ru")
@@ -320,19 +336,21 @@ def serve(handler, video_id: str, rest: str) -> None:
     if error:
         handler.respond_problem(400, error, "hls", target=video_id, route="hls")
         return
-    # Сессия плеера занимает место только когда байты реально раздаются:
-    # отказ по кодексу или «нет ffmpeg» не должен съедать слот зрителя.
-    if not handler.viewers.session(["hls", key, handler.addr()]):
-        handler.respond_problem(429, handler.text("http.rate") +
-                                f" - максимум {handler.viewers.limit} зрителей",
-                                "rate", target=video_id, route="hls")
-        return
+    # Сегмент проверяется ДО занятия места зрителя: 404 на пропавший файл
+    # не должен съедать слот живого плеера (и 429 не должен подменять 404).
     path = os.path.join(cache_dir(key), rest)
     try:
         size = os.path.getsize(path)
     except OSError:
         handler.respond_problem(404, handler.text("http.hls_segment"), "missing",
                                 target=rest, route="hls")
+        return
+    # Сессия плеера занимает место только когда байты реально раздаются:
+    # отказ по кодексу или «нет ffmpeg» не должен съедать слот зрителя.
+    if not handler.viewers.session(["hls", key, handler.addr()]):
+        handler.respond_problem(429, handler.text("http.rate") +
+                                f" - максимум {handler.viewers.limit} зрителей",
+                                "rate", target=video_id, route="hls")
         return
     handler.send_file(path, 0, size,
                       MIME.get(os.path.splitext(rest)[1].lower(),

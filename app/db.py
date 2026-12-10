@@ -739,7 +739,8 @@ class Database:
         self.path = Path(path) if path else db_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
-        self._all: list[sqlite3.Connection] = []
+        # (поток, соединение): поток умер - соединение закрывается (см. conn).
+        self._all: list[tuple[threading.Thread, sqlite3.Connection]] = []
         self._registry_lock = threading.Lock()
         self._migrate_lock = threading.Lock()
         self.migrate()
@@ -779,9 +780,46 @@ class Database:
                 lambda value: value.casefold() if isinstance(value, str)
                 else value)
             with self._registry_lock:
-                self._all.append(conn)
+                # Потоки слушателей и воркеров умирают после обработки, но
+                # соединение, положенное в реестр «навсегда», держало бы файл
+                # базы открытым до конца процесса. Чужие соединения мёртвых
+                # потоков закрываются здесь, своё - в close_thread() в конце
+                # обработки (сервер делает это в _Handler.finish).
+                self._prune_dead_locked()
+                self._all.append((threading.current_thread(), conn))
             self._local.conn = conn
         return conn
+
+    def _prune_dead_locked(self) -> None:
+        """Закрыть соединения потоков, которых уже нет (замок уже взят)."""
+        alive: list[tuple[threading.Thread, sqlite3.Connection]] = []
+        for thread, conn in self._all:
+            if thread.is_alive():
+                alive.append((thread, conn))
+                continue
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001 - закрытие не должно падать
+                pass
+        self._all = alive
+
+    def close_thread(self) -> None:
+        """Закрыть соединение текущего потока: обработка закончена.
+
+        Вызывается в конце работы потока (HTTP-обработчик соединения,
+        фоновый воркер): соединение не остаётся в реестре до конца процесса.
+        Идемпотентно: повторный вызов ничего не делает.
+        """
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            return
+        self._local.conn = None
+        with self._registry_lock:
+            self._all = [entry for entry in self._all if entry[1] is not conn]
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001 - закрытие не должно падать
+            pass
 
     @contextmanager
     def transaction(self):
@@ -835,7 +873,7 @@ class Database:
         удаление профиля и «зависшие» бэкапы).
         """
         with self._registry_lock:
-            conns, self._all = list(self._all), []
+            conns, self._all = [conn for _thread, conn in self._all], []
         for conn in conns:
             try:
                 conn.close()

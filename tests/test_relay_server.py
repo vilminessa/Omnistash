@@ -9,6 +9,7 @@ test_mesh_net: поднимается настоящий mesh-сервер уч�
 """
 
 import json
+import secrets
 import tempfile
 import time
 import unittest
@@ -127,10 +128,12 @@ class RelayServerCase(unittest.TestCase):
             conn.close()
 
     def signed(self, remote_id: str = REMOTE_ID, size: int = MIB,
-               ts: int | None = None, key=None) -> dict:
+               ts: int | None = None, key=None,
+               nonce: str | None = None) -> dict:
         """Тело запроса; key=None - наш ключ, иначе подпись заданного."""
         ts = int(time.time()) if ts is None else int(ts)
-        message = relay.request_message(remote_id, size, ts)
+        nonce = nonce or secrets.token_hex(16)
+        message = relay.request_message(remote_id, size, ts, nonce)
         if key is None:
             pub = identity.get_identity()[1]
             sig = identity.sign(message)
@@ -139,7 +142,7 @@ class RelayServerCase(unittest.TestCase):
                 serialization.Encoding.Raw, serialization.PublicFormat.Raw)
             sig = key.sign(message)
         return {"remote_id": remote_id, "pubkey": pub.hex(), "size": size,
-                "ts": ts, "sig": sig.hex()}
+                "ts": ts, "nonce": nonce, "sig": sig.hex()}
 
 
 class TestAccepted(RelayServerCase):
@@ -156,7 +159,35 @@ class TestAccepted(RelayServerCase):
         self.assertEqual(rows[0]["requester"],
                          identity.get_identity()[1].hex())
         self.assertEqual(rows[0]["remote_id"], REMOTE_ID)
-        self.assertEqual(rows[0]["size"], MIB)
+        self.assertEqual(rows[0]["size"], 1,
+                         "квота - по своему размеру файла, не по заявке")
+
+    def test_claimed_size_cannot_dodge_quota(self):
+        """Запросчик заявил 0 байт - в журнал и квоту идёт реальный размер."""
+        self.seed_own()
+        self.db.conn.execute("UPDATE files SET size=123456")
+        self.assertTrue(client.relay_request(self.addr, REMOTE_ID,
+                                             0)["ok"])
+        self.assertEqual(self.journal()[0]["size"], 123456)
+
+    def test_replayed_request_refused(self):
+        """Та же подпись второй раз: nonce одноразовый - 403, не выдача."""
+        self.seed_own()
+        body = self.signed()
+        first_status, first = self.raw_post("/request", body)
+        second_status, second = self.raw_post("/request", body)
+        self.assertEqual(first_status, 200, first)
+        self.assertEqual(second_status, 403, second)
+        self.assertIn("повтор", second["reason"])
+        decisions = [row["decision"] for row in self.journal()]
+        self.assertEqual(decisions[:2], ["declined", "accepted"])
+
+    def test_missing_nonce_refused(self):
+        body = self.signed()
+        del body["nonce"]
+        status, answer = self.raw_post("/request", body)
+        self.assertEqual(status, 400)
+        self.assertIn("nonce", answer["reason"])
 
     def test_already_downloaded_state_is_honest(self):
         """Скачанное не переставляется в очередь - ответ называет итог."""

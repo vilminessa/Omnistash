@@ -8,10 +8,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
+import 'package:omnistash_ui/player_screen.dart';
 import 'package:omnistash_ui/tiles.dart';
 import 'package:omnistash_ui/video_card.dart';
 
 import 'fake_facade.dart';
+import 'fake_player_engine.dart';
 import 'harness.dart';
 
 /// PNG 1x1 в форме data-URI бэкенда (`app/gui.py: _thumb_data_uri`:
@@ -344,45 +346,62 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('play-кнопка плитки ведёт /watch/<id>; без права watch называет отказ',
+  testWidgets('play-кнопка плитки открывает файл; без права read называет отказ',
       (tester) async {
     final opener = FakeOpener();
+    final engine = FakePlaybackEngine();
     final facade = FakeFacade(total: 1,
+        video: videoFixture(0,
+            files: <Map<String, Object?>>[videoFile('D:\\media\\clip0.mp4')]),
         settingsExtra: <String, Object?>{'view_mode': 'grid'},
         scopes: <String>['read', 'watch'],
         pages: <List<Map<String, Object?>>>[<Map<String, Object?>>[row(0)]]);
-    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener));
+    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener,
+        engineFactory: () async => (engine: engine, textureId: null)));
     await pumpFrames(tester);
 
     await tester.tap(find.text('▶').first);
     await pumpFrames(tester);
-    expect(opener.opened, <String>['https://fake.test/watch/0'],
-        reason: 'play из плитки не открыл страницу плеера тем же адресом, что список');
+    // Новый маршрут первый кадр offstage, пока HeroController пересчитывает
+    // размеры (Hero-виджетов нет, флаг снимается следующим кадром).
+    await tester.pump();
+    expect(engine.opened.single.url, facade.mediaUrl(1),
+        reason: 'play из плитки не открыл встроенный плеер на дорожке '
+            'из get_video (адрес /media)');
+    // Снять маршрут плеера: следующий pumpWidget переиспользует MaterialApp
+    // и его навигатор, а плеер поверх списка скрыл бы плитки.
+    Navigator.of(tester.element(find.byType(PlayerScreen))).pop();
+    await pumpFrames(tester);
 
     final denied = FakeFacade(total: 1,
+        video: videoFixture(1,
+            files: <Map<String, Object?>>[videoFile('D:\\media\\clip1.mp4')]),
         settingsExtra: <String, Object?>{'view_mode': 'grid'},
-        scopes: <String>['read'],
+        scopes: <String>['watch'],
         pages: <List<Map<String, Object?>>>[<Map<String, Object?>>[row(1)]]);
     await tester.pumpWidget(OmnistashApp(facade: denied, opener: opener));
     await pumpFrames(tester);
     await tester.tap(find.text('▶').first);
     await pumpFrames(tester);
     expect(find.textContaining(kScopeDeniedText), findsOneWidget,
-        reason: 'play без права watch молчит: право подписывается до перехода '
-            '(тот же канон data-need="watch", app.js:3545)');
-    expect(opener.opened.length, 1,
-        reason: 'без права watch адрес всё равно открылся');
+        reason: 'play без права read молчит: путь читает get_video, и право '
+            'подписывается до вызова');
+    expect(engine.opened.length, 1,
+        reason: 'без права read плеер всё равно открылся');
   });
 
   testWidgets('одиночный клик плитки открывает карточку, двойной - плеер',
       (tester) async {
     final opener = FakeOpener();
-    final facade = FakeFacade(total: 2, video: videoFixture(0),
+    final engine = FakePlaybackEngine();
+    final facade = FakeFacade(total: 2, video: videoFixture(0,
+        files: <Map<String, Object?>>[videoFile('D:\\media\\clip0.mp4')]),
         settingsExtra: <String, Object?>{'view_mode': 'grid'},
         pages: <List<Map<String, Object?>>>[
           <Map<String, Object?>>[row(0), row(1)],
         ]);
-    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener));
+    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener,
+        engineFactory: () async => (engine: engine, textureId: null)));
     await pumpFrames(tester);
 
     await tester.tap(find.text('Клип 0'));
@@ -404,8 +423,9 @@ void main() {
     await tester.pump();
     await tester.pump(kDoubleTapTimeout);
     await pumpFrames(tester);
-    expect(opener.opened, <String>['https://fake.test/watch/1'],
-        reason: 'двойной клик по плитке не открыл плеер (dblclick app.js:3415-3419)');
+    expect(engine.opened.single.url, facade.mediaUrl(1),
+        reason: 'двойной клик по плитке не открыл встроенный плеер '
+            '(dblclick app.js:3415-3419)');
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'двойной клик открыл карточку вместо плеера');
   });

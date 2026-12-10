@@ -61,22 +61,36 @@ class Viewers:
     def __init__(self, limit: int = 0, ttl: float = 300.0):
         self.limit = int(limit or 0)      # 0 = без лимита
         self.ttl = float(ttl)
-        self._held: set = set()
+        # Счётчик на ключ, а не множество: повторный hold того же ключа
+        # (две раздачи одного файла) занимает место дважды, и release одной
+        # из них не освобождает чужую.
+        self._held: dict[tuple, int] = {}
         self._sessions: dict[tuple, float] = {}
         self._lock = threading.Lock()
 
     def hold(self, key) -> bool:
-        """Место на время раздачи (ключ ["media", file_id])."""
+        """Место на время раздачи (ключ ["media", file_id]).
+
+        Каждый hold занимает место, даже повторный с тем же ключом: это две
+        параллельные раздачи одного файла, и одна release не должна
+        освобождать место второй.
+        """
         with self._lock:
             self._prune(time.time())
+            pair = tuple(key)
             if self.limit and self._total() >= self.limit:
                 return False
-            self._held.add(tuple(key))
+            self._held[pair] = self._held.get(pair, 0) + 1
             return True
 
     def release(self, key) -> None:
         with self._lock:
-            self._held.discard(tuple(key))
+            pair = tuple(key)
+            held = self._held.get(pair, 0)
+            if held <= 1:
+                self._held.pop(pair, None)
+            else:
+                self._held[pair] = held - 1
 
     def session(self, key, now: float | None = None) -> bool:
         """Место плеера: тот же (видео, адрес) продлевает, чужой - занимает."""
@@ -98,14 +112,15 @@ class Viewers:
         with self._lock:
             for pair in [p for p in self._sessions if p[1] == key_id]:
                 del self._sessions[pair]
-            self._held = {p for p in self._held if p[1] != key_id}
+            self._held = {p: held for p, held in self._held.items()
+                          if p[1] != key_id}
 
     def count(self) -> int:
         with self._lock:
             return self._total()
 
     def _total(self) -> int:
-        return len(self._held) + len(self._sessions)
+        return sum(self._held.values()) + len(self._sessions)
 
     def _prune(self, now: float) -> None:
         for pair in [p for p, stamp in self._sessions.items() if now - stamp > self.ttl]:
@@ -254,8 +269,9 @@ def send_thumb(handler, video_id: str) -> None:
         return
     tag = etag_for(row)
     ctype = mime_for(row["path"], THUMB_MIME, "application/octet-stream")
-    extra = {"ETag": tag, "Cache-Control": "public, max-age=3600",
-             "Accept-Ranges": "bytes"}
+    # Accept-Ranges здесь не обещается: Range по обложке не разбирается, и
+    # заголовок без поддержки был бы обещанием, которого маршрут не держит.
+    extra = {"ETag": tag, "Cache-Control": "public, max-age=3600"}
     if handler.headers.get("If-None-Match") == tag:
         handler.write(304, b"", ctype, extra, route="thumb", scope="read",
                       target=video_id)

@@ -60,18 +60,25 @@ class DevLaunchCase(unittest.TestCase):
         path = self.root / "dev_client.env"
         devlaunch.write_env(path, "https://127.0.0.1:1001", "sekret-tOKEN",
                             "abc123")
-        text = path.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        for key in devlaunch.ENV_KEYS:
-            self.assertTrue(any(line.startswith(f"{key}=") for line in lines),
-                            f"{key}: форма строки key=value не прочитана")
-        self.assertEqual(len(lines), len(devlaunch.ENV_KEYS),
-                         "env-файл содержит лишние строки")
+        raw = path.read_bytes()
+        self.assertNotIn(b"sekret-tOKEN", raw,
+                         "токен лежит в dev_client.env открытым текстом")
+        self.assertNotIn(b"OMNISTASH_API_TOKEN=", raw,
+                         "env-файл читается как текст: DPAPI-блок не записан")
         self.assertEqual(devlaunch.read_env(path), {
             "OMNISTASH_API_URL": "https://127.0.0.1:1001",
             "OMNISTASH_API_TOKEN": "sekret-tOKEN",
             "OMNISTASH_API_CERT_SHA256": "abc123",
         })
+
+    def test_read_env_keeps_legacy_plain_text_readable(self):
+        """Файл прежней версии (открытый текст) не теряет ключ при обновлении."""
+        path = self.root / "dev_client.env"
+        path.write_text("OMNISTASH_API_URL=https://127.0.0.1:1\n"
+                        "OMNISTASH_API_TOKEN=legacy\n", encoding="utf-8")
+        self.assertEqual(devlaunch.read_env(path),
+                         {"OMNISTASH_API_URL": "https://127.0.0.1:1",
+                          "OMNISTASH_API_TOKEN": "legacy"})
 
     def test_read_env_blank_and_missing_are_empty(self):
         """Пустое значение - не право: read_env его не отдаёт; файла нет -

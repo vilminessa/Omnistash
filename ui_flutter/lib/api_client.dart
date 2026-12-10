@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'access.dart';
+import 'media_access.dart';
 
 /// Транспорт W0: тот же контракт, что у браузерного клиента
 /// (docs/SERVER-CLIENT.md §4): `POST /api/<имя>`, тело `[аргумент]`
@@ -66,7 +67,7 @@ abstract class Facade {
   Future<Map<String, Object?>> pair(String code);
 }
 
-class ApiClient implements Facade {
+class ApiClient implements Facade, MediaAccess {
   ApiClient({
     required this.host,
     required this.port,
@@ -74,12 +75,20 @@ class ApiClient implements Facade {
     required this.certSha256,
   });
 
+  /// Адрес слушателя; [MediaAccess.host] - тот же адрес для байтовых
+  /// маршрутов.
+  @override
   final String host;
+
+  /// Порт слушателя ([MediaAccess.port]).
+  @override
   final int port;
 
   /// Текущий ключ: после успешной привязки `/pair` клиент принимает
   /// выданный токен (тот же приём, что `localStorage.setItem("omnistash.token")`
   /// app.js:711), дальнейшие вызовы идут с ним; значение не печатается.
+  /// [MediaAccess.token] читает то же поле.
+  @override
   String token;
 
   @override
@@ -88,7 +97,9 @@ class ApiClient implements Facade {
   /// sha256 DER-сертификата слушателя. Для W0 это пин конкретного
   /// mock-сервера; в W3 пин меняется на отпечаток SPKI (эфемерный
   /// сертификат сервера рождается заново на каждый запуск, поэтому
-  /// DER-пин годится только для одного прогона).
+  /// DER-пин годится только для одного прогона). [MediaAccess.certSha256] -
+  /// тот же пин.
+  @override
   final String certSha256;
 
   @override
@@ -180,6 +191,31 @@ class ApiClient implements Facade {
   /// сервер по ключу; здесь клиент называет отсутствие `watch` до перехода.
   @override
   String watchUrl(int videoId) => 'https://$host:$port/watch/$videoId';
+
+  // -- MediaAccess: байтовые маршруты того же слушателя -----------------------
+
+  /// `GET /media/<file_id>`: байты дорожки (app/http/media.py: send_media).
+  @override
+  Uri mediaUrl(int fileId) => Uri.parse('https://$host:$port/media/$fileId');
+
+  /// `GET /hls/<video_id>/index.m3u8`: плейлист из кеша сервера
+  /// (app/http/hls.py: PLAYLIST_NAME).
+  @override
+  Uri hlsUrl(int videoId) =>
+      Uri.parse('https://$host:$port/hls/$videoId/index.m3u8');
+
+  /// `GET /subs/<file_id>`: субтитры (VTT как есть, SRT конвертируется).
+  @override
+  Uri subsUrl(int fileId) => Uri.parse('https://$host:$port/subs/$fileId');
+
+  /// `GET /thumb/<video_id>`: обложка с ETag (app/http/media.py).
+  @override
+  Uri thumbUrl(int videoId) => Uri.parse('https://$host:$port/thumb/$videoId');
+
+  /// Строка называет только адрес: ключ и пин - секреты и не печатаются
+  /// (SEC-3, тот же договор, что у MediaSource и ChoreiaError).
+  @override
+  String toString() => 'ApiClient($host:$port)';
 
   /// Человек у сервера (§5, §7): адрес этой машины и право `server_config` -
   /// тот же класс доверия, что `server_side()` в app/http/context.py. У окна

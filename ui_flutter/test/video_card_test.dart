@@ -17,9 +17,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/player_screen.dart';
 import 'package:omnistash_ui/video_card.dart';
 
 import 'fake_facade.dart';
+import 'fake_player_engine.dart';
 
 Future<void> _pump(WidgetTester tester) async {
   await tester.pump();
@@ -49,8 +51,15 @@ Map<String, Object?> downloadedVideo() => videoFixture(
       ],
     );
 
-Future<void> _openCard(WidgetTester tester, FakeFacade facade, FakeOpener opener) async {
-  await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener));
+Future<void> _openCard(WidgetTester tester, FakeFacade facade, FakeOpener opener,
+    {FakePlaybackEngine? engine}) async {
+  await tester.pumpWidget(OmnistashApp(
+    facade: facade,
+    opener: opener,
+    engineFactory: engine == null
+        ? null
+        : () async => (engine: engine, textureId: null),
+  ));
   await _pump(tester);
   await tester.tap(find.text('Клип 7'));
   await tester.pump();
@@ -250,7 +259,7 @@ void main() {
     await _closeCard(tester);
   });
 
-  testWidgets('«Открыть» шлёт /watch/<id>, проводник папки назван не построенным',
+  testWidgets('«Открыть папку» и площадка - нативные цели, «Открыть» - плеер',
       (tester) async {
     final facade = FakeFacade(
       total: 1,
@@ -260,31 +269,59 @@ void main() {
       ],
     );
     final opener = FakeOpener();
-    await _openCard(tester, facade, opener);
+    final engine = FakePlaybackEngine();
+    await _openCard(tester, facade, opener, engine: engine);
 
     expect(_card(find.text('Открыть')), findsOneWidget,
         reason: 'скачанное с локальным файлом не имеет кнопки «Открыть» '
             '(канон app.js:3683)');
-    await tester.tap(_card(find.text('Открыть')));
+    expect(_card(find.text('Открыть папку')), findsOneWidget,
+        reason: 'скачанное с локальным файлом не имеет кнопки «Открыть папку» '
+            '(канон app.js:3707)');
+    await tester.tap(_card(find.text('Открыть папку')));
     await _pump(tester);
-    expect(opener.opened, <String>['https://fake.test/watch/7'],
-        reason: '«Открыть» не открыл страницу сервера /watch/<id>');
-    expect(_card(find.textContaining('плеер открыт')), findsOneWidget,
-        reason: 'открытие плеера не названо ответом: человек не видит, что произошло');
-    expect(_card(find.textContaining('проводник с выделенным файлом')), findsOneWidget,
-        reason: '«Открыть папку» не названо нативной целью: путь вместо кнопки - '
-            'расхождение должно быть видно, а не молчать');
-    expect(_card(find.textContaining('путь файла показан строкой')), findsOneWidget,
-        reason: 'карточка не говорит, чем заменён проводник папки');
-    expect(_card(find.textContaining('волна W3')), findsWidgets,
-        reason: 'mesh-запрос и провенанс не названы построенными на волне W3');
-    expect(_card(find.textContaining('Открыть на площадке')), findsOneWidget,
-        reason: 'адрес площадки (webpage_url) не имеет пути открытия');
+    expect(opener.folders, <String>['D:\\media\\clip.mp4'],
+        reason: '«Открыть папку» не передала точный путь проводнику (open_folder)');
+    expect(_card(find.textContaining('папка открыта')), findsOneWidget,
+        reason: 'открытие папки не названо ответом');
+    expect(opener.opened, isEmpty,
+        reason: 'нативная цель ушла в системный браузер вместо проводника');
+
     await tester.tap(_card(find.text('Открыть на площадке')));
     await _pump(tester);
-    expect(opener.opened, <String>['https://fake.test/watch/7',
-      'https://www.youtube.com/watch?v=abc'],
+    expect(opener.opened, <String>['https://www.youtube.com/watch?v=abc'],
         reason: '«Открыть на площадке» не открыл webpage_url строки');
+
+    await tester.tap(_card(find.text('Открыть')));
+    await _pump(tester);
+    expect(find.byType(VideoCardDialog), findsNothing,
+        reason: 'карточка не закрылась перед маршрутом плеера: route открылся '
+            'внутри диалога');
+    expect(find.byType(PlayerScreen), findsOneWidget,
+        reason: '«Открыть» не открыл встроенный плеер Choreia');
+    expect(engine.opened.single.url, facade.mediaUrl(1),
+        reason: 'плеер открыл не адрес дорожки из get_video (/media)');
+    expect(opener.files, isEmpty,
+        reason: '«Открыть» снова зовёт open_file вместо встроенного плеера');
+  });
+
+  testWidgets('отказ нативной цели назван текстом, а не проглочен',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: downloadedVideo(),
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    final opener = FakeOpener(failure: 'проводник не запущен: отказ подмены');
+    await _openCard(tester, facade, opener);
+
+    await tester.tap(_card(find.text('Открыть папку')));
+    await _pump(tester);
+    expect(_card(find.textContaining('проводник не запущен: отказ подмены')),
+        findsOneWidget,
+        reason: 'отказ open_folder проглочен: кнопка выглядела бы успехом');
     await _closeCard(tester);
   });
 
@@ -450,15 +487,18 @@ void main() {
     // и не уходит в затемнённый список (APG Dialog (Modal)).
     final state = tester.state<VideoCardDialogState>(find.byType(VideoCardDialog));
     final order = state.focusOrder();
-    expect(order.length, 3,
-        reason: 'карточка скачанного видео должна иметь выход, «Открыть» и '
-            'площадку в порядке обхода');
+    expect(order.length, 4,
+        reason: 'карточка скачанного видео должна иметь выход, «Открыть», '
+            '«Открыть папку» и площадку в порядке обхода');
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     expect(order[1].hasFocus, true, reason: 'Tab не перешёл к следующему контролу');
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
-    expect(order[2].hasFocus, true, reason: 'Tab не перешёл к площадке');
+    expect(order[2].hasFocus, true, reason: 'Tab не перешёл к «Открыть папку»');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(order[3].hasFocus, true, reason: 'Tab не перешёл к площадке');
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     expect(order[0].hasFocus, true,
@@ -469,7 +509,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pump();
-    expect(order[2].hasFocus, true,
+    expect(order[3].hasFocus, true,
         reason: 'Shift+Tab не развернул обход назад: ловушка работает только вперёд');
     expect(rowFocused(), false,
         reason: 'фокус ушёл в список под диалогом: ловушка не работает');
@@ -545,5 +585,49 @@ void main() {
             'диалогов не построен, и их должно быть ровно N=1');
     expect(facade.calls.where((name) => name == 'get_video').length, 2,
         reason: 'обе карточки не прочитаны: вторая строка не имеет пути к деталям');
+  });
+
+  testWidgets('метасимволы пути и URL доходят до нативной цели буквами',
+      (tester) async {
+    // cmd /c start повторно парсил строку: `&`, `|` и `%` из имени файла и
+    // адреса исполнились бы как команда. Подменённый opener видит точную
+    // строку целиком - она обязана остаться одним аргументом.
+    const String file = r'D:\media\a & echo b %TEMP% | c.mp4';
+    const String url = 'https://example.test/watch?v=1&next=2%20|3';
+    final facade = FakeFacade(
+      total: 1,
+      video: videoFixture(7,
+          webpageUrl: url,
+          files: <Map<String, Object?>>[videoFile(file)]),
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    final opener = FakeOpener();
+    await _openCard(tester, facade, opener);
+    await tester.tap(_card(find.text('Открыть папку')));
+    await _pump(tester);
+    expect(opener.folders, <String>[file],
+        reason: 'путь с метасимволами искажён до открывателя');
+    await tester.tap(_card(find.text('Открыть на площадке')));
+    await _pump(tester);
+    expect(opener.opened, <String>[url],
+        reason: 'URL с & и % искажён до открывателя');
+    await _closeCard(tester);
+  });
+
+  testWidgets('пустой webpage_url не рисует «Открыть на площадке»',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: videoFixture(7, webpageUrl: ''),
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    expect(_card(find.text('Открыть на площадке')), findsNothing,
+        reason: 'кнопка обещает открыть адрес, которого нет');
+    await _closeCard(tester);
   });
 }

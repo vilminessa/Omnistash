@@ -426,6 +426,29 @@ class TestTemporaryCookieLifecycle(ProfileCase):
         self.assertTrue(fresh.exists(), "свежая копия другого окна не трогается")
         self.assertTrue(foreign.exists(), "чужие файлы temp не трогаются")
 
+    def test_sweep_covers_all_cookie_temp_prefixes(self):
+        """Остатки от экспорта/импорта кук тоже убираются (не только cookies-)."""
+        old = time.time() - google_auth.ORPHAN_MAX_AGE_S - 120
+        leftovers = []
+        for prefix in google_auth.TEMP_PREFIXES:
+            path = self.temp / f"{prefix}old.txt"
+            path.write_text("открытые куки", encoding="utf-8")
+            os.utime(path, (old, old))
+            leftovers.append(path)
+        self.assertEqual(google_auth.sweep_orphan_cookiefiles(),
+                         len(leftovers))
+        for path in leftovers:
+            self.assertFalse(path.exists(), path)
+
+    def test_export_and_import_temp_files_are_tracked_and_released(self):
+        text = google_auth.export_netscape(session_cookies())
+        self.assertTrue(text)
+        self.assertEqual(google_auth._TEMP_FILES, [],
+                         "экспорт обязан снять свой временный файл")
+        self.assertTrue(google_auth.parse_netscape(text))
+        self.assertEqual(google_auth._TEMP_FILES, [],
+                         "импорт обязан снять свой временный файл")
+
     def test_sweep_keeps_files_of_this_process(self):
         temp = google_auth.temporary_cookiefile(self.account["id"])
         old = time.time() - google_auth.ORPHAN_MAX_AGE_S - 120

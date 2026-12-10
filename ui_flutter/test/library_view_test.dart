@@ -3,11 +3,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'fake_facade.dart';
+import 'fake_player_engine.dart';
 import 'harness.dart';
 import 'package:flutter/material.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/player_screen.dart';
 import 'package:omnistash_ui/theme.dart';
 import 'package:omnistash_ui/video_card.dart';
 
@@ -179,12 +181,15 @@ void main() {
 
   testWidgets('одинарный клик открывает карточку, двойной - плеер',
       (tester) async {
-    final facade = FakeFacade(total: 2, video: videoFixture(0),
+    final facade = FakeFacade(total: 2, video: videoFixture(0,
+        files: <Map<String, Object?>>[videoFile('D:\\media\\clip0.mp4')]),
         pages: <List<Map<String, Object?>>>[
           <Map<String, Object?>>[row(0), row(1)],
         ]);
     final opener = FakeOpener();
-    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener));
+    final engine = FakePlaybackEngine();
+    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener,
+        engineFactory: () async => (engine: engine, textureId: null)));
     await pumpFrames(tester);
 
     // Одиночный жест: карточка (GestureDetector различает жесты, двойной
@@ -204,6 +209,8 @@ void main() {
         reason: 'выход карточки не закрыл диалог');
     expect(opener.opened, isEmpty,
         reason: 'закрытие карточки не должно открывать адрес молча');
+    expect(opener.files, isEmpty,
+        reason: 'закрытие карточки не должно открывать файл молча');
 
     // Двойной жест - плеер, карточка не открывается (dblclick в app.js:3415).
     await tester.tap(find.text('Клип 1'));
@@ -212,20 +219,25 @@ void main() {
     await tester.pump();
     await tester.pump(kDoubleTapTimeout);
     await pumpFrames(tester);
-    expect(opener.opened, <String>['https://fake.test/watch/1'],
-        reason: 'двойной клик не открыл страницу плеера /watch/<id>');
+    expect(find.byType(PlayerScreen), findsOneWidget,
+        reason: 'двойной клик не открыл встроенный плеер Choreia');
+    expect(engine.opened.single.url, facade.mediaUrl(1),
+        reason: 'плеер открыл не адрес байтов дорожки из get_video (/media)');
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'двойной клик открыл карточку вместо плеера');
   });
 
   testWidgets('Enter - карточка, Ctrl+Enter - плеер', (tester) async {
-    final facade = FakeFacade(total: 2, video: videoFixture(0),
+    final facade = FakeFacade(total: 2, video: videoFixture(0,
+        files: <Map<String, Object?>>[videoFile('D:\\media\\clip0.mp4')]),
         pages: <List<Map<String, Object?>>>[
           <Map<String, Object?>>[row(0), row(1)],
         ]);
     final opener = FakeOpener();
+    final engine = FakePlaybackEngine();
     final handle = tester.ensureSemantics();
-    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener));
+    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener,
+        engineFactory: () async => (engine: engine, textureId: null)));
     await pumpFrames(tester);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -248,17 +260,21 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await pumpFrames(tester);
-    expect(opener.opened, <String>['https://fake.test/watch/0'],
-        reason: 'Ctrl+Enter не открыл плеер (канон: Ctrl+Enter - плеер)');
+    expect(find.byType(PlayerScreen), findsOneWidget,
+        reason: 'Ctrl+Enter не открыл встроенный плеер');
+    expect(engine.opened.single.url, facade.mediaUrl(1),
+        reason: 'плеер не получил адрес дорожки из get_video');
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'Ctrl+Enter открыл карточку вместо плеера');
     handle.dispose();
   });
 
-  testWidgets('карточка без права watch называет отказ и не открывает плеер',
+  testWidgets('плеер без права read называет отказ и не открывает файл',
       (tester) async {
-    final facade = FakeFacade(total: 1, scopes: <String>['read'],
-        video: videoFixture(0), pages: <List<Map<String, Object?>>>[
+    final facade = FakeFacade(total: 1, scopes: <String>['watch'],
+        video: videoFixture(0,
+            files: <Map<String, Object?>>[videoFile('D:\\media\\clip0.mp4')]),
+        pages: <List<Map<String, Object?>>>[
           <Map<String, Object?>>[row(0, status: 'downloaded', label: 'скачано')],
         ]);
     final opener = FakeOpener();
@@ -270,9 +286,11 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await pumpFrames(tester);
 
-    expect(opener.opened, isEmpty,
-        reason: 'плеер открыт без права watch: сервер ответил бы 403 на /media '
-            'молча, клиент обязан подписать отказ до перехода');
+    expect(opener.files, isEmpty,
+        reason: 'файл открыт без права read: путь читает get_video, и клиент '
+            'обязан подписать отказ до вызова');
+    expect(facade.videoRequests, isEmpty,
+        reason: 'get_video вызван без права read - сервер ответил бы 403 молча');
     expect(find.textContaining(kScopeDeniedText), findsOneWidget,
         reason: 'отказ по праву не назван текстом i18n (http.scope)');
   });
@@ -292,13 +310,61 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await pumpFrames(tester);
 
-    expect(opener.opened, isEmpty,
-        reason: 'цель подписана при непрочитанных правах: молчаливый переход '
+    expect(opener.files, isEmpty,
+        reason: 'цель подписана при непрочитанных правах: молчаливое открытие '
             'выглядит как доступ, которого нет');
     expect(find.textContaining(kUnpairedText), findsOneWidget,
         reason: 'непрочитанные права названы причиной привязки (i18n http.pairing)');
     expect(find.textContaining('whoami'), findsNothing,
         reason: 'подмена фасада не должна печатать имя цели в интерфейсе');
+  });
+
+  testWidgets('плеер называет отказ: нет целой видеодорожки',
+      (tester) async {
+    final noFile = FakeFacade(total: 1, video: videoFixture(0),
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    final engine = FakePlaybackEngine();
+    await tester.pumpWidget(OmnistashApp(facade: noFile, opener: FakeOpener(),
+        engineFactory: () async => (engine: engine, textureId: null)));
+    await pumpFrames(tester);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await pumpFrames(tester);
+    expect(find.byType(PlayerScreen), findsOneWidget,
+        reason: 'маршрут плеера не открылся');
+    expect(engine.opened, isEmpty,
+        reason: 'движок открыт, хотя целой видеодорожки нет');
+    expect(find.textContaining('целой видеодорожки нет'), findsOneWidget,
+        reason: 'отсутствие файла не названо - плеер выглядел бы пустым экраном');
+  });
+
+  testWidgets('«Файл журнала» зовёт нативную цель журнала и называет отказ',
+      (tester) async {
+    final facade = FakeFacade(total: 0);
+    final opener = FakeOpener();
+    await tester.pumpWidget(OmnistashApp(facade: facade, opener: opener));
+    await pumpFrames(tester);
+
+    await tester.tap(find.text('Файл журнала'));
+    await pumpFrames(tester);
+    expect(opener.logOpens, 1,
+        reason: '«Файл журнала» не позвал нативную цель open_log');
+    expect(find.textContaining('Журнал: C:\\Users\\A\\AppData\\Local\\'
+        'Omnistash\\omnistash.log'), findsOneWidget,
+        reason: 'успех open_log не назвал путь (канон «Журнал: <path>»)');
+
+    final failing = FakeOpener(failure: 'журнал не открыт: ассоциация не найдена');
+    await tester.pumpWidget(OmnistashApp(facade: facade, opener: failing));
+    await pumpFrames(tester);
+    await tester.tap(find.text('Файл журнала'));
+    await pumpFrames(tester);
+    expect(find.textContaining('ассоциация не найдена'), findsOneWidget,
+        reason: 'отказ open_log проглочен: человек не знает, почему журнал '
+            'не открылся');
   });
 
   testWidgets('без сервера список называет причину, а не пустую библиотеку',

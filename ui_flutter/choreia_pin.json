@@ -1,0 +1,7 @@
+{
+  "package": "choreia",
+  "version": "0.1.0-dev",
+  "path": "../../Choreia",
+  "path_relative_to": "ui_flutter",
+  "note": "Локальный пакет плеера (не pub.dev): путь от ui_flutter до соседнего репозитория B:\\projs\\Choreia. Сверяется с pubspec.yaml и pubspec.lock. Нативная часть (libmpv-2.dll) в этот пин не входит - без неё экран плеера честно отказывает."
+}

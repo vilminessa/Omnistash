@@ -359,6 +359,34 @@ class TestRouteOrderAndCache(ChainCase):
         self.assertIsNone(bypass.read_winning("youtube"),
                           "обычный запрос запоминать нечего")
 
+    def test_corrupt_cache_value_does_not_crash(self):
+        """Битый checked в кэше - «записи нет», а не ValueError."""
+        path = paths.bypass_cache_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"youtube": {"route": "mirror", "checked": "мусор"}}',
+                        encoding="utf-8")
+        self.assertIsNone(bypass.read_winning("youtube"))
+
+    def test_token_record_with_bad_date_does_not_crash(self):
+        """Мусор в saved_at: протухание не гадаем, запись возвращается."""
+        for stamp in (None, "не дата", 123):
+            with mock.patch.object(bypass, "_token_store",
+                                   return_value={"youtube":
+                                                 {"saved_at": stamp}}):
+                self.assertIsNotNone(bypass.token_record("youtube"))
+        old = "2000-01-01T00:00:00"
+        with mock.patch.object(bypass, "_token_store",
+                               return_value={"youtube": {"saved_at": old}}):
+            self.assertIsNone(bypass.token_record("youtube"),
+                              "старый токен подтверждения не используется")
+
+    def test_write_store_failure_is_reported(self):
+        with mock.patch.object(bypass, "atomic_write",
+                               side_effect=OSError("диск недоступен")):
+            result = bypass._write_store({"youtube": {"po_token": "x"}})
+        self.assertFalse(result["ok"])
+        self.assertIn("не записан", result["error"])
+
 
 class TestSettings(ChainCase):
     def test_defaults(self):

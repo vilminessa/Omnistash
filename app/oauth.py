@@ -130,12 +130,17 @@ class _LoopbackHandler(BaseHTTPRequestHandler):
             return
         mismatch = bool(self.server.expected_state) and state != self.server.expected_state
         if mismatch:
-            self.server.result["state_mismatch"] = True
-        elif code:
+            # Чужой/устаревший возврат не обрывает ожидание: настоящий
+            # вход мог ещё не дойти (браузер шлёт favicon и старые
+            # вкладки). Страница честно говорит «не тот state», а сервер
+            # продолжает ждать правильный redirect до таймаута.
+            self._page(mismatch=True, error="")
+            return
+        if code:
             self.server.result["code"] = code
         if error:
             self.server.result["error"] = error
-        self._page(mismatch=mismatch, error=error)
+        self._page(mismatch=False, error=error)
         self.server.done.set()
 
     def _page(self, *, mismatch: bool, error: str) -> None:
@@ -229,12 +234,22 @@ def _post(url: str, body: dict, *, timeout: float = TOKEN_TIMEOUT) -> dict:
         headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8", "replace"))
+            raw = response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:       # subclass OSError — ветка раньше
         raise _token_http_error(exc) from exc
     except OSError as exc:
         raise FlowError(f"OAuth endpoint не ответил: {clean_text(exc)}",
                         kind="network") from exc
+    try:
+        answer = json.loads(raw)
+    except ValueError as exc:
+        # Прокси/страница ошибки вместо JSON - честный отказ, не трейс.
+        raise FlowError("OAuth endpoint ответил не JSON: повторите вход",
+                        kind="network") from exc
+    if not isinstance(answer, dict):
+        raise FlowError("OAuth endpoint ответил не объектом: повторите вход",
+                        kind="network")
+    return answer
 
 
 def exchange_code(client_id: str, code: str, redirect_uri: str,
@@ -283,12 +298,20 @@ def refresh_access_token(client_id: str, refresh_token: str) -> str:
 # --------------------------------------------------------------------------- #
 
 def _write_payload(payload: dict) -> None:
-    """Зашифровать и атомарно положить вход в google_tokens.bin (DPAPI)."""
-    blob = google_auth.encrypt(
-        json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-    path = google_tokens_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(path, blob)
+    """Зашифровать и атомарно положить вход в google_tokens.bin (DPAPI).
+
+    Сбой диска/шифрования - FlowError: окно показывает причину, а не
+    падает трейсом (профиль мог быть недоступен).
+    """
+    try:
+        blob = google_auth.encrypt(
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        path = google_tokens_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(path, blob)
+    except OSError as exc:
+        raise FlowError(f"не удалось сохранить вход в профиль: "
+                        f"{clean_text(exc)}", kind="network") from exc
 
 
 def save_tokens(refresh_token: str, *, scope: str, client_id: str) -> dict:
@@ -523,7 +546,12 @@ def run_flow(client_id: str, *, state: dict | None = None, opener=None,
 
     verifier, challenge = pkce_pair()
     expected_state = secrets.token_urlsafe(24)
-    server = _start_loopback(expected_state)
+    try:
+        server = _start_loopback(expected_state)
+    except OSError as exc:      # порт занят/сеть стека недоступна
+        message = f"Не удалось открыть локальный приём входа: {clean_text(exc)}"
+        state.update({"phase": "error", "error": message, "kind": "network"})
+        return {"ok": False, "error": message, "kind": "network"}
     redirect = f"http://127.0.0.1:{server.server_port}/"
     url = authorize_url(client_id, redirect_uri=redirect, state=expected_state,
                         code_challenge=challenge, scope=scope)
@@ -563,5 +591,9 @@ def run_flow(client_id: str, *, state: dict | None = None, opener=None,
     except FlowError as exc:
         state.update({"phase": "error", "error": str(exc), "kind": exc.kind})
         return {"ok": False, "error": str(exc), "kind": exc.kind}
+    except OSError as exc:      # диск/сеть/DPAPI - тоже отказ, не трейс
+        message = f"Вход не завершён: {clean_text(exc)}"
+        state.update({"phase": "error", "error": message, "kind": "network"})
+        return {"ok": False, "error": message, "kind": "network"}
     finally:
         _shutdown(server)

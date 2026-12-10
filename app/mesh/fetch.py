@@ -277,7 +277,8 @@ def restore(conn, row: dict, settings: dict, dest_dir, *,
 
 
 def restore_friend(conn, catalog_row: dict, addr: str, dest_dir, *,
-                   log=None, stop=None) -> bool:
+                   log=None, stop=None, max_bytes: int = 0,
+                   rate_bps: int = 0) -> bool:
     """Забрать файл у друга по ЧУЖОЙ строке (этап 2.1, §6(б)).
 
     Продуктовое правило B3 остаётся в силе: строка в индекс НЕ
@@ -314,7 +315,8 @@ def restore_friend(conn, catalog_row: dict, addr: str, dest_dir, *,
     from ..util import now_iso
     part = os.path.join(str(dest_dir), f".friend_{remote_id}.part")
     try:
-        client.fetch(remote_id, addr, part, expect=origin)
+        client.fetch(remote_id, addr, part, expect=origin,
+                     max_bytes=max_bytes, rate_bps=rate_bps)
         got = file_hash(part)
         if got != digest:
             raise RuntimeError(f"хеш не сошёлся (заявлен {digest[:16]}…, "
@@ -386,7 +388,8 @@ def network_sources(conn, remote_id: str, log=None):
 
 
 def fetch_from_network(conn, remote_id: str, *, platform: str, dest_dir,
-                       title_hint: str = "", log=None, stop=None) -> dict:
+                       title_hint: str = "", log=None, stop=None,
+                       max_bytes: int = 0, rate_bps: int = 0) -> dict:
     """Подкачать файл из СЕТИ участников (fallback недоступной площадки).
 
     Сценарий: площадка заблокирована/упала, а контент есть у людей
@@ -439,8 +442,8 @@ def fetch_from_network(conn, remote_id: str, *, platform: str, dest_dir,
     part = os.path.join(str(dest_dir), f".network_{remote_id}.part")
     try:
         client.fetch(remote_id, peer, part, expect=str(item.get("pubkey")
-                                                        or "") or None,
-                     stop=stop)
+                                                      or "") or None,
+                     stop=stop, max_bytes=max_bytes, rate_bps=rate_bps)
         got = file_hash(part)
         if got != digest:
             raise RuntimeError(f"хеш не сошёлся (заявлено {digest[:16]}…, "

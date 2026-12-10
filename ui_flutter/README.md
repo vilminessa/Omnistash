@@ -162,7 +162,8 @@
   редактор пометок `detailMarksHtml` с правом `mark` и `raw_json` - W3; это
   блоки, не кнопки). «Открыть папку» - нативная цель окна
   (`app/http/scopes.py: NATIVE`), по HTTP не вызывается: путь показан
-  подписью «Файлы».
+  подписью «Файлы» (проводник и системный плеер построены в W6 - см. раздел
+  «Нативные цели окна в Flutter» ниже).
 - Диалог по `docs/DESIGN-UI.md §3.8` и APG Dialog (Modal): имя - заголовок
   карточки (эквивалент `aria-labelledby="detail-title"` из `index.html:509`),
   барьер - `--veil` выбранной темы из реестра (`theme.dart: veilColor`),
@@ -1223,6 +1224,63 @@ tests.test_flutter_mirror` под потолком - Ran 215 OK (peak 43 MB);
 кириллицей 0 (весь репозиторий: 304 файла; отдельно 12 изменённых и новые
 файлы до коммита); `debug.bat` - 495 строк, 494 CRLF.
 
+**Choreia - встроенный плеер (W6-параллель, этапы 0-3 без нативной DLL, прогон 10.12.2026):**
+
+- `pubspec.yaml` - path-зависимость `choreia: path: ../../Choreia` (соседний
+  репозиторий в `B:\projs`; в README самой Choreia путь записан от её корня,
+  поэтому там `../Choreia`). `pubspec.lock` и `windows/flutter/generated_*`
+  (регистрант и cmake-список плагинов) пересобраны `flutter pub get` - они
+  трекаются и готовы к коммиту. Пин версии и пути - `choreia_pin.json`
+  (`0.1.0-dev`, `../../Choreia`); `flutter build windows` после этой
+  зависимости требует `MPV_ROOT`/`libmpv-2.dll` и в этом шаге не запускался.
+- `lib/media_access.dart` - узкий `MediaAccess`: адреса байтовых маршрутов
+  сервера (`/media/<file_id>`, `/hls/<video_id>/index.m3u8`,
+  `/subs/<file_id>`, `/thumb/<video_id>`) плюс `token`, `certSha256`, `host`,
+  `port`. `ApiClient` реализует его тем же адресом, ключом и пином, что у
+  фасада; `toString` называет только адрес - ключ и пин не печатаются (§8,
+  SEC-3). Доступ проброшен `OmnistashApp -> OmnistashTabs -> LibraryHome`.
+- `lib/player_screen.dart` - полноэкранный маршрут `PlayerScreen` на
+  `ChoreiaPlayer`: `get_video` под правом `read`; первая целая дорожка
+  `kind=video` (не `missing`, путь назван) и первый sidecar-субтитр
+  `.vtt`/`.srt`; проверка `watch` до байтов; `MediaSource` с заголовком
+  `Authorization: Bearer <token>` и пином сертификата, субтитры -
+  `SubtitleSource.url(/subs/<file_id>)`; движок - инъекция фабрики
+  (`FakePlaybackEngine` в тестах, нативный `MpvEngine` + видеотекстура в
+  production). Честные отказы текстом: `create()==null`,
+  `MissingPluginException`, `ApiFailure`/поле `error`, отказ движка (панель
+  Choreia). «Повторить» - с последней позиции, «Открыть в браузере» -
+  `Facade.watchUrl` + `UrlOpener`. Контроллер закрывается ровно один раз.
+- `lib/library_view.dart` - двойной клик, Ctrl+Enter и play плитки открывают
+  `PlayerScreen` (право `read` подписано до чтения строки).
+  `lib/video_card.dart` - «Открыть» закрывает карточку итогом
+  `VideoCardOutcome.play`, а маршрут плеера открывает экран после `pop` (в
+  диалог маршрут не вкладывается); `kCardActions` не расширялся.
+- `test/media_access_test.dart` - 3 проверки (адреса четырёх маршрутов,
+  ключ после `adoptToken`, `toString` без секретов); `test/player_screen_test.dart`
+  - 10 проверок на `FakePlaybackEngine` (`test/fake_player_engine.dart`): URL,
+  заголовок, пин, URL субтитров, стартовая позиция, права `read`/`watch`,
+  отказы фасада/движка/плагина/`create()==null`, повтор с позиции, закрытие
+  один раз, браузерный выход; обновлены `library_view_test`,
+  `video_card_test`, `library_tiles_test` и `fake_facade.dart`
+  (`FakeFacade` реализует `MediaAccess`, `videoFile` получил id дорожки).
+- `tools/check_flutter_mirror.py` - `media_access.dart` и `player_screen.dart`
+  в `PRODUCTION_FILES` (литералы цвета/размера/длительности запрещены);
+  `tests/test_flutter_mirror.py` - пустые стабы новых файлов в проверке
+  литералов и в списке production-файлов шага.
+- Меры: `flutter analyze` - No issues found; `flutter test` - 242 проверки,
+  All tests passed (на исправленной копии Choreia в TEMP - см. блокер ниже);
+  `python tools/check_flutter_mirror.py` - exit 0;
+  `python -m unittest tests.test_flutter_mirror` - Ran 247, OK.
+- **Названный блокер:** рабочее дерево `B:\projs\Choreia` (по заданию -
+  только чтение) не компилируется на Dart 3.13.7:
+  `lib/src/subtitles/subtitle_loader.dart:141` - каскад после стрелочной
+  функции `..findProxy = (Uri _) => 'DIRECT' ..connectionTimeout = ...`
+  относится к строке `'DIRECT'`, а не к `HttpClient`
+  (`The setter 'connectionTimeout' isn't defined for the type 'String'`).
+  Правка Choreia: `..findProxy = ((Uri _) => 'DIRECT')`. Прогон тестов выше
+  снят на исправленной копии в TEMP (сам `B:\projs\Choreia` не менялся);
+  после этой однострочной правки в Choreia прогон повторяется без копии.
+
 **Сборка и запуск (тулчейн ставится при сборке, рантайм ничего не качает):**
 
 ```powershell
@@ -1395,3 +1453,110 @@ tests.test_legal_gates` - Ran 245, OK; `python tools/run_tests.py --jobs 3`
   `tools/check_flutter_mirror.py` - exit 0; `test_flutter_mirror` +
   `test_legal_gates` - Ran 257, OK; `python tools/run_tests.py --jobs 3` -
   Ran 2024, OK (skipped=19).
+
+**Нативные цели окна в Flutter (W6, прогон 10.12.2026):**
+
+- `lib/native.dart` - `Opener` (интерфейс: `openFolder`, `openFile`,
+  `openLog` -> `LogOpen` `{path, failure}`) и `NativeOpener` - реальная
+  Windows-реализация через `dart:io` Process, без pub-зависимостей: папка -
+  `explorer.exe` (`/select,` для файла; код возврата explorer не читается -
+  он отдаёт 1 и при успехе), файл - ассоциация Windows через ShellExecute
+  (`rundll32 url.dll,FileProtocolHandler <цель>`), а НЕ `cmd /c start`:
+  cmd.exe повторно парсит строку, и `&`, `|`, `%` из имени файла или URL
+  исполнились бы как команда; цель передаётся отдельным элементом списка
+  аргументов (`shellExecuteArgs`, оболочки нет). Журнал -
+  `%LOCALAPPDATA%\Omnistash\omnistash.log` (тот же профиль, что
+  `app/paths.py`; пустой журнал создаётся, как в каноне `open_log`;
+  окружение подменяется в тесте - путь проверяется без записи в настоящий
+  профиль). Отказ (пустой путь, пропавший файл/папка, не запустившийся
+  процесс) возвращается текстом, а не глотается.
+- `lib/player.dart` - `UrlOpener` объявляет нативные цели (`implements
+  Opener`), `BrowserOpener` наследует `NativeOpener` и открывает адреса
+  тем же ShellExecute без оболочки (`rundll32 url.dll,FileProtocolHandler`,
+  адрес - один аргумент списка); подмена в тесте видит и точный URL, и
+  точный путь.
+- `lib/video_card.dart` - «Открыть» открывает локальный файл системным
+  плеером (`open_file`), «Открыть папку» - проводник с выделением
+  (`open_folder`); путь - первая целая дорожка `kind=video` из `get_video`
+  (тот же фильтр, что `openDetail` и `_video_file` прежнего окна). Каждая
+  кнопка названа в `kCardActions`, ответ/отказ - в живом регионе карточки.
+- `lib/library_view.dart` - двойной клик/Ctrl+Enter и play плитки читают
+  путь `get_video` под правом `read` и открывают файл (прежний переход на
+  `/watch/<id>` остаётся браузерному клиенту: в native-режиме канон тоже
+  открывает файл); рядом со строкой журнала - «Файл журнала» (`open_log`,
+  канон `#log-open`), успех называет путь («Журнал: <path>», как тост
+  канона), отказ называется полосой ответа.
+- `lib/storages_card.dart` не менялся: `pick_folder` остаётся честным
+  отказом - путь вводится текстом, доступность проверяет сервер (§2, §4).
+- `test/fake_facade.dart` - `FakeOpener` пишет точный URL (`opened`), путь
+  папки (`folders`), путь файла (`files`), число вызовов журнала
+  (`logOpens`) и называет путь журнала; может вернуть названный отказ.
+- `test/native_test.dart` - путь журнала из `LOCALAPPDATA` (и отказ без
+  него), метасимволы `& | %` остаются одним аргументом ShellExecute, честные
+  отказы `NativeOpener` до запуска процесса (пустой путь, пропавший
+  файл/папка - только Windows), `openLog` через подмену окружения: файл
+  профиля создан, путь назван, отказ ассоциации и отсутствие
+  `LOCALAPPDATA` названы. `test/video_card_test.dart`,
+  `test/library_view_test.dart`, `test/library_tiles_test.dart` - подмена
+  видит точный путь файла/папки (в том числе с метасимволами), отказ назван,
+  Tab-обход карточки включает «Открыть папку», без права `read` путь не
+  читается.
+- Меры этого прогона: `python tools/check_flutter_mirror.py` - exit 0
+  (native.dart в PRODUCTION_FILES: путь журнала сверен с `app/paths.py`,
+  `open_file`/`open_folder`/`open_log` - в `scopes.NATIVE` и не вызываются
+  фасадом); `tests/test_flutter_mirror.py` - Ran 247, OK;
+  `flutter analyze`/`flutter test` не гонялись - Flutter SDK на машине
+  прогона недоступен (честно названо, не «зелено по умолчанию»).
+
+**W6 - вкладка «Очередь» в Flutter-оболочке (прогон 10.12.2026):**
+
+- `lib/queue_view.dart` - `QueueHome` по канону панели очереди
+  (`ui_src/index.html:300-356`, `renderQueue`/`renderDl` app.js:4017-4168):
+  строки из poll поля `queue` (статус цветом `.status[data-s=...]`, название,
+  причина падения `last_error`, ключ, «повторить эту» у failed ->
+  `enqueue {ids:[id]}` без storage_id), полоса хода из `dl` (текущая строка,
+  процент/скорость/ETA, счётчики «скачано N · ошибок M · в этой сессии K»;
+  пустой current не печатает «0%» - канон renderDl печатает ход только при
+  current; `percent`/`failed` читаются через `is num`, а не кастом),
+  кнопки «Запустить»/«Остановить» по `running`, «Повторить упавшие (N)» и
+  флаг «Попробовать другую дорогу» по числу упавших (флаг уходит в
+  `queue_retry {attempt_chain}`), пометки ffmpeg (`degraded && !found &&
+  !running`) и «подтвердите, что вы не бот» (`dl.bot_hint` без привязанного
+  аккаунта) с кнопкой «Скрыть». Poll идёт всегда, как канонный
+  `setInterval(tick, POLL_MS)` (app.js:7786), а не только пока идёт воркер:
+  смена очереди сервером или другой вкладкой видна без действия здесь;
+  тик в полёте не наслаивается (`ticking` канона). Непрочитанная очередь
+  названа источником («poll поле queue»), а не пустой (§8). Ответ действия -
+  живой регион с `excludeSemantics: true` (как в video_card/library_view):
+  подпись снаружи, текст не читается AT дважды.
+- `lib/tabs.dart` - вкладка «Очередь» больше не заглушка: панель встроена,
+  `kTabsBuilt` её называет, заметки ведут на вкладку «Настройки» (карточки
+  ffmpeg и аккаунтов).
+- Права: все цели (`queue_start`, `queue_stop`, `queue_retry`, `enqueue`) под
+  `queue` из `app/http/scopes.py`, право подписывается до запроса в теле
+  каждой цели через общий `_gate`; отказ сервера печатается его текстом (§8),
+  сводки повтора - строки канона.
+- `test/fake_facade.dart` - poll отдаёт `queue`/`dl` (живой снимок правят
+  queue_*; `queueUnread` оставляет поле непрочитанным), записываются
+  `queueRequests` (имя + тело) и прежние `enqueueRequests`.
+- `test/queue_view_test.dart` - 15 проверок: формы счётчиков/полосы (пустой
+  current - пустая подпись, нечисловые percent/failed не роняют), пустая
+  очередь, непрочитанная очередь названа, строки с причиной, старт/стоп с
+  переключением кнопок, `attempt_chain` из флага, повтор строки, гейт права,
+  отказ сервера, отказ `queue_retry` и `enqueue`, пометки ffmpeg/bot и их
+  скрытие, привязанный аккаунт гасит подсказку, полоса хода, перечитывание
+  poll по таймеру в простое.
+- `test/tabs_test.dart` - вкладка очереди проверяется как построенная
+  (`QueueHome` + «Очередь пуста.»), а не заглушка.
+- `tools/check_flutter_mirror.py` - `queue_problems`: тексты против
+  app.js/index.html/i18n, право целей против SCOPE_OF, гейт `_gate` в теле
+  каждой queue-цели (`_start`, `_stop`, `_retryFailed`, `_retryRow`), проводка
+  трёх целей и флага, поля строки/хода против `repo.queue_rows` и
+  `DownloadWorker.state`, непрочитанная очередь названа, отказ воркера не
+  дублируется; вкладка встроена в табы. `tests/test_flutter_mirror.py` -
+  247 проверок (было 242): +5 этой правкой - потерянный гейт одной
+  queue-цели и нативные цели (путь журнала, HTTP-вызов, набор NATIVE).
+- Меры прогона 10.12.2026: Flutter SDK на машине прогона недоступен
+  (`D:\dev\flutter` нет) - `flutter analyze` и `flutter test` не
+  прогонялись; `python tools/check_flutter_mirror.py` - exit 0;
+  `python -m unittest tests.test_flutter_mirror` - Ran 247, OK.

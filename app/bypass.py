@@ -55,7 +55,7 @@ from urllib.parse import urlparse, urlunparse
 
 from . import google_auth, platforms, settings as settings_mod, settings_schema
 from .paths import bypass_cache_path, platform_tokens_path
-from .util import clean_text, now_iso, read_json, write_json
+from .util import atomic_write, clean_text, now_iso, read_json, write_json
 
 # Страховка: сколько дорог прогоняем за один запрос (настройка
 # bypass_max_attempts). Конечное число — чтобы отказ не уводил в бесконечный
@@ -170,8 +170,13 @@ def _token_store() -> dict:
 
 
 def _write_store(store: dict) -> dict:
+    """Запись файла токенов целиком и атомарно (tmp -> replace).
+
+    Неатомарная запись оставляла бы полуфайл при обрыве процесса, и
+    следующее чтение молча теряло бы ВСЕ подтверждения площадок.
+    """
     try:
-        token_path().write_bytes(google_auth.encrypt(
+        atomic_write(token_path(), google_auth.encrypt(
             json.dumps(store, ensure_ascii=False).encode("utf-8")))
     except OSError as exc:
         return {"ok": False, "error": f"файл токенов не записан: {clean_text(exc)}"}
@@ -237,7 +242,7 @@ def _epoch(iso) -> float | None:
     """ISO-строка -> epoch; None, если разбирать нечего (протухание не гадаем)."""
     try:
         return datetime.fromisoformat(str(iso or "")).timestamp()
-    except ValueError:
+    except (ValueError, TypeError, OverflowError):
         return None
 
 
@@ -675,7 +680,10 @@ def read_winning(platform_id) -> str | None:
     entry = data.get(str(platform_id or ""))
     if not isinstance(entry, dict):
         return None
-    stamp = float(entry.get("checked") or 0)
+    try:
+        stamp = float(entry.get("checked") or 0)
+    except (TypeError, ValueError):
+        return None                  # битый кэш - как будто записи нет
     if stamp and time.time() - stamp > CACHE_TTL:
         return None
     route = str(entry.get("route") or "")

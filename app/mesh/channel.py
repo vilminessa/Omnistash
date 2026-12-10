@@ -181,14 +181,7 @@ def verify_peer(cert_der: bytes, expected: str | None = None,
                            f"(ожидали {expected[:16]}…, пришёл "
                            f"{claimed[:16]}…)")
     if addr:
-        known = pin_get(addr)
-        if known and known != claimed:
-            raise ChannelError(f"ключ участника {addr} изменился "
-                               "(запомнен другой) - возможна подмена; "
-                               "если участник сменил ключ - удалите строку "
-                               f"из {PIN_FILE}")
-        if not known:
-            pin_set(addr, claimed)
+        pin_ensure(addr, claimed)
     return claimed
 
 
@@ -233,6 +226,27 @@ def pin_set(addr: str, pubkey_hex: str) -> None:
             return
         pins[addr] = pubkey_hex
         _save(pins)
+
+
+def pin_ensure(addr: str, pubkey_hex: str) -> None:
+    """TOFU одной операцией: проверить пин и (если пусто) запомнить.
+
+    Проверка и запись под ОДНИМ замком: иначе два потока с разными
+    ключами на один адрес оба увидели бы «пина нет» и последний затёр
+    бы пин первого - запомненный ключ обязан быть первым, а не последним.
+    Несовпадение - ChannelError с подсказкой, что делать человеку.
+    """
+    with _pins_lock:
+        pins = _load()
+        known = str(pins.get(addr) or "")
+        if known and known != pubkey_hex:
+            raise ChannelError(f"ключ участника {addr} изменился "
+                               "(запомнен другой) - возможна подмена; "
+                               "если участник сменил ключ - удалите строку "
+                               f"из {PIN_FILE}")
+        if not known:
+            pins[addr] = pubkey_hex
+            _save(pins)
 
 
 def pin_del(addr: str) -> bool:

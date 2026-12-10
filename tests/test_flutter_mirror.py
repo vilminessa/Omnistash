@@ -110,6 +110,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SRC = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SRC / "tools"))
@@ -332,13 +333,15 @@ class FlutterMirrorTest(unittest.TestCase):
         stubs = mirror.dart_tab_stubs(tabs_text)
         labels = mirror.dart_tab_labels(tabs_text)
         built = mirror.dart_tab_built(tabs_text)
-        self.assertEqual(built, ["Библиотека", "Настройки"],
-                         "построенные вкладки не названы: Библиотека (W2) и "
-                         "Настройки (W3 шаг 1)")
+        self.assertEqual(built, ["Библиотека", "Очередь", "Настройки"],
+                         "построенные вкладки не названы: Библиотека (W2), "
+                         "Очередь (W6) и Настройки (W3 шаг 1)")
         self.assertEqual(sorted(stubs), sorted(set(labels) - set(built)),
                          "заглушки не покрывают все не построенные вкладки")
         self.assertNotIn(labels[0], stubs,
                          "построенная Библиотека (W2) имеет заглушку - она прячет экран")
+        self.assertNotIn("Очередь", stubs,
+                         "построенная очередь (W6) имеет заглушку - она прячет панель")
         self.assertNotIn("Настройки", stubs,
                          "построенные настройки (W3 шаг 1) имеют заглушку")
         for label, text in stubs.items():
@@ -402,6 +405,102 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertTrue(any("kAdultConfigScope" in line for line in problems),
                         problems)
 
+    # -- вкладка «Очередь» (W6) -------------------------------------------------
+
+    def test_queue_tab_matches_canon_and_scopes(self):
+        """Очередь: тексты канона, три цели воркера и enqueue под queue."""
+        self.assertEqual(mirror.queue_problems(), [], mirror.queue_problems())
+        view = mirror.QUEUE_FILE.read_text(encoding="utf-8")
+        for target in mirror.QUEUE_TARGETS:
+            self.assertEqual(scopes.scope_for(target), "queue",
+                             f"{target} не под queue - вкладка подписала бы "
+                             "не то право")
+        self.assertIn("access.has(kQueueScope)", view,
+                      "право queue не подписано до запроса (§4)")
+        self.assertIn("'attempt_chain': _chain", view,
+                      "флаг «другая дорога» не идёт в queue_retry (M13)")
+
+    def test_queue_scope_drift_is_named(self):
+        view = mirror.QUEUE_FILE.read_text(encoding="utf-8")
+        broken = _patch(view, "const String kQueueScope = 'queue';",
+                        "const String kQueueScope = 'read';")
+        problems = mirror.queue_problems(broken)
+        self.assertTrue(any("queue_start" in line and "queue" in line
+                            for line in problems), problems)
+
+    def test_queue_attempt_chain_lost_is_named(self):
+        view = mirror.QUEUE_FILE.read_text(encoding="utf-8")
+        broken = _patch(view, "<String, Object?>{'attempt_chain': _chain}",
+                        "<String, Object?>{}")
+        problems = mirror.queue_problems(broken)
+        self.assertTrue(any("attempt_chain" in line for line in problems), problems)
+
+    def test_queue_invented_row_field_is_named(self):
+        view = mirror.QUEUE_FILE.read_text(encoding="utf-8")
+        broken = _patch(view, "row['last_error']", "row['reason']")
+        problems = mirror.queue_problems(broken)
+        self.assertTrue(any("reason" in line for line in problems), problems)
+
+    def test_queue_pending_promise_is_named(self):
+        view = mirror.QUEUE_FILE.read_text(encoding="utf-8")
+        broken = _patch(view,
+                        "'очередь не прочитана - жду ответ сервера (poll поле queue)'",
+                        "'Очередь пуста.'")
+        problems = mirror.queue_problems(broken)
+        self.assertTrue(any("queue" in line or "не прочитано" in line
+                            for line in problems), problems)
+
+    def test_queue_tab_stub_is_named(self):
+        tabs = mirror.TABS_FILE.read_text(encoding="utf-8")
+        broken = _patch(tabs, "'Очередь' => QueueHome(", "'Очередь' => StubPanel(")
+        problems = mirror.queue_problems(tabs_text=broken)
+        self.assertTrue(any("QueueHome" in line for line in problems), problems)
+
+    def test_queue_gate_lost_in_one_target_is_named(self):
+        """Гейт проверяется в теле каждой queue-цели, не подстрокой файла."""
+        view = mirror.QUEUE_FILE.read_text(encoding="utf-8")
+        broken = _patch(view,
+                        "  Future<void> _stop() async {\n"
+                        "    if (!await _gate()) return;\n",
+                        "  Future<void> _stop() async {\n")
+        problems = mirror.queue_problems(broken)
+        self.assertTrue(any("_stop" in line and "_gate" in line
+                            for line in problems), problems)
+
+    # -- нативные цели окна (W6) ---------------------------------------------
+
+    def test_native_targets_are_native_and_never_http(self):
+        """native.dart: путь журнала из app/paths.py, цели NATIVE, не по HTTP."""
+        self.assertEqual(mirror.native_problems(), [], mirror.native_problems())
+        native = mirror.NATIVE_FILE.read_text(encoding="utf-8")
+        self.assertIn("Platform.pathSeparator", native,
+                      "путь журнала склеен вручную - разделитель не платформенный")
+        for target in mirror.NATIVE_TARGETS:
+            self.assertIn(target, scopes.NATIVE,
+                          f"{target} не нативная цель: окно выполнило бы её по HTTP")
+
+    def test_native_log_path_drift_is_named(self):
+        native = mirror.NATIVE_FILE.read_text(encoding="utf-8")
+        broken = _patch(native, "omnistash.log", "window.log")
+        problems = mirror.native_problems(native_text=broken)
+        self.assertTrue(any("omnistash.log" in line for line in problems), problems)
+
+    def test_native_http_call_is_named(self):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="omnistash-native-"))
+        (tmp / "bad_view.dart").write_text(
+            "Future<void> f() =>\n"
+            "    widget.facade.call('open_file', <String, Object?>{});\n",
+            encoding="utf-8")
+        problems = mirror.native_problems(lib=tmp)
+        self.assertTrue(any("open_file" in line and "HTTP" in line
+                            for line in problems), problems)
+
+    def test_native_target_outside_native_set_is_named(self):
+        shrunk = frozenset(set(scopes.NATIVE) - {"open_log"})
+        with mock.patch.object(scopes, "NATIVE", shrunk):
+            problems = mirror.native_problems()
+        self.assertTrue(any("open_log" in line for line in problems), problems)
+
     def test_column_label_drift_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
         broken = view.replace("(label: 'Название', col: 'title', gate: '')",
@@ -435,7 +534,7 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_stub_without_wave_is_named(self):
         tabs_text = (mirror.LIB / "tabs.dart").read_text(encoding="utf-8")
-        broken = tabs_text.replace("не построен: волна W2",
+        broken = tabs_text.replace("не построен: волна W3",
                                    "не построен: когда-нибудь")
         problems = mirror.tabs_problems(broken)
         self.assertTrue(any("не называет волну" in line for line in problems),
@@ -580,7 +679,8 @@ class FlutterMirrorTest(unittest.TestCase):
                      "tiles.dart", "settings.dart", "serve_card.dart",
                      "storages_card.dart", "ffmpeg_card.dart",
                      "account_card.dart", "refresh_card.dart",
-                     "peers_card.dart", "sas_panel.dart"):
+                     "peers_card.dart", "sas_panel.dart", "queue_view.dart",
+                     "native.dart", "media_access.dart", "player_screen.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -928,7 +1028,8 @@ class FlutterMirrorTest(unittest.TestCase):
     def test_new_production_files_are_policed(self):
         """production-код шага 3 и 4 под проверкой литералов: ни hex, ни размера числом."""
         for name in ("video_card.dart", "access.dart", "player.dart",
-                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart"):
+                     "grid_cells.dart", "bulk_bar.dart", "dialog_trap.dart",
+                     "media_access.dart", "player_screen.dart"):
             self.assertIn(name, mirror.PRODUCTION_FILES,
                           f"{name} не под сверкой литералов - экран может писать "
                           "цвета и размеры числом")

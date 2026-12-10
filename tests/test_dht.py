@@ -10,6 +10,7 @@
 подписанное приходит с терминала по TLS.
 """
 
+import asyncio
 import os
 import socket
 import struct
@@ -60,6 +61,13 @@ class TestBencode(unittest.TestCase):
     def test_decode_dict_requires_mapping(self):
         with self.assertRaises(bencode.BencodeError):
             bencode.decode_dict(b"li1ee")
+
+    def test_deep_nesting_rejected(self):
+        """Рекурсивный разбор не съедает стек на «llll...»."""
+        depth = bencode.MAX_DEPTH + 5
+        with self.assertRaises(bencode.BencodeError):
+            bencode.decode(b"l" * depth + b"e" * depth)
+        self.assertEqual(bencode.decode(b"llleee"), [[[]]])
 
 
 class TestBep42(unittest.TestCase):
@@ -163,6 +171,91 @@ class TestPeerStore(IdentityCase):
         self.assertEqual(dht.DHTNode._parse_values(
             ["мусор".encode("utf-8"), b"x", None]), [])
         self.assertEqual(dht.DHTNode._parse_values(None), [])
+
+    def test_parse_values_validates_ips(self):
+        """values - чужие слова: только настоящий unicast IPv4."""
+        def compact(ip: bytes, port: int = 80) -> bytes:
+            return ip + port.to_bytes(2, "big")
+
+        self.assertEqual(dht.DHTNode._parse_values([b"not-an-ip:80"]), [])
+        self.assertEqual(dht.DHTNode._parse_values([b"1.2.3:80"]), [],
+                         "inet_aton принимает сокращение - канон обязан отсечь")
+        self.assertEqual(dht.DHTNode._parse_values(
+            [compact(bytes([224, 0, 0, 1]))]), [], "multicast")
+        self.assertEqual(dht.DHTNode._parse_values(
+            [compact(bytes([0, 0, 0, 0]))]), [], "0.0.0.0")
+        # Публичный ответчик не может назвать private/loopback: это увод
+        # клиента на локальный адрес.
+        for ip in (bytes([192, 168, 1, 5]), bytes([10, 0, 0, 1]),
+                   bytes([127, 0, 0, 1]), bytes([169, 254, 1, 1])):
+            self.assertEqual(
+                dht.DHTNode._parse_values([compact(ip)], source="8.8.8.8"),
+                [], f"{ip!r} от публичного узла")
+        # LAN-ответчику приватный адрес штатен (сосед по сети).
+        self.assertEqual(
+            dht.DHTNode._parse_values([compact(bytes([192, 168, 1, 5]))],
+                                      source="192.168.0.2"),
+            [("192.168.1.5", 80)])
+        # Петля - только от петли.
+        self.assertEqual(
+            dht.DHTNode._parse_values([compact(bytes([127, 0, 0, 1]))],
+                                      source="192.168.0.2"), [])
+        self.assertEqual(
+            dht.DHTNode._parse_values([compact(bytes([127, 0, 0, 1]))],
+                                      source="127.0.0.1"),
+            [("127.0.0.1", 80)])
+
+    def test_external_ip_needs_two_sources(self):
+        """Первый ответ не определяет внешний IP: нужно подтверждение."""
+        node = self._node()
+        self.assertFalse(node.learn_external_ip("8.8.8.8", source="1.1.1.1"))
+        self.assertIsNone(node.external_ip, "один голос - не решение")
+        self.assertFalse(node.learn_external_ip("8.8.8.8", source="1.1.1.1"))
+        self.assertTrue(node.learn_external_ip("8.8.8.8", source="2.2.2.2"),
+                        "двое разных согласились - учим")
+        self.assertEqual(node.external_ip, "8.8.8.8")
+        self.assertFalse(node.learn_external_ip("9.9.9.9", source="3.3.3.3"),
+                         "выученный адрес не меняется")
+
+    def test_external_ip_from_bootstrap_is_trusted(self):
+        node = self._node()
+        node._bootstrap_ips.add("3.3.3.3")
+        self.assertTrue(node.learn_external_ip("9.9.9.9", source="3.3.3.3"))
+
+    def test_external_ip_garbage_rejected(self):
+        node = self._node()
+        for ip in ("", "не-адрес", "300.1.2.3", "1.2.3"):
+            self.assertFalse(node.learn_external_ip(ip), ip)
+        self.assertIsNone(node.external_ip)
+
+    def test_receive_survives_hostile_bencode(self):
+        """Глубокая вложенность и мусор в аргументах не роняют приём."""
+        node = self._node()
+        depth = 5000
+        node._receive(b"l" * depth + b"e" * depth, ("127.0.0.1", 1))
+        node._receive(b"d1:ai1ee", ("127.0.0.1", 1))
+        key = dht.key_for("vid000000001")
+        node._handle_query({b"q": b"announce_peer", b"a": b"junk",
+                            b"t": b"x"}, ("127.0.0.1", 1234))
+        node._handle_query({b"q": b"announce_peer", b"t": b"x",
+                            b"a": {b"id": os.urandom(20), b"info_hash": key,
+                                   b"token": node._token(key),
+                                   b"port": b"not-a-port"}},
+                           ("127.0.0.1", 1234))
+        self.assertEqual(node._peers_for(key), [],
+                         "мусорный порт не должен записаться")
+
+    def test_call_survives_closed_loop(self):
+        """Остановленный узел: закрытый loop - None, а не RuntimeError."""
+        node = self._node()
+        loop = asyncio.new_event_loop()
+        loop.close()
+        node._loop = loop
+
+        async def never():
+            return 1
+
+        self.assertIsNone(node._call(never(), 0.1))
 
 
 class TestNameRecords(IdentityCase):

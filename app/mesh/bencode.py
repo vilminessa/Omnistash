@@ -20,6 +20,11 @@ class BencodeError(ValueError):
     """Битый или враждебный bencode (защита от некорректных пиров)."""
 
 
+# Предел вложенности: честные DHT-сообщения мельче 10 уровней, а
+# рекурсивный разбор «llll...» без предела съедает стек и роняет приём.
+MAX_DEPTH = 32
+
+
 def encode(value) -> bytes:
     """Значение -> bencode. Поддерживаются int, bytes, str, list, dict."""
     if isinstance(value, bool):
@@ -57,7 +62,9 @@ def decode(data: bytes):
     return value
 
 
-def _decode(data: bytes, pos: int) -> tuple:
+def _decode(data: bytes, pos: int, depth: int = 0) -> tuple:
+    if depth > MAX_DEPTH:
+        raise BencodeError(f"слишком глубокая структура (>{MAX_DEPTH})")
     if pos >= len(data):
         raise BencodeError("неожиданный конец")
     head = data[pos:pos + 1]
@@ -78,7 +85,7 @@ def _decode(data: bytes, pos: int) -> tuple:
         items = []
         pos += 1
         while pos < len(data) and data[pos:pos + 1] != b"e":
-            item, pos = _decode(data, pos)
+            item, pos = _decode(data, pos, depth + 1)
             items.append(item)
         if pos >= len(data):
             raise BencodeError("нет конца списка")
@@ -87,10 +94,10 @@ def _decode(data: bytes, pos: int) -> tuple:
         mapping = {}
         pos += 1
         while pos < len(data) and data[pos:pos + 1] != b"e":
-            key, pos = _decode(data, pos)
+            key, pos = _decode(data, pos, depth + 1)
             if not isinstance(key, bytes):
                 raise BencodeError("ключ словаря не bytes")
-            value, pos = _decode(data, pos)
+            value, pos = _decode(data, pos, depth + 1)
             mapping[key] = value
         if pos >= len(data):
             raise BencodeError("нет конца словаря")

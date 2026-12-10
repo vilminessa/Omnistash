@@ -221,6 +221,16 @@ class TestPinStore(ChannelCase):
         channel.reset_cache()                    # удаление живёт в файле
         self.assertEqual(channel.pins(), {"3.3.3.3:1": "bb" * 32})
 
+    def test_pin_ensure_first_key_wins(self):
+        """TOFU одной операцией: второй ключ не затирает первый."""
+        addr = "5.5.5.5:1"
+        channel.pin_ensure(addr, "aa" * 32)
+        self.assertEqual(channel.pin_get(addr), "aa" * 32)
+        with self.assertRaises(channel.ChannelError) as caught:
+            channel.pin_ensure(addr, "bb" * 32)
+        self.assertIn("изменился", str(caught.exception))
+        self.assertEqual(channel.pin_get(addr), "aa" * 32)
+
     def test_tls13_floor(self):
         """Ревизия 1.8: переговоры только TLS 1.3 (AEAD-only, ECDHE)."""
         import ssl

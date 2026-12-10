@@ -53,27 +53,38 @@ def get_identity() -> tuple[Ed25519PrivateKey, bytes]:
             return _identity
         path = _key_path()
         key = None
+        blob = None
+        unreadable = False
         if path.is_file():
             try:
-                key = _load(google_auth.decrypt(path.read_bytes()))
-            except Exception:  # noqa: BLE001 - битый/чужой файл: пересоздаём
-                key = None
+                blob = path.read_bytes()
+            except OSError:
+                # Временная ошибка (файл занят, нет доступа) - НЕ повод
+                # удалять ключ: потеря идентичности необратима. Работаем
+                # сессионным ключом в памяти, файл не трогаем.
+                blob, unreadable = None, True
+            if blob is not None:
                 try:
-                    path.unlink()
-                except OSError:
-                    pass
+                    key = _load(google_auth.decrypt(blob))
+                except Exception:  # noqa: BLE001 - битый/чужой файл: пересоздаём
+                    key = None
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
         if key is None:
             key = Ed25519PrivateKey.generate()
             pem = key.private_bytes(
                 serialization.Encoding.PEM,
                 serialization.PrivateFormat.PKCS8,
                 serialization.NoEncryption())
-            try:
-                path.write_bytes(google_auth.encrypt(pem))
-            except OSError:
-                # Профиль недоступен: работаем в памяти (сессионная
-                # идентичность) - лучше, чем не работать.
-                pass
+            if not unreadable:
+                try:
+                    path.write_bytes(google_auth.encrypt(pem))
+                except OSError:
+                    # Профиль недоступен: работаем в памяти (сессионная
+                    # идентичность) - лучше, чем не работать.
+                    pass
         _identity = (key, _public_raw(key))
         return _identity
 

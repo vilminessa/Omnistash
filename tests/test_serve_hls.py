@@ -379,6 +379,51 @@ class HlsCase(GuiCase):
         self.assertEqual(status, 401)
         self.assertEqual(self.problem(body).get("code"), "pairing")
 
+    def test_builder_locks_are_dropped_after_use(self):
+        """Замок на видео не остаётся в словаре строителя навсегда."""
+        vid = self.video("hls-lockdrop", "дорожка")
+        self.track(vid)
+        self.playlist(vid)
+        self.assertEqual(self.server._hls_builder._locks, {},
+                         "замок видео остался в _locks после перекладки")
+
+    def test_missing_segment_is_404_and_does_not_take_a_slot(self):
+        """Пропавший сегмент - 404 до занятия места: не 429 вместо 404."""
+        vid = self.video("hls-missing-seg", "дорожка")
+        file_id = self.track(vid)
+        row = dict(self.conn.execute(
+            "SELECT id, path, size, hash, mtime, missing FROM files WHERE id=?",
+            (file_id,)).fetchone())
+        serve_hls.write_meta(vid, serve_hls.signature(row), "copy", {})
+        (self.cache / str(vid) / serve_hls.PLAYLIST_NAME).write_text(
+            PLAYLIST, encoding="utf-8")
+        # Все места зрителей заняты чужими сессиями (лимит в стенде - 2).
+        self.assertTrue(self.server._viewers.session(["hls", 9001, "a"]))
+        self.assertTrue(self.server._viewers.session(["hls", 9002, "b"]))
+        status, _, body = self.get(f"/hls/{vid}/seg99.ts", token=self.viewer.value)
+        self.assertEqual(status, 404, self.problem(body))
+        self.assertEqual(self.server._viewers.count(), 2,
+                         "404 на пропавший сегмент занял место зрителя")
+
+    def test_invalidate_reports_failure_when_cache_is_locked(self):
+        """Запертый кеш не называется сброшенным (ignore_errors врал успехом)."""
+        import os
+        if os.name != "nt":
+            self.skipTest("запертый файл - поведение Windows")
+        vid = self.video("hls-locked", "дорожка")
+        self.track(vid)
+        self.playlist(vid)
+        target = self.cache / str(vid) / "seg0.ts"
+        handle = open(target, "rb")
+        try:
+            self.assertFalse(serve_hls.invalidate(vid, "заперт",
+                                                 log=self.notes.append),
+                             "запертый кеш назван сброшенным")
+        finally:
+            handle.close()
+        self.assertTrue(serve_hls.invalidate(vid, "освобождён"),
+                        "после освобождения кеш не сброшен")
+
     def test_sessions_and_slots_share_one_limit(self):
         vid_a = self.video("hls-lim-a", "дорожка A")
         self.track(vid_a)

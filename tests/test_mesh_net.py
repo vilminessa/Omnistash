@@ -155,6 +155,14 @@ class TestServer(MeshNetCase):
                          f"bytes 5-9/{total}")
         self.assertEqual(piece, whole[5:10])
 
+        # bytes=-N - ПОСЛЕДНИЕ N байт (RFC 9110), а не 0..N.
+        status, headers, tail = self.raw_get("/file/vid000000001",
+                                             headers={"Range": "bytes=-5"})
+        self.assertEqual(status, 206)
+        self.assertEqual(tail, whole[-5:])
+        self.assertEqual(headers.get("Content-Range"),
+                         f"bytes {total - 5}-{total - 1}/{total}")
+
     def test_unknown_paths_404(self):
         self.seed_holder()
         for path in ("/manifest/nope", "/file/nope", "/whatever"):
@@ -179,6 +187,75 @@ class TestServer(MeshNetCase):
         # Сервер после такой попытки жив и отдаёт по TLS.
         status, _h, _b = self.raw_get("/manifest/vid000000001")
         self.assertEqual(status, 200)
+
+
+class TestServerAccept(MeshNetCase):
+    """Приём соединений: TLS в рабочем потоке, таймаут чтения, предел потоков."""
+
+    def test_stalled_handshake_does_not_block_accept_loop(self):
+        """Соединение без TLS не задерживает приём новых (handshake - в потоке)."""
+        import socket
+        self.seed_holder()
+        stalled = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        try:
+            status, _headers, _body = self.raw_get("/manifest/vid000000001")
+            self.assertEqual(status, 200,
+                             "медленный клиент держал accept-цикл")
+        finally:
+            stalled.close()
+
+    def test_idle_tls_client_dropped_by_request_timeout(self):
+        """Клиент без запроса закрывается по REQUEST_TIMEOUT, не висит вечно."""
+        import socket
+        import ssl
+        import time
+        self.seed_holder()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        with mock.patch.object(server, "REQUEST_TIMEOUT", 0.3):
+            sock = socket.create_connection(("127.0.0.1", self.port),
+                                            timeout=5)
+            tls = context.wrap_socket(sock)
+            try:
+                tls.settimeout(5)
+                started = time.time()
+                try:
+                    data = tls.recv(16)
+                except OSError:
+                    data = b""
+                self.assertEqual(data, b"", "сервер должен молча закрыть канал")
+                self.assertLess(time.time() - started, 4,
+                                "закрытие по таймауту, а не по клиентскому")
+            finally:
+                tls.close()
+
+    def test_connection_limit_refuses_extra_and_recovers(self):
+        """Семафор: сверх предела соединение отклоняется, после обрыва - снова."""
+        import socket
+        import time
+        self.seed_holder()
+        with mock.patch.object(server._Server, "max_connections", 1):
+            self.server.stop()
+            self.server = server.PeerServer(self.db_a, port=0)
+            self.port = self.server.start()
+            slots = self.server._httpd._slots
+            stalled = socket.create_connection(("127.0.0.1", self.port),
+                                               timeout=5)
+            try:
+                deadline = time.time() + 3
+                while time.time() < deadline and slots._value:
+                    time.sleep(0.01)
+                self.assertEqual(slots._value, 0, "занятый слот не виден")
+                with self.assertRaises(OSError):
+                    self.raw_get("/manifest/vid000000001")
+            finally:
+                stalled.close()
+            deadline = time.time() + 5
+            while time.time() < deadline and not slots._value:
+                time.sleep(0.05)
+            status, _headers, _body = self.raw_get("/manifest/vid000000001")
+            self.assertEqual(status, 200, "слот не освободился после обрыва")
 
 
 class TestClient(MeshNetCase):
@@ -219,6 +296,15 @@ class TestClient(MeshNetCase):
         # Пин первого контакта запомнился в профиле.
         self.assertEqual(channel_mod.pin_get(addr), own_pub)
 
+    def test_non_routable_addr_not_pinned_without_expect(self):
+        """Loopback/private из сети не занимает TOFU-пин (отравление адреса)."""
+        self.seed_holder()
+        addr = self.seed_receiver()["addr"]
+        pairs = client.collect_manifests("vid000000001", [addr])
+        self.assertEqual(len(pairs), 1, "адрес всё равно опрашивается")
+        self.assertEqual(channel_mod.pin_get(addr), "",
+                         "недостижимый извне адрес не должен пиниться")
+
     def test_manifest_key_must_match_channel(self):
         """Манифест подписан не тем ключом, что открыл канал - отбрасывается."""
         self.seed_holder()
@@ -252,6 +338,45 @@ class TestClient(MeshNetCase):
                               progress.append((done, total)))
         self.assertEqual(result["resumed_from"], 20)
         self.assertEqual(part.read_bytes(), whole, "дозапись должна собрать файл")
+
+    def test_resume_restarts_when_content_range_mismatch(self):
+        """Сервер отдал не тот диапазон - part не смешивается, качаем заново."""
+        class FakeConn:
+            def close(self):
+                pass
+
+        class FakeResponse:
+            def __init__(self, status, body, headers):
+                self.status = status
+                self._body = body
+                self.headers = headers
+
+            def read(self, size=-1):
+                chunk, self._body = self._body[:size], self._body[size:]
+                return chunk
+
+        whole = b"0123456789"
+        part = self.root / "mismatch.part"
+        part.write_bytes(b"OLD")
+        calls: list = []
+
+        def fake_request(addr, path, *, timeout=None, headers=None,
+                         expect=None):
+            calls.append(dict(headers or {}))
+            if len(calls) == 1:
+                return FakeConn(), FakeResponse(
+                    206, whole[:4],
+                    {"Content-Range": "bytes 0-3/10", "Content-Length": "4"})
+            return FakeConn(), FakeResponse(
+                200, whole, {"Content-Length": str(len(whole))})
+
+        with mock.patch.object(client, "_request", fake_request):
+            result = client.fetch("vid000000001", "127.0.0.1:1", str(part))
+        self.assertEqual(calls[0].get("Range"), "bytes=3-")
+        self.assertEqual(result["resumed_from"], 0,
+                         "несовпавший диапазон - начинаем с нуля")
+        self.assertEqual(part.read_bytes(), whole,
+                         "старые байты не должны смешаться с новыми")
 
     def test_sniffer_ext(self):
         mp4 = self.root / "a.mp4"

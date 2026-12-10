@@ -11,9 +11,12 @@ import threading
 
 from .. import data_api
 from .. import google_auth
+from .. import metadata
 from .. import oauth
+from .. import platforms as platforms_mod
 from .. import settings
 from .. import sources
+from ..http import context as serve_context
 from ..util import clean_text
 
 
@@ -36,6 +39,15 @@ class AccountsMixin:
                 return {"error": "Куки не переданы: передайте содержимое "
                                  "cookies.txt (text) или путь файла на машине "
                                  "сервера (path)"}
+            # Путь читается с диска машины сервера: его называет только
+            # человек у сервера (процесс сервера или loopback+server_config).
+            # Удалённый клиент передаёт содержимое файла в text.
+            if not serve_context.server_side():
+                return {"error": "Путь к файлу кук на машине сервера "
+                                 "принимает только человек у сервера (вызов "
+                                 "из процесса сервера или HTTP с loopback "
+                                 "этой машины и правом server_config); "
+                                 "передайте содержимое файла (text)"}
             try:
                 text = Path(path).read_text(encoding="utf-8", errors="replace")
             except OSError as exc:
@@ -150,9 +162,29 @@ class AccountsMixin:
         url = str((request or {}).get("url") or "").strip()
         if not url:
             return {"error": "Не указана ссылка видео"}
+        # Хост проверяется по реестру площадок ДО сети: classify_url без
+        # совпадения исторически считает ссылку YouTube, и чужой адрес
+        # уходил бы в yt-dlp/Data API «как youtube». Дальше идёт только id,
+        # извлечённый из распознанной YouTube-ссылки.
+        host = metadata.url_host(url)
+        matched = platforms_mod.by_host(host)
+        if not matched or matched.get("id") != metadata.PLATFORM:
+            return {"error": "Ссылка не с YouTube: метаданные берутся только "
+                             "по распознанной YouTube-ссылке",
+                    "kind": "unsupported"}
+        try:
+            classified = metadata.classify_url(url)
+        except Exception as exc:  # noqa: BLE001 - кривая ссылка не роняет окно
+            return {"error": f"Ссылка не разобрана: {exc}",
+                    "kind": "unsupported"}
+        video_id = classified.get("video_id")
+        if classified.get("kind") != "video" or not video_id:
+            return {"error": "Data API работает по ссылке только одиночного "
+                             "видео YouTube (watch?v=...)", "kind": "unsupported"}
+        canonical = metadata.video_url(metadata.PLATFORM, video_id)
         cfg = self._current_settings()
         try:
-            result = data_api.meta(url, cfg, log=self._log)
+            result = data_api.meta(canonical, cfg, log=self._log)
         except sources.FetchError as exc:
             return {"error": clean_text(exc), "kind": exc.kind}
         except Exception as exc:  # noqa: BLE001 - кривой ответ не роняет окно

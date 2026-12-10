@@ -1,5 +1,5 @@
-/// Табы окна (W2, шаг 2; W3, шаг 1; W6-параллель - взрослая вкладка):
-/// Библиотека, Настройки + честные заглушки остальных экранов.
+/// Табы окна (W2, шаг 2; W3, шаг 1; W6 - очередь; W6-параллель - взрослая
+/// вкладка): Библиотека, Очередь, Настройки + честная заглушка синхронизации.
 ///
 /// Порядок и подписи - тот же `TAB_RU` в ui_src/app.js:5770 (library, sync,
 /// queue, settings). `platform` из того словаря - динамические вкладки
@@ -37,7 +37,10 @@ import 'package:flutter/material.dart';
 
 import 'api_client.dart';
 import 'library_view.dart';
+import 'media_access.dart';
 import 'player.dart';
+import 'player_screen.dart';
+import 'queue_view.dart';
 import 'settings.dart';
 import 'theme.dart';
 
@@ -50,24 +53,21 @@ const List<String> kTabLabels = <String>[
 
 /// Честные заглушки: каждая называет, какой экран не построен, на какой
 /// волне ложится и что должно в него войти, а не показывает пустой контент:
-/// «журнал пуст» или «очередь пуста» без сервера было бы ложью, и здесь их
-/// нет. Библиотека построена на шаге W2, настройки - на шаге W3 (вкладка
-/// «Настройки» рисует карточку `settings.dart` поверх фасада), поэтому для
-/// них заглушки нет; каждая из них названа в `kTabsBuilt`.
+/// «журнал пуст» без сервера было бы ложью, и здесь его нет. Библиотека
+/// построена на шаге W2, настройки - на шаге W3 (вкладка «Настройки» рисует
+/// карточку `settings.dart` поверх фасада), очередь - на волне W6
+/// (`queue_view.dart` поверх poll), поэтому заглушки у них нет; каждая из
+/// построенных названа в `kTabsBuilt`.
 const Map<String, String> kTabStubs = <String, String>{
   'Синхронизация':
       'Экран синхронизации не построен: волна W3 (источники, расписание, '
       'участники, mesh, SAS и юр-гейты AUP/adult/first_send). Журнал '
       'запусков здесь не показан - это не построенный экран, а не пустой '
       'журнал.',
-  'Очередь':
-      'Экран очереди не построен: волна W2 (очередь загрузки и журнал как '
-      'панели). Строк очереди здесь нет - это не построенный экран, а не '
-      'пустая очередь.',
 };
 
 /// Вкладки, экраны которых построены: заглушки для них были бы ложью.
-const List<String> kTabsBuilt = <String>['Библиотека', 'Настройки'];
+const List<String> kTabsBuilt = <String>['Библиотека', 'Очередь', 'Настройки'];
 
 // -- взрослая вкладка (W6-параллель): вид гейта 18+ ---------------------------
 
@@ -118,14 +118,17 @@ const String kAdultAcceptScope = 'queue';
 const String kAdultConfigScope = 'server_config';
 
 /// Таб-панель окна поверх фасада: первая вкладка - библиотека (W2 шаг 1),
-/// «Настройки» - карточка зеркала схемы (W3 шаг 1), остальные - заглушки,
-/// называющие волну; взрослая вкладка - только при подтверждении 18+ и флаге.
+/// «Очередь» - панель загрузки из poll (W6), «Настройки» - карточка зеркала
+/// схемы (W3 шаг 1), «Синхронизация» - заглушка, называющая волну; взрослая
+/// вкладка - только при подтверждении 18+ и флаге.
 class OmnistashTabs extends StatefulWidget {
   const OmnistashTabs({
     super.key,
     required this.facade,
     this.settings = const <String, Object?>{},
     this.opener,
+    this.media,
+    this.engineFactory,
     this.onReload,
     this.adultShown = false,
     this.adultVisible = false,
@@ -146,6 +149,14 @@ class OmnistashTabs extends StatefulWidget {
   /// Открытие адресов (страница плеера, площадка) - системный браузер по
   /// умолчанию; тест подменяет его и сверяет URL.
   final UrlOpener? opener;
+
+  /// Байтовые маршруты сервера (медиа, субтитры, обложки, HLS), ключ и пин:
+  /// их читает экран плеера. `null` - фасад не умеет отдавать байты, и
+  /// библиотека называет это отказом, а не молчанием.
+  final MediaAccess? media;
+
+  /// Фабрика движка плеера; `null` - нативный mpv. Тест подменяет её фейком.
+  final PlayerEngineFactory? engineFactory;
 
   /// Перечитать `get_initial` после успешной записи настройки: тема, размер
   /// текста и значения карточки обновляются из снимка сервера.
@@ -199,6 +210,15 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     super.dispose();
   }
 
+  /// Переход на вкладку настроек: заметки очереди ведут к карточкам
+  /// ffmpeg/аккаунтов, которые живут там (канон открывает оверлей/вкладку).
+  void _openSettings() {
+    setState(() {
+      _adultOpen = false;
+      _tabs.index = kTabLabels.indexOf('Настройки');
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -220,6 +240,13 @@ class _OmnistashTabsState extends State<OmnistashTabs>
             facade: widget.facade,
             settings: widget.settings,
             opener: widget.opener,
+            media: widget.media,
+            engineFactory: widget.engineFactory,
+          ),
+          'Очередь' => QueueHome(
+            facade: widget.facade,
+            onOpenFfmpeg: _openSettings,
+            onOpenAccounts: _openSettings,
           ),
           'Настройки' => SettingsHome(
             facade: widget.facade,

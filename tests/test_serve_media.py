@@ -113,7 +113,8 @@ class MediaCase(GuiCase):
         self.assertEqual(len(body), len(PNG), "обложка урезана: картинка битая")
         self.assertTrue(headers.get("ETag"), "обложка без ETag - клиент не подтвердит 304")
         self.assertEqual(headers.get("Cache-Control"), "public, max-age=3600")
-        self.assertIn("Accept-Ranges", headers)
+        self.assertNotIn("Accept-Ranges", headers,
+                         "обложка обещает Range, которого маршрут не разбирает")
         # Путь дисков наружу не уходит.
         blob = (str(headers) + body.decode("utf-8", errors="replace")).encode("utf-8")
         self.assertNotIn(str(self.dir).encode(), blob, "путь библиотеки в ответе")
@@ -124,10 +125,14 @@ class MediaCase(GuiCase):
         first, headers, _ = self.get(f"/thumb/{vid}", token=self.card.value)
         self.assertEqual(first, 200)
         tag = headers.get("ETag")
-        status, _, body = self.get(f"/thumb/{vid}", token=self.card.value,
-                                   headers={"If-None-Match": tag})
+        status, headers, body = self.get(f"/thumb/{vid}", token=self.card.value,
+                                         headers={"If-None-Match": tag})
         self.assertEqual(status, 304, "повторный запрос должен быть 304, а не повторная раздача")
         self.assertEqual(body, b"", "304 с телом - плеер и картинка читают это иначе")
+        self.assertIsNone(headers.get("Content-Type"),
+                          "304 с Content-Type: клиент ждёт заголовков без тела")
+        self.assertIsNone(headers.get("Content-Length"),
+                          "304 с Content-Length: длина тела врёт (тела нет)")
 
     def test_thumb_etag_uses_hash_when_known(self):
         vid = self.video("thumb-3", "обложка с хешем")
@@ -418,6 +423,25 @@ class MediaCase(GuiCase):
                              "не установлен", "HLS")),
                         f"причина отказа не названа инструментом или кодексом: {error!r}")
 
+    def test_handler_thread_closes_its_database_connection(self):
+        """Поток обработчика не оставляет своё sqlite-соединение в реестре."""
+        calls: list[int] = []
+        original = self.api.db.close_thread
+
+        def counted():
+            calls.append(1)
+            original()
+
+        with mock.patch.object(self.api.db, "close_thread", counted):
+            vid = self.video("thread-db", "строка")
+            file_id = self.file(vid, "thread.mp4", b"0123456789", "video")
+            status, _, _ = self.get(f"/media/{file_id}", token=self.viewer.value)
+            self.assertTrue(wait_until(lambda: bool(calls), timeout=5.0,
+                                       message="поток обработчика не закрыл "
+                                               "соединение базы"),
+                            "поток обработчика не закрыл соединение базы")
+        self.assertEqual(status, 200)
+
     # -- журнал -------------------------------------------------------------
 
     def test_audit_names_routes_without_paths_and_tokens(self):
@@ -515,6 +539,20 @@ class TestMediaHelpers(unittest.TestCase):
         self.assertEqual(limit.count(), 2)
         limit.release(["media", 1, 5])
         self.assertTrue(limit.session(["hls", 4, "127.0.0.1"]))
+
+    def test_repeated_hold_takes_its_own_slot_and_release_frees_one(self):
+        """Два hold одного ключа - два места: одна release не освобождает оба."""
+        limit = serve_media.Viewers(2, ttl=300)
+        self.assertTrue(limit.hold(["media", 1, 5]))
+        self.assertTrue(limit.hold(["media", 1, 5]),
+                        "повторный hold того же ключа отвергнут при свободном месте")
+        self.assertEqual(limit.count(), 2)
+        self.assertFalse(limit.hold(["media", 2, 6]),
+                         "третий hold принят при лимите 2")
+        limit.release(["media", 1, 5])
+        self.assertEqual(limit.count(), 1,
+                         "одна release освободила оба места одного ключа")
+        self.assertTrue(limit.hold(["media", 2, 6]))
 
     def test_viewer_sessions_expire_by_ttl(self):
         limit = serve_media.Viewers(1, ttl=10)

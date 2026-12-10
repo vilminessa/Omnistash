@@ -82,9 +82,11 @@ class LibraryMixin:
     def collection_rename(self, request=None) -> dict:
         request = request or {}
         try:
-            repo.collection_rename(self.db.conn,
-                                   int(request.get("id") or 0),
-                                   request.get("name"))
+            cid = int(request.get("id") or 0)
+        except (TypeError, ValueError):
+            return {"error": "Некорректный id коллекции: нужно целое число"}
+        try:
+            repo.collection_rename(self.db.conn, cid, request.get("name"))
         except ValueError as exc:
             return {"error": str(exc)}
         return {"ok": True}
@@ -92,7 +94,10 @@ class LibraryMixin:
     def collection_delete(self, request=None) -> dict:
         """Удалить папку: строки видео остаются, уходят только связи."""
         request = request or {}
-        cid = int((request or {}).get("id") or 0)
+        try:
+            cid = int(request.get("id") or 0)
+        except (TypeError, ValueError):
+            return {"error": "Некорректный id коллекции: нужно целое число"}
         if not cid:
             return {"error": "Не указана коллекция"}
         row = self.db.conn.execute("SELECT name FROM collections WHERE id=?",
@@ -105,11 +110,15 @@ class LibraryMixin:
     def collection_edit(self, request=None) -> dict:
         """Добавить/убрать строки: {id, add: [видео], remove: [видео]}."""
         request = request or {}
-        cid = int(request.get("id") or 0)
+        try:
+            cid = int(request.get("id") or 0)
+            add = [int(i) for i in (request.get("add") or [])]
+            remove = [int(i) for i in (request.get("remove") or [])]
+        except (TypeError, ValueError):
+            return {"error": "Некорректный id коллекции или список видео: "
+                             "нужны целые числа"}
         if not cid:
             return {"error": "Не указана коллекция"}
-        add = [int(i) for i in (request.get("add") or [])]
-        remove = [int(i) for i in (request.get("remove") or [])]
         added = repo.collection_add(self.db.conn, cid, add) if add else 0
         removed = repo.collection_remove(self.db.conn, cid, remove) \
             if remove else 0

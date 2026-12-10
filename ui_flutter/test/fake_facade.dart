@@ -39,6 +39,8 @@ import 'dart:convert';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/api_client.dart';
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/media_access.dart';
+import 'package:omnistash_ui/native.dart';
 import 'package:omnistash_ui/player.dart';
 
 /// Права ключа по умолчанию: read+watch+queue - карточка может и смотреть, и
@@ -60,7 +62,7 @@ const String kAdultGateText =
 /// Отказ бэка на удаление без явной галки - тот же текст app/gui.py:932.
 const String kConfirmRefusalText = 'Нужно явное подтверждение удаления';
 
-class FakeFacade implements Facade {
+class FakeFacade implements Facade, MediaAccess {
   FakeFacade({
     this.theme = 'coolors',
     this.fontSize = 13.0,
@@ -89,6 +91,11 @@ class FakeFacade implements Facade {
     this.checkBusy = false,
     this.queued = 1,
     this.enqueueRefusal,
+    this.queueRows = const <Map<String, Object?>>[],
+    this.queueUnread = false,
+    this.dlState,
+    this.queueRetried,
+    this.queueRefusal,
     this.bulkQueued,
     this.bulkSkipped = 0,
     this.bulkReasons = const <String, Object>{},
@@ -164,6 +171,10 @@ class FakeFacade implements Facade {
       'ok': true, 'paired': true, 'token': 'мок-выданный-ключ',
       'scopes': <String>['read', 'watch'],
     },
+    this.host = 'fake.test',
+    this.port = 443,
+    this.token = 'мок-ключ',
+    this.certSha256,
   }) : _http = httpMode, _state = serveState,
        _ffmpeg = ffmpegState == null
            ? null
@@ -185,6 +196,9 @@ class FakeFacade implements Facade {
        _refresh = refreshState == null
            ? null
            : Map<String, Object?>.from(refreshState),
+       _dl = dlState == null
+           ? null
+           : Map<String, Object?>.from(dlState),
        _devices = <Map<String, Object?>>[
          for (final Object? item in
              (peerProfile?['devices'] as List? ?? const <Object?>[]))
@@ -225,6 +239,23 @@ class FakeFacade implements Facade {
   /// отвязано - app/gui.py: «Хранилище не найдено или отвязано»).
   final int queued;
   final String? enqueueRefusal;
+
+  /// Вкладка «Очередь» (W6): снимок poll `queue` (строки repo.queue_rows) и
+  /// `dl` (снимок DownloadWorker.state). Живой `_dl` правят queue_* так же,
+  /// как app/gui.py: start ставит running, stop снимает, retry возвращает
+  /// упавшие и называет attempt_chain. `queueRetried` подменяет число
+  /// возвращённых строк, `queueRefusal` - текст отказа цели.
+  final List<Map<String, Object?>> queueRows;
+  /// poll без поля `queue` (ответ ещё не назвал строки): панель обязана
+  /// назвать очередь непрочитанной, а не пустой (§8).
+  final bool queueUnread;
+  final Map<String, Object?>? dlState;
+  final int? queueRetried;
+  final String? queueRefusal;
+  Map<String, Object?>? _dl;
+  /// Проводка целей очереди: имя + тело каждого вызова (attempt_chain флага
+  /// «другая дорога» виден в теле) - тест сверяет запросы клиента с каноном.
+  final List<Map<String, Object?>> queueRequests = <Map<String, Object?>>[];
 
   /// Сводки массовых целей (ключи ответов app/gui.py: _bulk_apply):
   /// выкачка queued/skipped/reasons, пометки updated/gone, папка
@@ -433,6 +464,18 @@ class FakeFacade implements Facade {
   final int pairStatus;
   final Map<String, Object?> pairBody;
 
+  /// Байтовые маршруты (MediaAccess): тот же адрес и ключ, что у фасада -
+  /// production `ApiClient` реализует и `Facade`, и `MediaAccess`. Пин по
+  /// умолчанию не задан (доверие CA); тест пина передаёт hex.
+  @override
+  final String host;
+  @override
+  final int port;
+  @override
+  final String token;
+  @override
+  final String? certSha256;
+
   /// Живые хранилища мока: бэкенд меняет строки и перечитывает список
   /// (app/gui.py `_touch()`), поэтому мок правит `_rows`, а не возвращает
   /// один и тот же список навсегда - иначе карточка зависла бы на старом
@@ -494,6 +537,17 @@ class FakeFacade implements Facade {
   /// который клиент отправил открывателю.
   @override
   String watchUrl(int videoId) => 'https://fake.test/watch/$videoId';
+
+  /// Байтовые маршруты - те же пути, что у сервера (media.py, hls.py).
+  @override
+  Uri mediaUrl(int fileId) => Uri.parse('https://$host:$port/media/$fileId');
+  @override
+  Uri hlsUrl(int videoId) =>
+      Uri.parse('https://$host:$port/hls/$videoId/index.m3u8');
+  @override
+  Uri subsUrl(int fileId) => Uri.parse('https://$host:$port/subs/$fileId');
+  @override
+  Uri thumbUrl(int videoId) => Uri.parse('https://$host:$port/thumb/$videoId');
 
   /// Человек у сервера (§5, §7): подмена называет значение прямо - тест
   /// меряет обе ветки гейта (окно у сервера и чужий адрес).
@@ -601,6 +655,11 @@ class FakeFacade implements Facade {
           'ffmpeg': ff,
           'account': _accountSnapshot(),
           'refresh': refresh,
+          // Вкладка «Очередь» (W6) читает те же поля канона: строки и снимок
+          // воркера (app/api/core.py: poll -> heavy["queue"] и dl.state).
+          // queueUnread мок оставляет поле непрочитанным, как ответ без него.
+          'dl': _dl,
+          if (!queueUnread) 'queue': queueRows,
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
@@ -1282,6 +1341,49 @@ class FakeFacade implements Facade {
           'queued': queued,
           'storage_id': request['storage_id'],
         };
+      case 'queue_start': {
+        // Форма app/api/queue_sync.py:queue_start -> DownloadWorker.start:
+        // ok/queued (или error «Очередь пуста»); мок переводит снимок в
+        // running, как воркер, - тест видит смену кнопок из poll.
+        queueRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (queueRefusal != null) {
+          return <String, Object?>{'error': queueRefusal!};
+        }
+        _dl = <String, Object?>{...?_dl, 'running': true};
+        return <String, Object?>{
+          'ok': true,
+          'queued': queueRows
+              .where((Map<String, Object?> row) => row['status'] == 'queued')
+              .length,
+        };
+      }
+      case 'queue_stop': {
+        queueRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (queueRefusal != null) {
+          return <String, Object?>{'error': queueRefusal!};
+        }
+        _dl = <String, Object?>{...?_dl, 'running': false, 'current': null};
+        return <String, Object?>{'ok': true, 'stopping': false};
+      }
+      case 'queue_retry': {
+        // Форма app/api/queue_sync.py:queue_retry: attempt_chain из тела
+        // (bool), ответ {ok, retried, attempt_chain} - флаг возвращается
+        // из того же запроса, как у бэкенда.
+        final Map<String, Object?> request =
+            arg is Map<String, Object?> ? arg : const <String, Object?>{};
+        queueRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (queueRefusal != null) {
+          return <String, Object?>{'error': queueRefusal!};
+        }
+        final int retried = queueRetried ??
+            queueRows
+                .where((Map<String, Object?> row) => row['status'] == 'failed')
+                .length;
+        return <String, Object?>{
+          'ok': true, 'retried': retried,
+          'attempt_chain': request['attempt_chain'] == true,
+        };
+      }
       case 'serve_state':
         serveRequests.add(<String, Object?>{});
         if (serveStateRefusal != null) {
@@ -1528,21 +1630,49 @@ Map<String, Object?> collection(String id, String name, {int total = 7}) =>
       'total': total,
     };
 
-/// Подмена открывателя адресов: пишет URL, который клиент собрал, и может
-/// назвать отказ (браузер не запущен) - тест сверяет адрес `/watch/<id>` и
-/// текст причины, а не «по ощущению».
+/// Подмена открывателя: пишет точный адрес/путь, который собрал клиент, и
+/// может назвать отказ (браузер, проводник или плеер не запустился) - тест
+/// сверяет адрес и текст причины, а не «по ощущению».
 class FakeOpener implements UrlOpener {
-  FakeOpener({this.failure});
+  FakeOpener({this.failure,
+      this.logPath = r'C:\Users\A\AppData\Local\Omnistash\omnistash.log'});
 
-  /// Текст отказа, который возвращает open (null - адрес открыт).
+  /// Текст отказа, который возвращает каждая цель (null - цель выполнена).
   final String? failure;
 
+  /// Путь журнала, который называет open_log (канон ответа {ok, path}):
+  /// null - подмена не знает пути, и успех не называет файл.
+  final String? logPath;
+
   final List<String> opened = <String>[];
+  final List<String> folders = <String>[];
+  final List<String> files = <String>[];
+
+  /// Сколько раз позвали open_log.
+  int logOpens = 0;
 
   @override
   Future<String?> open(String url) async {
     opened.add(url);
     return failure;
+  }
+
+  @override
+  Future<String?> openFolder(String path) async {
+    folders.add(path);
+    return failure;
+  }
+
+  @override
+  Future<String?> openFile(String path) async {
+    files.add(path);
+    return failure;
+  }
+
+  @override
+  Future<LogOpen> openLog() async {
+    logOpens += 1;
+    return (path: logPath, failure: failure);
   }
 }
 
@@ -1697,9 +1827,10 @@ Map<String, Object?> videoFile(String path, {
   bool missing = false,
   String? formatJson,
   String kind = 'video',
+  int id = 1,
 }) =>
     <String, Object?>{
-      'id': 1,
+      'id': id,
       'kind': kind,
       'path': path,
       'size': 1048576,

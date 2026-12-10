@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import math
 import secrets
+import threading
 import time
 
 from .. import i18n
@@ -99,6 +100,10 @@ class Pairing:
         self._used: list[bytes] = []      # снятые коды: повтор назван причиной
         self._attempts: dict[str, int] = {}
         self._last_wrong: dict[str, float] = {}
+        # Обработчики HTTP приходят из разных потоков: коды, попытки и счётчики
+        # меняются не атомарно - все входы под одним замком (RLock: begin/consume
+        # зовут _prune/_count_attempt, а consume - ещё и TokenStore).
+        self._lock = threading.RLock()
 
     # -- коды ---------------------------------------------------------------
 
@@ -112,13 +117,17 @@ class Pairing:
         minutes = max(0.2, float(minutes or CODE_MINUTES_DEFAULT))
         secret = secrets.token_urlsafe(24)
         digest = _digest(secret)
-        self._prune()
-        if len(self._codes) >= self._max_codes:
-            self._codes = self._codes[-self._max_codes + 1:]
         code = render_code(fmt, digest)
         expires = time.time() + minutes * 60.0
-        self._codes.append({"digest": _digest(code), "scopes": granted,
-                            "expires": expires})
+        with self._lock:
+            self._prune()
+            # Держим не больше max_codes: при max_codes=1 срез [-0:] оставлял
+            # ВЕСЬ список и старый код оставался бы живым вместе с новым.
+            limit = max(1, self._max_codes)
+            while len(self._codes) >= limit:
+                self._codes.pop(0)
+            self._codes.append({"digest": _digest(code), "scopes": granted,
+                                "expires": expires})
         self._log(f"Привязка: код показан (права: {'+'.join(granted)}, "
                   f"действует {minutes:.0f} мин, одноразовый)")
         return {"ok": True, "code": code, "format": fmt, "scopes": list(granted),
@@ -127,11 +136,12 @@ class Pairing:
 
     def state(self) -> dict:
         """Сколько кодов активно (значений кодов здесь нет)."""
-        self._prune()
-        return {"active": len(self._codes),
-                "expires_at": max((entry["expires"] for entry in self._codes),
-                                  default=0.0),
-                "scopes": list(self._codes[-1]["scopes"]) if self._codes else []}
+        with self._lock:
+            self._prune()
+            return {"active": len(self._codes),
+                    "expires_at": max((entry["expires"] for entry in self._codes),
+                                      default=0.0),
+                    "scopes": list(self._codes[-1]["scopes"]) if self._codes else []}
 
     def _prune(self) -> None:
         now = time.time()
@@ -139,19 +149,21 @@ class Pairing:
 
     def delay_for(self, addr: str) -> float:
         """Задержка после MAX_ATTEMPTS неверных попыток с адреса (растёт)."""
-        tries = self._attempts.get(str(addr), 0)
-        if tries < MAX_ATTEMPTS:
-            return 0.0
-        extra = tries - MAX_ATTEMPTS
-        return min(MAX_DELAY, BASE_DELAY * (2 ** extra))
+        with self._lock:
+            tries = self._attempts.get(str(addr), 0)
+            if tries < MAX_ATTEMPTS:
+                return 0.0
+            extra = tries - MAX_ATTEMPTS
+            return min(MAX_DELAY, BASE_DELAY * (2 ** extra))
 
     def blocked(self, addr: str) -> float:
         """Сколько секунд ещё ждать (0 - задержки нет)."""
-        delay = self.delay_for(addr)
-        if delay <= 0:
-            return 0.0
-        since = time.time() - self._last_wrong.get(str(addr), 0.0)
-        return max(0.0, delay - since)
+        with self._lock:
+            delay = self.delay_for(addr)
+            if delay <= 0:
+                return 0.0
+            since = time.time() - self._last_wrong.get(str(addr), 0.0)
+            return max(0.0, delay - since)
 
     def _count_attempt(self, addr: str) -> None:
         """Записать неверную попытку с адреса и, если лимит пройден, сказать о тормозе."""
@@ -171,49 +183,70 @@ class Pairing:
         «сервер не показывал код», «задержка после перебора», «лимит
         ключей» - молчания и выдуманного успеха нет.
         """
-        wait = self.blocked(addr)
-        if wait > 0:
-            return {"error": i18n.t("http.pair_throttle", "ru") +
-                    f" ({int(wait)} с)", "code": "throttle", "retry_in": int(wait)}
-        self._prune()
-        needle = normalize_code(code)
-        if not needle:
-            return {"error": i18n.t("http.pair_empty", "ru"), "code": "pairing"}
-        digest = _digest(needle)
-        if any(hmac.compare_digest(entry, digest) for entry in self._used):
-            # Код был показан и уже снят: «не принят» было бы молчанием о том,
-            # что право уже выдано кому-то другим.
-            self._count_attempt(addr)
-            return {"error": i18n.t("http.pair_used", "ru"), "code": "pairing"}
-        if not self._codes:
-            return {"error": i18n.t("http.pair_no_code", "ru"), "code": "pairing"}
-        match = None
-        for entry in self._codes:
-            if hmac.compare_digest(entry["digest"], digest):
-                match = entry
-                break
-        if match is None:
-            self._count_attempt(addr)
-            return {"error": i18n.t("http.pair_denied", "ru"), "code": "pairing"}
-        self._codes.remove(match)          # одноразовый: повторно не пройдёт
-        self._used.append(match["digest"])
-        self._attempts.pop(str(addr), None)
-        self._last_wrong.pop(str(addr), None)
-        try:
-            token = self._tokens.issue(match["scopes"],
-                                       label or f"клиент {'+'.join(match['scopes'])}")
-        except (TokenStoreError, ValueError) as exc:
-            # Код снят, ключ не выдан: человек увидит причину и покажет новый код.
-            return {"error": str(exc), "code": "tokens"}
-        self._log(f"Привязка: ключ выдан ({token.label}, права "
-                  f"{'+'.join(token.scopes)}) от {addr}")
-        return {"ok": True, "paired": True, "token": token.value,
-                "label": token.label, "scopes": list(token.scopes),
-                "created_at": token.created_at}
+        with self._lock:
+            wait = self.blocked(addr)
+            if wait > 0:
+                return {"error": i18n.t("http.pair_throttle", "ru") +
+                        f" ({int(wait)} с)", "code": "throttle", "retry_in": int(wait)}
+            needle = normalize_code(code)
+            if not needle:
+                return {"error": i18n.t("http.pair_empty", "ru"), "code": "pairing"}
+            digest = _digest(needle)
+            if any(hmac.compare_digest(entry, digest) for entry in self._used):
+                # Код был показан и уже снят: «не принят» было бы молчанием о том,
+                # что право уже выдано кому-то другим.
+                self._count_attempt(addr)
+                return {"error": i18n.t("http.pair_used", "ru"), "code": "pairing"}
+            # Истёкший код называется истёкшим, а не «не принят»: это разные
+            # факты (покажите новый код против «проверьте, что ввели»).
+            now = time.time()
+            active = []
+            expired = False
+            for entry in self._codes:
+                if entry["expires"] > now:
+                    active.append(entry)
+                elif hmac.compare_digest(entry["digest"], digest):
+                    expired = True
+            self._codes = active
+            if not active:
+                if expired:
+                    self._count_attempt(addr)
+                    return {"error": i18n.t("http.pair_expired", "ru"),
+                            "code": "pairing"}
+                return {"error": i18n.t("http.pair_no_code", "ru"),
+                        "code": "pairing"}
+            match = None
+            for entry in active:
+                if hmac.compare_digest(entry["digest"], digest):
+                    match = entry
+                    break
+            if match is None:
+                self._count_attempt(addr)
+                if expired:
+                    return {"error": i18n.t("http.pair_expired", "ru"),
+                            "code": "pairing"}
+                return {"error": i18n.t("http.pair_denied", "ru"), "code": "pairing"}
+            self._codes.remove(match)          # одноразовый: повторно не пройдёт
+            self._used.append(match["digest"])
+            self._attempts.pop(str(addr), None)
+            self._last_wrong.pop(str(addr), None)
+            try:
+                token = self._tokens.issue(match["scopes"],
+                                           label or f"клиент {'+'.join(match['scopes'])}")
+            except (TokenStoreError, ValueError) as exc:
+                # Код снят, ключ не выдан: человек увидит причину и покажет новый код.
+                return {"error": str(exc), "code": "tokens"}
+            self._log(f"Привязка: ключ выдан ({token.label}, права "
+                      f"{'+'.join(token.scopes)}) от {addr}")
+            return {"ok": True, "paired": True, "token": token.value,
+                    "label": token.label, "scopes": list(token.scopes),
+                    "created_at": token.created_at}
 
     def attempts(self, addr: str) -> int:
-        return int(self._attempts.get(str(addr), 0))
+        with self._lock:
+            return int(self._attempts.get(str(addr), 0))
 
     def attempt_total(self) -> int:
         """Сумма неверных попыток со всех адресов (адреса здесь не показаны)."""
-        return sum(int(value or 0) for value in self._attempts.values())
+        with self._lock:
+            return sum(int(value or 0) for value in self._attempts.values())

@@ -6,6 +6,7 @@ import 'package:omnistash_ui/account_card.dart';
 import 'package:omnistash_ui/ffmpeg_card.dart';
 import 'package:omnistash_ui/library_view.dart';
 import 'package:omnistash_ui/peers_card.dart';
+import 'package:omnistash_ui/queue_view.dart';
 import 'package:omnistash_ui/refresh_card.dart';
 import 'package:omnistash_ui/settings.dart';
 import 'package:omnistash_ui/serve_card.dart';
@@ -61,11 +62,12 @@ void main() {
 
     await tester.tap(find.text('Очередь'));
     await _pump(tester);
-    expect(find.textContaining('не построен: волна W2'), findsOneWidget,
-        reason: 'очередь не названа волной, где она ложится (W2 - очередь и журнал)');
-    expect(find.textContaining('не построенный экран, а не пустая очередь'),
-        findsOneWidget,
-        reason: 'заглушка очереди выглядит как пустая очередь - это ложь');
+    expect(find.byType(QueueHome), findsOneWidget,
+        reason: 'вкладка очереди не построена: заглушка вместо панели W6');
+    expect(find.text(kQueueEmpty), findsOneWidget,
+        reason: 'пустая очередь канона не названа: экран молчит');
+    expect(find.textContaining('не построен'), findsNothing,
+        reason: 'заглушка рисуется на построенной вкладке очереди');
     expect(find.text('Клип 0'), findsNothing,
         reason: 'панель библиотеки рисуется на вкладке очереди');
 

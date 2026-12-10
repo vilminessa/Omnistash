@@ -16,10 +16,24 @@ import time
 from pathlib import Path
 
 from ..paths import serve_audit_path
-from ..util import rotate_tail
+from ..util import clean_text, rotate_tail
 
 MAX_AUDIT_BYTES = 400_000      # больше - обрезаем хвост
 KEEP_AUDIT_BYTES = 200_000
+ROTATION_MARKER = b"--- rotated (audit log too big) ---\n"
+MAX_FIELD_CHARS = 160         # клиентское поле длиннее - хвост не нужен журналу
+
+
+def _clean(value) -> str:
+    """Поле журнала одной строкой: без ANSI, переводов строк и мусорных знаков.
+
+    Метод/цель/заметка приходят из запроса (неаутентифицированный клиент тоже
+    пишет в журнал), поэтому поле не может ни подделать строку журнала
+    переводом строки, ни раздуть файл килобайтами.
+    """
+    text = clean_text(value)
+    text = "".join(ch if ch.isprintable() else " " for ch in text)
+    return " ".join(text.split())[:MAX_FIELD_CHARS]
 
 
 class Audit:
@@ -30,23 +44,38 @@ class Audit:
         self._lock = threading.Lock()
 
     def rotate(self) -> None:
-        """Обрезать хвост, если журнал разросся (делается при старте сервера)."""
+        """Обрезать хвост, если журнал разросся (старт сервера/запись)."""
         rotate_tail(self._path, max_bytes=MAX_AUDIT_BYTES,
                     keep_bytes=KEEP_AUDIT_BYTES,
-                    marker=b"--- rotated (audit log too big) ---\n")
+                    marker=ROTATION_MARKER)
+
+    def _rotate_if_big(self) -> None:
+        """Ротация при записи: журнал не растёт безгранично между стартами.
+
+        Писать в него может и клиент без ключа (отказ 401/403), поэтому
+        «обрежем при следующем старте» оставляло бы файл расти от чужого
+        трафика до перезапуска.
+        """
+        try:
+            size = self._path.stat().st_size
+        except OSError:
+            return
+        if size > MAX_AUDIT_BYTES:
+            self.rotate()
 
     def record(self, method: str, code: int, addr: str,
                key_label: str = "", scope: str = "", note: str = "") -> None:
-        parts = [f"ключ {key_label or 'не привязан'}",
-                 f"метод {method or '-'}", f"код {code}"]
+        parts = [f"ключ {_clean(key_label) or 'не привязан'}",
+                 f"метод {_clean(method) or '-'}", f"код {int(code)}"]
         if scope:
-            parts.append(f"право {scope}")
+            parts.append(f"право {_clean(scope)}")
         if note:
-            parts.append(note)
+            parts.append(_clean(note))
         line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] " + \
-               " ".join(parts) + f" | клиент {addr}"
+               " ".join(parts) + f" | клиент {_clean(addr) or '-'}"
         try:
             with self._lock:
+                self._rotate_if_big()
                 with open(self._path, "a", encoding="utf-8") as handle:
                     handle.write(line + "\n")
         except OSError:

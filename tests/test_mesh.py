@@ -50,6 +50,28 @@ class TestIdentity(IdentityCase):
         self.assertNotIn(b"BEGIN PRIVATE KEY", blob,
                          "приватный ключ не должен лежать открытым текстом")
 
+    def test_transient_read_error_does_not_delete_key(self):
+        """Сбой чтения файла ключа - не повод удалять идентичность."""
+        _key, pub = identity.get_identity()
+        path = self.key_file()
+        self.assertTrue(path.is_file())
+        identity.reset_cache()
+        real_read = Path.read_bytes
+
+        def flaky(target, *args, **kwargs):
+            if target == path:
+                raise OSError("файл занят другим процессом")
+            return real_read(target, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_bytes", flaky):
+            _session_key, session_pub = identity.get_identity()
+        self.assertTrue(path.is_file(),
+                        "ключ удалён из-за временной ошибки чтения")
+        identity.reset_cache()
+        _key2, pub2 = identity.get_identity()
+        self.assertEqual(pub2, pub, "сессионный ключ не затёр рабочий")
+        self.assertNotEqual(session_pub, b"")
+
     def test_node_id_is_20_bytes(self):
         self.assertEqual(len(identity.node_id()), 20)
 

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import os
 import socket
 import threading
@@ -397,6 +398,11 @@ class DHTNode:
         self._failure = None
         self._lock = threading.Lock()   # own/table/_peers из разных потоков
         self._external_ip: str | None = None
+        # Голоса за внешний IP: {ip: {адрес ответившего узла}}. Один узел
+        # (возможно, подставной) не решает: адрес принимается только от
+        # bootstrap-узла или когда за него высказались двое разных.
+        self._ip_votes: dict[str, set] = {}
+        self._bootstrap_ips: set[str] = set()
         self._ip_learned = threading.Event()
         self._last_bootstrap = 0.0
         self._last_local_ip: str | None = None
@@ -544,32 +550,47 @@ class DHTNode:
     def _call(self, coro, timeout: float):
         if self._loop is None or self._failure:
             return None
-        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        try:
+            future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        except RuntimeError:
+            # Loop уже закрыт (остановка узла): корутину некому ждать -
+            # закрываем её сами, чтобы не оставлять «never awaited».
+            try:
+                coro.close()
+            except Exception:  # noqa: BLE001 - не корутина/уже закрыта
+                pass
+            return None
         try:
             return future.result(timeout=timeout)
         except Exception:
             return None
 
-    def learn_external_ip(self, ip: str) -> bool:
+    def learn_external_ip(self, ip: str, source: str | None = None) -> bool:
         """Выучить внешний IP (поле ip в ответах, BEP42) и уточнить id.
 
-        Принимаем ПЕРВЫЙ выученный адрес (дальше не метаемся - ответы
-        подделываются UDP-спуфом). Если id не комплиантен для этого IP -
-        пересчитываем (BEP42): сеть молча отбрасывает анонсы «чужих» id,
-        что и было причиной неработающего поиска через интернет.
-        Приватный адрес тоже считается выученным (LAN от проверки
-        освобождена) - ensure_ready не должен висеть в локальной сети.
+        UDP не аутентифицирован: один ответ (в том числе подставной) не
+        должен навсегда определить наш адрес. Поэтому адрес принимается
+        от bootstrap-узла или когда за один и тот же IP высказались ДВА
+        разных ответивших узла; до этого голоса копятся. Приватный адрес
+        тоже считается выученным (LAN от проверки освобождена) -
+        ensure_ready не должен висеть в локальной сети.
         """
         ip = str(ip or "").strip()
         try:
-            octets = [int(part) for part in ip.split(".")[:4]]
-            if len(octets) != 4 or any(not 0 <= o <= 255 for o in octets):
-                return False
-        except (ValueError, TypeError):
+            packed = socket.inet_aton(ip)
+        except OSError:
             return False
+        if len(packed) != 4 or socket.inet_ntoa(packed) != ip:
+            return False
+        source_ip = str(source or "").split(":")[0] or ""
         with self._lock:
             if self._external_ip is not None:
                 return False          # первый выученный - главный
+            if source_ip and source_ip not in self._bootstrap_ips:
+                votes = self._ip_votes.setdefault(ip, set())
+                votes.add(source_ip)
+                if len(votes) < 2:
+                    return False      # одного узла мало - ждём подтверждения
             self._external_ip = ip
             self._ip_learned.set()
             if is_private_ip(ip) or bep42_ok(ip, self.own):
@@ -670,7 +691,9 @@ class DHTNode:
     def _receive(self, data: bytes, addr) -> None:
         try:
             message = bencode.decode_dict(data)
-        except bencode.BencodeError:
+        except (bencode.BencodeError, RecursionError, ValueError):
+            # Враждебный bencode: мусор, глубокая вложенность. Приём не
+            # падает - пакет просто отбрасывается.
             return
         kind = message.get(b"y")
         txid = message.get(b"t")
@@ -679,11 +702,13 @@ class DHTNode:
             if future is not None and not future.done():
                 # Ответ на НАШ запрос: поле ip (BEP42) = наш адрес, как его
                 # видит сеть. Учим только здесь - спуф-пакет без совпадения
-                # txid id не подменит.
+                # txid id не подменит, а сам адрес принимается по голосам
+                # (learn_external_ip), не первым же ответом.
                 ip_field = message.get(b"ip")
                 if isinstance(ip_field, bytes) and len(ip_field) >= 4:
                     self.learn_external_ip(
-                        ".".join(str(b) for b in ip_field[:4]))
+                        ".".join(str(b) for b in ip_field[:4]),
+                        source=str(addr[0]))
                 future.set_result(message)
             return
         if kind == b"q":
@@ -691,11 +716,17 @@ class DHTNode:
 
     def _handle_query(self, message: dict, addr) -> None:
         query = message.get(b"q")
-        args = message.get(b"a") or {}
-        peer = args.get(b"id")
+        args = message.get(b"a")
         txid = message.get(b"t")
         if not isinstance(txid, bytes):
             txid = b"\x00\x00"
+        if not isinstance(args, dict):
+            # Враждебный/битый запрос: без словаря аргументов разбирать
+            # нечего, а падение обработчика уронило бы весь приём.
+            self._send({b"t": txid, b"y": b"e",
+                        b"e": [203, "bad arguments"]}, addr)
+            return
+        peer = args.get(b"id")
         if isinstance(peer, bytes) and len(peer) == NODE_ID_LEN:
             # Любой запрос - уже контакт: узнали узла (и hello тоже).
             self.table.add(Contact(peer, addr[0], addr[1]))
@@ -743,7 +774,10 @@ class DHTNode:
                             b"e": [203, "invalid token"]}, addr)
                 return
             implied = bool(args.get(b"implied_port"))
-            port = addr[1] if implied else int(args.get(b"port") or 0)
+            try:
+                port = addr[1] if implied else int(args.get(b"port") or 0)
+            except (TypeError, ValueError):
+                port = 0            # мусорный порт - не храним, но ответим
             # BEP42: анонс чужого (публичного) IP принимаем только с
             # комплиантным id; LAN освобождена. Ответ сервисный в любом
             # случае (спека: запросы обслуживаются всегда), но хранение
@@ -851,8 +885,17 @@ class DHTNode:
     # -- итеративный lookup --------------------------------------------------
 
     @staticmethod
-    def _parse_values(raw_values) -> list:
-        """Ответ values -> [(ip, port)]: компакт 6 байт и текст ip:port."""
+    def _parse_values(raw_values, source: str | None = None) -> list:
+        """Ответ values -> [(ip, port)]: компакт 6 байт и текст ip:port.
+
+        Адрес значения - это чужие слова из UDP, поэтому он проверяется:
+        настоящий unicast IPv4 (inet_aton + каноничная запись), без
+        multicast/служебных диапазонов. Публичный ответчик не может
+        прислать loopback/private/link-local (иначе чужая запись уводит
+        клиента на локальный адрес); LAN-ответчику приватные адреса
+        разрешены - соседи по сети штатны. source - адрес ответившего
+        узла (None - прямой вызов: доверяем форме, но не диапазону).
+        """
         if isinstance(raw_values, (bytes, bytearray)):
             raw_values = [raw_values]
         out = []
@@ -870,7 +913,7 @@ class DHTNode:
                     continue
             else:
                 continue
-            if port and "." in ip:
+            if port and 0 < port < 65536 and _value_ip_ok(ip, source):
                 out.append((ip, port))
         return out
 
@@ -922,7 +965,8 @@ class DHTNode:
                 contact.last_seen = time.time()
                 self.table.add(contact)
                 moved = True
-                for entry in self._parse_values(reply.get(b"values")):
+                for entry in self._parse_values(reply.get(b"values"),
+                                                source=contact.host):
                     if entry not in seen:
                         seen.add(entry)
                         found.append(entry)
@@ -1112,6 +1156,10 @@ class DHTNode:
             except OSError:
                 continue
             for _family, _type, _proto, _canon, sockaddr in infos:
+                # Адрес bootstrap-узла: его слову о нашем внешнем IP верим
+                # сразу (это точка входа в сеть, см. learn_external_ip).
+                with self._lock:
+                    self._bootstrap_ips.add(str(sockaddr[0]))
                 reply = await self._query(sockaddr[0], sockaddr[1],
                                           "find_node",
                                           {b"target": self.own})
@@ -1190,3 +1238,28 @@ def _looks_ipv4(host: str) -> bool:
         return True
     except OSError:
         return False
+
+
+def _value_ip_ok(ip: str, source: str | None = None) -> bool:
+    """Адрес из чужого values: настоящий unicast IPv4 разумного класса.
+
+    inet_aton принимает и сокращения («127.1»), поэтому запись обязана
+    совпасть с каноничной. source - адрес ответившего узла: публичный
+    ответчик не вправе называть loopback/private/link-local; LAN-соседу
+    приватные значения разрешены (это штатная сеть), а петля - только
+    когда сам ответчик на петле (клиенты одной машины, тесты).
+    """
+    try:
+        packed = socket.inet_aton(ip)
+    except OSError:
+        return False
+    if len(packed) != 4 or socket.inet_ntoa(packed) != ip or packed[0] == 0:
+        return False
+    address = ipaddress.IPv4Address(ip)
+    if address.is_unspecified or address.is_multicast or address.is_reserved:
+        return False
+    if address.is_loopback:
+        return source is None or str(source).startswith("127.")
+    if source is not None and is_private_ip(str(source)):
+        return True
+    return bool(address.is_global)

@@ -672,6 +672,39 @@ class ServeCase(unittest.TestCase):
         finally:
             server.stop()
 
+    def test_concurrent_start_keeps_one_listener(self):
+        """start() из двух потоков: один слушатель, а не два на одном объекте."""
+        import threading
+        import time
+        server = serve_http.ServeServer(
+            FakeApi(), bind="127.0.0.1", port=0,
+            tokens=self.store, audit=self.journal)
+        self.addCleanup(server.stop)
+        created: list[int] = []
+        real_server = serve_http._ServeServer
+
+        def counting(*args, **kwargs):
+            created.append(1)
+            return real_server(*args, **kwargs)
+
+        real_page = serve_ui.build_page
+
+        def slow_page(*args, **kwargs):
+            time.sleep(0.2)
+            return real_page(*args, **kwargs)
+
+        with mock.patch.object(serve_http, "_ServeServer", counting), \
+                mock.patch.object(serve_ui, "build_page", slow_page):
+            threads = [threading.Thread(target=server.start, daemon=True)
+                       for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10)
+        self.assertEqual(len(created), 1,
+                         f"параллельный start создал {len(created)} слушателя")
+        self.assertTrue(server.running)
+
     def test_stop_then_start_again_works(self):
         self.server.stop()
         self.assertFalse(self.server.running)
@@ -681,6 +714,226 @@ class ServeCase(unittest.TestCase):
         status, _, text, _ = self.get("/")
         self.assertEqual(status, 200, text[:80])
         self.assertEqual(port, self.server.port)
+
+    # -- транспорт: TLS в потоке, таймауты, HEAD, тело ---------------------
+
+    def raw(self, request: bytes, timeout: float = 10.0) -> bytes:
+        """Сырой обмен по TLS: видит и лишнее тело, которое http.client скрывает."""
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=timeout)
+        tls = self.ctx.wrap_socket(sock, server_hostname="localhost")
+        try:
+            tls.sendall(request)
+            data = b""
+            while True:
+                try:
+                    piece = tls.recv(65536)
+                except (ssl.SSLError, OSError):
+                    break
+                if not piece:
+                    break
+                data += piece
+            return data
+        finally:
+            tls.close()
+
+    def test_slow_handshake_does_not_block_other_clients(self):
+        """Один зависший на рукопожатии клиент не останавливает accept-цикл."""
+        import time
+        stalled = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        try:
+            started = time.monotonic()
+            status, _, text, _ = self.get("/")
+            elapsed = time.monotonic() - started
+        finally:
+            stalled.close()
+        self.assertEqual(status, 200, text[:80])
+        self.assertLess(elapsed, 5.0,
+                        f"второе соединение ждало чужое рукопожатие {elapsed:.1f} с")
+
+    def test_connection_slots_bound_the_threads(self):
+        slots = self.server._httpd.connection_slots
+        self.assertIsNotNone(slots, "предел одновременных соединений не задан")
+        acquired = 0
+        while acquired < serve_http.MAX_CONNECTIONS and slots.acquire(blocking=False):
+            acquired += 1
+        try:
+            self.assertEqual(acquired, serve_http.MAX_CONNECTIONS)
+            self.assertFalse(slots.acquire(blocking=False),
+                             "семафор не ограничивает число соединений")
+        finally:
+            for _ in range(acquired):
+                slots.release()
+
+    def test_rate_limiter_is_shared_by_the_server(self):
+        consumed: list[int] = []
+
+        class Recorder:
+            def consume(self, nbytes):
+                consumed.append(int(nbytes))
+
+        self.server._httpd.limiter = Recorder()
+        self.get("/")
+        self.get("/")
+        self.assertTrue(consumed,
+                        "обработчик завёл свой лимитер вместо общего на сервер")
+
+    def test_head_never_sends_a_body(self):
+        cases = (
+            (b"/", b""),
+            (b"/whoami", b"Authorization: Bearer " + self.read_token.value.encode()
+                         + b"\r\n"),
+        )
+        for path, extra in cases:
+            response = self.raw(b"HEAD " + path + b" HTTP/1.1\r\nHost: localhost\r\n"
+                                + extra + b"Connection: close\r\n\r\n")
+            head, _, body = response.partition(b"\r\n\r\n")
+            self.assertTrue(head.startswith(b"HTTP/1.1 200"), head[:80])
+            self.assertIn(b"Content-Length:", head)
+            self.assertEqual(body, b"", f"{path!r}: HEAD отдал тело")
+
+    def test_head_does_not_silence_the_next_post_on_keep_alive(self):
+        conn = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=10,
+                                          context=self.ctx)
+        try:
+            conn.request("HEAD", "/")
+            first = conn.getresponse()
+            first.read()
+            self.assertEqual(first.status, 200)
+            conn.request("POST", "/api/poll", body=b"[1]",
+                         headers={"Authorization": "Bearer " + self.read_token.value,
+                                  "Content-Type": "application/json"})
+            second = conn.getresponse()
+            text = second.read().decode("utf-8")
+            self.assertEqual(second.status, 200, text[:80])
+            self.assertEqual(json.loads(text).get("since"), 1,
+                             "после HEAD POST остался «только заголовки»")
+        finally:
+            conn.close()
+
+    def test_negative_content_length_is_refused_not_read_to_eof(self):
+        conn = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=10,
+                                          context=self.ctx)
+        try:
+            conn.putrequest("POST", "/api/poll")
+            conn.putheader("Authorization", "Bearer " + self.read_token.value)
+            conn.putheader("Content-Length", "-5")
+            conn.endheaders()
+            response = conn.getresponse()
+            payload = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(response.status, 400)
+            self.assertEqual(payload.get("code"), "bad_json")
+        finally:
+            conn.close()
+
+    def test_partial_body_is_closed_by_the_total_deadline(self):
+        """Медленное тело не держит поток: общий срок, а не recv без конца."""
+        import time
+        with mock.patch.object(serve_http, "BODY_TIMEOUT", 0.5):
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+            tls = self.ctx.wrap_socket(sock, server_hostname="localhost")
+            try:
+                tls.sendall(b"POST /api/poll HTTP/1.1\r\nHost: localhost\r\n"
+                            b"Authorization: Bearer " + self.read_token.value.encode()
+                            + b"\r\nContent-Length: 100\r\n\r\n{")
+                started = time.monotonic()
+                data = b""
+                while True:
+                    piece = tls.recv(65536)
+                    if not piece:
+                        break
+                    data += piece
+                elapsed = time.monotonic() - started
+            finally:
+                tls.close()
+        self.assertLess(elapsed, 8.0, f"недочитанное тело держало поток {elapsed:.1f} с")
+        self.assertIn(b"400", data.split(b"\r\n", 1)[0],
+                      f"обрыв тела не назван 400: {data[:120]!r}")
+
+    def test_audit_attribution_does_not_leak_between_keep_alive_requests(self):
+        conn = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=10,
+                                          context=self.ctx)
+        try:
+            conn.request("GET", "/whoami",
+                         headers={"Authorization": "Bearer " + self.full_token.value})
+            first = conn.getresponse()
+            first.read()
+            conn.request("GET", "/whoami")      # тот же сокет, без ключа
+            second = conn.getresponse()
+            second.read()
+        finally:
+            conn.close()
+        last = self.journal.tail(1)[0]
+        self.assertIn("не привязан", last,
+                      "аудит приписал запросу без ключа метку прошлого запроса")
+        self.assertNotIn("полный", last)
+
+    def test_audit_rotates_while_writing(self):
+        with mock.patch.object(serve_audit, "MAX_AUDIT_BYTES", 600), \
+                mock.patch.object(serve_audit, "KEEP_AUDIT_BYTES", 200):
+            for index in range(60):
+                self.journal.record("poll", 200, "127.0.0.1",
+                                    key_label="читатель", note=f"строка {index}")
+        size = self.audit_path.stat().st_size
+        self.assertLess(size, 1200, f"журнал вырос до {size} байт без ротации при записи")
+        head = self.audit_path.read_bytes()[:120].decode("utf-8", errors="replace")
+        self.assertIn("rotated", head)
+
+    def test_audit_cleans_client_fields_to_one_line(self):
+        self.journal.record("x\nподделка: код 200", 401,
+                            "127.0.0.1\r\nключ подделка",
+                            key_label="метка\x1b[31m\nвторая строка",
+                            note="a\nb")
+        text = self.audit_path.read_text(encoding="utf-8")
+        forged = [line for line in text.splitlines() if "подделка" in line]
+        self.assertEqual(len(forged), 1,
+                         f"клиентское поле подделало строку журнала: {forged}")
+        self.assertNotIn("\x1b", text, "ANSI-код из клиентского поля остался в журнале")
+
+
+class TestDatabaseThreadConnections(unittest.TestCase):
+    """Соединение потока не остаётся в реестре до конца процесса (app/db.py)."""
+
+    def test_finished_thread_connection_is_closed_and_pruned(self):
+        import sqlite3
+        import threading
+        from app.db import Database
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "library.db")
+            try:
+                captured: list = []
+                done = threading.Event()
+
+                def worker():
+                    captured.append(db.conn)
+                    db.conn.execute("SELECT 1")
+                    done.set()
+
+                thread = threading.Thread(target=worker, daemon=True)
+                thread.start()
+                thread.join(timeout=10)
+                self.assertTrue(done.is_set())
+                # Новый поток открывает своё соединение - реестр прибирает
+                # соединения мёртвых потоков (у mesh-потоков нет своего
+                # close_thread, поэтому прибирает именно этот путь).
+                def later_worker():
+                    db.conn.execute("SELECT 1")
+                    db.close_thread()
+
+                later = threading.Thread(target=later_worker, daemon=True)
+                later.start()
+                later.join(timeout=10)
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    captured[0].execute("SELECT 1")
+                with db._registry_lock:
+                    owners = [owner for owner, _conn in db._all]
+                self.assertNotIn(thread, owners,
+                                 "соединение умершего потока осталось в реестре")
+                db.close_thread()             # своё соединение закрывается явно
+                with db._registry_lock:
+                    self.assertEqual(db._all, [])
+            finally:
+                db.close()
 
 
 class TestServeTlsMaterial(unittest.TestCase):
@@ -758,6 +1011,18 @@ class TestServeTlsMaterial(unittest.TestCase):
                       "0.0.0.0", "lan", "192.168.1.5"):
             self.assertEqual(serve_http.bind_address(value), "127.0.0.1",
                              f"{value}: без согласия слушать не loopback нельзя")
+
+    def test_san_covers_machine_addresses_for_wildcard(self):
+        """0.0.0.0: человек войдёт по адресу интерфейса - он обязан быть в SAN."""
+        with mock.patch.object(serve_http.bind_rule, "read_addresses",
+                               lambda: ["192.168.1.5", "100.64.1.2"]):
+            hosts = serve_http._san_hosts("0.0.0.0")
+        self.assertIn("localhost", hosts)
+        self.assertIn("127.0.0.1", hosts)
+        self.assertIn("192.168.1.5", hosts,
+                      "SAN wildcard-привязки не покрывает адрес входа")
+        self.assertIn("100.64.1.2", hosts)
+        self.assertEqual(len(hosts), len(set(hosts)), "SAN с повторами")
 
 
 class TestTokenStore(unittest.TestCase):
@@ -878,6 +1143,41 @@ class TestTokenStore(unittest.TestCase):
     def test_max_tokens_default_is_small(self):
         """Перебор ключей ограничен: 8 живущих ключей - не «сколько угодно»."""
         self.assertEqual(serve_tokens.MAX_TOKENS, 8)
+
+    def test_concurrent_issue_verify_revoke_keeps_the_file_whole(self):
+        """Параллельные выдача/проверка/отзов: файл не бьётся, tmp не остаётся.
+
+        DPAPI-блок пишется атомарной заменой (tmp + os.replace): читатель в
+        другом потоке видит либо старый файл, либо новый, а не половину.
+        """
+        import threading
+        store = self.store(max_tokens=8)
+        errors: list[BaseException] = []
+
+        def worker(index: int):
+            try:
+                for step in range(10):
+                    token = store.issue(["read"], label=f"поток {index}-{step}")
+                    if store.verify(token.value) is None:
+                        raise AssertionError("выданный ключ не читается")
+                    if not store.revoke(token.id):
+                        raise AssertionError("отзов выданного ключа не сработал")
+            except BaseException as exc:  # noqa: BLE001 - тест соберёт и покажет
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(index,), daemon=True)
+                   for index in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertEqual(errors, [], f"гонка хранилища токенов: {errors[:2]}")
+        self.assertEqual(store.count(), 0)
+        self.assertEqual(self.store().count(), 0,
+                         "файл токенов не перечитывается после гонки")
+        leftovers = [p.name for p in self.path.parent.iterdir()
+                     if p.name.endswith(".tmp")]
+        self.assertEqual(leftovers, [], f"недописанные tmp-файлы: {leftovers}")
 
 
 class TestScopeParity(unittest.TestCase):
@@ -1096,6 +1396,50 @@ class TestGuiWiring(GuiCase):
         self.assertEqual(state["url"], self.built[-1].base_url())
         self.assertEqual(state["port"], self.built[-1].kwargs["port"])
         self.assertEqual(state["bind"], "127.0.0.1")
+
+    def test_concurrent_serve_apply_is_serialized(self):
+        """stop->build->start - один замок: второй вызов не входит в start."""
+        import threading
+        import time
+        api = self.make_api()
+        api.save_setting({"key": "serve_enabled", "value": True})
+        recorder = self.built[-1]
+        recorder.running = False
+        inside: list[int] = []
+        peak: list[int] = []
+
+        def slow_start():
+            inside.append(1)
+            peak.append(len(inside))
+            time.sleep(0.3)
+            inside.pop()
+            recorder.started += 1
+            recorder.running = True
+            return 1001
+
+        recorder.start = slow_start
+        barrier = threading.Barrier(2)
+
+        def worker():
+            barrier.wait()
+            api._serve_apply()
+
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertEqual(max(peak), 1,
+                         "два _serve_apply подняли слушатель одновременно")
+
+    def test_listener_starts_after_scheduler_and_storage_probe(self):
+        """Слушатель поднимается последним: обработчик не видит Api в середине."""
+        text = BACKEND.read_text(encoding="utf-8")
+        position = text.index("self._serve_apply()")
+        self.assertLess(text.index("self.sched.start()"), position,
+                        "слушатель поднят до планировщика")
+        self.assertLess(text.index("self._storage_checking = False"), position,
+                        "слушатель поднят до потока проверки хранилищ")
 
 
 class TestServeSettingsCard(unittest.TestCase):

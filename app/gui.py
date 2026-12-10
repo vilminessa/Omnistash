@@ -319,6 +319,9 @@ class Api(CoreMixin, LibraryMixin, BulkMixin, CatalogMixin, ServeMixin,
         self._serve_tokens: serve_tokens_mod.TokenStore | None = None
         self._pairing: serve_pair.Pairing | None = None      # НЕ метод: атрибут
         self._serve_code_shown = ""      # формат последнего показанного кода
+        # Один замок на цикл stop->build->start слушателя (окно и HTTP-вызов
+        # server_config могут менять его одновременно).
+        self._serve_lock = threading.Lock()
         self._serve_server = self._build_serve_server(
             bind=self._serve_bind, port=self._serve_port,
             limits=self._serve_limits, mode=self._serve_mode,
@@ -334,9 +337,6 @@ class Api(CoreMixin, LibraryMixin, BulkMixin, CatalogMixin, ServeMixin,
         self._log("Индекс открыт: " + str(self.db.path))
         # Mesh-сервер: поднимется только если участник уже включался.
         self._mesh_apply()
-        # Доступ по HTTPS: поднимется только если человек уже включил
-        # serve_enabled (согласие). По умолчанию выключен - слушателя нет.
-        self._serve_apply()
         # Версия сборки: в журнале всегда видно, что за exe работает
         # (значение одно на весь проект - app.__version__).
         self._log(f"Omnistash {__version__}")
@@ -376,6 +376,11 @@ class Api(CoreMixin, LibraryMixin, BulkMixin, CatalogMixin, ServeMixin,
             target=self._availability_worker, daemon=True,
             name="omnistash-storages")
         self._avail_thread.start()
+        # Доступ по HTTPS поднимается последним: обработчик вызывает тот же
+        # фасад Api, и к первому запросу уже должны существовать sched,
+        # _storage_checking и поток проверки хранилищ (иначе запрос из сети
+        # увидел бы Api в середине __init__).
+        self._serve_apply()
 
     # ------------------------------------------------------------------ #
     #  Служебное

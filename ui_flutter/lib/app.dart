@@ -32,13 +32,21 @@ import 'package:flutter/material.dart';
 import 'access.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart';
+import 'media_access.dart';
 import 'player.dart';
+import 'player_screen.dart';
 import 'settings.dart';
 import 'tabs.dart';
 import 'theme.dart';
 
 class OmnistashApp extends StatefulWidget {
-  const OmnistashApp({super.key, required this.facade, this.opener});
+  const OmnistashApp({
+    super.key,
+    required this.facade,
+    this.opener,
+    this.media,
+    this.engineFactory,
+  });
 
   /// Реальный транспорт к `--serve` или подмена в тесте (Facade).
   final Facade? facade;
@@ -46,6 +54,13 @@ class OmnistashApp extends StatefulWidget {
   /// Открытие адресов карточки (страница плеера, площадка). По умолчанию -
   /// системный браузер; тест подменяет его, чтобы прогон не запускал cmd.
   final UrlOpener? opener;
+
+  /// Байтовые маршруты сервера для экрана плеера. `null` - берётся фасад,
+  /// если он их умеет (production `ApiClient` умеет); тест подменяет.
+  final MediaAccess? media;
+
+  /// Фабрика движка плеера; `null` - нативный mpv, тест подменяет фейком.
+  final PlayerEngineFactory? engineFactory;
 
   @override
   State<OmnistashApp> createState() => _OmnistashAppState();
@@ -307,6 +322,10 @@ class _OmnistashAppState extends State<OmnistashApp> {
   Widget build(BuildContext context) {
     final theme = buildTheme(_themeId, fontSizePx: _fontSizePx);
     final facade = widget.facade;
+    // Production-фасад (`ApiClient`) сам отдаёт байтовые маршруты: доступ к
+    // медиа не дублируется в проводке окна. Тест подменяет его отдельно.
+    final MediaAccess? media =
+        widget.media ?? (facade is MediaAccess ? facade as MediaAccess : null);
     return MaterialApp(
       title: 'Omnistash',
       navigatorKey: _navigator,
@@ -316,6 +335,8 @@ class _OmnistashAppState extends State<OmnistashApp> {
           ? _NoServerHome(themeId: _themeId, error: _error)
           : OmnistashTabs(
               facade: facade,
+              media: media,
+              engineFactory: widget.engineFactory,
               settings: _settings,
               // Карточка строки (W2, шаг 3) открывает адрес: системный
               // браузер поверх того же `--serve`, новых зависимостей нет.

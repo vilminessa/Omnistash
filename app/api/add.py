@@ -10,6 +10,7 @@ import threading
 
 from .. import google_auth
 from .. import legal as legal_mod
+from .. import metadata
 from .. import platforms as platforms_mod
 from .. import repo
 from .. import sources
@@ -38,6 +39,15 @@ class AddMixin:
         url = str(request.get("url") or "").strip()
         if not url:
             return {"error": "Вставьте ссылку на плейлист, канал или видео"}
+        # Хост сверяется с реестром площадок ДО сети: classify_url без
+        # совпадения исторически считает ссылку YouTube, и чужой адрес
+        # уходил бы в yt-dlp «как youtube». Аудио-площадки (soundcloud/
+        # bandcamp) в реестре ещё не значится - их хост знает metadata.
+        host = metadata.url_host(url)
+        if host and not platforms_mod.by_host(host) \
+                and not metadata.audio_host_of(url):
+            return {"error": f"Площадка ссылки не поддерживается: {host}",
+                    "kind": "unsupported"}
         auto = bool(request.get("auto"))
         config = self._current_settings()
         mode = request.get("mode") or config.get("default_sync_mode") or "partial"
@@ -124,7 +134,10 @@ class AddMixin:
                                           for item in google_auth.load_registry()):
                     return {"error": "Аккаунт не найден - войдите заново"}
                 self._add["account_id"] = account_id
-        return self._start_commit()
+            # Старт записи - под тем же захватом (RLock): проверка фазы и
+            # установка «committing» не разъезжаются на два захвата, второе
+            # подтверждение видит уже занятую фазу.
+            return self._start_commit()
 
     def _start_commit(self) -> dict:
         """Запустить стадию записи (фаза C).

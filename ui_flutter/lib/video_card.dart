@@ -33,15 +33,19 @@
 ///     подпись происхождения из `files.format_json` (волна W3, вместе с
 ///     панелью участников и SAS);
 ///   * действия `К очереди`, `Запросить у участников`, `Остановить запрос`,
-///     `Файл оказался не тем?` - очередь и mesh-панель ложатся на W2/W3, а
-///     проводник - нативная цель окна (`app/http/scopes.py: NATIVE` держит
-///     open_folder/open_file/open_url), и путь файла показан строкой `Файлы`
-///     вместо кнопки;
+///     `Файл оказался не тем?` - очередь и mesh-панель ложатся на W2/W3;
 ///   * блоки карточки канона: обложка строки (`detailThumbHtml`), редактор
 ///     пометок с правом mark (`detailMarksHtml`) и просмотр `raw_json` -
 ///     названы в `kCardBlocksNotBuilt`;
 ///   * стек диалогов с N вложенными карточками - здесь один диалог,
 ///     повторное открытие называется текстом в library_view.dart.
+///
+/// Нативные цели окна (W6) построены в native.dart: «Открыть папку» работает
+/// с локальным файлом напрямую, без сервера
+/// (`app/http/scopes.py: NATIVE` держит open_folder/open_file/open_url ради
+/// честного 403 устаревшим клиентам). «Открыть» ведёт во встроенный плеер
+/// Choreia: карточка закрывается с итогом [VideoCardOutcome.play], а маршрут
+/// плеера открывает вызвавший экран - route не вкладывается в диалог.
 library;
 
 import 'dart:convert';
@@ -53,6 +57,13 @@ import 'access.dart';
 import 'api_client.dart';
 import 'player.dart';
 import 'theme.dart';
+
+/// Итог карточки: «Открыть» просит экран встроенного плеера.
+///
+/// Плеер открывает вызвавший экран (`library_view.dart`) после закрытия
+/// карточки: маршрут не вкладывается в диалог, а карточка остаётся только
+/// диалогом данных.
+enum VideoCardOutcome { play }
 
 /// Подписи kv карточки - тот же порядок, что `add(...)` в `openDetail`
 /// (ui_src/app.js:3571-3656). Сверка ведёт tools/check_flutter_mirror.py:
@@ -110,15 +121,21 @@ const List<String> kMeshStatuses = <String>[
   'known', 'failed', 'missing', 'detached', 'unavailable',
 ];
 
-/// Действия карточки, построенные сейчас: подпись -> право ключа и цель
-/// фасада (`''` - цель не вызывается: адрес открывает системный браузер).
+/// Действия карточки, построенные сейчас: подпись -> право канона и цель
+/// фасада (`''` - цель не ходит по HTTP: адрес открывает системный браузер,
+/// нативную цель выполняет окно, встроенный плеер ведёт маршрут экрана).
 /// Право сверяется с `app/http/scopes.py` стражем: клиент не выдумывает,
 /// какое право требует цель, а читает то же, что подписывает браузер
-/// (`data-need="queue"`, `data-need="watch"`).
+/// (`data-need="queue"`, `data-need="watch"`). «Открыть» называет
+/// маршрутное право `watch` канона (байты /media, /subs и /hls страницы
+/// плеера, media.py): кнопка закрывает карточку и открывает встроенный плеер,
+/// а право на байты подписывает сам плеер до запроса. «Открыть папку» -
+/// нативная цель `open_folder`, права ключа у неё нет.
 const List<({String label, String scope, String target})> kCardActions =
     <({String label, String scope, String target})>[
   (label: 'Скачать', scope: 'queue', target: 'enqueue'),
   (label: 'Открыть', scope: 'watch', target: ''),
+  (label: 'Открыть папку', scope: '', target: ''),
   (label: 'Открыть на площадке', scope: '', target: ''),
 ];
 
@@ -131,9 +148,6 @@ const Map<String, String> kCardActionsNotBuilt = <String, String>{
   'Остановить запрос': 'остановка mesh-запроса не построена: волна W3',
   'Файл оказался не тем?': 'отзыв mesh-копии (стоп-лист хеша + удаление '
       'файла) не построен: волна W3',
-  'Открыть папку': 'проводник с выделенным файлом - нативная цель окна '
-      '(app/http/scopes.py: NATIVE держит open_folder), по HTTP не '
-      'выполняется: путь файла показан строкой «Файлы»',
 };
 
 /// Блоки карточки канона (кроме ряда действий и kv), не построенные на этом
@@ -346,13 +360,24 @@ String _audioLabel(String key) {
 String _timeOrNull(Object? iso) =>
     iso == null ? '' : shortTimeOf(iso);
 
-/// Есть ли локальная дорожка, которую можно смотреть - тот же фильтр, что
-/// `openDetail` (ui_src/app.js:3677): kind=video и не пропал.
-bool localVideoFile(Map<String, Object?> data) {
+/// Путь первой целой локальной дорожки - тот же фильтр, что `openDetail`
+/// (ui_src/app.js:3677: kind=video и не пропал) и `_video_file` прежнего
+/// окна (app/gui.py: первая целая дорожка из files). null - открывать
+/// нечего, и это называется, а не молчит.
+String? localVideoPath(Map<String, Object?> data) {
   final files = (data['files'] as List?)?.cast<Map<String, Object?>>()
       ?? const <Map<String, Object?>>[];
-  return files.any((file) => file['kind'] == 'video' && file['missing'] != true);
+  for (final file in files) {
+    if (file['kind'] != 'video' || file['missing'] == true) continue;
+    final path = file['path'];
+    if (path is String && path.isNotEmpty) return path;
+  }
+  return null;
 }
+
+/// Есть ли локальная дорожка, которую можно смотреть - тот же фильтр, что
+/// `openDetail` (ui_src/app.js:3677): kind=video и не пропал.
+bool localVideoFile(Map<String, Object?> data) => localVideoPath(data) != null;
 
 /// Хранилища из `storages_list` (app/gui.py: storages_list): активные и
 /// включённые - тот же `activeStorages` (ui_src/app.js:3070).
@@ -417,15 +442,18 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   final FocusNode _storageNode = FocusNode();
   final FocusNode _downloadNode = FocusNode();
   final FocusNode _playNode = FocusNode();
+  final FocusNode _folderNode = FocusNode();
   final FocusNode _sourceNode = FocusNode();
 
   /// Узлы, которые реально смонтированы в текущем состоянии карточки, в
-  /// порядке обхода: выход, хранилище, «Скачать», «Открыть», площадка.
+  /// порядке обхода: выход, хранилище, «Скачать», «Открыть», «Открыть папку»,
+  /// площадка.
   List<FocusNode> focusOrder() {
     final order = <FocusNode>[_exitNode];
     if (_downloadVisible) order.add(_storageNode);
     if (_downloadVisible) order.add(_downloadNode);
     if (_playVisible) order.add(_playNode);
+    if (_playVisible) order.add(_folderNode);
     if (_sourceVisible) order.add(_sourceNode);
     return order;
   }
@@ -444,7 +472,17 @@ class VideoCardDialogState extends State<VideoCardDialog> {
         && localVideoFile(_data!);
   }
 
-  bool get _sourceVisible => _data?['webpage_url'] is String;
+  bool get _sourceVisible {
+    final Object? url = _data?['webpage_url'];
+    return url is String && url.isNotEmpty;
+  }
+
+  /// Запись состояния после await: карточку могли закрыть, пока шёл ответ, -
+  /// setState на снятом состоянии бросает. Все await-ветки идут через него.
+  void _apply(VoidCallback change) {
+    if (!mounted) return;
+    setState(change);
+  }
 
   /// Состояние фокуса выхода: кладётся в семантику явно (кнопка Material не
   /// аннотирует `focused` на узле с нашей подписью - найдено фактом прогона),
@@ -503,6 +541,7 @@ class VideoCardDialogState extends State<VideoCardDialog> {
     _storageNode.dispose();
     _downloadNode.dispose();
     _playNode.dispose();
+    _folderNode.dispose();
     _sourceNode.dispose();
     super.dispose();
   }
@@ -512,13 +551,13 @@ class VideoCardDialogState extends State<VideoCardDialog> {
       final res = await widget.facade.call('get_video', widget.videoId);
       final refusal = res['error'];
       if (refusal is String && refusal.isNotEmpty) {
-        setState(() {
+        _apply(() {
           _error = refusal;
           _loading = false;
         });
         return;
       }
-      setState(() {
+      _apply(() {
         _data = res;
         _loading = false;
         _error = null;
@@ -527,12 +566,17 @@ class VideoCardDialogState extends State<VideoCardDialog> {
     } on ApiFailure catch (failure) {
       // get_video на отсутствующее видео отдаёт null (app/gui.py ->
       // repo.video_detail -> None): это «не найдено», и оно называется.
-      setState(() {
+      _apply(() {
         _error = 'карточка не прочитана: ${failure.reason}';
         _loading = false;
       });
     } catch (error) {
-      setState(() => _error = 'карточка не прочитана: $error');
+      // Любая другая ошибка тоже снимает «загружается…»: иначе карточка
+      // висела бы в загрузке с названным отказом рядом.
+      _apply(() {
+        _error = 'карточка не прочитана: $error';
+        _loading = false;
+      });
     }
   }
 
@@ -544,17 +588,17 @@ class VideoCardDialogState extends State<VideoCardDialog> {
       final res = await widget.facade.call('storages_list', null);
       final refusal = res['error'];
       if (refusal is String && refusal.isNotEmpty) {
-        setState(() => _notice = 'хранилища не прочитаны: $refusal');
+        _apply(() => _notice = 'хранилища не прочитаны: $refusal');
         return;
       }
-      setState(() {
+      _apply(() {
         _storages = activeStorages(res);
         _storageId = defaultStorageId(res, _storages);
       });
     } on ApiFailure catch (failure) {
-      setState(() => _notice = 'хранилища не прочитаны: ${failure.reason}');
+      _apply(() => _notice = 'хранилища не прочитаны: ${failure.reason}');
     } catch (error) {
-      setState(() => _notice = 'хранилища не прочитаны: $error');
+      _apply(() => _notice = 'хранилища не прочитаны: $error');
     }
   }
 
@@ -576,28 +620,42 @@ class VideoCardDialogState extends State<VideoCardDialog> {
       });
       final refusal = res['error'];
       if (refusal is String && refusal.isNotEmpty) {
-        setState(() => _notice = refusal);
+        _apply(() => _notice = refusal);
         return;
       }
-      setState(() => _notice = '$kEnqueuedText${res['queued'] ?? 0}');
+      _apply(() => _notice = '$kEnqueuedText${res['queued'] ?? 0}');
     } on ApiFailure catch (failure) {
-      setState(() => _notice = failure.reason);
+      _apply(() => _notice = failure.reason);
     } catch (error) {
-      setState(() => _notice = 'очередь не приняла строку: $error');
+      _apply(() => _notice = 'очередь не приняла строку: $error');
     }
   }
 
-  /// «Открыть» - страница сервера `/watch/<id>` в системном браузере. Право
-  /// `watch` подписывается до перехода (браузер делает то же по
-  /// `routeReason("media")`), отсутствие права называется текстом.
-  Future<void> _play() async {
-    if (!widget.access.has('watch')) {
-      setState(() => _notice = widget.access.denial('watch'));
-      return;
+  /// «Открыть» - встроенный плеер Choreia: карточка закрывается с итогом
+  /// [VideoCardOutcome.play], маршрут плеера открывает вызвавший экран
+  /// (не диалог). Прежний переход на страницу сервера `/watch/<id>` остаётся
+  /// запасным выходом внутри плеера («Открыть в браузере»).
+  void _openPlayer() {
+    Navigator.of(context).pop(VideoCardOutcome.play);
+  }
+
+  /// «Открыть папку» - проводник с выделенным файлом (`open_folder`), та же
+  /// нативная цель окна. Отказ проводника называется текстом.
+  Future<void> _openFolder() async {
+    final path = _localPathOrName();
+    if (path == null) return;
+    final failure = await widget.opener.openFolder(path);
+    _apply(() => _notice = failure ?? 'папка открыта: $path');
+  }
+
+  /// Путь локальной дорожки или названный отказ: общая проверка обеих
+  /// нативных целей.
+  String? _localPathOrName() {
+    final path = _data == null ? null : localVideoPath(_data!);
+    if (path == null) {
+      setState(() => _notice = 'файл не назван - открывать нечего');
     }
-    final url = widget.facade.watchUrl(widget.videoId);
-    final failure = await widget.opener.open(url);
-    setState(() => _notice = failure ?? 'плеер открыт: $url');
+    return path;
   }
 
   Future<void> _openSource() async {
@@ -607,12 +665,15 @@ class VideoCardDialogState extends State<VideoCardDialog> {
       return;
     }
     final failure = await widget.opener.open(url);
-    setState(() => _notice = failure ?? 'площадка открыта: $url');
+    _apply(() => _notice = failure ?? 'площадка открыта: $url');
   }
 
   void _close() => Navigator.of(context).pop();
 
   Widget _actions(BuildContext context) {
+    // Подписи целей здесь литералами, а канон хранит их в `kCardActions`
+    // (общий список сверяет страж): дублирование подписей названо, это не
+    // блокирующая находка - ряд строится по состоянию, а не по списку.
     final buttons = <Widget>[
       if (_downloadVisible) _storageSelect(context),
       if (_downloadVisible) FilledButton(
@@ -622,8 +683,13 @@ class VideoCardDialogState extends State<VideoCardDialog> {
       ),
       if (_playVisible) TextButton(
         focusNode: _playNode,
-        onPressed: _play,
+        onPressed: _openPlayer,
         child: const Text('Открыть'),
+      ),
+      if (_playVisible) TextButton(
+        focusNode: _folderNode,
+        onPressed: _openFolder,
+        child: const Text('Открыть папку'),
       ),
       if (_sourceVisible) OutlinedButton(
         focusNode: _sourceNode,

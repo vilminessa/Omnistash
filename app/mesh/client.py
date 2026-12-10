@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import secrets
 import ssl
 import time
 from collections import Counter
@@ -43,6 +44,21 @@ class MeshCancelled(Exception):
     """Остановлено пользователем (stop-событие очереди/окна)."""
 
 
+def _routable(host: str) -> bool:
+    """Глобально маршрутизируемый IPv4? (для TOFU-пина адреса)
+
+    Пин loopback/private/link-local адреса бесполезен для безопасности и
+    вреден: подставной DHT-адрес занял бы пин, и настоящий сосед по LAN
+    с другим ключом потом получал бы отказ. Такой адрес всё равно можно
+    опросить (ручные LAN-адреса - штатный случай), просто не запоминаем.
+    """
+    import ipaddress
+    try:
+        return bool(ipaddress.IPv4Address(str(host)).is_global)
+    except (ipaddress.AddressValueError, ValueError):
+        return False
+
+
 def _connect(addr: str, timeout: float, expect: str | None,
              pin: bool = True):
     """TLS-соединение к участнику; проверка аттестации В connect().
@@ -51,7 +67,8 @@ def _connect(addr: str, timeout: float, expect: str | None,
     verify_peer внутри переопределённого connect() гарантированно
     выполняется ДО первого байта (в спайке это подтверждено счётчиком
     обращений сервера: при отказе - ноль). pin=False - проверить ключ,
-    но НЕ записывать пин (поиск участников так и делает).
+    но НЕ записывать пин (поиск участников так и делает); пин адреса
+    пишется только для маршрутизируемых адресов или при явном expect.
     """
     host, _, port = str(addr).partition(":")
     conn = http.client.HTTPSConnection(
@@ -68,8 +85,10 @@ def _connect(addr: str, timeout: float, expect: str | None,
     try:
         conn.mesh_identity = channel_mod.verify_peer(
             conn.sock.getpeercert(binary_form=True), expected=expect,
-            addr=addr if pin else None)
-    except channel_mod.ChannelError:
+            addr=addr if pin and (expect or _routable(host)) else None)
+    except Exception:
+        # Любой сбой проверки (не только ChannelError) закрывает канал:
+        # иначе сокет утёк бы вместе с половиной рукопожатия.
         conn.close()
         raise
     return conn
@@ -81,6 +100,9 @@ def _request(addr: str, path: str, *, timeout: float = CONNECT_TIMEOUT,
     """GET по TLS -> (conn, response); вызывающий обязан закрыть conn."""
     conn = _connect(addr, timeout, expect)
     try:
+        # Соединение открыто - дальше ждём ответа с READ_TIMEOUT, а не с
+        # коротким connect-таймаутом (большие файлы читаются долго).
+        conn.sock.settimeout(READ_TIMEOUT)
         conn.request("GET", path,
                      headers={"User-Agent": USER_AGENT, **(headers or {})})
         return conn, conn.getresponse()
@@ -211,11 +233,12 @@ def relay_request(addr: str, remote_id: str, size: int = 0,
 
     Сценарий: у друга нет доступа к площадке - он просит у меня файл,
     который я как ретранслятор скачаю своей очередью. Подпись Ed25519 по
-    канону relay.request_message (remote_id, size, ts), ts - секунды
-    UNIX: сервер принимает только окно 5 минут (анти-replay), поэтому
-    часы должны идти. Аттестация канала - в _connect до первого байта.
-    Ответ сервера возвращается как есть ({"ok", "state"/"reason"});
-    HTTP-отказ - RuntimeError с причиной из тела.
+    канону relay.request_message (remote_id, size, ts, nonce), ts -
+    секунды UNIX: сервер принимает только окно 5 минут, а nonce делает
+    запрос одноразовым (анти-replay) - поэтому часы должны идти.
+    Аттестация канала - в _connect до первого байта. Ответ сервера
+    возвращается как есть ({"ok", "state"/"reason"}); HTTP-отказ -
+    RuntimeError с причиной из тела.
     """
     from . import identity
     from . import relay
@@ -225,12 +248,14 @@ def relay_request(addr: str, remote_id: str, size: int = 0,
         raise ValueError("нужен remote_id")
     size = max(0, int(size or 0))
     ts = int(time.time())
-    message = relay.request_message(remote_id, size, ts)
+    nonce = secrets.token_hex(16)
+    message = relay.request_message(remote_id, size, ts, nonce)
     body = json.dumps({
         "remote_id": remote_id,
         "pubkey": identity.get_identity()[1].hex(),
         "size": size,
         "ts": ts,
+        "nonce": nonce,
         "sig": identity.sign(message).hex(),
     }).encode("utf-8")
     conn = _connect(addr, timeout, None)
@@ -302,6 +327,19 @@ def sas_begin(addr: str, method: str = "words",
         digest = sas_mod.digest_for(eph_priv, peer_eph, my_id, peer_pubkey)
         result["shown_indexes"] = sas_mod.icons(digest)
     return result
+
+
+def _range_start(header) -> int | None:
+    """Начало диапазона из Content-Range «bytes N-M/T»; None - нет/битый."""
+    text = str(header or "")
+    if not text.startswith("bytes "):
+        return None
+    spec = text[len("bytes "):].partition("/")[0]
+    first, _sep, _last = spec.partition("-")
+    try:
+        return int(first)
+    except ValueError:
+        return None
 
 
 def fetch(remote_id: str, addr: str, part_path, *, progress=None,
@@ -383,12 +421,26 @@ def fetch(remote_id: str, addr: str, part_path, *, progress=None,
             written = crypt_mod.open_stream(part_path, wrapped, envelope,
                                             progress=enc_progress)
             return {"resumed_from": 0, "written": written}
+        if existing and status == 206:
+            start = _range_start(response.headers.get("Content-Range"))
+            if start != existing:
+                # Сервер отдал не тот диапазон (или не назвал его) -
+                # дописывать нельзя, part смешался бы с чужими байтами.
+                # Честный путь: канал закрыть и начать файл с нуля.
+                conn.close()
+                conn = None
+                existing = 0
+                conn, response = _request(addr, path,
+                                          timeout=CONNECT_TIMEOUT,
+                                          headers={}, expect=expect)
+                status = getattr(response, "status", 200)
+                if status != 200:
+                    raise RuntimeError(f"участник ответил {status} на "
+                                       "повторный запрос без Range")
         if existing and status != 206:
             # Участник проигнорировал Range: начинаем заново.
             existing = 0
-            mode = "wb"
-        else:
-            mode = "ab" if existing else "wb"
+        mode = "ab" if existing else "wb"
         declared = response.headers.get("Content-Length")
         total = existing + int(declared) if declared else None
         # Лимит размера (B1.7): известен из заголовка - отказ ДО записи,

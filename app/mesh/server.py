@@ -37,6 +37,12 @@ CHUNK = 256 * 1024
 # поля, а не транспорт для файлов (файлы идут /file чанками). Больше -
 # 413 с причиной, тело дочитывается и выбрасывается.
 RELAY_MAX_BODY = 64 * 1024
+# Сколько ждём заголовки/тело запроса после рукопожатия: медленный клиент
+# не держит рабочий поток вечно. Раздача файла снимает лимит сама -
+# большой файл идёт долго и честно.
+REQUEST_TIMEOUT = 30.0
+# Предел одновременных соединений: поток на соединение не бесконечен.
+MAX_CONNECTIONS = 32
 
 
 class _Server(ThreadingHTTPServer):
@@ -46,14 +52,20 @@ class _Server(ThreadingHTTPServer):
     DNS для 0.0.0.0 висит на таймаутах - замер на этой машине: 17 секунд
     на ПОДЪЁМ сервера. Имя хоста участнику не нужно - только порт.
 
-    Каждое входящее соединение заворачивается в TLS (см. mesh.channel):
-    handshake идёт здесь, с таймаутом - медленный/чужой клиент не держит
-    поток; сбой рукопожатия не валит сервер (handle_error глушит).
+    Рукопожатие TLS идёт в РАБОЧЕМ потоке (finish_request), не в
+    accept-цикле: медленный/чужой клиент не задерживает приём новых
+    соединений. Число потоков ограничено семафором, а чтение запроса -
+    таймаутом (см. REQUEST_TIMEOUT).
     """
 
     allow_reuse_address = True
     ctx: ssl.SSLContext | None = None
     log = staticmethod(lambda message: None)
+    max_connections = MAX_CONNECTIONS
+
+    def __init__(self, *args, **kwargs) -> None:
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(*args, **kwargs)
 
     def server_bind(self) -> None:
         if self.allow_reuse_address:
@@ -61,19 +73,44 @@ class _Server(ThreadingHTTPServer):
         self.socket.bind(self.server_address)
         self.server_address = self.socket.getsockname()
 
-    def get_request(self):
-        sock, addr = super().get_request()
+    def process_request(self, request, client_address) -> None:
+        """Поток на соединение - только под пределом; TLS - уже в потоке."""
+        if not self._slots.acquire(blocking=False):
+            self.log(f"Mesh-сервер: соединение от {client_address[0]} "
+                     "отклонено: предел одновременных соединений")
+            self.shutdown_request(request)
+            return
         try:
-            sock.settimeout(channel_mod.HANDSHAKE_TIMEOUT)
-            tls = self.ctx.wrap_socket(sock, server_side=True)
-            tls.settimeout(None)       # раздача файлов - без лимита
-            return tls, addr
-        except (OSError, ssl.SSLError):
-            try:
-                sock.close()
-            except OSError:
-                pass
+            thread = threading.Thread(target=self._serve_connection,
+                                      args=(request, client_address),
+                                      daemon=True)
+            thread.start()
+        except BaseException:
+            self._slots.release()
             raise
+
+    def _serve_connection(self, request, client_address) -> None:
+        try:
+            self.process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def finish_request(self, request, client_address) -> None:
+        """TLS поверх сокета - в рабочем потоке, с таймаутами.
+
+        Рукопожатие ограничено HANDSHAKE_TIMEOUT, чтение заголовков/тела -
+        REQUEST_TIMEOUT. Сбой рукопожатия уходит в handle_error (одна
+        строка журнала), сервер продолжает принимать.
+        """
+        tls = None
+        try:
+            request.settimeout(channel_mod.HANDSHAKE_TIMEOUT)
+            tls = self.ctx.wrap_socket(request, server_side=True)
+            tls.settimeout(REQUEST_TIMEOUT)
+            super().finish_request(tls, client_address)
+        finally:
+            if tls is not None:
+                self.close_request(tls)
 
     def handle_error(self, request, client_address) -> None:
         """Отказ handshake (старый клиент, мусор) - не авария сервера.
@@ -235,10 +272,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass                             # участник отключился - не беда
         except Exception as exc:             # noqa: BLE001 - сервер не должен умереть
-            try:
-                self._error(500, f"внутренняя ошибка: {exc}")
-            except Exception:  # noqa: BLE001
-                pass
+            self._server_error(path, exc)
 
     def do_POST(self) -> None:  # noqa: N802 - имя из http.server
         path = (self.path or "").partition("?")[0]
@@ -250,10 +284,23 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass                             # участник отключился - не беда
         except Exception as exc:             # noqa: BLE001 - сервер не должен умереть
-            try:
-                self._error(500, f"внутренняя ошибка: {exc}")
-            except Exception:  # noqa: BLE001
-                pass
+            self._server_error(path, exc)
+
+    def _server_error(self, path: str, exc: Exception) -> None:
+        """Внутренняя ошибка: подробности - в журнал, клиенту - общее.
+
+        Текст исключения может нести пути, ключи и прочее с машины -
+        участнику он не уходит. Ответ честный: 500 и «внутренняя ошибка».
+        """
+        try:
+            self.server.log(f"Mesh-сервер: ошибка {path}: "
+                            f"{type(exc).__name__}: {exc}")
+        except Exception:  # noqa: BLE001 - журнал не должен валить ответ
+            pass
+        try:
+            self._error(500, "внутренняя ошибка сервера")
+        except Exception:  # noqa: BLE001
+            pass
 
     # -- relay: подписанный запрос файла ------------------------------------
 
@@ -282,10 +329,11 @@ class _Handler(BaseHTTPRequestHandler):
     def _relay_request(self) -> None:
         """POST /request: друг просит файл у меня как у ретранслятора.
 
-        Тело - подписанный JSON {remote_id, pubkey, size, ts, sig}.
+        Тело - подписанный JSON {remote_id, pubkey, size, ts, nonce, sig}.
         Подпись Ed25519 проверяется по заявленному ключу (identity.verify;
         отпечаток - identity.fingerprint, он же в журнале), ts - секунды
-        UNIX в окне 5 минут (анти-replay). Дальше relay.accept: AUP, своя
+        UNIX в окне 5 минут, nonce - одноразовый маркер (анти-replay:
+        повтор той же подписи отвергается). Дальше relay.accept: AUP, своя
         библиотека, квоты и журнал; ответ называет итог, а не молчит.
         """
         from . import identity
@@ -319,13 +367,17 @@ class _Handler(BaseHTTPRequestHandler):
         if size < 0 or ts <= 0:
             self._json(400, {"ok": False, "reason": "size/ts вне диапазона"})
             return
+        nonce = str(payload.get("nonce") or "").strip().lower()
+        if not relay.nonce_ok(nonce):
+            self._json(400, {"ok": False, "reason": "пустой/битый nonce"})
+            return
         claimed = str(payload.get("pubkey") or "").strip().lower()
         try:
             pub_raw = bytes.fromhex(claimed)
             sig = bytes.fromhex(str(payload.get("sig") or "").strip())
         except ValueError:
             pub_raw, sig = b"", b""
-        message = relay.request_message(remote_id, size, ts)
+        message = relay.request_message(remote_id, size, ts, nonce)
         if len(pub_raw) != 32 or not identity.verify(pub_raw, message, sig):
             # Отказ тоже в журнал: запрос назвался ключом - разбор
             # полезен тому же ключу, а declined квоту не расходует.
@@ -352,6 +404,26 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(403, {"ok": False, "reason":
                              "запрос вне окна 5 минут - повторите"})
             return
+        if not relay.remember_nonce(self.database.conn, nonce):
+            # Подпись верна, но этот nonce уже был: та же подпись
+            # пришла повторно (replay/двойная отправка) - не исполняем.
+            relay.decline(self.database.conn, requester=claimed,
+                          remote_id=remote_id, size=size,
+                          reason="повтор запроса (nonce уже использован)")
+            self._json(403, {"ok": False, "reason":
+                             "повтор запроса - nonce уже использован"})
+            return
+        # Квота считается по СВОЕМУ размеру файла, а не по числу из
+        # запроса: заявку делает запросчик, и через неё лимит не обойти.
+        # Размер из индекса - единственный факт, который у нас есть.
+        own = self.database.conn.execute(
+            "SELECT MAX(f.size) AS size FROM files f "
+            "JOIN videos v ON v.id = f.video_id "
+            "WHERE v.remote_id=? AND f.kind='video' "
+            "AND f.hash IS NOT NULL", (remote_id,)).fetchone()
+        actual = int((own["size"] if own else 0) or 0)
+        if actual > 0:
+            size = actual
         self._json(200, relay.accept(self.database.conn, requester=claimed,
                                      remote_id=remote_id, size=size,
                                      config=self.settings()))
@@ -407,6 +479,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(crypt_mod.HEADER,
                              crypt_mod.envelope_header(envelope))
             self.end_headers()
+            self.connection.settimeout(None)   # шифропоток идёт долго
             try:
                 # Темп действует и на шифропоток: обёртка пишет и
                 # учитывает байты, не меняя crypt-код.
@@ -425,9 +498,15 @@ class _Handler(BaseHTTPRequestHandler):
         if range_header and range_header.startswith("bytes="):
             try:
                 first, _, last = range_header[len("bytes="):].partition("-")
-                start = int(first) if first else 0
-                end = int(last) if last else total - 1
-                end = min(end, total - 1)
+                if not first and last:
+                    # bytes=-N - ПОСЛЕДНИЕ N байт (RFC 9110), а не 0..N.
+                    suffix = int(last)
+                    start = max(0, total - suffix) if suffix > 0 else total
+                    end = total - 1
+                else:
+                    start = int(first) if first else 0
+                    end = int(last) if last else total - 1
+                    end = min(end, total - 1)
                 if start > end or start >= total:
                     self.send_response(416)
                     self.send_header("Content-Range", f"bytes */{total}")
@@ -435,19 +514,29 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 partial = True
             except ValueError:
-                partial = False
+                start, end, partial = 0, total - 1, False
 
         length = end - start + 1
-        self.send_response(206 if partial else 200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(length))
-        if partial:
-            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
-        self.end_headers()
-
-        limiter = pacing.RateLimiter(self.rate_bps)
-        with open(path, "rb") as handle:
+        # Файл открываем ДО заголовков: пропавший файл - честный 404,
+        # а не 200 с пустым телом.
+        try:
+            handle = open(path, "rb")
             handle.seek(start)
+        except OSError:
+            self._error(404, "файл недоступен")
+            return
+        try:
+            self.send_response(206 if partial else 200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(length))
+            if partial:
+                self.send_header("Content-Range",
+                                 f"bytes {start}-{end}/{total}")
+            self.end_headers()
+            # Отдача файла может идти минутами: таймаут чтения запроса
+            # здесь больше не нужен (он был для заголовков/тела).
+            self.connection.settimeout(None)
+            limiter = pacing.RateLimiter(self.rate_bps)
             left = length
             while left > 0:
                 chunk = handle.read(min(CHUNK, left))
@@ -456,6 +545,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
                 limiter.consume(len(chunk))
                 left -= len(chunk)
+        finally:
+            handle.close()
 
 
 class PeerServer:

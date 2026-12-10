@@ -117,18 +117,21 @@ def export_netscape(cookies) -> str:
     """Куки (http.cookiejar.Cookie) -> Netscape txt для yt-dlp.
 
     Через временный файл: с3.14 MozillaCookieJar работает только с путями.
+    Файл учтён в _TEMP_FILES: даже при жёстком падении процесса его снимет
+    atexit, а остатки от прошлых запусков - sweep_orphan_cookiefiles.
     """
     jar = http.cookiejar.MozillaCookieJar()
     for cookie in cookies:
         jar.set_cookie(cookie)
     handle = tempfile.NamedTemporaryFile(
-        prefix="omnistash-netscape-", suffix=".txt", delete=False)
+        prefix=TEMP_PREFIXES[1], suffix=".txt", delete=False)
     handle.close()
+    _track_temp(handle.name)
     try:
         jar.save(handle.name, ignore_discard=True, ignore_expires=True)
         return Path(handle.name).read_text(encoding="utf-8")
     finally:
-        Path(handle.name).unlink(missing_ok=True)
+        release_temp(handle.name)
 
 
 def parse_netscape(text: str) -> list:
@@ -137,17 +140,18 @@ def parse_netscape(text: str) -> list:
         raise RuntimeError("это не похоже на cookies.txt (нет заголовка "
                            "Netscape и табуляций)")
     handle = tempfile.NamedTemporaryFile(
-        prefix="omnistash-import-", suffix=".txt", delete=False,
+        prefix=TEMP_PREFIXES[2], suffix=".txt", delete=False,
         mode="w", encoding="utf-8")
     handle.write(text)
     handle.close()
+    _track_temp(handle.name)
     try:
         jar = http.cookiejar.MozillaCookieJar()
         # в3.14 у FileCookieJar только load/save по путям (read убран).
         jar.load(handle.name, ignore_discard=True, ignore_expires=True)
         cookies = list(jar)
     finally:
-        Path(handle.name).unlink(missing_ok=True)
+        release_temp(handle.name)
     if not cookies:
         raise RuntimeError("в файле нет ни одной куки")
     return cookies
@@ -271,7 +275,18 @@ def decrypted_cookies_text(account_id: str) -> str | None:
 #     живой файл другого запущенного окна (свежий) не трогается.
 _TEMP_FILES: list[Path] = []
 _TEMP_LOCK = threading.Lock()
+# Все имена временных файлов с открытыми куками: sweep обязан убирать
+# остатки КАЖДОГО (раньше заметалось только одно семейство - чужие
+# хвосты с полными куками жили в %TEMP% до ручной чистки).
+TEMP_PREFIXES = ("omnistash-cookies-", "omnistash-netscape-",
+                 "omnistash-import-")
 ORPHAN_MAX_AGE_S = 6 * 3600
+
+
+def _track_temp(path) -> None:
+    """Запомнить временный файл процесса: atexit и sweep его знают."""
+    with _TEMP_LOCK:
+        _TEMP_FILES.append(Path(path))
 
 
 def temporary_cookiefile(account_id: str) -> Path | None:
@@ -289,8 +304,7 @@ def temporary_cookiefile(account_id: str) -> Path | None:
     handle.write(text)
     handle.close()
     path = Path(handle.name)
-    with _TEMP_LOCK:
-        _TEMP_FILES.append(path)
+    _track_temp(path)
     return path
 
 
@@ -320,10 +334,12 @@ def sweep_orphan_cookiefiles(max_age_s: float = ORPHAN_MAX_AGE_S) -> int:
     folder = Path(tempfile.gettempdir())
     now = time.time()
     removed = 0
-    try:
-        candidates = list(folder.glob("omnistash-cookies-*.txt"))
-    except OSError:
-        return 0
+    candidates: list[Path] = []
+    for prefix in TEMP_PREFIXES:
+        try:
+            candidates.extend(folder.glob(f"{prefix}*.txt"))
+        except OSError:
+            continue
     for candidate in candidates:
         with _TEMP_LOCK:
             if candidate in _TEMP_FILES:

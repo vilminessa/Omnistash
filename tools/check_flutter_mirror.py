@@ -118,7 +118,8 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "tiles.dart", "settings.dart", "serve_card.dart",
                     "storages_card.dart", "ffmpeg_card.dart",
                     "account_card.dart", "refresh_card.dart", "peers_card.dart",
-                    "sas_panel.dart")
+                    "sas_panel.dart", "queue_view.dart", "native.dart",
+                    "media_access.dart", "player_screen.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -2759,6 +2760,367 @@ def refresh_problems(card_text: str | None = None,
     return problems
 
 
+# -- вкладка «Очередь» (W6): строки и ход из poll, цели воркера ---------------
+
+QUEUE_FILE = LIB / "queue_view.dart"
+
+# Строки канона панели очереди: index.html:300-356 (панель, кнопки, заметки,
+# таблица) и renderQueue/renderDl app.js:4017-4168.
+QUEUE_JS_TEXTS = {
+    "kQueueTitle": "Очередь загрузки",
+    "kQueueStart": "Запустить",
+    "kQueueStop": "Остановить",
+    "kQueueColStatus": "Статус",
+    "kQueueColTitle": "Название",
+    "kQueueColKey": "Ключ",
+    "kQueueEmpty": "Очередь пуста.",
+    "kQueueRowFallback": "—",
+    "kQueueRowRetry": "повторить эту",
+    "kQueueDlFallbackTitle": "…",
+    "kQueueDonePrefix": "скачано ",
+    "kQueueFailedPrefix": " · ошибок ",
+    "kQueueAttemptedPrefix": " · в этой сессии ",
+    "kQueueEtaPrefix": " · осталось ",
+    "kQueueSpeedSuffix": "/с",
+    "kQueueRetriedPrefix": "В очередь возвращено: ",
+    "kQueueRequeuedPrefix": "В очередь снова: ",
+    "kQueueRequeueFailed": "Не удалось поставить в очередь",
+    "kQueueDot": " · ",
+}
+
+# Тексты M13 из словаря бэкенда (app/i18n.py): подписи повтора, флага
+# «другая дорога» и его подсказки.
+QUEUE_I18N_TEXTS = {
+    "kQueueRetry": "queue.retry.label",
+    "kQueueChain": "queue.chain.label",
+    "kQueueChainTip": "queue.chain.tip",
+    "kQueueChainOn": "queue.chain.on",
+    "kQueueChainOff": "queue.chain.off",
+}
+
+# Заметки панели - index.html:318-336 (текст и кнопки; пробелы разметки
+# схлопываются перед сверкой).
+QUEUE_HTML_TEXTS = {
+    "kQueueFfmpegNote":
+        "ffmpeg не найден: склейка, метаданные и субтитры в файл, "
+        "перекодировка - недоступны.",
+    "kQueueFfmpegInstall": "Установить ffmpeg",
+    "kQueueBotNote":
+        "Площадка просила войти в аккаунт («подтвердите, что вы не бот») - "
+        "настройте аккаунт Google.",
+    "kQueueAccountSetup": "Настроить аккаунт",
+    "kQueueHide": "Скрыть",
+}
+
+# Не тексты канона: право сверяется со SCOPE_OF, подпись непрочитанного
+# снимка - факт панели (страж сверяет источник и запрет пустой очереди).
+QUEUE_NON_TEXT_NAMES = {"kQueueScope", "kQueuePending"}
+
+# Цели вкладки: три метода воркера (app/api/queue_sync.py) и постановка
+# строки enqueue - все под queue (app/http/scopes.py).
+QUEUE_TARGETS = ("queue_start", "queue_stop", "queue_retry", "enqueue")
+
+
+def repo_queue_fields() -> set[str]:
+    """Поля строки очереди из repo.queue_rows: SELECT и производная подпись."""
+    src = REPO.read_text(encoding="utf-8")
+    match = re.search(r"def queue_rows\([\s\S]*?SELECT ([\s\S]*?) FROM videos",
+                      src)
+    if not match:
+        raise AssertionError("в app/repo.py нет SELECT очереди - сверка полей "
+                             "строки потеряла источник")
+    return _select_columns(match.group(1)) | {"status_label"}
+
+
+def worker_state_fields() -> tuple[set[str], set[str]]:
+    """Ключи снимка DownloadWorker.state и карточки current (app/queue.py)."""
+    src = (ROOT / "app" / "queue.py").read_text(encoding="utf-8")
+    state = re.search(r"self\._state = \{([\s\S]*?)\}", src)
+    if not state:
+        raise AssertionError("в app/queue.py нет снимка состояния воркера - "
+                             "сверка хода потеряла источник")
+    current = re.search(r"self\._state\[\"current\"\] = \{([\s\S]*?)\}", src)
+    keys = set(re.findall(r'"([a-z_]+)":', state.group(1)))
+    current_keys = (set(re.findall(r'"([a-z_]+)":', current.group(1)))
+                    if current else set())
+    if not keys or not current_keys:
+        raise AssertionError("снимок воркера не разобрался - поля хода пусты")
+    return keys, current_keys
+
+
+def queue_problems(view_text: str | None = None,
+                   tabs_text: str | None = None) -> list[str]:
+    """Вкладка «Очередь» (W6) сверена с каноном и бэкендом.
+
+    Строки и ход читаются из того же poll, что у браузера (`queue`, `dl`,
+    `ffmpeg`, `account`), три цели воркера и enqueue подписаны правом queue до
+    запроса (§4), `queue_retry` несёт `attempt_chain` из флага «другая
+    дорога», повтор строки не шлёт storage_id, отказ сервера не дублируется
+    текстом клиента (§8), поля строки и хода существуют у бэкенда, панель
+    встроена в табы вместо заглушки, а каждая константа текста имеет пару в
+    каноне (app.js/index.html/i18n)."""
+    if view_text is None:
+        if not QUEUE_FILE.is_file():
+            return ["queue_view.dart не построен: вкладка «Очередь» (W6) "
+                    "отсутствует - строки и ход загрузки не видны"]
+        view_text = QUEUE_FILE.read_text(encoding="utf-8")
+    tabs = (tabs_text if tabs_text is not None
+            else TABS_FILE.read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    html_flat = re.sub(r"\s+", " ", HTML.read_text(encoding="utf-8"))
+    problems: list[str] = []
+
+    for name, needle in QUEUE_JS_TEXTS.items():
+        if needle not in flat and needle not in html_flat:
+            problems.append(f"ui_src/app.js или ui_src/index.html не содержит "
+                            f"текст {needle!r} - сверка вкладки очереди "
+                            "потеряла источник канона")
+            continue
+        if dart_text_constant(view_text, name, "queue_view.dart") != needle:
+            problems.append(f"queue_view.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют очередь разными словами")
+
+    for name, key in QUEUE_I18N_TEXTS.items():
+        if not i18n.has(key):
+            problems.append(f"i18n не имеет ключа {key} (константа {name}) - "
+                            "сверка текста очереди потеряла источник")
+            continue
+        if dart_text_constant(view_text, name, "queue_view.dart") != i18n.t(key, "ru"):
+            problems.append(f"queue_view.dart: {name} != i18n {key} - панель "
+                            "называет состояние словами, которых сервер не выдаёт")
+
+    for name, needle in QUEUE_HTML_TEXTS.items():
+        if needle not in html_flat:
+            problems.append(f"ui_src/index.html не содержит текст {needle!r} "
+                            f"(константа {name}) - сверка пометок очереди "
+                            "потеряла источник")
+            continue
+        if dart_text_constant(view_text, name, "queue_view.dart") != needle:
+            problems.append(f"queue_view.dart: {name} != канон index.html - "
+                            "пометка очереди названа другими словами")
+
+    # Право целей - из карты бэкенда (§4), не с головы клиента.
+    scope = dart_text_constant(view_text, "kQueueScope", "queue_view.dart")
+    for target in QUEUE_TARGETS:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - "
+                            "вкладка очереди шлёт цель, которой нет на сервере")
+            continue
+        if required != scope:
+            problems.append(f"цель {target}: право вкладки {scope!r} != SCOPE_OF "
+                            f"{required!r} - вызов ушёл бы без подписанного права")
+    # Гейт спрашивается в теле КАЖДОЙ queue-цели, а не глобальной подстрокой
+    # файла: право живёт в общем _gate, и кнопка без него ушла бы серверу без
+    # подписанного права (§4).
+    if "access.has(kQueueScope)" not in _dart_body(view_text, "_gate",
+                                                   "queue_view.dart"):
+        problems.append("queue_view.dart: _gate не подписывает право queue - "
+                        "качалка правила бы чужой рукой (§4)")
+    for body in ("_start", "_stop", "_retryFailed", "_retryRow"):
+        if "_gate()" not in _dart_body(view_text, body, "queue_view.dart"):
+            problems.append(f"queue_view.dart: {body} не спрашивает _gate до "
+                            "цели - вызов ушёл бы без подписанного права (§4)")
+
+    # Проводка целей: старт/стоп/повтор и флаг «другая дорога» в теле.
+    for target, body in (("queue_start", "_start"), ("queue_stop", "_stop")):
+        if f"'{target}'" not in _dart_body(view_text, body, "queue_view.dart"):
+            problems.append(f"queue_view.dart: {body} не проводит {target} - "
+                            "кнопка ничего не сделала бы")
+    retry_body = _dart_body(view_text, "_retryFailed", "queue_view.dart")
+    if "'queue_retry'" not in retry_body or "'attempt_chain'" not in retry_body:
+        problems.append("queue_view.dart: повтор упавших не шлёт "
+                        "queue_retry {attempt_chain} - «другая дорога» потеряна (M13)")
+    if "'attempt_chain': _chain" not in retry_body:
+        problems.append("queue_view.dart: тело повтора не читает attempt_chain "
+                        "из флага «другая дорога» - галочка ни на что не влияет")
+    row_body = _dart_body(view_text, "_retryRow", "queue_view.dart")
+    if "'enqueue'" not in row_body or "'ids'" not in row_body:
+        problems.append("queue_view.dart: повтор строки не проводит "
+                        "enqueue {ids} - строка не вернулась бы в очередь")
+    if "storage_id" in row_body:
+        problems.append("queue_view.dart: повтор строки шлёт storage_id - "
+                        "канон оставляет прежнее хранилище (coalesce в enqueue)")
+    if "res['error']" not in view_text:
+        problems.append("queue_view.dart не читает отказ целей - отказ выглядел "
+                        "бы успехом (§8)")
+
+    # Ход и строки читаются тем же poll, что у канона, и перечитываются
+    # канонным интервалом постоянно (`setInterval` канона), а не только пока
+    # воркер идёт: очередь меняет и другая вкладка, и сервер в простое.
+    state_body = _dart_body(view_text, "_readState", "queue_view.dart")
+    for needle, reason in (
+        ("'poll'", "ход не читается из poll"),
+        ("res['dl']", "снимок воркера (поле dl) не прочитан"),
+        ("res['queue']", "строки очереди (поле queue) не прочитаны"),
+        ("res['ffmpeg']", "пометка ffmpeg не прочитана"),
+        ("res['account']", "аккаунты не прочитаны - подсказка «не бот» не гаснет"),
+    ):
+        if needle not in state_body:
+            problems.append(f"queue_view.dart: {reason} - поле канона потеряно")
+    if "Duration(milliseconds: kPollIntervalMs)" not in view_text:
+        problems.append("queue_view.dart не перечитывает снимок по канонному "
+                        "интервалу опроса (kPollIntervalMs)")
+    if view_text.count("failed > 0") < 2:
+        problems.append("queue_view.dart: повтор и флаг «другая дорога» не "
+                        "привязаны к числу упавших строк (канон hidden)")
+
+    # Поля строки и хода - только те, что отдаёт бэкенд.
+    row_fields = set(re.findall(r"row\['([a-z_]+)'\]", view_text))
+    unknown = sorted(row_fields - repo_queue_fields())
+    if unknown:
+        problems.append(f"queue_view.dart читает поля строки {unknown}, которых "
+                        "нет в repo.queue_rows - поле выдумано клиентом")
+    state_keys, current_keys = worker_state_fields()
+    dl_fields = set(re.findall(r"\bdl\['([a-z_]+)'\]", view_text))
+    unknown = sorted(dl_fields - state_keys)
+    if unknown:
+        problems.append(f"queue_view.dart читает поля dl {unknown}, которых нет "
+                        "в снимке DownloadWorker.state")
+    current_fields = set(re.findall(r"\bcurrent\['([a-z_]+)'\]", view_text))
+    unknown = sorted(current_fields - current_keys)
+    if unknown:
+        problems.append(f"queue_view.dart читает поля current {unknown}, которых "
+                        "нет в снимке текущей закачки")
+    ff_fields = set(re.findall(r"\bff\['([a-z_]+)'\]", view_text))
+    core_src = (ROOT / "app" / "api" / "core.py").read_text(encoding="utf-8")
+    gui_src = GUI.read_text(encoding="utf-8")
+    for name in sorted(ff_fields):
+        if name not in core_src and name not in gui_src:
+            problems.append(f"queue_view.dart читает поле ffmpeg {name!r}, "
+                            "которого не пишет бэкенд - пометка выдумана")
+
+    # Непрочитанная очередь названа источником и не притворяется пустой.
+    pending = dart_text_constant(view_text, "kQueuePending", "queue_view.dart")
+    empty_text = dart_text_constant(view_text, "kQueueEmpty", "queue_view.dart")
+    if "queue" not in pending:
+        problems.append("queue_view.dart: подпись «не прочитано» не называет "
+                        "poll поле queue - пустота выглядела бы пустой очередью (§8)")
+    if empty_text in pending:
+        problems.append("queue_view.dart: подпись непрочитанной очереди "
+                        "обещает «Очередь пуста» - молчание прочиталось бы ответом")
+    queue_src = (ROOT / "app" / "queue.py").read_text(encoding="utf-8")
+    for refusal in sorted(set(re.findall(r'"error":\s*"([^"]+)"', queue_src))):
+        if f"'{refusal}'" in view_text:
+            problems.append(f"queue_view.dart дублирует отказ воркера "
+                            f"{refusal!r} текстом клиента - причину называет "
+                            "ответ сервера (§8)")
+
+    # Встройка в табы: вкладка не заглушка.
+    if "import 'queue_view.dart'" not in tabs:
+        problems.append("tabs.dart не импортирует queue_view.dart - панель "
+                        "очереди не встроена")
+    if "QueueHome(" not in tabs:
+        problems.append("tabs.dart не встраивает QueueHome - вкладка «Очередь» "
+                        "осталась бы заглушкой")
+
+    # Константы без пары в таблицах сверки - выдуманный текст (§8).
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", view_text)
+    known = (set(QUEUE_JS_TEXTS) | set(QUEUE_I18N_TEXTS)
+             | set(QUEUE_HTML_TEXTS) | QUEUE_NON_TEXT_NAMES)
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"queue_view.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (канон app.js/index.html/i18n) - клиент "
+                        "выдумал текст очереди (§8)")
+    return problems
+
+
+# -- нативные цели окна (W6): путь журнала и запрет HTTP ------------------------
+
+NATIVE_FILE = LIB / "native.dart"
+PLAYER_FILE = LIB / "player.dart"
+PATHS = ROOT / "app" / "paths.py"
+
+# Цели, которые выполняет само окно: app/http/scopes.py: NATIVE держит их как
+# честный 403 устаревшим клиентам, поэтому Flutter не вправе звать их фасадом.
+NATIVE_TARGETS = ("open_file", "open_folder", "open_log")
+
+
+def native_problems(native_text: str | None = None,
+                    lib: pathlib.Path | None = None,
+                    player_text: str | None = None) -> list[str]:
+    """Нативные цели окна (W6) сверены с app/paths.py и scopes.NATIVE.
+
+    Путь журнала - тот же профиль, что `profile_dir()/log_path()`: имя
+    приложения и файла читаются из app/paths.py, разделитель - у платформы
+    (`Platform.pathSeparator`), а не выдуманная обратная косая черта. Нативные
+    цели (`open_file`/`open_folder`/`open_log`) входят в NATIVE и не
+    вызываются по HTTP (`facade.call`): их выполняет окно (native.dart), а
+    сервер держит их ради честного 403.
+    """
+    if native_text is None:
+        if not NATIVE_FILE.is_file():
+            return ["native.dart не построен: нативные цели окна (W6) "
+                    "отсутствуют - окно не откроет файл, папку и журнал"]
+        native_text = NATIVE_FILE.read_text(encoding="utf-8")
+    if player_text is None:
+        player_text = (PLAYER_FILE.read_text(encoding="utf-8")
+                       if PLAYER_FILE.is_file() else "")
+    problems: list[str] = []
+    paths_src = PATHS.read_text(encoding="utf-8")
+    app_name = re.search(r'APP_NAME = "([^"]+)"', paths_src)
+    log_name = re.search(r'def log_path\(\)[\s\S]*?return profile_dir\(\) / "([^"]+)"',
+                         paths_src)
+    if not app_name or not log_name:
+        problems.append("app/paths.py: имя профиля или путь журнала не найден - "
+                        "сверка нативных целей потеряла источник")
+    else:
+        # Путь журнала сверяется в теле logPathFrom, а не подстрокой всего
+        # файла: упоминание в комментарии или соседней функции не доказывает,
+        # что журнал строится из профиля app/paths.py.
+        try:
+            log_body = _dart_body(native_text, "logPathFrom", "native.dart")
+        except AssertionError:
+            log_body = ""
+            problems.append("native.dart: функции logPathFrom нет - путь "
+                            "журнала не сверить с app/paths.py")
+        if log_body:
+            if "LOCALAPPDATA" not in log_body:
+                problems.append("native.dart: logPathFrom не читает "
+                                "%LOCALAPPDATA% - журнал искался бы не в профиле "
+                                "app/paths.py")
+            if "Platform.pathSeparator" not in log_body:
+                problems.append("native.dart: logPathFrom склеивает путь журнала "
+                                "вручную - разделитель берётся у платформы "
+                                "(app/paths.py: Path)")
+            if app_name.group(1) not in log_body:
+                problems.append(f"native.dart: logPathFrom не называет профиль "
+                                f"{app_name.group(1)!r} app/paths.py - журнал "
+                                "открылся бы из чужой папки")
+            if log_name.group(1) not in log_body:
+                problems.append(f"native.dart: logPathFrom не называет файл "
+                                f"{log_name.group(1)!r} app/paths.py: "
+                                "log_path() - открылся бы не журнал")
+    for target in NATIVE_TARGETS:
+        if target not in scopes.NATIVE:
+            problems.append(f"цель {target} не в NATIVE app/http/scopes.py - "
+                            "окно выполняло бы её как серверную, и честный "
+                            "403 устаревшим клиентам потерян")
+    for dart_file in sorted((lib if lib is not None else LIB).glob("*.dart")):
+        src = dart_file.read_text(encoding="utf-8")
+        for target in NATIVE_TARGETS + ("open_path", "open_url"):
+            if re.search(rf"call\(\s*['\"]{target}['\"]", src):
+                problems.append(f"{dart_file.name} вызывает нативную цель "
+                                f"{target} по HTTP (facade.call) - её выполняет "
+                                "окно, а сервер ответит 403")
+    # Аргументы ShellExecute - вызов в теле, а не слово в комментарии: цель,
+    # склеенная в строку команды, снова отдала бы `&`/`|`/`%` оболочке.
+    for text, name, source in ((native_text, "openFile", "native.dart"),
+                               (player_text, "open", "player.dart")):
+        try:
+            body = _dart_body(text, name, source)
+        except AssertionError:
+            problems.append(f"{source}: нет тела {name} - сверка ShellExecute "
+                            "потеряла источник")
+            continue
+        if "shellExecuteArgs(" not in _strip_comments(body):
+            problems.append(f"{source}: {name} не зовёт shellExecuteArgs - "
+                            "цель ушла бы строкой команды через оболочку")
+    return problems
+
+
 # -- карточка участников (W3c, шаг 1) и SAS-сверка (шаг 2): канон, право --------
 
 PEERS_FILE = LIB / "peers_card.dart"
@@ -4648,6 +5010,8 @@ def problems() -> list[str]:
     out += ffmpeg_problems()
     out += account_problems()
     out += refresh_problems()
+    out += queue_problems()
+    out += native_problems()
     out += peers_problems()
     out += sas_problems()
     out += adult_shell_problems()
@@ -4682,8 +5046,8 @@ def main(argv: list[str]) -> int:
           "900px, панель целей: канонных "
           f"{len(js_sel_bar_targets())} (построенные и названные с волной), "
           "проводки bulk_* и whitelist пометок сверены с app/gui.py и "
-          "app/repo.py, механизмы диалогов §3.8 сверены с dialogExit "
-"ui_src/app.js; плитки: рядов TILE "
+          "app/repo.py, механизмы диалогов §3.8 сверены с dialogExit и "
+          "dialogEnter из ui_src/app.js; плитки: рядов TILE "
           f"{len(js_tile_sizes(JS.read_text(encoding='utf-8')))} с чисел app.js, "
           "лимиты батча/кэша и коалесинг сверены с app.js и THUMB_BATCH_LIMIT бэка, "
           "формула колонок и 44 px play - с app.css, подписи плитки и ряда вида - с "

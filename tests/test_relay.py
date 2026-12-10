@@ -173,6 +173,42 @@ class TestJournal(RelayCase):
         self.assertEqual(denied["decision"], "declined")
         self.assertIn("своей библиотеке", denied["reason"])
 
+    def test_anonymous_declines_are_capped(self):
+        """Поток без подписи не растит журнал: старые "-"-отказы уходят."""
+        with mock.patch.object(relay, "DECLINED_ANON_LIMIT", 5):
+            for index in range(9):
+                relay.decline(self.conn, requester="-",
+                              remote_id=f"vid{index:09d}", size=1,
+                              reason="подпись запроса не сошлась")
+        rows = [row for row in relay.journal(self.conn, limit=100)
+                if row["requester"] == "-"]
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[0]["remote_id"], "vid000000008",
+                         "новые отказы остаются, старые уходят")
+
+    def test_decline_prunes_old_rows(self):
+        """Ретеншн работает и на отказных путях, не только в admit."""
+        old = time.time() - 100 * 24 * 3600
+        relay.decline(self.conn, requester="peer-a", remote_id="old",
+                      reason="старое", now=old)
+        relay.decline(self.conn, requester="peer-a", remote_id="new",
+                      reason="новое")
+        self.assertEqual([row["remote_id"] for row in relay.journal(self.conn)],
+                         ["new"])
+
+    def test_cancel_matches_named_requester(self):
+        """«Отклонить» по requester относится к его записи, не к последней."""
+        self.assertTrue(self.admit(requester="peer-a")["allowed"])
+        self.assertTrue(self.admit(requester="peer-b")["allowed"])
+        repo.enqueue(self.conn, [self.own_vid])
+        result = relay.cancel(self.conn, remote_id=self.own_id,
+                              requester="peer-a")
+        self.assertTrue(result["ok"], result)
+        rows = relay.journal(self.conn)
+        self.assertEqual(rows[0]["decision"], "declined")
+        self.assertEqual(rows[0]["requester"], "peer-a",
+                         "отказ записан названному просителю")
+
     def test_journal_filters_by_requester(self):
         self.admit(requester="peer-a")
         self.admit(requester="peer-b")
@@ -188,6 +224,29 @@ class TestJournal(RelayCase):
         rows = relay.journal(self.conn)
         self.assertEqual(len(rows), 1, "запись старше 90 дней должна уйти")
         self.assertEqual(rows[0]["decision"], "accepted")
+
+
+class TestNonces(RelayCase):
+    """Одноразовый nonce запроса /request (анти-replay)."""
+
+    def test_nonce_single_use(self):
+        self.assertTrue(relay.remember_nonce(self.conn, "ab" * 16))
+        self.assertFalse(relay.remember_nonce(self.conn, "ab" * 16),
+                         "та же подпись второй раз - повтор")
+
+    def test_nonce_format(self):
+        self.assertTrue(relay.nonce_ok("ab" * 16))
+        self.assertFalse(relay.nonce_ok(""))
+        self.assertFalse(relay.nonce_ok("zz" * 16), "только hex")
+        self.assertFalse(relay.nonce_ok("ab"), "слишком короткий")
+
+    def test_prune_forgets_old(self):
+        """Nonce старше окна забывается: ts-проверка уже режет такой запрос."""
+        base = time.time()
+        self.assertTrue(relay.remember_nonce(self.conn, "cd" * 16, now=base))
+        later = base + relay.NONCE_TTL_S + 60
+        relay.prune_nonces(self.conn, now=later)
+        self.assertTrue(relay.remember_nonce(self.conn, "cd" * 16, now=later))
 
 
 class TestFacade(RelayCase):

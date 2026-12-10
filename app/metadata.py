@@ -377,6 +377,29 @@ def playlist_kind(playlist_id: str) -> str:
     return "mix" if str(playlist_id or "").startswith("RD") else "remote"
 
 
+def url_host(url: str) -> str:
+    """Хост ссылки для сверки с реестром площадок ("" - хост не назван).
+
+    Ссылки приходят и без схемы ("youtube.com/watch?v=..."): тогда хостом
+    считается первый сегмент, если он похож на домен (точка, без пробелов
+    и userinfo) - "просто текст" хостом не притворяется.
+    """
+    text = str(url or "")
+    try:
+        # hostname (а не netloc): без userinfo/порта, IPv6 - без скобок.
+        host = (urlparse(text).hostname or "").lower()
+    except ValueError:
+        # Кривой URL ("http://[::1") - хост не назван, разбор ниже честно
+        # откажет, а не роняет HTTP-метод исключением.
+        host = ""
+    if host:
+        return host
+    segment = text.split("/", 1)[0].strip().lower()
+    if "." in segment and " " not in segment and "@" not in segment:
+        return segment.split(":")[0]
+    return ""
+
+
 # PH (PornHub): viewkey короче/длиннее youtube-стиля - свой шаблон.
 _PH_VIEWKEY_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
