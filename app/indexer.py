@@ -38,6 +38,10 @@ MEDIA_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".flv", ".wmv",
 # Набор отдельный: видео-список остаётся прежним, а старые видео-строки
 # скан не правит (см. _index_one).
 AUDIO_EXT = audio_mod.AUDIO_EXT
+# Изображения (фото): тоже отдельный набор (media_kind='image'), файл при
+# этом пишется ролью kind='video' - `kind` это роль файла в записи, а тип
+# дорожки живёт на строке (прецедент аудио, см. _register_media).
+IMAGE_EXT = audio_mod.IMAGE_EXT
 SUB_EXT = {".srt", ".vtt", ".ass", ".ssa", ".sub"}
 THUMB_EXT = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
 
@@ -313,7 +317,7 @@ def scan(roots, db, *, progress=None, stop=None, compute_hash: bool = True,
     report = {"roots": [], "scanned": 0, "added": 0, "bound_sidecar": 0,
               "bound_id": 0, "bound_title": 0, "updated": 0, "unchanged": 0,
               "rebound": 0, "missing": 0, "skipped": 0, "sidecars": 0,
-              "duplicates": 0, "possible_moves": 0, "audio": 0,
+              "duplicates": 0, "possible_moves": 0, "audio": 0, "images": 0,
               "dup_details": [], "move_details": [],
               "errors": [], "stopped": False}
 
@@ -364,7 +368,7 @@ def scan(roots, db, *, progress=None, stop=None, compute_hash: bool = True,
             seen_paths.add(file_path)
 
             ext = Path(file_path).suffix.lower()
-            kind = audio_mod.media_kind_of(file_path)   # 'audio' or None
+            kind = audio_mod.media_kind_of(file_path)   # 'audio'/'image' or None
             if ext not in MEDIA_EXT and kind is None:
                 report["skipped"] += 1
                 continue
@@ -549,6 +553,7 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
                media_kind: str = "video") -> str:
     """Опознать один файл и записать его в индекс. Возвращает исход."""
     audio = media_kind == "audio"
+    image = media_kind == "image"
     known = lookups.by_path.get(file_path)
     if known is not None and known["size"] == size and known["mtime"] == mtime:
         # Ничего не поменялось: пишем только если файл «пропал» и вернулся -
@@ -576,6 +581,11 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
         meta_json = audio_mod.dumps(meta)
         cover_path = meta.get("cover_path")
         report["audio"] += 1
+    elif image:
+        # Пиксели и EXIF не читаем: размеры/дата съёмки в этом шаге честно
+        # «не получены» (format_json пуст, duration_s NULL) - тяжёлая
+        # работа с изображением будет отдельным шагом, не сканом.
+        report["images"] += 1
 
     media_path = Path(file_path)
     stem = media_path.stem
@@ -604,8 +614,8 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
                             lookups.storages, format_json=meta_json)
             # Тип строки ставим ТОЛЬКО новой строке: существующую видео-
             # строку скан не меняет - у неё могла лежать и видекопия.
-            if audio and created:
-                repo.set_media_kind(conn, vid, "audio")
+            if created and media_kind != "video":
+                repo.set_media_kind(conn, vid, media_kind)
             if audio:
                 _apply_audio_duration(conn, vid, meta)
             _attach_aux(conn, vid, media_path, size, mtime, None,
@@ -745,12 +755,13 @@ def _register_media(conn, video_id: int, file_path: str, size: int,
                     mtime: float, digest: str | None,
                     storages_list: list[dict] | None = None,
                     format_json: str | None = None) -> None:
-    """Привязать видеофайл к записи (и снять с неё флаг «пропало»).
+    """Привязать медиафайл к записи (и снять с неё флаг «пропало»).
 
     Вся логика - в repo.record_file: туда же сводится привязка к хранилищу
-    (storage_id/rel_path) и перевод статуса в downloaded. Аудио-файл лежит
-    той же строкой kind='video': `kind` описывает роль файла в записи, а
-    тип дорожки - на самой строке (videos.media_kind).
+    (storage_id/rel_path) и перевод статуса в downloaded. Аудио- и
+    изображение-файлы лежат той же строкой kind='video': `kind` описывает
+    роль файла в записи (это её дорожка), а тип дорожки - на самой строке
+    (videos.media_kind: video/audio/image).
     """
     repo.record_file(conn, video_id, file_path, "video", size=size,
                      mtime=mtime, digest=digest, format_json=format_json,

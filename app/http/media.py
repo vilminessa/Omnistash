@@ -30,7 +30,9 @@ CHUNK = 256 * 1024
 THUMB_MAX_BYTES = 16 * 1024 * 1024
 SUBS_MAX_BYTES = 8 * 1024 * 1024
 
-# Типы, которые браузер играет напрямую (HLS появится в S3).
+# Типы, которые браузер играет/показывает напрямую (HLS появится в S3).
+# Картинки - те же байты дорожки (фото-строка хранит файл ролью kind='video'),
+# поэтому их MIME живёт в этой же таблице, а не только в THUMB_MIME.
 MEDIA_MIME = {
     ".mp4": "video/mp4",
     ".m4v": "video/mp4",
@@ -41,6 +43,13 @@ MEDIA_MIME = {
     ".opus": "audio/opus",
     ".ogg": "audio/ogg",
     ".aac": "audio/aac",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
 }
 THUMB_MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
               ".webp": "image/webp", ".avif": "image/avif"}

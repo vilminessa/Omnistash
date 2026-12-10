@@ -1668,3 +1668,57 @@ test` - 272 проверки, All tests passed (peak 2222 MB под потолк
 (вкладка синхронизации: подписей 53 сверено с каноном, целей 2 под sources,
 поля бэкенда сверены; первый запуск: AUP и оверлей хранилища сверены);
 `python -m unittest tests.test_flutter_mirror` - Ran 268, OK.
+
+**W6 - дерево библиотеки и панель папки (Flutter):**
+
+- `lib/library_tree.dart` - дерево областей из снимка `poll.tree`
+  (`app/api/core.py: poll -> repo.tree`): пул, каналы (площадки), плейлисты,
+  коллекции с «+» новой папки и медиатеки; счётчик узла - `total` или
+  `downloaded/total`, как `item(...)` канона `renderTree` (app.js:2805-2842).
+  Выбор узла отдаёт область `{"type","id"}` хозяину экрана - она уходит в
+  `list_videos` аргументом `scope` (app/repo.py), и список перечитывается.
+  Непрочитанное дерево названо текстом («poll поле tree»), отсутствующее поле
+  группы - тоже непрочитанное, пустая группа - канонной подписью «нет …» (§8:
+  молчание не читается ответом). `kScopeTypes` сверен со `scope` list_videos,
+  `kTreeKeys` - с `repo.tree`, поля узлов - с `repo.tree`/`collection_list`/
+  `libraries_list`.
+- `CollectionBar` - панель открытой папки: заголовок «Папка «имя» · N строк»
+  (канон `updateCollectionBar`, app.js:2899-2904; без снимка - «счётчик не
+  прочитан», не ноль) и операции `collection_create` (из «+» дерева),
+  `collection_rename`, `collection_delete` (разрушительный диалог с N и
+  галкой, вход - «Отклонить», §3.7/§3.8) и `collection_edit` add/remove
+  выбранных строк. Право `sources` (SCOPE_OF) подписывается ДО запроса; отказ
+  сервера печатается его текстом (`bulkCall`), пустой выбор назван причиной
+  (канон молчал). Расхождения формы названы в шапке файла: `aria-current`
+  канона -> `Semantics.selected`; дерево - компактной полосой над списком,
+  а не левым сайдбаром (список не теряет раскладку строк); «В коллекцию…»
+  канона с выбором папки не построено - добавление в открытую папку; «Скачать
+  всё»/«Операции…» папки не построены этим шагом.
+- `lib/library_view.dart` - область `_scope` (канон `state.scope`), снимок
+  `_tree` из poll, дерево и панель папки встроены; все три запроса списка
+  (`_loadFirst`, `_loadMore`, `_reloadLoadedPages`) шлют `scope`; смена области
+  сбрасывает выделение и перечитывает первую страницу (канон app.js:2849-2859).
+- `test/fake_facade.dart` - poll отдаёт `tree` (`treeUnread` оставляет поле
+  непрочитанным), живой список папок один для `collections_list`, дерева и
+  `collection_*`; отказ папки - текстом; проводка записана в
+  `collectionRequests` и `scopeRequests`.
+- `test/library_tree_test.dart` - 14 проверок: группы и счётчики, непрочитанное
+  названо, пустые группы каноном, поле группы непрочитано, выбор
+  канала/медиатеки меняет scope, панель папки с N, создание, переименование,
+  удаление (диалог с N, «Принять» до галки неактивна, область возвращается в
+  пул), add, remove, пустой выбор назван, отказ сервера его текстом, без права
+  цель не уходит.
+- `tools/check_flutter_mirror.py` - `tree_problems` (типы областей против
+  `list_videos`, ключи снимка и поля узлов против `repo.tree`/
+  `collection_list`/`libraries_list`, цели и право против SCOPE_OF, формы тел
+  против `app/api/library.py`, подпись права и `scope` в каждом запросе
+  списка, непрочитанное не пустое, тексты против app.js/index.html); файл в
+  `PRODUCTION_FILES`.
+- `tests/test_flutter_mirror.py` - 8 guard-тестов дерева (паритет и tamper:
+  сдвинутая область, сменённое право, непрочитанное как «нет каналов»,
+  выдуманное поле узла, тело create, потерянный scope, edit без add).
+
+Меры: `flutter analyze` - No issues found; `flutter test` - 287 проверок, All
+tests passed (peak 2336 MB под потолком 4096 через `tools/run_capped.py`);
+`python tools/check_flutter_mirror.py` - exit 0; `python -m unittest
+tests.test_flutter_mirror` - Ran 276, OK.

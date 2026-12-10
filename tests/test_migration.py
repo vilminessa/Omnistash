@@ -404,5 +404,208 @@ class TestLibrariesV15(unittest.TestCase):
             "SELECT COUNT(*) n FROM libraries").fetchone()["n"], 0)
 
 
+class TestImagesV16(unittest.TestCase):
+    """Миграция v16: rebuild videos под media_kind='image' без потерь.
+
+    Самый рискованный шаг: DROP TABLE videos при включённых внешних ключах
+    делает неявный DELETE FROM, а перестройка легко теряет колонку или
+    значение. Поэтому проверяем ВСЕ колонки строки (не только title),
+    FTS-поиск и дочерние строки files/playlist_items/pending_items/
+    video_tags/collection_items.
+    """
+
+    # Полная строка: каждая колонка со своим значением. media_kind='audio' -
+    # не дефолт: забытая при копировании колонка выдала бы себя.
+    VALUES = {
+        "id": 7,
+        "key": "youtube:full00000001",
+        "platform": "youtube",
+        "remote_id": "full00000001",
+        "channel_id": 1,
+        "title": "Полная строка",
+        "description": "Описание для поиска",
+        "uploaded_at": "2024-02-03",
+        "duration_s": 123,
+        "view_count": 456,
+        "category": "Музыка",
+        "webpage_url": "https://example.invalid/watch",
+        "thumb_url": "https://example.invalid/thumb.jpg",
+        "thumb_path": "D:/thumbs/thumb.jpg",
+        "raw_json": '{"id": "full00000001"}',
+        "origin": "sidecar",
+        "status": "downloaded",
+        "first_seen_at": "2024-01-01T00:00:00",
+        "downloaded_at": "2024-01-02T00:00:00",
+        "updated_at": "2024-02-03T04:05:06",
+        "user_rating": 5,
+        "user_tags": "рок, живой",
+        "watched_at": "2024-03-01T00:00:00",
+        "notes": "заметка человека",
+        "detached_from": "D:/old-root",
+        "target_storage_id": "S1",
+        "last_error": "сеть отвалилась",
+        "like_count": 10,
+        "comment_count": 2,
+        "synced_at": "2024-02-04T00:00:00",
+        "media_kind": "audio",
+    }
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "v15.db"
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        for step in db_mod.MIGRATIONS[:-1]:       # всё до v16
+            step(conn)
+        conn.execute(f"PRAGMA user_version = {len(db_mod.MIGRATIONS) - 1}")
+        self._seed(conn)
+        conn.commit()
+        conn.close()
+
+    def _seed(self, conn):
+        vid = self.VALUES["id"]
+        conn.execute(
+            "INSERT INTO storages (id, path, label, created_at, updated_at) "
+            "VALUES ('S1','D:/lib','Библиотека','t','t')")
+        conn.execute(
+            "INSERT INTO channels (id, platform, remote_id, title, created_at, "
+            "updated_at) VALUES (1,'youtube','UCfull','Автор','t','t')")
+        conn.execute("INSERT INTO runs (id, kind, started_at) VALUES (1,'sync','t')")
+        columns = ", ".join(self.VALUES)
+        marks = ", ".join("?" * len(self.VALUES))
+        conn.execute(f"INSERT INTO videos ({columns}) VALUES ({marks})",
+                     list(self.VALUES.values()))
+        conn.execute(
+            "INSERT INTO files (video_id, kind, path, size) "
+            "VALUES (?, 'video', 'D:/lib/photo.jpg', 42)", (vid,))
+        conn.execute(
+            "INSERT INTO playlists (id, platform, remote_id, title, created_at, "
+            "updated_at) VALUES (1,'youtube','PLfull','Плейлист','t','t')")
+        conn.execute(
+            "INSERT INTO playlist_items (playlist_id, video_id, position, "
+            "added_at) VALUES (1,?,1,'t')", (vid,))
+        conn.execute(
+            "INSERT INTO pending_items (run_id, video_id, action, position) "
+            "VALUES (1,?,'add',1)", (vid,))
+        conn.execute(
+            "INSERT INTO tags (id, platform, slug, name) "
+            "VALUES (1,'youtube','rock','Рок')")
+        conn.execute("INSERT INTO video_tags (video_id, tag_id) VALUES (?,1)", (vid,))
+        conn.execute(
+            "INSERT INTO collections (id, name, created_at) "
+            "VALUES (1,'Избранное','t')")
+        conn.execute(
+            "INSERT INTO collection_items (collection_id, video_id, position, "
+            "added_at) VALUES (1,?,0,'t')", (vid,))
+
+    def open_db(self):
+        database = db_mod.Database(self.path)
+        self.addCleanup(database.close)
+        return database
+
+    def test_all_columns_and_values_survive(self):
+        database = self.open_db()
+        row = dict(database.conn.execute(
+            "SELECT * FROM videos WHERE id=?", (self.VALUES["id"],)).fetchone())
+        self.assertEqual(set(row), set(self.VALUES), "набор колонок изменился")
+        self.assertEqual(row, self.VALUES, "значения колонок потерялись")
+        # Строки дочерних таблиц не ушли каскадом при DROP TABLE.
+        for table in ("files", "playlist_items", "pending_items",
+                      "video_tags", "collection_items"):
+            self.assertEqual(database.conn.execute(
+                f"SELECT COUNT(*) n FROM {table}").fetchone()["n"], 1,
+                f"{table} уничтожены при rebuild")
+
+    def test_fts_search_and_triggers_survive(self):
+        database = self.open_db()
+        conn = database.conn
+        for term in ("Полная", "поиска", "живой"):
+            hits = conn.execute(
+                "SELECT rowid FROM videos_fts WHERE videos_fts MATCH ?",
+                (term,)).fetchall()
+            self.assertTrue(hits, f"FTS не нашёл {term!r} после rebuild")
+        # Триггеры восстановлены: insert/update/delete снова правят индекс.
+        conn.execute("INSERT INTO videos (key, platform, remote_id, title, "
+                     "first_seen_at, updated_at) VALUES "
+                     "('youtube:fresh','youtube','fresh','Свежая','t','t')")
+        conn.execute("UPDATE videos SET title='Совсем другое' "
+                     "WHERE remote_id='fresh'")
+        self.assertTrue(conn.execute(
+            "SELECT rowid FROM videos_fts WHERE videos_fts MATCH 'совсем'").fetchall(),
+            "триггер FTS после rebuild не работает")
+        conn.execute("DELETE FROM videos WHERE remote_id='fresh'")
+        self.assertFalse(conn.execute(
+            "SELECT rowid FROM videos_fts WHERE videos_fts MATCH 'совсем'").fetchall(),
+            "FTS не удалил строку")
+        # Индекс согласован с внешним контентом (content='videos').
+        conn.execute("INSERT INTO videos_fts(videos_fts) VALUES('integrity-check')")
+
+    def test_image_kind_accepted_and_unknown_rejected(self):
+        database = self.open_db()
+        conn = database.conn
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name='videos'").fetchone()["sql"]
+        self.assertIn("'image'", sql, "CHECK не знает image")
+        conn.execute("UPDATE videos SET media_kind='image' WHERE id=?",
+                     (self.VALUES["id"],))
+        self.assertEqual(conn.execute(
+            "SELECT media_kind FROM videos WHERE id=?",
+            (self.VALUES["id"],)).fetchone()["media_kind"], "image")
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute("UPDATE videos SET media_kind='document' WHERE id=?",
+                         (self.VALUES["id"],))
+
+    def test_foreign_keys_still_work_after_rebuild(self):
+        database = self.open_db()
+        conn = database.conn
+        self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1,
+                         "миграция не вернула режим внешних ключей")
+        conn.execute("DELETE FROM videos WHERE id=?", (self.VALUES["id"],))
+        for table in ("files", "playlist_items", "pending_items",
+                      "video_tags", "collection_items"):
+            self.assertEqual(conn.execute(
+                f"SELECT COUNT(*) n FROM {table}").fetchone()["n"], 0,
+                f"{table}: каскад после rebuild не работает")
+
+    def test_second_run_is_safe(self):
+        database = self.open_db()
+        db_mod._migrate_v16(database.conn)        # обрыв + повтор
+        row = dict(database.conn.execute(
+            "SELECT * FROM videos WHERE id=?", (self.VALUES["id"],)).fetchone())
+        self.assertEqual(row, self.VALUES)
+        self.assertEqual(database.conn.execute(
+            "SELECT COUNT(*) n FROM files").fetchone()["n"], 1)
+
+    def test_partial_rebuild_is_picked_up(self):
+        """Обрыв между DROP videos и RENAME: повтор доделывает копию."""
+        database = self.open_db()
+        conn = database.conn
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("DROP TABLE IF EXISTS videos_v16")
+        conn.executescript(db_mod._VIDEOS_V16)
+        columns = ", ".join(row[1] for row in
+                            conn.execute("PRAGMA table_info(videos)"))
+        conn.execute(
+            f"INSERT INTO videos_v16 ({columns}) SELECT {columns} FROM videos")
+        conn.execute("DROP TABLE videos")
+        conn.execute("PRAGMA foreign_keys=ON")
+
+        db_mod._migrate_v16(conn)
+        self.assertTrue(db_mod._table_exists(conn, "videos"))
+        self.assertFalse(db_mod._table_exists(conn, "videos_v16"))
+        self.assertEqual(dict(conn.execute(
+            "SELECT * FROM videos WHERE id=?", (self.VALUES["id"],)).fetchone()),
+            self.VALUES)
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM files").fetchone()["n"], 1)
+        # FTS-триггеры восстановлены и после частичного состояния.
+        conn.execute("UPDATE videos SET title='После обрыва' WHERE id=?",
+                     (self.VALUES["id"],))
+        self.assertTrue(conn.execute(
+            "SELECT rowid FROM videos_fts WHERE videos_fts MATCH 'обрыва'").fetchall())
+
+
 if __name__ == "__main__":
     unittest.main()

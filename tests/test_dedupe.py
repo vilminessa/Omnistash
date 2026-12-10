@@ -26,6 +26,13 @@ class DedupeCase(GuiCase):
         (self.dir / "B").mkdir()
         self.storage_a = self.add_storage(self.api, self.dir / "A")
         self.storage_b = self.add_storage(self.api, self.dir / "B")
+        # Api() запускает фоновую проверку доступности хранилищ: если она
+        # отработает ПОСЛЕ «диск отвалился» (UPDATE available=0), то увидит
+        # живую папку и вернёт available=1 - тест возможного переезда станет
+        # дублем. Дожидаемся её здесь, чтобы дальше состояние было нашим.
+        self.api._avail_thread.join(timeout=10)
+        self.assertFalse(self.api._avail_thread.is_alive(),
+                         "фоновая проверка хранилищ не завершилась за 10 с")
 
     def video(self, remote_id="vid000000001", title="Видео"):
         vid, _ = repo.upsert_video(self.conn, {

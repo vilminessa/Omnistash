@@ -5,8 +5,10 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from app import aggregate, repo
+from app import audio as audio_mod
 from app.db import Database
 from app.indexer import _MISSING_CHUNK, _mark_missing, SIDECAR_SUFFIX, file_hash, scan
 from app.metadata import normalize_video
@@ -406,6 +408,96 @@ class TestMissingMarking(ScanCase):
         self.assertEqual(report["missing"], 6)
         self.assertTrue(all(row["status"] == "missing" for row in self.rows()),
                         "все шесть строк помечены пропавшими")
+
+
+class TestMediaKindOf(unittest.TestCase):
+    """Классификация расширений: изображения добавлены, аудио не сломано."""
+
+    def test_image_extensions(self):
+        for ext in (".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif", ".bmp"):
+            self.assertEqual(audio_mod.media_kind_of("photo" + ext), "image",
+                             f"{ext} должен быть изображением")
+        self.assertTrue(audio_mod.is_image("СНИМОК.JPG"),
+                        "расширение сравнивается без регистра")
+
+    def test_existing_kinds_unchanged(self):
+        self.assertEqual(audio_mod.media_kind_of("track.MP3"), "audio")
+        self.assertEqual(audio_mod.media_kind_of("voice.opus"), "audio")
+        self.assertIsNone(audio_mod.media_kind_of("clip.mp4"))
+        self.assertIsNone(audio_mod.media_kind_of("readme.txt"))
+        self.assertIsNone(audio_mod.media_kind_of("без-расширения"))
+
+
+class TestImageScan(ScanCase):
+    """Изображения (фото): строка media_kind='image', файл - роль kind='video'.
+
+    Прецедент аудио: `files.kind` описывает роль файла в записи (у фото это
+    тоже его дорожка), а тип дорожки - на самой строке. Пиксели скан не
+    читает: метки изображения в этом шаге честно «не получены».
+    """
+
+    def videos(self):
+        return [dict(r) for r in self.conn.execute(
+            "SELECT id, title, platform, status, media_kind, duration_s "
+            "FROM videos ORDER BY id")]
+
+    def test_image_extensions_become_image_rows(self):
+        names = ("фото1.jpg", "фото2.jpeg", "фото3.png", "фото4.webp",
+                 "фото5.avif", "фото6.gif", "фото7.bmp")
+        for name in names:
+            self.write(name, b"not-really-an-image")
+        report = self.run_scan(compute_hash=False)
+        self.assertEqual(report["images"], len(names))
+        self.assertEqual(report["skipped"], 0)
+        rows = self.videos()
+        self.assertEqual(len(rows), len(names))
+        self.assertEqual({row["media_kind"] for row in rows}, {"image"})
+        # Основной файл пишется той же ролью kind='video', что и у видео:
+        # kind - роль файла, тип дорожки - на строке (как у аудио).
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) n FROM files WHERE kind='video'").fetchone()["n"],
+            len(names))
+
+    def test_image_is_not_decoded(self):
+        """Пиксели не читаются: скан не открывает файл изображения вовсе."""
+        photo = self.write("снимок.png", b"\x89PNG\r\n\x1a\nbroken")
+        real_open = open
+
+        def guarded(target, *args, **kwargs):
+            if str(target) == str(photo):
+                raise AssertionError("индексатор читал пиксели изображения")
+            return real_open(target, *args, **kwargs)
+
+        with mock.patch("builtins.open", guarded):
+            report = self.run_scan(compute_hash=False)
+        self.assertEqual(report["images"], 1)
+        row = self.conn.execute(
+            "SELECT format_json FROM files WHERE path=?",
+            (str(photo),)).fetchone()
+        self.assertIsNone(row["format_json"], "метки изображения не выдуманы")
+        self.assertIsNone(self.videos()[0]["duration_s"])
+
+    def test_rescan_does_not_count_images_again(self):
+        self.write("фото.jpg", b"jpeg")
+        first = self.run_scan(compute_hash=False)
+        again = self.run_scan(compute_hash=False)
+        self.assertEqual(first["images"], 1)
+        self.assertEqual(again["images"], 0)      # fast-path: файл уже в индексе
+        self.assertEqual(again["unchanged"], 1)
+        self.assertEqual(len(self.videos()), 1)
+
+    def test_mixed_library_counts_each_kind(self):
+        self.write("клип.mp4")
+        self.write("трек.mp3", b"ID3")
+        self.write("фото.jpg", b"jpeg")
+        self.write("readme.txt", b"text")
+        with mock.patch("app.audio.find_ffprobe", return_value=None):
+            report = self.run_scan(compute_hash=False)
+        self.assertEqual(report["audio"], 1)
+        self.assertEqual(report["images"], 1)
+        self.assertEqual(report["skipped"], 1)    # только readme.txt
+        self.assertEqual({row["media_kind"] for row in self.videos()},
+                         {"video", "audio", "image"})
 
 
 if __name__ == "__main__":

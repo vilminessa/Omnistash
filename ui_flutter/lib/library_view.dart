@@ -67,6 +67,7 @@ import 'access.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart';
 import 'grid_cells.dart';
+import 'library_tree.dart';
 import 'media_access.dart';
 import 'native.dart';
 import 'player.dart';
@@ -171,6 +172,16 @@ class _LibraryHomeState extends State<LibraryHome> {
   String? _notice;
   bool _loading = true;
   Timer? _poll;
+
+  /// Текущая область списка - тот же `state.scope` канона (ui_src/app.js:44):
+  /// `{"type": "pool"|"channel"|"playlist"|"collection"|"library", "id": int}`.
+  /// Дерево ([LibraryTree]) меняет её выбором узла, `list_videos` получает её
+  /// аргументом `scope` (app/repo.py: list_videos).
+  Map<String, Object?> _scope = <String, Object?>{'type': 'pool'};
+
+  /// Снимок дерева из poll (app/api/core.py: poll -> tree). null - ещё не
+  /// прочитан: дерево называет это текстом, а не пустыми группами (§8).
+  Map<String, Object?>? _tree;
 
   /// Права ключа (GET /whoami): плееру нужен `read` (путь файла читает
   /// `get_video`), отсутствие права называется текстом до вызова, а не
@@ -371,6 +382,10 @@ class _LibraryHomeState extends State<LibraryHome> {
         _selected.clear();
         _storages = const <Map<String, Object?>>[];
         _storageId = '';
+        // Дерево и область принадлежат фасаду: снимок прежнего сервера не
+        // имеет смысла (id папок другого бэкенда увели бы список в пустоту).
+        _scope = <String, Object?>{'type': 'pool'};
+        _tree = null;
         // Обложки принадлежат фасаду: кэш и очередь прежнего транспорта не
         // имеют смысла (битые id остались бы пустышками навсегда).
         _thumbs.clear();
@@ -417,7 +432,9 @@ class _LibraryHomeState extends State<LibraryHome> {
 
   Future<void> _loadFirst() async {
     setState(() => _loading = true);
-    try {      final res = await widget.facade.call('list_videos', <String, Object?>{
+    try {
+      final res = await widget.facade.call('list_videos', <String, Object?>{
+        'scope': _scope,
         'offset': 0, 'limit': kPageLimit, 'order': _orderArg(),
       });
       final refusal = _refusalOf(res);
@@ -449,6 +466,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     if (offset >= _total) return;
     try {
       final res = await widget.facade.call('list_videos', <String, Object?>{
+        'scope': _scope,
         'offset': offset, 'limit': kPageLimit, 'order': _orderArg(),
       });
       final refusal = _refusalOf(res);
@@ -636,10 +654,200 @@ class _LibraryHomeState extends State<LibraryHome> {
     try {
       final res = await widget.facade.call('poll', <String, Object?>{'since': 0});
       final logs = (res['logs'] as List?)?.cast<String>() ?? const <String>[];
-      setState(() => _journal = logs.isEmpty ? 'журнал пуст' : logs.last);
+      final Object? tree = res[kTreeKey];
+      setState(() {
+        _journal = logs.isEmpty ? 'журнал пуст' : logs.last;
+        // Дерево приходит тем же снимком (app/api/core.py: poll -> tree);
+        // отсутствие поля оставляет прежний снимок: прочитанное не
+        // превращается в пустое (§8).
+        if (tree is Map) _tree = Map<String, Object?>.from(tree);
+      });
     } catch (error) {
       setState(() => _journal = 'журнал не прочитан: $error');
     }
+  }
+
+  /// Выбор области в дереве - тот же обработчик, что click по `.tree-item`
+  /// канона (ui_src/app.js:2849-2859): страницы прежней области
+  /// сбрасываются, список перечитывается с `scope`, выделение очищается
+  /// (id другого набора в очереди ничего не значат).
+  void _selectScope(Map<String, Object?> scope) {
+    if (scopeKey(scope) == scopeKey(_scope)) return;
+    _openScope(scope);
+  }
+
+  /// Открыть область: загруженные страницы прежней области не имеют смысла
+  /// под новым фильтром (канон `state.pages = {}` app.js:2853) - список
+  /// чистится и перечитывается первой страницей; отказ сервера покажется
+  /// пустым списком с его текстом, а не чужими строками.
+  void _openScope(Map<String, Object?> scope) {
+    setState(() {
+      _scope = Map<String, Object?>.from(scope);
+      _selected.clear();
+      _rows = const <Map<String, Object?>>[];
+      _total = 0;
+    });
+    _loadFirst();
+  }
+
+  /// Узел коллекции из снимка дерева (канон `collectionNode` app.js:1483).
+  Map<String, Object?>? _collectionNode() {
+    final Object? raw = _tree?['collections'];
+    if (raw is! List) return null;
+    final Object? id = _scope['id'];
+    for (final Object? item in raw) {
+      if (item is Map && item['id'] == id) return Map<String, Object?>.from(item);
+    }
+    return null;
+  }
+
+  /// Заголовок панели папки - канон `updateCollectionBar` (app.js:2899-2904):
+  /// «Папка «имя» · N строк»; без снимка N назван непрочитанным, а не нулём.
+  String _collectionTitle() {
+    final Map<String, Object?>? node = _collectionNode();
+    final Object? id = _scope['id'];
+    final Object? title = node?['name'];
+    final String name = title is String && title.isNotEmpty ? title : '${id ?? ''}';
+    final Object? total = node?['total'];
+    final String count =
+        total is num ? pluralRows(total.toInt()) : kCollectionCountPending;
+    return '$kCollectionTitlePrefix$name$kCollectionTitleSuffix$count';
+  }
+
+  /// Право операций папки подписано ДО запроса (§4): без `sources` отказ
+  /// назван текстом, цель не уходит на сервер.
+  Access? _signedForCollection() {
+    final Access? access = _access;
+    if (access == null) {
+      setState(() => _notice = 'права не прочитаны - цель не подписана');
+      return null;
+    }
+    if (!access.has(kCollectionScope)) {
+      setState(() => _notice = access.denial(kCollectionScope));
+      return null;
+    }
+    return access;
+  }
+
+  /// Вызов папки: гейт права и отказ сервера называются общим bulkCall
+  /// (тот же договор, что у панели выделения): поле `error` - текст сервера.
+  Future<Map<String, Object?>?> _collectionCall(
+      Access access, String target, Map<String, Object?> request) {
+    return bulkCall(widget.facade, access, target, request, kCollectionScope,
+        (String text) => setState(() => _notice = text));
+  }
+
+  int _collectionId() => _scope['id'] is num ? (_scope['id'] as num).toInt() : 0;
+
+  /// «+» дерева: создать папку (канон `tree-collection-add`, app.js:2860-2870)
+  /// и открыть её. Имя спрашивается диалогом; пустое не шлётся.
+  Future<void> _createCollection() async {
+    final Access? access = _signedForCollection();
+    if (access == null) return;
+    final String? name = await _askCollectionName(
+        kCollectionCreatePrompt, kCollectionCreateAccept, 'collection-create');
+    if (name == null || !mounted) return;
+    final Map<String, Object?>? res = await _collectionCall(
+        access, 'collection_create', <String, Object?>{'name': name});
+    if (res == null || !mounted) return;
+    final Object? id = res['id'];
+    setState(() => _notice = '$kCollectionCreatedPrefix$name');
+    if (id is num) {
+      _openScope(<String, Object?>{'type': 'collection', 'id': id.toInt()});
+    } else {
+      await _loadFirst();
+    }
+    await _pollJournal();
+  }
+
+  /// Переименование папки - канон `sel-collect-rename` (app.js:2956-2963).
+  Future<void> _renameCollection() async {
+    final Access? access = _signedForCollection();
+    if (access == null) return;
+    final int id = _collectionId();
+    final String? name = await _askCollectionName(
+        kCollectionRenamePrompt, kCollectionRenameAccept, 'collection-rename');
+    if (name == null || !mounted) return;
+    final Map<String, Object?>? res = await _collectionCall(
+        access, 'collection_rename', <String, Object?>{'id': id, 'name': name});
+    if (res == null || !mounted) return;
+    setState(() => _notice = '$kCollectionRenamedPrefix$name');
+    await _pollJournal();
+  }
+
+  /// Удаление папки - канон `sel-collect-delete` (app.js:2964-2983):
+  /// разрушительный диалог называет имя и N (§3.7), затем папка удаляется и
+  /// область возвращается в пул.
+  Future<void> _deleteCollection() async {
+    final Access? access = _signedForCollection();
+    if (access == null) return;
+    final int id = _collectionId();
+    final Map<String, Object?>? node = _collectionNode();
+    final Object? title = node?['name'];
+    final Object? total = node?['total'];
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть диалог удаления папки',
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      requestFocus: false,
+      routeSettings: const RouteSettings(name: 'collection-delete'),
+      builder: (BuildContext context) => CollectionDeleteDialog(
+        name: title is String && title.isNotEmpty ? title : '$id',
+        total: total is num ? total.toInt() : null,
+      ),
+    );
+    if (ok != true) {
+      if (mounted) setState(() => _notice = kCollectionDeleteCancelled);
+      return;
+    }
+    final Map<String, Object?>? res = await _collectionCall(
+        access, 'collection_delete', <String, Object?>{'id': id});
+    if (res == null || !mounted) return;
+    setState(() => _notice = kCollectionDeleted);
+    _openScope(<String, Object?>{'type': 'pool'});
+    await _pollJournal();
+  }
+
+  /// Добавить/убрать выбранные строки в открытую папку - `collection_edit`
+  /// канона (app.js:2930-2934, 2949-2954). Без выбора канон молчит; здесь
+  /// причина называется (правило §8).
+  Future<void> _editCollection({required bool add}) async {
+    final Access? access = _signedForCollection();
+    if (access == null) return;
+    if (_selected.isEmpty) {
+      setState(() => _notice = kCollectionNoSelection);
+      return;
+    }
+    final int id = _collectionId();
+    final Map<String, Object?> request = add
+        ? <String, Object?>{'id': id, 'add': _selected.toList()}
+        : <String, Object?>{'id': id, 'remove': _selected.toList()};
+    final Map<String, Object?>? res =
+        await _collectionCall(access, 'collection_edit', request);
+    if (res == null || !mounted) return;
+    final Object? changed = add ? res['added'] : res['removed'];
+    setState(() {
+      _notice = '${add ? kCollectionAddedPrefix : kCollectionRemovedPrefix}'
+          '${changed is num ? changed.toInt() : 0}';
+      _selected.clear();
+    });
+    await _reloadLoadedPages();
+    await _pollJournal();
+  }
+
+  Future<String?> _askCollectionName(
+      String title, String acceptLabel, String route) {
+    return showDialog<String>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть диалог имени папки',
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      requestFocus: false,
+      routeSettings: RouteSettings(name: route),
+      builder: (BuildContext context) =>
+          CollectionNameDialog(title: title, acceptLabel: acceptLabel),
+    );
   }
 
   /// Отказ фасада приходит внутри ответа 200 с полем `error` (гейт 18+,
@@ -764,7 +972,8 @@ class _LibraryHomeState extends State<LibraryHome> {
     while (offset < loaded) {
       try {
         final Map<String, Object?> res = await widget.facade.call('list_videos',
-            <String, Object?>{'offset': offset, 'limit': kPageLimit, 'order': _orderArg()});
+            <String, Object?>{'scope': _scope, 'offset': offset,
+              'limit': kPageLimit, 'order': _orderArg()});
         final String? refusal = _refusalOf(res);
         if (refusal != null) {
           setState(() => _error = refusal);
@@ -1226,6 +1435,21 @@ class _LibraryHomeState extends State<LibraryHome> {
           SingleChildScrollView(
             child: Column(
               children: <Widget>[
+                // Дерево областей - снимок poll.tree: выбор узла меняет
+                // scope list_videos. Форма названа расхождением: канон держит
+                // дерево боковой колонкой слева (.tree, app.css:553-560),
+                // здесь - компактная полоса со своей прокруткой, чтобы список
+                // не терял ширину и раскладку строк на узком окне.
+                ConstrainedBox(
+                  constraints:
+                      const BoxConstraints(maxHeight: kTreePanelMaxHeight),
+                  child: LibraryTree(
+                    tree: _tree,
+                    scope: _scope,
+                    onScope: _selectScope,
+                    onCreate: _createCollection,
+                  ),
+                ),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
                   child: Row(
@@ -1291,6 +1515,17 @@ class _LibraryHomeState extends State<LibraryHome> {
                     onBulk: () => _openBulk(_barNode('bulk')),
                     onDownload: _downloadSelected,
                     onClear: _clearSelection,
+                  ),
+                // Панель открытой папки - канон col-bar (index.html:204-216):
+                // видна только в области коллекции (updateCollectionBar
+                // app.js:2889-2905), операции подписаны правом sources.
+                if (_scope['type'] == 'collection')
+                  CollectionBar(
+                    title: _collectionTitle(),
+                    onAddSelected: () => _editCollection(add: true),
+                    onRemoveSelected: () => _editCollection(add: false),
+                    onRename: _renameCollection,
+                    onDelete: _deleteCollection,
                   ),
                 if (_error != null)
                   Padding(

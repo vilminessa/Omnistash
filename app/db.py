@@ -36,10 +36,10 @@ STATUSES = (
 # Режимы синхронизации источника.
 SYNC_MODES = ("full", "partial", "manual")
 
-# Тип строки индекса (миграция v12): дорожка видео или аудиозапись.
-# Отдельно от files.kind: тот описывает роль файла в записи (видео/субтитры/
-# обложка/сайдкар), а media_kind - чем является сама дорожка.
-MEDIA_KINDS = ("video", "audio")
+# Тип строки индекса (миграции v12/v16): дорожка видео, аудиозапись или
+# изображение. Отдельно от files.kind: тот описывает роль файла в записи
+# (видео/субтитры/обложка/сайдкар), а media_kind - чем является сама дорожка.
+MEDIA_KINDS = ("video", "audio", "image")
 
 
 def _migrate_v1(conn: sqlite3.Connection) -> None:
@@ -754,11 +754,128 @@ def _migrate_v15(conn: sqlite3.Connection) -> None:
     )
 
 
+# Схема videos на v16: та же таблица, но media_kind принимает ещё и 'image'
+# (медиатека «Фотографии», лица на фото). SQLite не меняет CHECK через ALTER -
+# только перестройка таблицы, см. _migrate_v16.
+_VIDEOS_V16 = """
+CREATE TABLE IF NOT EXISTS videos_v16 (
+    id            INTEGER PRIMARY KEY,
+    key           TEXT NOT NULL UNIQUE,
+    platform      TEXT NOT NULL,
+    remote_id     TEXT NOT NULL,
+    channel_id    INTEGER REFERENCES channels(id) ON DELETE SET NULL,
+    title         TEXT,
+    description   TEXT,
+    uploaded_at   TEXT,
+    duration_s    INTEGER,
+    view_count    INTEGER,
+    category      TEXT,
+    webpage_url   TEXT,
+    thumb_url     TEXT,
+    thumb_path    TEXT,
+    raw_json      TEXT,
+    origin        TEXT NOT NULL DEFAULT 'yt-dlp',
+    status        TEXT NOT NULL DEFAULT 'known'
+                  CHECK (status IN ('known','queued','downloading',
+                                    'downloaded','failed','missing',
+                                    'unavailable','detached')),
+    first_seen_at TEXT NOT NULL,
+    downloaded_at TEXT,
+    updated_at    TEXT NOT NULL,
+    user_rating   INTEGER,
+    user_tags     TEXT,
+    watched_at    TEXT,
+    notes         TEXT,
+    detached_from TEXT,
+    target_storage_id TEXT REFERENCES storages(id),
+    last_error    TEXT,
+    like_count    INTEGER,
+    comment_count INTEGER,
+    synced_at     TEXT,
+    media_kind    TEXT NOT NULL DEFAULT 'video'
+                  CHECK (media_kind IN ('video','audio','image'))
+);
+"""
+
+# Индексы и FTS-триггеры падают вместе с таблицей videos: их надо воссоздать
+# явно. videos_audio_idx - частичный индекс v13, он обязан пережить v16.
+_VIDEOS_V16_RESTORE = """
+CREATE INDEX IF NOT EXISTS videos_channel_idx ON videos(channel_id);
+CREATE INDEX IF NOT EXISTS videos_status_idx  ON videos(status);
+CREATE INDEX IF NOT EXISTS videos_title_idx   ON videos(title);
+CREATE INDEX IF NOT EXISTS videos_date_idx    ON videos(uploaded_at);
+CREATE INDEX IF NOT EXISTS videos_audio_idx   ON videos(id)
+    WHERE media_kind='audio';
+
+CREATE TRIGGER IF NOT EXISTS videos_fts_ai AFTER INSERT ON videos BEGIN
+    INSERT INTO videos_fts(rowid, title, description, user_tags)
+    VALUES (new.id, coalesce(new.title,''),
+            coalesce(new.description,''), coalesce(new.user_tags,''));
+END;
+
+CREATE TRIGGER IF NOT EXISTS videos_fts_ad AFTER DELETE ON videos BEGIN
+    INSERT INTO videos_fts(videos_fts, rowid, title, description, user_tags)
+    VALUES ('delete', old.id, coalesce(old.title,''),
+            coalesce(old.description,''), coalesce(old.user_tags,''));
+END;
+
+CREATE TRIGGER IF NOT EXISTS videos_fts_au AFTER UPDATE ON videos BEGIN
+    INSERT INTO videos_fts(videos_fts, rowid, title, description, user_tags)
+    VALUES ('delete', old.id, coalesce(old.title,''),
+            coalesce(old.description,''), coalesce(old.user_tags,''));
+    INSERT INTO videos_fts(rowid, title, description, user_tags)
+    VALUES (new.id, coalesce(new.title,''),
+            coalesce(new.description,''), coalesce(new.user_tags,''));
+END;
+"""
+
+
+def _migrate_v16(conn: sqlite3.Connection) -> None:
+    """media_kind='image' в CHECK: перестройка videos (фото-медиатека, лица).
+
+    SQLite не умеет менять CHECK через ALTER - только пересоздание таблицы.
+    Опасность та же, что в v2 (_rebuild_videos): DROP TABLE родителя при
+    включённых внешних ключах делает неявный DELETE FROM, и files,
+    playlist_items, pending_items, video_tags, collection_items ушли бы по
+    CASCADE. Поэтому сначала commit (PRAGMA внутри транзакции молча не
+    применяется), потом ключи выключаются на всю операцию, и только потом
+    старая таблица удаляется.
+
+    Переносятся ВСЕ колонки и значения: список колонок берётся из
+    PRAGMA table_info, а не пишется руками - забытая колонка была бы тихой
+    потерей данных. После RENAME восстанавливаются индексы и FTS-триггеры.
+
+    Идемпотентность: обрыв между DROP videos и RENAME доделывается повтором
+    (копия уже лежит в videos_v16); полный повтор просто перестраивает заново.
+    """
+    if not _table_exists(conn, "videos") and _table_exists(conn, "videos_v16"):
+        conn.execute("ALTER TABLE videos_v16 RENAME TO videos")
+        conn.executescript(_VIDEOS_V16_RESTORE)
+        return
+    conn.commit()
+    had_fk = bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("DROP TABLE IF EXISTS videos_v16")
+        conn.executescript(_VIDEOS_V16)
+        columns = ", ".join(row[1] for row in
+                            conn.execute("PRAGMA table_info(videos)"))
+        conn.execute(
+            f"INSERT INTO videos_v16 ({columns}) SELECT {columns} FROM videos")
+        conn.execute("DROP TABLE videos")
+        conn.execute("ALTER TABLE videos_v16 RENAME TO videos")
+        conn.executescript(_VIDEOS_V16_RESTORE)
+        conn.commit()
+    finally:
+        # Возвращаем то, что было: миграция не должна менять режим соединения.
+        conn.execute(f"PRAGMA foreign_keys={'ON' if had_fk else 'OFF'}")
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
                _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
-              _migrate_v13, _migrate_v14, _migrate_v15)
+              _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16)
 
 
 class Database:

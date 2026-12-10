@@ -493,6 +493,89 @@ class FlutterMirrorTest(unittest.TestCase):
             problems = mirror.native_problems()
         self.assertTrue(any("open_log" in line for line in problems), problems)
 
+    # -- дерево библиотеки и панель папки (W6) ------------------------------
+
+    def test_library_tree_matches_canon_and_scopes(self):
+        """Дерево: области сервера, ключи repo.tree, цели папки под sources."""
+        self.assertEqual(mirror.tree_problems(), [], mirror.tree_problems())
+        tree = mirror.TREE_FILE.read_text(encoding="utf-8")
+        self.assertEqual(
+            mirror.dart_string_list(tree, "kScopeTypes", "library_tree.dart"),
+            mirror.repo_scope_types(),
+            "области Flutter != scope list_videos")
+        self.assertEqual(
+            sorted(mirror.dart_string_list(
+                tree, "kCollectionTargets", "library_tree.dart")),
+            sorted(mirror.TREE_TARGET_BODIES),
+            "цели панели папки != методы app/api/library.py")
+        for target in mirror.TREE_TARGET_BODIES:
+            self.assertEqual(scopes.scope_for(target), "sources",
+                             f"{target} не под sources")
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        for body in ("_loadFirst", "_loadMore", "_reloadLoadedPages"):
+            self.assertIn("'scope': _scope",
+                          mirror._dart_body(view, body, "library_view.dart"),
+                          f"{body} не шлёт scope - дерево не влияет на список")
+
+    def test_tree_scope_type_drift_is_named(self):
+        tree = mirror.TREE_FILE.read_text(encoding="utf-8")
+        broken = _patch(
+            tree,
+            "'pool', 'channel', 'playlist', 'collection', 'library',",
+            "'pool', 'channel', 'playlist', 'library',")
+        problems = mirror.tree_problems(broken)
+        self.assertTrue(any("области Flutter" in line for line in problems),
+                        problems)
+
+    def test_tree_target_scope_drift_is_named(self):
+        tree = mirror.TREE_FILE.read_text(encoding="utf-8")
+        broken = _patch(tree, "const String kCollectionScope = 'sources';",
+                        "const String kCollectionScope = 'read';")
+        problems = mirror.tree_problems(broken)
+        self.assertTrue(any("collection_create" in line and "sources" in line
+                            for line in problems), problems)
+
+    def test_tree_unread_pretending_empty_is_named(self):
+        tree = mirror.TREE_FILE.read_text(encoding="utf-8")
+        broken = _patch(
+            tree,
+            "const String kTreeUnread =\n    'дерево не прочитано - жду "
+            "ответ сервера (poll поле tree)';",
+            "const String kTreeUnread =\n    'нет каналов';")
+        problems = mirror.tree_problems(broken)
+        self.assertTrue(any("tree" in line or "пустым списком" in line
+                            for line in problems), problems)
+
+    def test_tree_invented_node_field_is_named(self):
+        tree = mirror.TREE_FILE.read_text(encoding="utf-8")
+        broken = _patch(tree, "lib['count']", "lib['reason']")
+        problems = mirror.tree_problems(broken)
+        self.assertTrue(any("reason" in line for line in problems), problems)
+
+    def test_tree_create_body_drift_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "<String, Object?>{'name': name});",
+                        "<String, Object?>{'title': name});")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("collection_create" in line and "name" in line
+                            for line in problems), problems)
+
+    def test_tree_lost_scope_in_list_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "'scope': _scope,\n        'offset': 0,",
+                        "'offset': 0,")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("_loadFirst" in line and "scope" in line
+                            for line in problems), problems)
+
+    def test_tree_edit_without_add_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "'add': _selected.toList()",
+                        "'ids': _selected.toList()")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("collection_edit" in line and "add" in line
+                            for line in problems), problems)
+
     def test_column_label_drift_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
         broken = view.replace("(label: 'Название', col: 'title', gate: '')",
@@ -675,7 +758,8 @@ class FlutterMirrorTest(unittest.TestCase):
                      "account_card.dart", "refresh_card.dart",
                      "peers_card.dart", "sas_panel.dart", "queue_view.dart",
                      "sync_view.dart", "first_run.dart",
-                     "native.dart", "media_access.dart", "player_screen.dart"):
+                     "native.dart", "media_access.dart", "player_screen.dart",
+                     "library_tree.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")

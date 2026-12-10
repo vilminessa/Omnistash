@@ -132,8 +132,11 @@ class FakeFacade implements Facade, MediaAccess {
     this.bulkCollectionName = 'Папка мок',
     this.bulkRefusal,
     this.adultConfirm = false,
-    this.collections = const <Map<String, Object?>>[],
+    List<Map<String, Object?>> collections = const <Map<String, Object?>>[],
     this.collectionsRefusal,
+    this.tree,
+    this.treeUnread = false,
+    this.collectionRefusal,
     this.thumbUris = const <String, String>{},
     this.thumbsRefusal,
     this.thumbReason,
@@ -201,6 +204,7 @@ class FakeFacade implements Facade, MediaAccess {
     this.token = 'мок-ключ',
     this.certSha256,
   }) : _http = httpMode, _state = serveState,
+       _collections = _initialCollections(collections, tree),
        _ffmpeg = ffmpegState == null
            ? null
            : Map<String, Object?>.from(ffmpegState),
@@ -324,9 +328,22 @@ class FakeFacade implements Facade, MediaAccess {
   final bool adultConfirm;
 
   /// Папки (`collections_list` -> repo.collection_list: id, name,
-  /// created_at, total) и отказ чтения.
-  final List<Map<String, Object?>> collections;
+  /// created_at, total) и отказ чтения. Список ЖИВОЙ: collection_* правят
+  /// его, как реестр бэкенда, и poll.tree отдаёт его же узлом `collections`
+  /// (иначе дерево зависло бы на старом снимке после создания папки).
+  final List<Map<String, Object?>> _collections;
   final String? collectionsRefusal;
+
+  /// Снимок дерева в poll (app/api/core.py: poll -> tree) - тот же, что
+  /// отдаёт repo.tree; collections в нём подменяются живым списком.
+  /// `treeUnread` оставляет поле непрочитанным, как ответ без него (§8).
+  final Map<String, Object?>? tree;
+  final bool treeUnread;
+  /// Отказ целей папки (collection_create/rename/delete/edit) текстом в
+  /// поле `error` - клиент обязан показать его текст, а не выдумать причину.
+  final String? collectionRefusal;
+  /// Проводка целей папки: имя цели + тело запроса - тест сверяет форму.
+  final List<Map<String, Object?>> collectionRequests = <Map<String, Object?>>[];
 
   /// Обложки (`get_thumbs`/`get_thumb` -> app/gui.py:3196-3241): id ->
   /// data-URI локального файла обложки. Чего нет в этом наборе, бэкенд
@@ -569,6 +586,9 @@ class FakeFacade implements Facade, MediaAccess {
 
   final List<String> calls = <String>[];
   final List<Map<String, Object?>?> sortRequests = <Map<String, Object?>?>[];
+  /// Аргумент `scope` каждого list_videos: тест сверяет, что выбор области в
+  /// дереве меняет запрос списка, а не только рисует активный узел.
+  final List<Map<String, Object?>?> scopeRequests = <Map<String, Object?>?>[];
 
   /// Аргумент каждого poll (курсор журнала): тест сверяет, что следующий тик
   /// просит записи после курсора, как `state.since` канона (app.js:1038).
@@ -631,6 +651,34 @@ class FakeFacade implements Facade, MediaAccess {
   /// app/gui.py: len(ids)).
   int _groupSize(Map<String, Object?> request) =>
       (request['ids'] as List? ?? const <Object?>[]).length;
+
+  /// Живой список папок: явный `collections` или узлы переданного дерева -
+  /// один источник для collections_list, poll.tree и collection_*.
+  static List<Map<String, Object?>> _initialCollections(
+      List<Map<String, Object?>> given, Map<String, Object?>? tree) {
+    final Object? nodes = given.isNotEmpty ? given : tree?['collections'];
+    if (nodes is! List) return <Map<String, Object?>>[];
+    return <Map<String, Object?>>[
+      for (final Object? item in nodes)
+        if (item is Map) Map<String, Object?>.from(item),
+    ];
+  }
+
+  Map<String, Object?>? _collectionById(int id) {
+    for (final Map<String, Object?> item in _collections) {
+      if ((item['id'] as num?)?.toInt() == id) return item;
+    }
+    return null;
+  }
+
+  int _nextCollectionId() {
+    int max = 0;
+    for (final Map<String, Object?> item in _collections) {
+      final int id = (item['id'] as num?)?.toInt() ?? 0;
+      if (id > max) max = id;
+    }
+    return max + 1;
+  }
 
   Map<String, Object?>? _bulkGate(String name, Map<String, Object?> request) {
     bulkRequests.add(<String, Object?>{'name': name, 'request': request});
@@ -707,6 +755,9 @@ class FakeFacade implements Facade, MediaAccess {
         final request = arg as Map<String, Object?>;
         final order = request['order'];
         sortRequests.add(order is Map<String, Object?> ? order : null);
+        final scopeArg = request['scope'];
+        scopeRequests.add(scopeArg is Map
+            ? Map<String, Object?>.from(scopeArg) : null);
         final offset = request['offset'] as int;
         final index = offset ~/ kPageLimit;
         final rows = index < pages.length
@@ -749,6 +800,10 @@ class FakeFacade implements Facade, MediaAccess {
           if (!syncUnread) 'runs': runRows,
           if (!syncUnread) 'sync': _syncSnapshot(),
           if (!syncUnread) 'schedule': scheduleState ?? kIdleSchedule,
+          // Дерево библиотеки (W6): тот же снимок repo.tree, что отдаёт
+          // app/api/core.py; папки - живой список (collection_* его правят).
+          if (!treeUnread && tree != null)
+            'tree': <String, Object?>{...tree!, 'collections': _collections},
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
@@ -1582,7 +1637,75 @@ class FakeFacade implements Facade, MediaAccess {
         if (collectionsRefusal != null) {
           return <String, Object?>{'error': collectionsRefusal!};
         }
-        return <String, Object?>{'ok': true, 'collections': collections};
+        return <String, Object?>{'ok': true, 'collections': _collections};
+      case 'collection_create': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        collectionRequests.add(
+            <String, Object?>{'name': name, 'request': request});
+        if (collectionRefusal != null) {
+          return <String, Object?>{'error': collectionRefusal!};
+        }
+        final String title = '${request['name'] ?? ''}'.trim();
+        if (title.isEmpty) {
+          return <String, Object?>{'error': 'коллекции нужно имя'};
+        }
+        if (_collections.any((Map<String, Object?> c) => c['name'] == title)) {
+          return <String, Object?>{'error': 'коллекция «$title» уже есть'};
+        }
+        final int id = _nextCollectionId();
+        _collections.add(collection('$id', title, total: 0));
+        return <String, Object?>{'ok': true, 'id': id};
+      }
+      case 'collection_rename': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        collectionRequests.add(
+            <String, Object?>{'name': name, 'request': request});
+        if (collectionRefusal != null) {
+          return <String, Object?>{'error': collectionRefusal!};
+        }
+        final int id =
+            request['id'] is num ? (request['id'] as num).toInt() : 0;
+        final String title = '${request['name'] ?? ''}'.trim();
+        if (title.isEmpty) {
+          return <String, Object?>{'error': 'коллекции нужно имя'};
+        }
+        final Map<String, Object?>? row = _collectionById(id);
+        if (row == null) return <String, Object?>{'error': 'Коллекция не найдена'};
+        row['name'] = title;
+        return <String, Object?>{'ok': true};
+      }
+      case 'collection_delete': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        collectionRequests.add(
+            <String, Object?>{'name': name, 'request': request});
+        if (collectionRefusal != null) {
+          return <String, Object?>{'error': collectionRefusal!};
+        }
+        final int id =
+            request['id'] is num ? (request['id'] as num).toInt() : 0;
+        _collections.removeWhere(
+            (Map<String, Object?> c) => (c['id'] as num?)?.toInt() == id);
+        return <String, Object?>{'ok': true};
+      }
+      case 'collection_edit': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        collectionRequests.add(
+            <String, Object?>{'name': name, 'request': request});
+        if (collectionRefusal != null) {
+          return <String, Object?>{'error': collectionRefusal!};
+        }
+        final int id =
+            request['id'] is num ? (request['id'] as num).toInt() : 0;
+        final Map<String, Object?>? row = _collectionById(id);
+        if (row == null) return <String, Object?>{'error': 'Коллекция не найдена'};
+        final int added = (request['add'] as List? ?? const <Object?>[]).length;
+        final int removed =
+            (request['remove'] as List? ?? const <Object?>[]).length;
+        row['total'] = ((row['total'] as num?)?.toInt() ?? 0) + added - removed;
+        return <String, Object?>{
+          'ok': true, 'added': added, 'removed': removed,
+        };
+      }
       case 'save_fields':
         // Ответ тот же, что app/gui.py:3169-3213: {"ok","updated"}.
         final request = arg as Map<String, Object?>;
@@ -1647,7 +1770,7 @@ class FakeFacade implements Facade, MediaAccess {
         final cid = request['collection_id'] is num
             ? (request['collection_id'] as num).toInt() : 0;
         if (cid == 0) return <String, Object?>{'error': 'Не указана коллекция'};
-        if (!collections.any((c) => (c['id'] as num).toInt() == cid)) {
+        if (!_collections.any((c) => (c['id'] as num).toInt() == cid)) {
           return <String, Object?>{'error': 'Коллекция не найдена'};
         }
         final count = _groupSize(request);

@@ -121,8 +121,8 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "storages_card.dart", "ffmpeg_card.dart",
                     "account_card.dart", "refresh_card.dart", "peers_card.dart",
                     "sas_panel.dart", "queue_view.dart", "sync_view.dart",
-                    "first_run.dart", "native.dart",
-                    "media_access.dart", "player_screen.dart")
+                    "first_run.dart", "native.dart", "media_access.dart",
+                    "player_screen.dart", "library_tree.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -3574,6 +3574,376 @@ def first_run_problems(first_run_text: str | None = None,
     return problems
 
 
+# -- дерево библиотеки и панель папки (W6) -------------------------------------
+
+TREE_FILE = LIB / "library_tree.dart"
+LIBRARY_API = ROOT / "app" / "api" / "library.py"
+CORE_API = ROOT / "app" / "api" / "core.py"
+
+# Тексты канона дерева и панели папки: renderTree/updateCollectionBar/
+# bindCollections (ui_src/app.js:2805-2984).
+TREE_JS_TEXTS = {
+    "kTreePoolLabel": "Пул",
+    "kTreeChannelsLabel": "Каналы",
+    "kTreePlaylistsLabel": "Плейлисты",
+    "kTreeCollectionsLabel": "Коллекции",
+    "kTreeNoChannels": "нет каналов",
+    "kTreeNoPlaylists": "нет плейлистов",
+    "kTreeNoCollections": "нет коллекций",
+    "kTreeUnnamed": "Без названия",
+    "kTreePoolIcon": "📥",
+    "kTreeChannelIcon": "▶",
+    "kTreePlaylistIcon": "☰",
+    "kTreeCollectionIcon": "📁",
+    "kCollectionTitlePrefix": "Папка «",
+    "kCollectionTitleSuffix": "» · ",
+    "kCollectionCreateTip": "Новая папка (можно из видео разных площадок)",
+    "kCollectionCreatePrompt": "Имя новой коллекции:",
+    "kCollectionRenamePrompt": "Новое имя папки:",
+    "kCollectionAddedPrefix": "Добавлено в папку: ",
+    "kCollectionRemovedPrefix": "Убрано из папки: ",
+    "kCollectionDeleteCancelled": "Удаление папки отменено",
+    "kCollectionNoSelection": "Сначала выделите строки",
+}
+
+# Строки разметки панели: ui_src/index.html (sel-bar 180-201, col-bar 204-216).
+TREE_HTML_TEXTS = {
+    "kCollectionRenameLabel": "Переименовать…",
+    "kCollectionDeleteLabel": "Удалить папку",
+    "kCollectionRemoveLabel": "Убрать из папки",
+}
+
+# Фрагменты разрушительного диалога удаления папки (канон legalDialog,
+# app.js:2969-2975): имя и N вставляются между фрагментами.
+TREE_DELETE_FRAGMENTS = {
+    "kCollectionDeleteTitlePrefix": "Удалить папку «",
+    "kCollectionDeleteTitleSuffix": "»?",
+    "kCollectionDeleteBodyHead": "Убираются только связи папки (",
+    "kCollectionDeleteBodyTail":
+        "): строки видео и файлы на диске НЕ трогаются. Папку можно создать "
+        "снова - «В коллекцию…»\nили «Операции…» вернут связи выбранным строкам.",
+    "kCollectionDeleteCheck":
+        "Подтверждаю: убрать папку (строки и файлы остаются)",
+}
+
+# Клиентские подписи, у которых нет строки канона (названы, а не молча):
+# группа медиатек не рисуется браузером этой ревизии (сервер её отдаёт,
+# app/repo.py:1211-1217), у «+» нет текста (только title), диалоги имени и
+# сводки - форма клиента, непрочитанный счётчик - честная подпись §8.
+TREE_CLIENT_ONLY = {
+    "kTreeLibrariesLabel", "kTreeNoLibraries", "kTreeLibraryIcon",
+    "kCollectionCountPending", "kCollectionAddSelected",
+    "kCollectionCreateAccept", "kCollectionRenameAccept",
+    "kCollectionCreatedPrefix", "kCollectionRenamedPrefix",
+    "kCollectionDeleted", "kCollectionBarNote",
+}
+
+
+def _py_block(src: str, name: str) -> str:
+    """Тело python-функции/метода по имени (до следующего def любого отступа)."""
+    start = src.find(f"def {name}(")
+    if start < 0:
+        raise AssertionError(f"в источнике нет функции {name} - сверка потеряла "
+                             "источник")
+    match = re.search(r"\n\s*(?:async )?def ", src[start + 1:])
+    end = start + 1 + match.start() if match else len(src)
+    return src[start:end]
+
+
+def repo_scope_types() -> list[str]:
+    """Типы областей, которые принимает repo.list_videos: pool (дефолт) + ветки."""
+    block = _py_block(REPO.read_text(encoding="utf-8"), "list_videos")
+    if 'scope = scope or {"type": "pool"}' not in block:
+        raise AssertionError("repo.list_videos не держит дефолт пула - сверка "
+                             "областей потеряла источник")
+    types = re.findall(r'scope\.get\("type"\) == "([a-z]+)"', block)
+    if not types:
+        raise AssertionError("в repo.list_videos нет веток scope - сверка "
+                             "областей потеряла источник")
+    # Вторая ветка collection в функции - порядок строк папки (position),
+    # не новый тип области: порядок первого появления сохранён.
+    return ["pool"] + list(dict.fromkeys(types))
+
+
+def repo_tree_keys() -> list[str]:
+    """Ключи снимка repo.tree (return {...} дерева)."""
+    block = _py_block(REPO.read_text(encoding="utf-8"), "tree")
+    ret = re.search(r"return \{([\s\S]*?)\}", block)
+    if not ret:
+        raise AssertionError("repo.tree не возвращает словарь - сверка дерева "
+                             "потеряла источник")
+    keys = re.findall(r'"([a-z_]+)":', ret.group(1))
+    if not keys:
+        raise AssertionError("return repo.tree разобрался без ключей")
+    return keys
+
+
+def _dart_map_after(body: str, target: str) -> set[str]:
+    """Ключи литерального map, переданного сразу после имени цели."""
+    index = body.find(f"'{target}'")
+    if index < 0:
+        return set()
+    start = body.find("{", index)
+    if start < 0:
+        return set()
+    depth = 0
+    for position in range(start, len(body)):
+        char = body[position]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return set(re.findall(r"'([a-z_]+)':", body[start:position + 1]))
+    return set()
+
+
+# Цели панели папки и методы экрана, которые их проводят.
+TREE_TARGET_BODIES = {
+    "collection_create": "_createCollection",
+    "collection_rename": "_renameCollection",
+    "collection_delete": "_deleteCollection",
+    "collection_edit": "_editCollection",
+}
+
+
+def tree_problems(tree_text: str | None = None,
+                  view_text: str | None = None) -> list[str]:
+    """Дерево библиотеки и панель папки (W6) сверены с каноном и бэкендом.
+
+    Области дерева - ровно те типы, что принимает repo.list_videos; ключи
+    снимка и поля узлов - из repo.tree/collection_list/libraries_list (поле,
+    которого сервер не отдаёт, названо выдуманным); тексты - строки
+    ui_src/app.js и index.html; четыре цели папки - методы app/api/library.py
+    под правом SCOPE_OF (sources), право подписано до запроса; формы тел -
+    ключи request.get(...) сервера; непрочитанное дерево названо и не
+    притворяется пустыми группами (§8); выбор области уходит в scope
+    list_videos.
+    """
+    if tree_text is None:
+        if not TREE_FILE.is_file():
+            return ["library_tree.dart не построен: дерево областей и панель "
+                    "папки (W6) отсутствуют - выбор области не меняет список"]
+        tree_text = TREE_FILE.read_text(encoding="utf-8")
+    view = (view_text if view_text is not None
+            else (LIB / "library_view.dart").read_text(encoding="utf-8"))
+    js_text = JS.read_text(encoding="utf-8")
+    html = HTML.read_text(encoding="utf-8")
+    flat = js_flat(js_text)
+    flat_html = re.sub(r"\s+", " ", html)
+    repo_src = REPO.read_text(encoding="utf-8")
+    problems: list[str] = []
+
+    # Тексты: каждая константа повторяет строку канона.
+    for name, needle in TREE_JS_TEXTS.items():
+        if needle not in flat:
+            problems.append(f"ui_src/app.js не содержит текст {needle!r} "
+                            f"(константа {name}) - сверка дерева потеряла "
+                            "источник канона")
+            continue
+        if dart_text_constant(tree_text, name, "library_tree.dart") != needle:
+            problems.append(f"library_tree.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют дерево разными словами")
+    for name, needle in TREE_HTML_TEXTS.items():
+        if needle not in flat_html:
+            problems.append(f"ui_src/index.html не содержит текст {needle!r} "
+                            f"(константа {name}) - сверка панели папки потеряла "
+                            "источник")
+            continue
+        if dart_text_constant(tree_text, name, "library_tree.dart") != needle:
+            problems.append(f"library_tree.dart: {name} != канон index.html "
+                            f"({needle!r}) - панель папки названа другими словами")
+    for name, needle in TREE_DELETE_FRAGMENTS.items():
+        if needle not in flat:
+            problems.append(f"ui_src/app.js не содержит фрагмент {needle!r} "
+                            f"(константа {name}) - сверка удаления папки потеряла "
+                            "источник")
+            continue
+        if dart_text_constant(tree_text, name, "library_tree.dart") != needle:
+            problems.append(f"library_tree.dart: {name} != канон ({needle!r}) - "
+                            "диалог удаления папки назван другими словами")
+
+    # Области: те же типы, что принимает сервер.
+    expected_types = repo_scope_types()
+    got_types = dart_string_list(tree_text, "kScopeTypes", "library_tree.dart")
+    if got_types != expected_types:
+        problems.append(f"области Flutter {got_types} != сервер {expected_types} "
+                        "(app/repo.py: list_videos scope) - узел дерева открыл бы "
+                        "область, которой сервер не знает, или потерял область канона")
+
+    # Ключи снимка дерева: repo.tree отдаёт их все, клиент обязан их читать.
+    expected_keys = repo_tree_keys()
+    got_keys = dart_string_list(tree_text, "kTreeKeys", "library_tree.dart")
+    if sorted(got_keys) != sorted(expected_keys):
+        problems.append(f"ключи дерева Flutter {got_keys} != repo.tree "
+                        f"{expected_keys} - группа канона потеряна или выдумана")
+    for key in expected_keys:
+        if f"'{key}'" not in tree_text:
+            problems.append(f"library_tree.dart не читает узел tree.{key} - "
+                            "группа канона потеряна")
+    core_src = CORE_API.read_text(encoding="utf-8")
+    if '"tree": repo.tree(conn' not in core_src:
+        problems.append("app/api/core.py не отдаёт tree в poll - сверка дерева "
+                        "потеряла источник снимка")
+    if dart_text_constant(tree_text, "kTreeKey", "library_tree.dart") != "tree":
+        problems.append("library_tree.dart: kTreeKey != 'tree' - дерево читается "
+                        "не из снимка poll")
+
+    # Поля узлов - только те, что отдаёт бэкенд.
+    sources = {
+        "tree": _py_block(repo_src, "tree"),
+        "collection": _py_block(repo_src, "collection_list"),
+        "library": _py_block(repo_src, "libraries_list"),
+    }
+    node_source = {"pool": "tree", "ch": "tree", "pl": "tree",
+                   "lib": "tree", "c": "collection",
+                   "item": "collection", "node": "collection"}
+    for variable, key in re.findall(
+            r"\b(pool|ch|pl|lib|c|item|node)\??\['([a-z_]+)'\]", tree_text):
+        source_name = node_source[variable]
+        if not re.search(rf"\b{key}\b", sources[source_name]):
+            problems.append(f"library_tree.dart читает {variable}['{key}'], "
+                            f"которого нет в {source_name} - поле узла выдумано "
+                            "клиентом")
+
+    # Цели папки: методы сервера, их ключи запроса и право SCOPE_OF.
+    api_src = LIBRARY_API.read_text(encoding="utf-8")
+    server_keys: dict[str, set[str]] = {}
+    for target in TREE_TARGET_BODIES:
+        block = _py_block(api_src, target)
+        server_keys[target] = set(re.findall(
+            r'request\.get\("([a-z_]+)"\)', block))
+        if not server_keys[target]:
+            problems.append(f"app/api/library.py: {target} не читает "
+                            "request.get(...) - сверка формы тела потеряла источник")
+    dart_targets = dart_string_list(tree_text, "kCollectionTargets",
+                                    "library_tree.dart")
+    if sorted(dart_targets) != sorted(server_keys):
+        problems.append(f"цели папки Flutter {dart_targets} != методы "
+                        f"app/api/library.py {sorted(server_keys)} - кнопка без "
+                        "цели или цель без кнопки")
+    scope_const = dart_text_constant(tree_text, "kCollectionScope",
+                                     "library_tree.dart")
+    for target in dart_targets:
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - панель "
+                            "папки шлёт цель, которой нет на сервере")
+            continue
+        if required != scope_const:
+            problems.append(f"цель {target}: право панели {scope_const!r} != "
+                            f"SCOPE_OF {required!r} - вызов ушёл бы без "
+                            "подписанного права")
+
+    # Подпись права до запроса и проводка целей на экране.
+    sign_body = _dart_body(view, "_signedForCollection", "library_view.dart")
+    if "access.has(kCollectionScope)" not in sign_body:
+        problems.append("library_view.dart: право папки не подписано до запроса "
+                        "(нет access.has(kCollectionScope)) - §4")
+    call_body = _dart_body(view, "_collectionCall", "library_view.dart")
+    if "bulkCall" not in call_body or "kCollectionScope" not in call_body:
+        problems.append("library_view.dart: вызов папки не идёт через bulkCall с "
+                        "правом sources - гейт права обойдён")
+    for target, body_name in TREE_TARGET_BODIES.items():
+        body = _dart_body(view, body_name, "library_view.dart")
+        if "_signedForCollection()" not in body:
+            problems.append(f"library_view.dart: {body_name} не подписывает право "
+                            "папки до запроса - цель ушла бы серверу молча (§4)")
+        if f"'{target}'" not in body:
+            problems.append(f"library_view.dart: {body_name} не проводит "
+                            f"{target} - кнопка ничего не сделала бы")
+        if target == "collection_edit":
+            got = set(re.findall(r"'(add|remove)'", body))
+            if "'id': id" in body:
+                got.add("id")
+        else:
+            got = _dart_map_after(body, target)
+        expected = server_keys.get(target, set())
+        missing = sorted(expected - got)
+        extra = sorted(got - expected)
+        if missing:
+            problems.append(f"library_view.dart: {target} не шлёт ключи "
+                            f"{missing} (app/api/library.py) - сервер не понял "
+                            "бы запрос")
+        if extra:
+            problems.append(f"library_view.dart: {target} шлёт ключи {extra}, "
+                            "которых нет в app/api/library.py - поле выдумано "
+                            "клиентом")
+
+    # Scope области уходит в КАЖДЫЙ запрос списка.
+    for body_name in ("_loadFirst", "_loadMore", "_reloadLoadedPages"):
+        if "'scope': _scope" not in _dart_body(view, body_name,
+                                              "library_view.dart"):
+            problems.append(f"library_view.dart: {body_name} не шлёт scope - "
+                            "выбор области в дереве не влиял бы на список")
+
+    # Встройка дерева и чтение poll.tree.
+    if "import 'library_tree.dart'" not in view:
+        problems.append("library_view.dart не импортирует library_tree.dart - "
+                        "дерево не встроено")
+    if "LibraryTree(" not in view:
+        problems.append("library_view.dart не строит LibraryTree - области "
+                        "библиотеки не видны")
+    if "CollectionBar(" not in view:
+        problems.append("library_view.dart не строит CollectionBar - операции "
+                        "папки не видны")
+    if "kTreeKey" not in _dart_body(view, "_pollJournal", "library_view.dart"):
+        problems.append("library_view.dart: poll не читает дерево (kTreeKey) - "
+                        "снимок poll.tree потерян")
+    if "_openScope(" not in _dart_body(view, "_selectScope", "library_view.dart"):
+        problems.append("library_view.dart: выбор области не открывает её - "
+                        "узел дерева менял бы только подсветку")
+    if "_loadFirst()" not in _dart_body(view, "_openScope", "library_view.dart"):
+        problems.append("library_view.dart: открытие области не перечитывает "
+                        "список - строки прежней области остались бы под новым фильтром")
+
+    # Непрочитанное названо и не притворяется пустым.
+    unread = dart_text_constant(tree_text, "kTreeUnread", "library_tree.dart")
+    if "tree" not in unread:
+        problems.append("library_tree.dart: текст непрочитанного дерева не "
+                        "называет poll поле tree - пустота выглядела бы ответом")
+    for name in ("kTreeNoChannels", "kTreeNoPlaylists", "kTreeNoCollections"):
+        empty = dart_text_constant(tree_text, name, "library_tree.dart")
+        if empty in unread:
+            problems.append(f"library_tree.dart: непрочитанное дерево обещает "
+                            f"{empty!r} - молчание прочиталось бы пустым списком (§8)")
+    if "kTreeUnread" not in _dart_body(tree_text, "build", "library_tree.dart"):
+        problems.append("library_tree.dart: ветка непрочитанного дерева не "
+                        "названа в build - пустые группы выглядели бы ответом")
+    field_unread = dart_text_constant(tree_text, "kTreeFieldUnreadPrefix",
+                                      "library_tree.dart")
+    if "tree" not in field_unread:
+        problems.append("library_tree.dart: непрочитанное поле группы не "
+                        "называет poll tree")
+    pending = dart_text_constant(tree_text, "kCollectionCountPending",
+                                 "library_tree.dart")
+    if "не прочитан" not in pending:
+        problems.append("library_tree.dart: непрочитанный счётчик папки не "
+                        "назван - ноль выглядел бы пустой папкой (§8)")
+    title_body = _dart_body(view, "_collectionTitle", "library_view.dart")
+    for needle in ("kCollectionTitlePrefix", "kCollectionCountPending",
+                   "pluralRows"):
+        if needle not in title_body:
+            problems.append(f"library_view.dart: заголовок папки не читает "
+                            f"{needle} - канон updateCollectionBar потерян")
+    if f'aria-label="{dart_text_constant(tree_text, "kTreeAria", "library_tree.dart")}"' not in html:
+        problems.append("library_tree.dart: kTreeAria != aria-label дерева "
+                        "(index.html:91)")
+
+    # Константы без пары в таблицах сверки - выдуманный текст (§8).
+    declared = re.findall(r"const String (\w+) =\s*r?'[^']*", tree_text)
+    known = (set(TREE_JS_TEXTS) | set(TREE_HTML_TEXTS)
+             | set(TREE_DELETE_FRAGMENTS) | TREE_CLIENT_ONLY
+             | {"kTreeUnread", "kTreeFieldUnreadPrefix", "kTreeAria",
+                "kTreeKey", "kCollectionScope"})
+    orphan = sorted(set(declared) - known)
+    if orphan:
+        problems.append(f"library_tree.dart: константы {orphan} не имеют пары в "
+                        "таблицах сверки (канон app.js/index.html или названные "
+                        "клиентские) - клиент выдумал текст состояния (§8)")
+    return problems
+
+
 # -- нативные цели окна (W6): путь журнала и запрет HTTP ------------------------
 
 NATIVE_FILE = LIB / "native.dart"
@@ -5720,6 +6090,7 @@ def problems() -> list[str]:
     out += queue_problems()
     out += sync_problems()
     out += first_run_problems()
+    out += tree_problems()
     out += native_problems()
     out += peers_problems()
     out += sas_problems()
@@ -5831,7 +6202,12 @@ def main(argv: list[str]) -> int:
           "расписания сверены с app/api/queue_sync.py, app/repo.py и "
           "app/schedule.py, непрочитанное названо; первый запуск (W6): диалог "
           "AUP и оверлей хранилища сверены с app.js/index.html, legal_accept "
-          "под queue, storage_add под sources; локализация: ARB ru "
+          "под queue, storage_add под sources; дерево библиотеки и панель папки "
+          f"(W6): областей {len(repo_scope_types())} сверено со scope list_videos, "
+          f"ключей снимка {len(repo_tree_keys())} - с repo.tree, целей папки "
+          f"{len(TREE_TARGET_BODIES)} под право "
+          f"{dart_text_constant(TREE_FILE.read_text(encoding='utf-8'), 'kCollectionScope', 'library_tree.dart')}, "
+          "непрочитанное дерево названо (не пустые группы); локализация: ARB ru "
           f"{len(arb_messages(arb_data(L10N_RU)))} / en "
           f"{len(arb_messages(arb_data(L10N_EN)))} ресурсов сверены со словарём "
           "app/i18n.py (геттеры gen_l10n, исходные ключи - в "

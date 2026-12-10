@@ -213,6 +213,21 @@ class MediaCase(GuiCase):
         self.assertEqual(headers.get("Content-Type"), "audio/mpeg")
         self.assertEqual(len(body), len(data))
 
+    def test_media_image_serves_bytes_with_image_mime(self):
+        """Фото-строка хранит файл ролью kind='video' - /media отдаёт его как image."""
+        vid = self.video("media-img", "фото")
+        file_id = self.file(vid, "photo.jpg", PNG, "video")
+        status, headers, body = self.get(f"/media/{file_id}", token=self.viewer.value)
+        self.assertEqual(status, 200, body[:80])
+        self.assertEqual(headers.get("Content-Type"), "image/jpeg")
+        self.assertEqual(body, PNG, "байты изображения урезаны/подменены")
+        # Range по изображению работает тем же путём, что и по видео.
+        status, headers, body = self.get(
+            f"/media/{file_id}", token=self.viewer.value,
+            headers={"Range": "bytes=0-9"})
+        self.assertEqual(status, 206)
+        self.assertEqual(body, PNG[:10])
+
     def test_media_range_partial(self):
         vid = self.video("media-3", "дорожка")
         data = bytes(range(256)) * 64
@@ -588,6 +603,14 @@ class TestMediaHelpers(unittest.TestCase):
                          "video/webm")
         self.assertEqual(serve_media.mime_for("a.opus", serve_media.MEDIA_MIME, "?"),
                          "audio/opus")
+        # Изображения - тоже байты дорожки (фото-строка хранит файл как video).
+        for ext, mime in ((".jpg", "image/jpeg"), (".jpeg", "image/jpeg"),
+                          (".png", "image/png"), (".webp", "image/webp"),
+                          (".avif", "image/avif"), (".gif", "image/gif"),
+                          (".bmp", "image/bmp")):
+            self.assertEqual(
+                serve_media.mime_for("photo" + ext, serve_media.MEDIA_MIME, "?"),
+                mime, f"{ext} должен отдаваться своим image-типом")
         self.assertEqual(serve_media.mime_for("a.xyz", serve_media.MEDIA_MIME, "?"), "?",
                          "неизвестный тип отдаётся как есть - плеер сам скажет")
 

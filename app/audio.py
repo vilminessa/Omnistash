@@ -35,6 +35,11 @@ from .util import now_iso, to_int, to_text
 # чем был (никаких правок существующих строк скана).
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".flac", ".wav"}
 
+# Изображения (фото): строка получает media_kind='image'. Тоже отдельный
+# набор - видео-список скана не меняется; пиксели здесь никто не читает,
+# классификация только по расширению.
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif", ".bmp"}
+
 # Обложку из тега не тащим больше этого размера (и в кэш, и в data-UI окна).
 COVER_MAX_BYTES = 1 * 1024 * 1024
 
@@ -56,9 +61,22 @@ def is_audio(path: str | Path) -> bool:
     return Path(str(path)).suffix.lower() in AUDIO_EXT
 
 
+def is_image(path: str | Path) -> bool:
+    """Изображение по расширению (без чтения пикселей)."""
+    return Path(str(path)).suffix.lower() in IMAGE_EXT
+
+
 def media_kind_of(path: str | Path) -> str | None:
-    """'audio' для аудио-контейнера, None для прочего (не гадаем)."""
-    return "audio" if is_audio(path) else None
+    """Тип медиастроки по расширению: 'audio', 'image' или None.
+
+    None - «не медиа» или «не гадаем»: решает вызывающий (скан пропускает
+    такой файл, пока его не назовут явно).
+    """
+    if is_audio(path):
+        return "audio"
+    if is_image(path):
+        return "image"
+    return None
 
 
 def _probe_candidates() -> list[Path]:

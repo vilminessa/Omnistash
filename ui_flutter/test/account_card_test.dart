@@ -283,6 +283,10 @@ void main() {
     await tapInDialog(tester, kOAuthStartButton);
     expect(find.textContaining('Вход уже идёт'), findsOneWidget,
         reason: 'busy отказ показан молча: вторая цель выглядела бы запущенной');
+    // Оверлей busy закрывается до новой карточки: иначе следующий openOverlay
+    // жал бы на модальный барьер (кнопка перекрыта), а «Не задано client_id»
+    // проверялся бы в старом диалоге, пережившем pumpWidget.
+    await tapInDialog(tester, kAccountClose);
     final unconfigured = FakeFacade(scopes: kAccountsScopes,
         accountState: kAccEmpty, oauthConfigured: false);
     await pumpCard(tester, unconfigured);
@@ -316,7 +320,12 @@ void main() {
     final facade = FakeFacade(scopes: kAccountsScopes, accountState: kAccOne);
     await pumpCard(tester, facade);
     await openOverlay(tester);
-    await tester.tap(find.byKey(const ValueKey<String>('cookies-text')));
+    final cookies = find.byKey(const ValueKey<String>('cookies-text'));
+    // Поле выше видимой части прокрутки диалога: без прокрутки его центр
+    // накрыт рядом действий, и тап попадал бы в кнопку «Состояние входа»,
+    // а тест проверял бы не то. ensureVisible делает цель настоящей.
+    await tester.ensureVisible(cookies);
+    await tester.tap(cookies);
     await tester.pump();
     expect(facade.calls, isNot(contains('account_login_start')),
         reason: 'окно входа вернулось бы как цель (app/http/scopes.py: NATIVE reserved)');
