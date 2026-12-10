@@ -204,7 +204,7 @@ void main() {
     expect(facade.videoRequests, <Object?>[0],
         reason: 'карточка не прочитана через get_video с id строки');
 
-    await tester.tap(find.byType(IconButton));
+    await tester.tap(find.byTooltip('Закрыть'));
     await pumpFrames(tester);
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'выход карточки не закрыл диалог');
@@ -252,7 +252,7 @@ void main() {
     expect(rowFlags.isSelected.toBoolOrNull(), false,
         reason: 'Enter не должен менять выбор строки');
 
-    await tester.tap(find.byType(IconButton));
+    await tester.tap(find.byTooltip('Закрыть'));
     await pumpFrames(tester);
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'карточка не закрылась выходом');

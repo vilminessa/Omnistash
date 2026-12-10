@@ -696,6 +696,13 @@ class FakeFacade implements Facade, MediaAccess {
   String adultOk = '';
   bool adultShown = false;
   String? adultRefusal;
+
+  /// Mesh-запрос строки (W6): снимок poll->mesh (running/video_id/summary)
+  /// и проводка целей запроса/остановки/отзыва; отказ каждой - текстом
+  /// в поле error, как у канона фасада.
+  Map<String, Object?>? meshState;
+  final List<Map<String, Object?>> meshRequests = <Map<String, Object?>>[];
+  String? meshRefusal;
   final List<Map<String, Object?>> _devices;
   /// Проводка целей панели: имя + тело (nick_search: query; nick_probe:
   /// addr/pubkey; trust_op: op/pubkey/label; device_doctor: pubkey).
@@ -1046,6 +1053,9 @@ class FakeFacade implements Facade, MediaAccess {
           if (repackState != null) 'repack': repackState,
           if (migrateState != null) 'migrate': migrateState,
           if (verifyState != null) 'verify': verifyState,
+          // Mesh-запрос строки: карточка читает состояние из poll (канон
+          // state.mesh) - отсутствие поля оставляет прежнее прочитанное.
+          if (meshState != null) 'mesh': meshState,
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
@@ -2554,6 +2564,37 @@ class FakeFacade implements Facade, MediaAccess {
             'reason': thumbReason ?? 'обложка не скачана'};
         }
         return <String, Object?>{'ok': true, 'data': uri};
+      case 'mesh_fetch_video': {
+        // app/api/peers.py:332-377: запрос файлу; ответ ok/title или error.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        meshRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (meshRefusal != null) return <String, Object?>{'error': meshRefusal!};
+        meshState = <String, Object?>{
+          'running': true, 'video_id': request['id'], 'summary': null,
+          'error': null,
+        };
+        return <String, Object?>{'ok': true, 'title': 'Клип 7'};
+      }
+      case 'mesh_fetch_stop': {
+        // app/api/peers.py:379-386: ok:false, если запрос уже не идёт.
+        meshRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (meshRefusal != null) return <String, Object?>{'error': meshRefusal!};
+        final bool running = meshState?['running'] == true;
+        if (running) {
+          meshState = <String, Object?>{
+            ...?meshState, 'running': false, 'summary': 'Готово: 1 файл',
+          };
+        }
+        return <String, Object?>{'ok': running};
+      }
+      case 'mesh_reject': {
+        // app/api/peers.py:388+: отзыв негодной копии; removed - удалился ли
+        // файл (false - хеш в стоп-листе, файл не удалён).
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        meshRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (meshRefusal != null) return <String, Object?>{'error': meshRefusal!};
+        return <String, Object?>{'ok': true, 'removed': true};
+      }
       default:
         return <String, Object?>{'error': 'цель не подменена в тесте: $name'};
     }

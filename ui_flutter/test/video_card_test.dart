@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
+import 'package:omnistash_ui/dialog_trap.dart';
 import 'package:omnistash_ui/first_run.dart' show kWizardLater;
 import 'package:omnistash_ui/library_view.dart';
 import 'package:omnistash_ui/player_screen.dart';
@@ -35,6 +36,15 @@ Future<void> _pump(WidgetTester tester) async {
 /// полей карточки ведётся внутри диалога, а не по всему дереву.
 Finder _card(Finder finder) =>
     find.descendant(of: find.byType(VideoCardDialog), matching: finder);
+
+/// Тап по контролу карточки: тело диалога прокручивается, и нижние цели
+/// (пометки, mesh) сначала показываются - иначе hit-test уходит мимо.
+Future<void> _tapCard(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await tester.pump();
+}
 
 /// Карточка скачанного видео с локальным файлом, плейлистом и пропадающим
 /// файлом обложки - форма `repo.video_detail`.
@@ -586,14 +596,14 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('карточка одна за раз: закрытая открывает новую, не стек',
-      (tester) async {
-    // Guard повторного открытия (`_cardOpen`) в тексте карточки назван
-    // «карточка уже открыта». Его путь с барьером в этом SDK не симулируется:
-    // flutter_test не имеет API семантических действий (нет performSemanticsAction
-    // - найдено чтением packages/flutter_test), а pointer-барьер гасит список,
-    // поэтому тест сверяет инвариант: диалог ровно один и после закрытия
-    // открывается следующий, а не два поверх.
+  testWidgets('список под барьером не открывает вторую карточку', (tester) async {
+    // Стек диалогов построен (карточка - маршрут, подтверждения ложатся
+    // поверх), но список под модальным барьером не нажимается: через список
+    // открывается ровно одна карточка, а после её закрытия - следующая.
+    // flutter_test не имеет API семантических действий (нет
+    // performSemanticsAction - найдено чтением packages/flutter_test), поэтому
+    // тест сверяет инвариант: диалог ровно один и после закрытия открывается
+    // следующий, а не два поверх.
     final facade = FakeFacade(
       total: 2,
       video: downloadedVideo(),
@@ -659,4 +669,240 @@ void main() {
     expect(_card(find.text('Открыть на площадке')), findsNothing,
         reason: 'кнопка обещает открыть адрес, которого нет');
     await _closeCard(tester);
- 
+  });
+
+  // -- остатки W6: обложка, пометки, raw_json, mesh, очередь ------------------
+
+  /// PNG 1x1 в форме data-URI бэкенда (`app/gui.py: _thumb_data_uri`).
+  const String thumbPngUri =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1Pe'
+      'AAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+
+  /// Файл mesh-копии: провенанс в format_json (app/mesh/verify.py: поле
+  /// source=mesh, level/consensus/peer_synced_at/peer_offenses).
+  Map<String, Object?> meshFile(String path, {bool missing = false}) =>
+      videoFile(path, missing: missing, formatJson: jsonEncode(<String, Object?>{
+        'source': 'mesh',
+        'level': 'подтверждён 2 узлами',
+        'consensus': 2,
+        'peer_synced_at': '2026-12-01T10:00:00',
+        'peer_offenses': 1,
+      }));
+
+  testWidgets('обложка карточки: get_thumb под read, картинка или причина',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: downloadedVideo(),
+      thumbUris: <String, String>{'7': thumbPngUri},
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    expect(facade.calls, contains('get_thumb'),
+        reason: 'обложка не запрошена у сервера (канон loadThumb)');
+    expect(_card(find.byType(Image)), findsOneWidget,
+        reason: 'data-URI обложки не показан картинкой');
+    await _closeCard(tester);
+
+    final noThumb = FakeFacade(
+      total: 1,
+      video: downloadedVideo(),
+      thumbReason: 'обложка не скачана',
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, noThumb, FakeOpener());
+    expect(_card(find.text('обложка не скачана')), findsOneWidget,
+        reason: 'причина отказа сервера не названа - пустое место вместо неё');
+    await _closeCard(tester);
+  });
+
+  testWidgets('пометки: save_fields под mark только тронутыми полями',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: <String, Object?>{
+        ...videoFixture(7),
+        'user_rating': 2,
+        'user_tags': 'живое',
+        'notes': 'старая заметка',
+      },
+      scopes: <String>[...kFakeScopes, 'mark'],
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    await _tapCard(tester, _card(find.byTooltip('4')));
+    await _tapCard(tester, _card(find.byType(Checkbox)));
+    await _tapCard(tester, _card(find.text('Сохранить пометки')));
+    await _pump(tester);
+
+    final calls = facade.bulkRequests
+        .where((Map<String, Object?> call) => call['name'] == 'save_fields')
+        .toList();
+    expect(calls, hasLength(1),
+        reason: 'save_fields не отправлен ровно один раз');
+    expect(calls.single['request'], <String, Object?>{
+      'ids': <int>[7],
+      'fields': <String, Object?>{
+        'user_rating': 4,
+        'watched': true,
+        'user_tags': 'живое',
+        'notes': 'старая заметка',
+      },
+    }, reason: 'проводка пометок не та, что detailFields канона');
+    expect(_card(find.text('Пометки сохранены')), findsOneWidget);
+    await _closeCard(tester);
+  });
+
+  testWidgets('пометки без права mark: отказ назван, цель не отправлена',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: <String, Object?>{
+        ...videoFixture(7),
+        'user_rating': 3,
+      },
+      scopes: <String>['read'],
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    await _tapCard(tester, _card(find.byTooltip('2')));
+    await _tapCard(tester, _card(find.text('Сохранить пометки')));
+    await _pump(tester);
+    expect(
+        facade.bulkRequests.where(
+            (Map<String, Object?> call) => call['name'] == 'save_fields'),
+        isEmpty,
+        reason: 'save_fields отправлен без права mark: сервер ответил бы 403');
+    expect(_card(find.textContaining(kScopeDeniedText)), findsOneWidget,
+        reason: 'отказ по праву не назван текстом i18n');
+    await _closeCard(tester);
+  });
+
+  testWidgets('raw_json: разобранные метаданные показаны, пустой назван',
+      (tester) async {
+    final filled = FakeFacade(
+      total: 1,
+      video: <String, Object?>{
+        ...videoFixture(7),
+        'raw': <String, Object?>{'title': 'Клип 7', 'id': 'abc'},
+      },
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, filled, FakeOpener());
+    expect(_card(find.textContaining('"title": "Клип 7"')), findsOneWidget,
+        reason: 'разобранный raw_json не показан');
+    await _closeCard(tester);
+
+    final empty = FakeFacade(
+      total: 1,
+      video: videoFixture(7),
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, empty, FakeOpener());
+    expect(
+        _card(find.textContaining('raw_json пока пуст')),
+        findsOneWidget,
+        reason: 'пустой raw_json назван честно, а не спрятан');
+    await _closeCard(tester);
+  });
+
+  testWidgets('mesh: поле состояния из poll, запрос и остановка под mesh',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      settingsExtra: <String, Object?>{'mesh_enabled': true},
+      video: videoFixture(7, status: 'known', label: 'в индексе'),
+      storages: <Map<String, Object?>>[storage('main')],
+      scopes: <String>[...kFakeScopes, 'mesh'],
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7)],
+      ],
+    )..meshState = <String, Object?>{
+        'running': false, 'video_id': 7, 'summary': 'Готово: 1 файл',
+      };
+    await _openCard(tester, facade, FakeOpener());
+    expect(_card(find.text('Готово: 1 файл')), findsOneWidget,
+        reason: 'поле Mesh не показало сводку запроса из poll');
+
+    await _tapCard(tester, _card(find.text('Запросить у участников')));
+    await _pump(tester);
+    expect(facade.meshRequests.single,
+        <String, Object?>{'name': 'mesh_fetch_video', 'request': <String, Object?>{'id': 7}},
+        reason: 'запрос ушёл не той целью/аргументом');
+    expect(_card(find.text('Остановить запрос')), findsOneWidget,
+        reason: 'после запуска кнопка не сменилась на остановку');
+
+    await _tapCard(tester, _card(find.text('Остановить запрос')));
+    await _pump(tester);
+    expect(facade.meshRequests.last['name'], 'mesh_fetch_stop');
+    await _closeCard(tester);
+  });
+
+  testWidgets('отзыв mesh-копии: подтверждение поверх карточки, затем mesh_reject',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: videoFixture(7, files: <Map<String, Object?>>[
+        meshFile('D:\\mesh\\clip.mp4'),
+      ]),
+      scopes: <String>[...kFakeScopes, 'mesh'],
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    expect(_card(find.textContaining('подтверждён 2 узлами')), findsOneWidget,
+        reason: 'провенанс mesh не показан подписью');
+    await _tapCard(tester, _card(find.text('Файл оказался не тем?')));
+    await _pump(tester);
+    // Стек диалогов: карточка под подтверждением, а не вместо неё.
+    expect(find.byType(VideoCardDialog), findsOneWidget);
+    expect(find.byType(DialogScaffold), findsOneWidget);
+    await tester.tap(find.text('Отклонить'));
+    await _pump(tester);
+    expect(facade.meshRequests, isEmpty,
+        reason: 'отказ подтверждения всё равно отправил отзыв');
+    expect(find.byType(DialogScaffold), findsNothing);
+    expect(find.byType(VideoCardDialog), findsOneWidget,
+        reason: 'закрытие подтверждения сняло и карточку: стек схлопнулся');
+
+    await _tapCard(tester, _card(find.text('Файл оказался не тем?')));
+    await _pump(tester);
+    await tester.tap(find.text('Подтверждаю: отозвать файл'));
+    await _pump(tester);    expect(facade.meshRequests.single['name'], 'mesh_reject');
+    expect(facade.meshRequests.single['request'],
+        <String, Object?>{'id': 7});
+    await _closeCard(tester);
+  });
+
+  testWidgets('«К очереди» закрывает карточку и переключает вкладку',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: videoFixture(7, status: 'queued', label: 'в очереди'),
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'queued', label: 'в очереди')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    await _tapCard(tester, _card(find.text('К очереди')));
+    await _pump(tester);
+    expect(find.byType(VideoCardDialog), findsNothing,
+        reason: 'карточка осталась поверх после «К очереди»');
+    final TabBar bar = tester.widget<TabBar>(find.byType(TabBar));
+    expect(bar.controller!.index, 2,
+        reason: 'вкладка очереди не выбрана (канон switchTab("queue"))');
+  });
+}

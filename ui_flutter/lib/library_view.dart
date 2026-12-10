@@ -1302,9 +1302,10 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// к настройкам. Сводка канона «В очередь: N из M · пропущено: причины» -
   /// причины приходят из бэка (`reasons` app/gui.py), UI их не угадывает.
   /// Выделение после выкачки снимается (`renderGrid(true)` app.js:1576) и
-  /// статусы перечитываются; переход на вкладку очереди - тот же канон
-  /// `switchTab("queue")`, он идёт колбэком окна (без колбэка - панель одна,
-  /// и сводка остаётся на месте).
+  /// статусы перечитываются; переход на вкладку очереди - канон
+  /// `switchTab("queue")` - оставлен карточке («К очереди»): панель
+  /// библиотеки самостоятельна, и сводка выкачки остаётся на месте, а не
+  /// теряется вместе с панелью при переключении.
   Future<void> _downloadSelected() async {
     if (_selected.isEmpty) {
       setState(() => _notice = kNoSelectionText);
@@ -1329,7 +1330,6 @@ class _LibraryHomeState extends State<LibraryHome> {
       _selected.clear();
     });
     await _reloadLoadedPages();
-    widget.onOpenQueue?.call();
   }
 
   /// Диалоги группы (§3.8 через `DialogScaffold`): барьер - --veil темы из
