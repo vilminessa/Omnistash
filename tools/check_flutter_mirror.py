@@ -2133,7 +2133,7 @@ def storages_problems(card_text: str | None = None,
     if "import 'storages_card.dart'" not in settings:
         problems.append("settings.dart не импортирует storages_card.dart - встройка "
                         "карточки хранилищ потеряна")
-    if "rows.add(_widgetHeading(entry))" not in settings:
+    if "_widgetHeading(entry)" not in settings:
         problems.append("settings.dart не подписывает transient-виджет строкой схемы "
                         "(label и hint) - виджет рисовался бы без имени поля")
     built = dart_string_list(settings, "kSettingsWidgetsBuilt", "settings.dart")

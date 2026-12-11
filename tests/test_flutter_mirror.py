@@ -1940,8 +1940,9 @@ class ServeMirrorTest(unittest.TestCase):
 
     def test_serve_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "rows.add(ServeAccessCard(facade: widget.facade, onReload: "
-                        "widget.onReload));",
+                        "addRow(_widgetBlock(entry,\n"
+                        "                ServeAccessCard(facade: widget.facade, onReload: "
+                        "widget.onReload)));",
                         "rows.add(_widgetStub(entry));")
         problems = mirror.serve_problems(settings_text=broken)
         self.assertTrue(any("не встраивает" in line for line in problems), problems)
@@ -2073,8 +2074,9 @@ class StoragesMirrorTest(unittest.TestCase):
 
     def test_storages_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "rows.add(StoragesCard(facade: widget.facade, onReload: "
-                        "widget.onReload));",
+                        "addRow(_widgetBlock(entry,\n"
+                        "                StoragesCard(facade: widget.facade, onReload: "
+                        "widget.onReload)));",
                         "rows.add(_widgetStub(entry));")
         problems = mirror.storages_problems(settings_text=broken)
         self.assertTrue(any("не встраивает" in line for line in problems), problems)
@@ -2184,8 +2186,8 @@ class FfmpegMirrorTest(unittest.TestCase):
 
     def test_ffmpeg_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "rows.add(FfmpegCard(facade: widget.facade,\n"
-                        "                actionLabel: entry['actionLabel'] as String));",
+                        "addRow(_widgetBlock(entry, FfmpegCard(facade: widget.facade,\n"
+                        "                actionLabel: entry['actionLabel'] as String)));",
                         "rows.add(_widgetStub(entry));")
         problems = mirror.ffmpeg_problems(settings_text=broken)
         self.assertTrue(any("не встраивает FfmpegCard" in line for line in problems),
@@ -2350,7 +2352,7 @@ class AccountMirrorTest(unittest.TestCase):
 
     def test_account_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "rows.add(AccountCard(facade: widget.facade));",
+                        "addRow(_widgetBlock(entry, AccountCard(facade: widget.facade)));",
                         "rows.add(_widgetStub(entry));")
         problems = mirror.account_problems(settings_text=broken)
         self.assertTrue(any("не встраивает AccountCard" in line for line in problems),
@@ -2495,9 +2497,9 @@ class RefreshMirrorTest(unittest.TestCase):
 
     def test_refresh_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "rows.add(RefreshMetaCard(facade: widget.facade,\n"
+                        "addRow(_widgetBlock(entry, RefreshMetaCard(facade: widget.facade,\n"
                         "                actionLabel: entry['actionLabel'] "
-                        "as String));",
+                        "as String)));",
                         "rows.add(_widgetStub(entry));")
         problems = mirror.refresh_problems(settings_text=broken)
         self.assertTrue(any("не встраивает RefreshMetaCard" in line
@@ -2870,8 +2872,8 @@ class PeersMirrorTest(unittest.TestCase):
 
     def test_peers_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "            rows.add(PeersCard(facade: widget.facade,\n"
-                        "                actionLabel: entry['actionLabel'] as String));",
+                        "            addRow(_widgetBlock(entry, PeersCard(facade: widget.facade,\n"
+                        "                actionLabel: entry['actionLabel'] as String)));",
                         "            rows.add(_widgetStub(entry));")
         problems = mirror.peers_problems(settings_text=broken)
         self.assertTrue(any("не встраивает PeersCard" in line
