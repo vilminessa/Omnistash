@@ -259,7 +259,11 @@ class TestNeumorphism(unittest.TestCase):
                             f"{theme_id}: материал не включён")
 
     def test_flat_or_broken_theme_reports_no_material(self):
-        """Вне soft range или неизвестная тема - плоский вид, а не «красиво, но нечитаемо»."""
+        """Вне soft range или неизвестная тема - плоский вид.
+
+        Принцип тот же, что normalize() для битой темы: лучше плоско и
+        читаемо, чем «красиво, но нечитаемо».
+        """
         self.assertFalse(themes.soft_range("contrast"),
                          "плоская тема (1.00) не может быть в soft range")
         self.assertFalse(themes.neumorphic("nope"),

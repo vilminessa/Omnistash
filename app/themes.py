@@ -675,4 +675,6 @@ def neumorphic(theme_id) -> bool:
     окно не «красивое, но неразборчивое».
     """
     item = by_id(theme_id)
-    return bool(item) and item["id"] not in NEUMORPHIC_DISABLED and soft_range(item["id"])
+    if not item or item["id"] in NEUMORPHIC_DISABLED:
+        return False
+    return soft_range(item["id"])
