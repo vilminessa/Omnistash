@@ -38,6 +38,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'about_screen.dart';
 import 'access.dart';
@@ -47,6 +48,8 @@ import 'dialog_trap.dart' show DialogScaffold, DialogTrap, dialogHint;
 import 'faces_card.dart';
 import 'ffmpeg_card.dart';
 import 'i18n.dart';
+import 'motion.dart';
+import 'neumorphism.dart';
 import 'peers_card.dart';
 import 'player.dart' show UrlOpener;
 import 'refresh_card.dart';
@@ -979,18 +982,20 @@ class _SettingsHomeState extends State<SettingsHome> {
 
   Widget _boolField(Map<String, Object?> entry) {
     final value = boolValue(entry, widget.settings, _overrides);
+    final String label = entry['label'] as String;
     return _fieldBlock(entry, Row(
       children: <Widget>[
         Expanded(
           child: Semantics(
-            label: entry['label'] as String,
-            child: Text(entry['label'] as String,
+            label: label,
+            child: Text(label,
                 style: Theme.of(context).textTheme.bodyMedium),
           ),
         ),
-        Switch(
+        NeumorphicSwitch(
           key: ValueKey<String>('switch-${entry['key']}'),
           value: value,
+          semanticLabel: label,
           onChanged: (next) => entry['key'] == 'mesh_enabled' && next
               ? _meshGate(entry)
               : _save(entry, next),
@@ -1004,6 +1009,10 @@ class _SettingsHomeState extends State<SettingsHome> {
     final selected = choiceValue(entry, widget.settings, _overrides);
     final key = entry['key'] as String;
     final note = kFlutterAppliedNotes[key];
+    // Сегменты выбора остаются Material: группа кита рассчитана на короткие
+    // подписи табов, а подписи choice длинные - Row кита не переносится и
+    // переполняет строку (DESIGN-NEUMORPHISM §4.8). Внутри секции контрол
+    // плоский: тень несёт только карточка секции.
     final control = SegmentedButton<String>(
       showSelectedIcon: false,
       segments: <ButtonSegment<String>>[
@@ -1048,7 +1057,7 @@ class _SettingsHomeState extends State<SettingsHome> {
     return _fieldBlock(entry, Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        TextField(
+        NeumorphicTextField(
           // Стабильный ключ поля: тесты находят поле по ключу схемы, а не
           // индексом - карточки виджетов (доступ, хранилища) добавляют свои
           // поля, и индекс съезжает молча.
@@ -1056,6 +1065,7 @@ class _SettingsHomeState extends State<SettingsHome> {
           controller: controller,
           keyboardType: numeric ? TextInputType.number : TextInputType.text,
           obscureText: secret,
+          semanticLabel: entry['label'] as String,
           onSubmitted: (text) {
             if (numeric) {
               final parsed = int.tryParse(text.trim());
@@ -1153,10 +1163,12 @@ class _SettingsHomeState extends State<SettingsHome> {
     );
   }
 
-  Widget _sectionHeader(String section) {
-    return Padding(
-      padding: EdgeInsets.only(top: kMetrics.s4, bottom: kMetrics.s2),
-      child: Text(section, style: Theme.of(context).textTheme.headlineSmall),
+  /// Блок transient-виджета: заголовок поля из зеркала и сама карточка -
+  /// один ряд секции, разделитель не разрезает заголовок и карточку.
+  Widget _widgetBlock(Map<String, Object?> entry, Widget card) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[_widgetHeading(entry), card],
     );
   }
 
@@ -1171,50 +1183,75 @@ class _SettingsHomeState extends State<SettingsHome> {
     ));
   }
 
+  /// Плоскость экрана: одна на экран, материал считается от неё
+  /// (DESIGN-NEUMORPHISM §2.1). Тёмные темы - surface, светлые - bg.
+  Color _planeColor(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return theme.brightness == Brightness.dark
+        ? theme.colorScheme.surface
+        : theme.colorScheme.surfaceContainerLowest;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final rows = <Widget>[
-      Text(kSettingsTitle, style: Theme.of(context).textTheme.headlineMedium),
-      SizedBox(height: kMetrics.s3),
-      Text(kSettingsIntro, style: Theme.of(context).textTheme.bodyMedium),
-      SizedBox(height: kMetrics.s4),
-    ];
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final List<Widget> sections = <Widget>[];
+    List<Widget> rows = <Widget>[];
     String? section;
+
+    // Секция закрывается на смене имени: порядок полей зеркала не меняется,
+    // а повторяющиеся секции остаются двумя карточками, как были двумя
+    // заголовками.
+    void flush() {
+      if (section == null || rows.isEmpty) return;
+      sections.add(_SettingsSection(title: section, children: rows));
+      rows = <Widget>[];
+    }
+
+    // Ряд внутри секции плоский: разделитель --line, а не ещё одна тень.
+    void addRow(Widget row) {
+      if (rows.isNotEmpty) {
+        rows.add(Divider(height: kMetrics.s2, color: scheme.outlineVariant));
+      }
+      rows.add(row);
+    }
+
     for (final entry in kSettingsFields) {
       if (entry['hidden'] == true) continue;
       final entrySection = entry['section'] as String;
       if (entrySection != section) {
+        flush();
         section = entrySection;
-        rows.add(_sectionHeader(entrySection));
       }
       switch (entry['type'] as String) {
         case 'bool':
-          rows.add(_boolField(entry));
+          addRow(_boolField(entry));
         case 'choice':
-          rows.add(_choiceField(entry));
+          addRow(_choiceField(entry));
         case 'int':
-          rows.add(_textField(entry, numeric: true));
+          addRow(_textField(entry, numeric: true));
         case 'str':
-          rows.add(_textField(entry));
+          addRow(_textField(entry));
         case 'serve':
           // Карточка доступа по HTTPS построена на шаге W3b шаг 2
           // (serve_card.dart): состояние слушателя, согласие, ключи и код
           // привязки (§5, §7).
           if (entry['key'] == '_serve_access') {
-            rows.add(_widgetHeading(entry));
-            rows.add(ServeAccessCard(facade: widget.facade, onReload: widget.onReload));
+            addRow(_widgetBlock(entry,
+                ServeAccessCard(facade: widget.facade, onReload: widget.onReload)));
           } else {
-            rows.add(_widgetStub(entry));
+            addRow(_widgetStub(entry));
           }
           break;
         case 'storages':
           // Карточка хранилищ построена на шаге W3b шаг 3
           // (storages_card.dart): путь текстом, доступность решает сервер (§8).
           if (entry['key'] == '_storages') {
-            rows.add(_widgetHeading(entry));
-            rows.add(StoragesCard(facade: widget.facade, onReload: widget.onReload));
+            addRow(_widgetBlock(entry,
+                StoragesCard(facade: widget.facade, onReload: widget.onReload)));
           } else {
-            rows.add(_widgetStub(entry));
+            addRow(_widgetStub(entry));
           }
           break;
         case 'action':
@@ -1223,23 +1260,20 @@ class _SettingsHomeState extends State<SettingsHome> {
           // Метаданные с площадки построены на шаге W3b шаг 6
           // (refresh_card.dart): ход из poll полем refresh, цели под sources.
           if (entry['key'] == '_ffmpeg') {
-            rows.add(_widgetHeading(entry));
-            rows.add(FfmpegCard(facade: widget.facade,
-                actionLabel: entry['actionLabel'] as String));
+            addRow(_widgetBlock(entry, FfmpegCard(facade: widget.facade,
+                actionLabel: entry['actionLabel'] as String)));
           } else if (entry['key'] == '_refresh_meta') {
-            rows.add(_widgetHeading(entry));
-            rows.add(RefreshMetaCard(facade: widget.facade,
-                actionLabel: entry['actionLabel'] as String));
+            addRow(_widgetBlock(entry, RefreshMetaCard(facade: widget.facade,
+                actionLabel: entry['actionLabel'] as String)));
           } else if (entry['key'] == '_peers') {
             // Диалог «Участники» построен на шаге W3c шаг 1 (peers_card.dart):
             // профиль, ник, отпечаток, устройства и поиск по нику - тот же
             // канон оверлея; остаточки (SAS, каталоги, wormhole) названы с
             // волной внутри карточки, их цели здесь не проводятся (§8).
-            rows.add(_widgetHeading(entry));
-            rows.add(PeersCard(facade: widget.facade,
-                actionLabel: entry['actionLabel'] as String));
+            addRow(_widgetBlock(entry, PeersCard(facade: widget.facade,
+                actionLabel: entry['actionLabel'] as String)));
           } else {
-            rows.add(_widgetStub(entry));
+            addRow(_widgetStub(entry));
           }
           break;
         case 'account':
@@ -1247,43 +1281,247 @@ class _SettingsHomeState extends State<SettingsHome> {
           // (account_card.dart): список из poll, OAuth в браузере машины
           // сервера, куки содержимым в запросе - окон входа нет (§2).
           if (entry['key'] == '_google_account') {
-            rows.add(_widgetHeading(entry));
-            rows.add(AccountCard(facade: widget.facade));
+            addRow(_widgetBlock(entry, AccountCard(facade: widget.facade)));
           } else {
-            rows.add(_widgetStub(entry));
+            addRow(_widgetStub(entry));
           }
           break;
         default:
           // Тип, которого карточка не понимает, не рисуется молча: он
           // назван, и страж зеркала не пропустит расхождение со схемой.
-          rows.add(_fieldBlock(entry, Text('тип поля не поддерживается '
+          addRow(_fieldBlock(entry, Text('тип поля не поддерживается '
               'карточкой: ${entry['type']} - названо, не промолчано')));
       }
     }
+    flush();
     // Лица (Ф8) - отдельная секция после зеркала: согласие на биометрию и
     // переключатель живут в legal.json, а не в форме настроек (app/legal.py),
     // поэтому поля схемы у неё нет; карточка сама читает состояние и ничего
     // не включает без явного нажатия.
-    rows.add(_sectionHeader(
-        t(context, (AppLocalizations l10n) => l10n.facesTitle, kFacesTitle)));
-    rows.add(FacesCard(facade: widget.facade));
-    rows.add(_sectionHeader(
-        t(context, (AppLocalizations l10n) => l10n.aboutTitle, 'О программе')));
-    rows.add(ListTile(
-      key: const ValueKey<String>('open-about'),
-      contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.info_outline),
-      title: Text(t(context,
-          (AppLocalizations l10n) => l10n.aboutOpen, 'О программе и лицензии')),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: _openAbout,
+    sections.add(_SettingsSection(
+      title: t(context, (AppLocalizations l10n) => l10n.facesTitle,
+          kFacesTitle),
+      children: <Widget>[FacesCard(facade: widget.facade)],
     ));
-    return SingleChildScrollView(
-      child: Padding(
+    sections.add(_SettingsSection(
+      title: t(context,
+          (AppLocalizations l10n) => l10n.aboutTitle, 'О программе'),
+      children: <Widget>[_aboutRow(context)],
+    ));
+    return ColoredBox(
+      color: _planeColor(context),
+      child: SingleChildScrollView(
         padding: EdgeInsets.all(kMetrics.s5),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-            children: rows),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(kSettingsTitle, style: theme.textTheme.headlineMedium),
+            SizedBox(height: kMetrics.s3),
+            Text(kSettingsIntro, style: theme.textTheme.bodyMedium),
+            SizedBox(height: kMetrics.s4),
+            for (int index = 0; index < sections.length; index++) ...<Widget>[
+              if (index > 0) SizedBox(height: kMetrics.s4),
+              sections[index],
+            ],
+          ],
+        ),
       ),
     );
   }
+
+  /// «О программе» - плоский ряд-переход: hover/pressed заливают строку,
+  /// фокус рисует кольцо --focus снаружи, Enter/Space равны нажатию.
+  Widget _aboutRow(BuildContext context) {
+    return _SettingsAction(
+      key: const ValueKey<String>('open-about'),
+      icon: Icons.info_outline,
+      label: t(context,
+          (AppLocalizations l10n) => l10n.aboutOpen, 'О программе и лицензии'),
+      trailing: Icons.chevron_right,
+      onPressed: _openAbout,
+    );
+  }
+}
+
+/// Секция экрана: выпуклая поверхность кита, внутри - плоские ряды.
+/// В контрастном режиме тень выключается, а граница секции остаётся
+/// (DESIGN-NEUMORPHISM §5.6).
+class _SettingsSection extends StatelessWidget {
+  const _SettingsSection({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final EdgeInsetsGeometry padding = EdgeInsets.all(kMetrics.s4);
+    final Widget content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(title, style: theme.textTheme.headlineSmall),
+        SizedBox(height: kMetrics.s2),
+        ...children,
+      ],
+    );
+    if (!MediaQuery.highContrastOf(context)) {
+      return NeumorphicCard(padding: padding, child: content);
+    }
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(kMetrics.r3),
+        border: Border.all(color: theme.colorScheme.outline),
+      ),
+      child: content,
+    );
+  }
+}
+
+/// Плоский ряд-действие внутри секции: hover --surface-2, pressed --widget,
+/// фокус - кольцо --focus, клавиатура Enter/Space, disabled не фокусируется.
+class _SettingsAction extends StatefulWidget {
+  const _SettingsAction({
+    super.key,
+    required this.onPressed,
+    required this.icon,
+    required this.label,
+    this.trailing,
+  });
+
+  final VoidCallback? onPressed;
+  final IconData icon;
+  final String label;
+  final IconData? trailing;
+
+  @override
+  State<_SettingsAction> createState() => _SettingsActionState();
+}
+
+class _SettingsActionState extends State<_SettingsAction> {
+  bool _focused = false;
+  bool _pressed = false;
+  bool _hovered = false;
+
+  bool get _enabled => widget.onPressed != null;
+
+  void _setPressed(bool pressed) {
+    if (!_enabled || _pressed == pressed) return;
+    setState(() => _pressed = pressed);
+  }
+
+  void _setHovered(bool hovered) {
+    if (!_enabled || _hovered == hovered) return;
+    setState(() => _hovered = hovered);
+  }
+
+  void _setFocused(bool focused) {
+    if (_focused == focused) return;
+    setState(() {
+      _focused = focused;
+      // Фокус ушёл во время нажатия - pressed не залипает.
+      if (!focused) _pressed = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final bool enabled = _enabled;
+    final Widget content = AnimatedContainer(
+      duration: motionOf(context, MotionName.fast),
+      curve: kMetrics.easeProductive,
+      padding: EdgeInsets.symmetric(
+          horizontal: kMetrics.s3, vertical: kMetrics.s3),
+      decoration: BoxDecoration(
+        color: _pressed
+            ? scheme.surfaceContainerHighest
+            : _hovered
+                ? scheme.surfaceContainerLow
+                : Colors.transparent,
+        borderRadius: BorderRadius.circular(kMetrics.r2),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(widget.icon,
+              size: kMetrics.s5,
+              color: enabled ? scheme.onSurface : scheme.onSurfaceVariant),
+          SizedBox(width: kMetrics.s3),
+          Expanded(
+            child: Text(widget.label,
+                style: theme.textTheme.bodyLarge?.copyWith(
+                    color:
+                        enabled ? scheme.onSurface : scheme.onSurfaceVariant),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis),
+          ),
+          if (widget.trailing != null)
+            Icon(widget.trailing,
+                size: kMetrics.s5, color: scheme.onSurfaceVariant),
+        ],
+      ),
+    );
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: Focus(
+        canRequestFocus: enabled,
+        onFocusChange: _setFocused,
+        onKeyEvent: (FocusNode node, KeyEvent event) {
+          if (!enabled) return KeyEventResult.ignored;
+          final LogicalKeyboardKey key = event.logicalKey;
+          if (key != LogicalKeyboardKey.enter &&
+              key != LogicalKeyboardKey.space) {
+            return KeyEventResult.ignored;
+          }
+          if (event is KeyDownEvent) {
+            _setPressed(true);
+            widget.onPressed!();
+            return KeyEventResult.handled;
+          }
+          if (event is KeyUpEvent) {
+            _setPressed(false);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: MouseRegion(
+          cursor: enabled
+              ? SystemMouseCursors.click
+              : SystemMouseCursors.basic,
+          onEnter: (_) => _setHovered(true),
+          onExit: (_) => _setHovered(false),
+          child: GestureDetector(
+            onTap: widget.onPressed,
+            onTapDown: enabled ? (_) => _setPressed(true) : null,
+            onTapUp: enabled ? (_) => _setPressed(false) : null,
+            onTapCancel: enabled ? () => _setPressed(false) : null,
+            child: _settingsFocusRing(context, content,
+                focused: enabled && _focused, radius: kMetrics.r2),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Кольцо фокуса ряда: зазор и граница из [focusRing], тот же ключ, что у
+/// кита: тест ищет один вид кольца. Помощник кита приватный, поэтому форма
+/// повторена здесь (DESIGN-NEUMORPHISM §5.2: кольцо снаружи, не вместо тени).
+Widget _settingsFocusRing(BuildContext context, Widget child,
+    {required bool focused, required double radius}) {
+  if (!focused) return child;
+  final ({Color gap, Color ring, double gapWidth, double ringWidth}) focus =
+      focusRing(themeIdOf(context));
+  return Container(
+    key: const ValueKey<String>(kNeumorphicFocusRingKey),
+    padding: EdgeInsets.all(focus.gapWidth),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(radius + focus.gapWidth),
+      border: Border.all(color: focus.ring, width: focus.ringWidth),
+    ),
+    child: child,
+  );
 }

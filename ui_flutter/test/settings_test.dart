@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/account_card.dart';
 import 'package:omnistash_ui/ffmpeg_card.dart';
+import 'package:omnistash_ui/neumorphism.dart';
 import 'package:omnistash_ui/peers_card.dart';
 import 'package:omnistash_ui/refresh_card.dart';
 import 'package:omnistash_ui/serve_card.dart';
@@ -41,7 +42,7 @@ Future<void> _pump(WidgetTester tester) async {
 
 /// `SegmentedButton<String>` - generic-виджет: `find.byType(SegmentedButton)`
 /// сравнивает runtimeType ровно (`SegmentedButton<dynamic>`) и не находит его;
-/// сверка идёт через predicate - тот же приём, что в tiles сьют.
+/// сверка идёт через predicate - тот же приём, что в tiles сьюте.
 Finder segments() => find.byWidgetPredicate(
     (Widget widget) => widget is SegmentedButton<String>);
 
@@ -49,7 +50,7 @@ Finder segments() => find.byWidgetPredicate(
 /// transient-виджетов (доступ, хранилища) добавляют свои TextField, и индекс
 /// съезжал бы молча - сверка по позиции была бы ложью.
 Finder mirrorFields() => find.byWidgetPredicate((Widget widget) =>
-    widget is TextField && widget.key is ValueKey<String> &&
+    widget is NeumorphicTextField && widget.key is ValueKey<String> &&
     (widget.key as ValueKey<String>).value.startsWith('field-'));
 
 Finder field(String key) => find.byKey(ValueKey<String>('field-$key'));
@@ -83,7 +84,7 @@ void main() {
     expect(find.text('Метаданные API'), findsOneWidget);
     // Simple-поля из схемы: bool-флажки, choice-сегменты, text/int-поля.
     // Числа измерены после добавления relay_* (1 bool + 3 int): было 20/15/22.
-    expect(find.byType(Switch), findsNWidgets(21));
+    expect(find.byType(NeumorphicSwitch), findsNWidgets(21));
     expect(segments(), findsNWidgets(15));
     expect(mirrorFields(), findsNWidgets(25),
         reason: 'Simple-поля зеркала не покрыты: карточка рисует не тот набор');
@@ -115,7 +116,7 @@ void main() {
 
     // col_views - третий видимый bool-флажок зеркала (save_thumb,
     // compute_hash, col_views).
-    final colSwitch = find.byType(Switch).at(2);
+    final colSwitch = find.byType(NeumorphicSwitch).at(2);
     await reveal(tester, colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
@@ -142,7 +143,7 @@ void main() {
     ));
     await _pump(tester);
 
-    final colSwitch = find.byType(Switch).at(2);
+    final colSwitch = find.byType(NeumorphicSwitch).at(2);
     await reveal(tester, colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
@@ -150,7 +151,7 @@ void main() {
         reason: 'отказ внутри 200 показан молча: человек не знает причину');
     expect(reloads, 0);
     // Значение остаётся прежним (отказ не «применён»).
-    final switchWidget = tester.widget<Switch>(find.byType(Switch).at(2));
+    final switchWidget = tester.widget<NeumorphicSwitch>(find.byType(NeumorphicSwitch).at(2));
     expect(switchWidget.value, false,
         reason: 'отказанный флажок остался включённым - отказ не показан');
   });
@@ -166,7 +167,7 @@ void main() {
     ));
     await _pump(tester);
 
-    final colSwitch = find.byType(Switch).at(2);
+    final colSwitch = find.byType(NeumorphicSwitch).at(2);
     await reveal(tester, colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
@@ -183,7 +184,7 @@ void main() {
     ));
     await _pump(tester);
 
-    final colSwitch = find.byType(Switch).at(2);
+    final colSwitch = find.byType(NeumorphicSwitch).at(2);
     await reveal(tester, colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
@@ -202,7 +203,7 @@ void main() {
     ));
     await _pump(tester);
 
-    final colSwitch = find.byType(Switch).at(2);
+    final colSwitch = find.byType(NeumorphicSwitch).at(2);
     await reveal(tester, colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
@@ -274,6 +275,14 @@ void main() {
     ], reason: 'int-проводка не та, что канон {key, value}');
 
     await reveal(tester, delayField);
+    // Enter снимает фокус с поля (канон TextField): второй ввод начинается
+    // с явного фокуса, иначе тестовый ввод не переподключается.
+    tester
+        .widget<TextField>(find.descendant(
+            of: delayField, matching: find.byType(TextField)))
+        .focusNode!
+        .requestFocus();
+    await tester.pump();
     await tester.enterText(delayField, 'не число');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await _pump(tester);
@@ -325,7 +334,8 @@ void main() {
         reason: 'признак bot_token_set не прочитан вместо значения');
     final secretField = field('bot_token');
     await reveal(tester, secretField);
-    final widget = tester.widget<TextField>(secretField);
+    final widget = tester.widget<TextField>(
+        find.descendant(of: secretField, matching: find.byType(TextField)));
     expect(widget.obscureText, true,
         reason: 'вписанный секрет виден текстом - его не надо светить');
     await tester.enterText(secretField, 'web.gvs+token');
@@ -395,8 +405,8 @@ void main() {
           settings: snapshot(colViews: false))),
     ));
     await _pump(tester);
-    await reveal(tester, find.byType(Switch).at(2));
-    final flags = tester.getSemantics(find.byType(Switch).at(2)).flagsCollection;
+    await reveal(tester, find.byType(NeumorphicSwitch).at(2));
+    final flags = tester.getSemantics(find.byType(NeumorphicSwitch).at(2)).flagsCollection;
     expect(flags.isToggled.toBoolOrNull(), false,
         reason: 'флажок col_views=false не назван toggled=false - Narrator '
             'прочитал бы галку включённой');
@@ -420,7 +430,7 @@ void main() {
         reason: 'согласие записано до решения человека');
     await tester.tap(find.text(kLegalDecline));
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(mesh).value, false,
+    expect(tester.widget<NeumorphicSwitch>(mesh).value, false,
         reason: 'отказ правил должен оставить переключатель выключенным');
     expect(facade.savedSettings.any(
             (Map<String, Object?> row) => row['key'] == 'mesh_enabled'), false,
