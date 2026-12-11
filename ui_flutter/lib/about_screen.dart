@@ -11,13 +11,21 @@
 /// Строки - из словаря app/i18n.py через ARB/gen_l10n; русская константа
 /// остаётся fallback для виджета без локализации (как в остальном окне).
 /// Факты, которые не переводятся (SPDX-id, адрес, копирайт), - константы.
+///
+/// Оформление - неоморфизм (docs/DESIGN-NEOMORPHISM.md §4-§6): одна плоскость
+/// --bg на экран, карточка секции и строка-действие с парой теней, внутри
+/// карточки строки плоские. Тени рисуются под содержимым, поэтому текст читает
+/// --text на плоскости; фокус - кольцо из --focus поверх тени, а не вместо неё;
+/// строки доступны с клавиатуры (Enter/Space), disabled не фокусируется.
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart'
+    show KeyDownEvent, KeyUpEvent, LogicalKeyboardKey, rootBundle;
 
 import 'dialog_trap.dart' show DialogScaffold, DialogTrap;
 import 'i18n.dart';
+import 'neumorphism.dart';
 import 'player.dart' show UrlOpener;
 import 'theme.dart';
 
@@ -119,29 +127,45 @@ class AboutScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
     final String versionText = version.isEmpty
         ? t(context, (AppLocalizations l10n) => l10n.aboutVersionUnknown,
             'не прочитана')
         : version;
     return Scaffold(
-      backgroundColor: theme.colorScheme.surfaceContainerLowest,
+      backgroundColor: scheme.surfaceContainerLowest,
       appBar: AppBar(
+        backgroundColor: scheme.surfaceContainerLowest,
+        foregroundColor: scheme.onSurface,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         title: Text(t(context, (AppLocalizations l10n) => l10n.aboutTitle,
             'О программе')),
       ),
       body: ListView(
         padding: EdgeInsets.all(kMetrics.s5),
         children: <Widget>[
-          Text('Omnistash', style: theme.textTheme.headlineMedium),
+          Text('Omnistash', style: theme.textTheme.headlineSmall),
           SizedBox(height: kMetrics.s2),
-          Text(
-            '${t(context, (AppLocalizations l10n) => l10n.aboutVersion, 'Версия')}'
-            ': $versionText',
-            key: const ValueKey<String>('about-version'),
-            style: theme.textTheme.bodyMedium,
+          Align(
+            alignment: Alignment.centerLeft,
+            // Выпуклая плитка версии: текст не лежит на внутренней тени (§6.7).
+            child: NeumorphicSurface(
+              depth: NeumorphicDepth.raised,
+              radius: BorderRadius.circular(kMetrics.rFull),
+              padding: EdgeInsets.symmetric(
+                  horizontal: kMetrics.s3, vertical: kMetrics.s1),
+              child: Text(
+                '${t(context, (AppLocalizations l10n) => l10n.aboutVersion, 'Версия')}'
+                ': $versionText',
+                key: const ValueKey<String>('about-version'),
+                style: theme.textTheme.labelLarge,
+              ),
+            ),
           ),
-          Text(kAboutCopyright, style: theme.textTheme.bodyMedium),
-          SizedBox(height: kMetrics.s3),
+          SizedBox(height: kMetrics.s1),
+          Text(kAboutCopyright, style: theme.textTheme.bodySmall),
+          SizedBox(height: kMetrics.s4),
           Text(
             t(context, (AppLocalizations l10n) => l10n.aboutLicenseName,
                 kAboutLicenseId),
@@ -154,16 +178,32 @@ class AboutScreen extends StatelessWidget {
                 'использовать, изучать, распространять и изменять.'),
             style: theme.textTheme.bodyMedium,
           ),
-          SizedBox(height: kMetrics.s3),
-          _sourceLink(context),
           SizedBox(height: kMetrics.s4),
+          _sourceLink(context),
+          SizedBox(height: kMetrics.s6),
           Text(
             t(context, (AppLocalizations l10n) => l10n.aboutLicenses,
                 'Лицензии и уведомления'),
-            style: theme.textTheme.headlineSmall,
+            style: theme.textTheme.titleMedium,
           ),
-          for (final AboutLegalDoc doc in kAboutLegalDocs) _docTile(context, doc),
-          _allLicensesTile(context),
+          SizedBox(height: kMetrics.s3),
+          _AboutCard(
+            child: Column(
+              children: <Widget>[
+                for (int index = 0;
+                    index < kAboutLegalDocs.length;
+                    index++) ...<Widget>[
+                  if (index > 0)
+                    Divider(
+                        height: kMetrics.s2,
+                        color: scheme.outlineVariant),
+                  _docTile(context, kAboutLegalDocs[index]),
+                ],
+                Divider(height: kMetrics.s2, color: scheme.outlineVariant),
+                _allLicensesTile(context),
+              ],
+            ),
+          ),
           SizedBox(height: kMetrics.s4),
           Text(
             t(context, (AppLocalizations l10n) => l10n.aboutThirdParty,
@@ -180,36 +220,68 @@ class AboutScreen extends StatelessWidget {
   Widget _sourceLink(BuildContext context) {
     final UrlOpener? open = opener;
     final ThemeData theme = Theme.of(context);
-    return InkWell(
+    final ColorScheme scheme = theme.colorScheme;
+    final bool enabled = open != null;
+    return _AboutAction(
       key: const ValueKey<String>('about-source'),
-      onTap: open == null ? null : () => open.open(kAboutSourceUrl),
-      child: Padding(
-        padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
-        child: Text(
-          '${t(context, (AppLocalizations l10n) => l10n.aboutSource, 'Исходный код')}'
-          ': $kAboutSourceUrl',
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.primary,
-            decoration:
-                open == null ? null : TextDecoration.underline,
+      onPressed: enabled ? () => open.open(kAboutSourceUrl) : null,
+      raised: true,
+      child: Row(
+        children: <Widget>[
+          ExcludeSemantics(
+            child: Icon(Icons.link,
+                size: kMetrics.s5,
+                color: enabled ? scheme.primary : scheme.onSurfaceVariant),
           ),
-        ),
+          SizedBox(width: kMetrics.s3),
+          Expanded(
+            child: Text(
+              '${t(context, (AppLocalizations l10n) => l10n.aboutSource, 'Исходный код')}'
+              ': $kAboutSourceUrl',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: enabled ? scheme.onSurface : scheme.onSurfaceVariant,
+                decoration: enabled ? TextDecoration.underline : null,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _docTile(BuildContext context, AboutLegalDoc doc) {
     final ThemeData theme = Theme.of(context);
-    return ListTile(
+    final ColorScheme scheme = theme.colorScheme;
+    return _AboutAction(
       key: ValueKey<String>('about-license-${doc.asset}'),
-      contentPadding: EdgeInsets.zero,
-      title: Text(t(context, doc.pick, doc.fallback)),
-      subtitle: Text(
-        doc.asset.replaceFirst('assets/licenses/', ''),
-        style: theme.textTheme.bodySmall,
+      onPressed: () => _showText(context, doc),
+      child: Row(
+        children: <Widget>[
+          ExcludeSemantics(
+            child: Icon(Icons.article_outlined,
+                size: kMetrics.s5, color: scheme.onSurfaceVariant),
+          ),
+          SizedBox(width: kMetrics.s3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(t(context, doc.pick, doc.fallback),
+                    style: theme.textTheme.bodyMedium),
+                Text(
+                  doc.asset.replaceFirst('assets/licenses/', ''),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: kMetrics.s2),
+          ExcludeSemantics(
+            child: Icon(Icons.chevron_right,
+                size: kMetrics.s5, color: scheme.onSurfaceVariant),
+          ),
+        ],
       ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => _showText(context, doc),
     );
   }
 
@@ -236,19 +308,207 @@ class AboutScreen extends StatelessWidget {
   }
 
   Widget _allLicensesTile(BuildContext context) {
-    return ListTile(
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    return _AboutAction(
       key: const ValueKey<String>('about-all-licenses'),
-      contentPadding: EdgeInsets.zero,
-      title: Text(t(context,
-          (AppLocalizations l10n) => l10n.aboutAllLicenses,
-          'Все лицензии пакетов и Flutter')),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => showLicensePage(
+      onPressed: () => showLicensePage(
         context: context,
         applicationName: 'Omnistash',
         applicationVersion: version,
         applicationLegalese: kAboutCopyright,
       ),
+      child: Row(
+        children: <Widget>[
+          ExcludeSemantics(
+            child: Icon(Icons.widgets_outlined,
+                size: kMetrics.s5, color: scheme.onSurfaceVariant),
+          ),
+          SizedBox(width: kMetrics.s3),
+          Expanded(
+            child: Text(
+              t(context, (AppLocalizations l10n) => l10n.aboutAllLicenses,
+                  'Все лицензии пакетов и Flutter'),
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          SizedBox(width: kMetrics.s2),
+          ExcludeSemantics(
+            child: Icon(Icons.chevron_right,
+                size: kMetrics.s5, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
     );
   }
+}
+
+/// Карточка секции: выпуклая поверхность кита с парой теней. В контрастном
+/// режиме (MediaQuery.highContrastOf) тени выключаются, а граница секции
+/// остаётся - глубина не единственный носитель границы (§5.6).
+class _AboutCard extends StatelessWidget {
+  const _AboutCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final EdgeInsetsGeometry padding = EdgeInsets.all(kMetrics.s2);
+    if (!MediaQuery.highContrastOf(context)) {
+      return NeumorphicCard(padding: padding, child: child);
+    }
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(kMetrics.r3),
+        border: Border.all(color: theme.colorScheme.outline),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Строка-действие экрана: выпуклая на плоскости (raised) или плоская внутри
+/// карточки. Держит pressed-состояние (глубина кита или заливка --widget),
+/// фокус-кольцо из --focus и клавиатуру Enter/Space; disabled не фокусируется.
+class _AboutAction extends StatefulWidget {
+  const _AboutAction({
+    super.key,
+    required this.onPressed,
+    required this.child,
+    this.raised = false,
+  });
+
+  final VoidCallback? onPressed;
+  final Widget child;
+  final bool raised;
+
+  @override
+  State<_AboutAction> createState() => _AboutActionState();
+}
+
+class _AboutActionState extends State<_AboutAction> {
+  bool _focused = false;
+  bool _pressed = false;
+  bool _hovered = false;
+
+  bool get _enabled => widget.onPressed != null;
+
+  void _setPressed(bool pressed) {
+    if (!_enabled || _pressed == pressed) return;
+    setState(() => _pressed = pressed);
+  }
+
+  void _setHovered(bool hovered) {
+    if (!_enabled || _hovered == hovered) return;
+    setState(() => _hovered = hovered);
+  }
+
+  void _setFocused(bool focused) {
+    if (_focused == focused) return;
+    setState(() {
+      _focused = focused;
+      // Фокус ушёл во время нажатия (Enter открыл диалог) - inset не залипает.
+      if (!focused) _pressed = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final bool enabled = _enabled;
+    final EdgeInsetsGeometry padding = EdgeInsets.symmetric(
+        horizontal: kMetrics.s4, vertical: kMetrics.s3);
+    final bool highContrast = MediaQuery.highContrastOf(context);
+
+    Widget content = Padding(padding: padding, child: widget.child);
+    if (widget.raised && !highContrast) {
+      content = NeumorphicSurface(
+        depth: _pressed ? NeumorphicDepth.pressed : NeumorphicDepth.raised,
+        radius: BorderRadius.circular(kMetrics.r2),
+        child: content,
+      );
+    } else {
+      content = AnimatedContainer(
+        duration: durationFast(),
+        curve: kMetrics.easeProductive,
+        decoration: BoxDecoration(
+          color: widget.raised
+              ? scheme.surface
+              : _pressed
+                  ? scheme.surfaceContainerHighest
+                  : _hovered
+                      ? scheme.surfaceContainerLow
+                      : Colors.transparent,
+          borderRadius: BorderRadius.circular(kMetrics.r2),
+          border: highContrast ? Border.all(color: scheme.outline) : null,
+        ),
+        child: content,
+      );
+    }
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: Focus(
+        canRequestFocus: enabled,
+        onFocusChange: _setFocused,
+        onKeyEvent: (FocusNode node, KeyEvent event) {
+          if (!enabled) return KeyEventResult.ignored;
+          final LogicalKeyboardKey key = event.logicalKey;
+          if (key != LogicalKeyboardKey.enter &&
+              key != LogicalKeyboardKey.space) {
+            return KeyEventResult.ignored;
+          }
+          if (event is KeyDownEvent) {
+            _setPressed(true);
+            widget.onPressed!();
+            return KeyEventResult.handled;
+          }
+          if (event is KeyUpEvent) {
+            _setPressed(false);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: MouseRegion(
+          cursor:
+              enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          onEnter: (_) => _setHovered(true),
+          onExit: (_) => _setHovered(false),
+          child: GestureDetector(
+            onTap: widget.onPressed,
+            onTapDown: enabled ? (_) => _setPressed(true) : null,
+            onTapUp: enabled ? (_) => _setPressed(false) : null,
+            onTapCancel: enabled ? () => _setPressed(false) : null,
+            child: _aboutFocusRing(context, content,
+                focused: enabled && _focused, radius: kMetrics.r2),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Кольцо фокуса строки: зазор и граница из [focusRing], тот же ключ, что у
+/// кита (neumorphism.dart): тест ищет один вид кольца. Форма повторена здесь,
+/// потому что помощник кита приватный; кольцо - граница поверх тени, а не
+/// более глубокая тень (§5.2).
+Widget _aboutFocusRing(BuildContext context, Widget child,
+    {required bool focused, required double radius}) {
+  if (!focused) return child;
+  final ({Color gap, Color ring, double gapWidth, double ringWidth}) focus =
+      focusRing(themeIdOf(context));
+  return Container(
+    key: const ValueKey<String>(kNeumorphicFocusRingKey),
+    padding: EdgeInsets.all(focus.gapWidth),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(radius + focus.gapWidth),
+      border: Border.all(color: focus.ring, width: focus.ringWidth),
+    ),
+    child: child,
+  );
 }
