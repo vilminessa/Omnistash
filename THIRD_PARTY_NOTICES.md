@@ -24,13 +24,17 @@ exe.
 
 Тексты лицензий этих компонентов лежат в `licenses/`, вшиваются в exe
 (`Omnistash.spec`) и уезжают в релизный пакет рядом с exe: каждый файл
-кладётся байт-в-байт и закреплён по sha256 в `licenses/manifest.json` — карта
-называет, откуда взят текст (из `dist-info` установленного пакета или с
+кладётся байт-в-байт (или дословным разделом из названного файла окружения)
+и закреплён по sha256 в `licenses/manifest.json` — карта называет, откуда взят
+текст (установленный дистрибутив, документация интерпретатора, pub-кэш или
 upstream по URL), его имя лицензии и дату сбора. Вшивание нужно для того,
 чтобы условия получили и те, кто получил копию exe мимо релиза: MIT, BSD,
 Apache-2.0, MIT-0 и MPL требуют текст условий в каждой копии программы.
 Состав exe сверяется по TOC: `python tools/check_exe_contents.py` требует
-каждый файл карты внутри exe и отказывает, если каталога текстов нет.
+каждый файл карты внутри exe, отказывает, если каталога текстов нет, и
+отказывает записям сверх известного состава (нативный файл вне allow-list,
+текст лицензии вне карты, клиентский файл вне списка раздачи, файл данных в
+корне вне LEGAL_DATA).
 Имя лицензии в этом перечне обязано совпадать с текстом файла:
 `tools/build_legal_pack.py --check` сверяет текст, а не молчание по метадате.
 У SQLite текста лицензии нет (Public Domain), а текст Apache-2.0 для
@@ -43,6 +47,47 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 | Python (python314.dll, стандартная библиотека) | PSF License Agreement | интерпретатор, внутр которого живёт программа |
 | OpenSSL (libcrypto-3.dll, libssl-3.dll) | Apache-2.0 | криптография для TLS и хранения ключей |
 | SQLite (_sqlite3.pyd) | Public Domain | индекс библиотеки (library.db) |
+
+### Нативные библиотеки внутри exe
+
+Интерпретатор, вшитые пакеты и `libcurl-impersonate` несут нативный код. Их
+версии не объявлены в метаданных колеса — что известно, названо, остальное
+честно помечено «не пинится» (см. «Версии и воспроизводимость»).
+
+| Компонент | Лицензия | Что это |
+|---|---|---|
+| BoringSSL | ISC/OpenSSL-style | TLS внутри `libcurl-impersonate` (curl_cffi); текст в окружении не найден |
+| brotli | MIT | HTTP-сжатие в `libcurl-impersonate`; Python-пакет 1.2.0 |
+| zstd | BSD-3-Clause OR GPL-2.0 (двойная; для распространения выбрана BSD) | сжатие в `libcurl-impersonate` и `_zstd`; текст BSD — `licenses/zstd/LICENSE` |
+| nghttp2 | MIT | HTTP/2 в `libcurl-impersonate` |
+| ngtcp2 | MIT | QUIC в `libcurl-impersonate` |
+| nghttp3 | MIT | HTTP/3 в `libcurl-impersonate` |
+| libffi | MIT | `ctypes`/cffi (`libffi-8.dll`) |
+| bzip2 | BSD (bzip2 license) | `_bz2` |
+| liblzma | Public Domain | `_lzma` |
+| expat | MIT | `pyexpat` |
+| mpdecimal | BSD-2-Clause | `_decimal` |
+| Unicode data | Unicode-3.0 | таблицы `unicodedata` |
+| libuuid | BSD | `_uuid` |
+| MSVC runtime | условия Microsoft (Microsoft Distributable Code) | `vcruntime140.dll`, `vcruntime140_1.dll` из рантайма Visual C++ |
+
+### Версии и воспроизводимость
+
+`requirements.txt` — **не lock-файл**: в нём диапазоны `>=`, поэтому точные
+версии Python-пакетов в exe определяет окружение сборки. Поэтому состав exe
+сверяется не по списку зависимостей, а по TOC собранного артефакта:
+`tools/check_exe_contents.py` отказывает записям сверх известного состава.
+
+| Компонент | Версия | Почему так |
+|---|---|---|
+| Python | 3.14.x | patch не пинится: CI ставит `python-version: 3.14`, локально 3.14.0 |
+| OpenSSL | 3.0.18 | версия рантайма (`ssl.OPENSSL_VERSION`), текст — с тега `openssl-3.0.18` |
+| libcurl | 8.21.0-IMPERSONATE | строка версии в `libcurl-impersonate` DLL |
+| curl-impersonate | не пинится | версия не объявлена в метаданных колеса curl_cffi 0.16.3; DLL закреплена только именем с хешем |
+| UPX | не пинится | UPX не установлен в окружении, стаб ставится отдельно; текст с devel-ветки |
+| brotli | 1.2.0 (Python-пакет) | версия статической библиотеки в DLL отдельно не объявлена |
+| BoringSSL, nghttp2, ngtcp2, nghttp3, zstd, libffi, bzip2, expat, mpdecimal, libuuid, Unicode | не пинится | статически слинкованы в рантайм/DLL или входят данными; версии не объявлены в метаданных |
+| MSVC runtime | не пинится | версия определяется окружением сборки; условия — Microsoft |
 
 ### Основные зависимости проекта
 
@@ -73,6 +118,7 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 | UPX (стаб сжатия) | GPL-2.0-or-later + special exception for compressed executables | сжатие exe; исключение разрешает распространять сжатые программы на условии **неизменённого** официального UPX (стаб байт-в-байт). Сборка использует стандартный UPX и не изменяет стаб |
 | hls.js v1.7.4 (`ui_src/vendor/hls.js`) | Apache-2.0 | воспроизведение HLS на странице клиента `/watch/<video_id>`; единственный сторонний код в исходниках проекта. Файл закреплён в репозитории по sha256 (`ui_src/vendor/hls.js.meta.json`), npm-провенанс — публикация через GitHub Actions; рантайм грузит только свой адрес (`/vendor/hls.js`), из сети ничего не скачивается |
 | hls.js NOTICE и текст лицензии (`ui_src/vendor/hls.js.LICENSE.txt`) | Apache-2.0 | текст лицензии, который распространяется вместе с файлом (§4 Apache-2.0): copyright Dailymotion (2017) и части, производные от videojs-contrib-hls (copyright 2013-2015 Brightcove), тоже под Apache-2.0. Пин текста — sha256 в той же метадате; файл уезжает в бандл клиента (`tools/build_client.py`) |
+| pyinstaller-hooks-contrib | Apache-2.0 (runtime hooks); остальные хуки GPL-2.0-or-later | runtime hooks, которые PyInstaller вшивает в exe; текст — `licenses/pyinstaller-hooks-contrib/LICENSE` |
 
 ### Окно на Flutter (`omnistash_ui.exe`)
 
@@ -91,31 +137,6 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 текст LGPL-2.1, copyright и лицензии mpv/FFmpeg лежат в `licenses/libmpv/`,
 путь к исходнику и рецепту сборки - в [SOURCE-OFFER.md](SOURCE-OFFER.md), а
 заменить DLL можно файлом рядом с окном.
-
-### Нативные библиотеки и хуки внутри сборки
-
-Вместе с Python и пакетами в exe попадают нативные библиотеки. Их лицензии
-совместимы с GPL-3.0-or-later, но их тексты лежат в upstream-пакетах и
-системных каталогах, а не в `licenses/` (в карте - только то, что собрано):
-
-| Компонент | Лицензия | Где |
-|---|---|---|
-| BoringSSL (в `libcurl-impersonate`) | OpenSSL/ISC-подобная | статически в DLL curl-impersonate |
-| brotli | MIT | там же |
-| zstd | BSD-3-Clause OR GPL-2.0 | там же и в `_zstd` CPython |
-| nghttp2, ngtcp2, nghttp3 | MIT | там же |
-| libffi | MIT | `_ctypes` CPython |
-| bzip2 | BSD-подобная (bzip2) | `_bz2` CPython |
-| liblzma | Public Domain | `_lzma` CPython |
-| expat | MIT | `pyexpat` CPython |
-| mpdecimal | BSD-2-Clause | `_decimal` CPython |
-| Unicode data | Unicode-3.0 | `unicodedata` CPython |
-| libuuid | BSD-3-Clause | системная библиотека Windows |
-| MSVC runtime (`vcruntime140*.dll`) | условия Microsoft | рантайм Visual C++ |
-| `pyinstaller-hooks-contrib` (runtime hooks) | Apache-2.0 | вшиваются PyInstaller |
-
-Точные версии этих компонентов не пинятся в карте: они приходят из сборки
-Python/PyInstaller (открытый пункт аудита, см. `docs/LICENSE-AUDIT.md`).
 
 ### Что выведено из состава exe
 

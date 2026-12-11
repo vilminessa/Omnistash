@@ -15,7 +15,10 @@ the legal texts (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`).
 
 Third-party components and their source locations are listed in
 `THIRD_PARTY_NOTICES.md`; versions and license texts are mapped in
-`licenses/manifest.json` (a license-text map, not a full SBOM).
+`licenses/manifest.json` (a license-text map, not a full SBOM). A SPDX-like
+component inventory is built by `tools/build_source_manifest.py`
+(`release_pack/SOURCE-MANIFEST.json`) from that map, `requirements.txt`,
+`ui_flutter/pubspec.lock` and `version.py`.
 
 Components whose source lives outside this repository:
 

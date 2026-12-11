@@ -30,6 +30,12 @@ TOC - списки кортежей (имя, путь, тип), которые P
     релиза, тоже несёт тексты. Единственный список того, что уезжает - карта
     `licenses/manifest.json`: сверка требует каждый файл из неё и называет
     отказом файл каталога, которого в карте нет;
+  * обратной сверки: в exe не должно быть записей сверх известного состава.
+    Известное - карта `licenses/manifest.json`, клиентские файлы раздачи,
+    юридические файлы и allow-list рантайма/нативных расширений/библиотек
+    (`NATIVE_ALLOWED`). Нативный DLL/PYD вне allow-list, текст лицензии вне
+    карты и клиентский файл вне списка раздачи называются отказом с именем
+    записи: состав exe не растёт молча;
   * размера exe: ниже 20 МБ сборка пустая или обрезанная - граница та же, что
     проверяет шаг CI «Проверка артефакта»;
   * curl_cffi - необязательный: нет в среде сборки - exe собирается без него,
@@ -68,10 +74,31 @@ CLIENT_DATA = ("ui_src/index.html", "ui_src/app.css", "ui_src/app.js",
                "ui_src/vendor/hls.js.LICENSE.txt")
 # Условия GPL и путь к Corresponding Source обязаны быть внутри exe.
 LEGAL_DATA = ("LICENSE", "NOTICE", "SOURCE-OFFER.md")
+# Данные в корне exe, которые известны: юридические файлы.
+ROOT_DATA_ALLOWED = LEGAL_DATA
+# Архивы самого интерпретатора: не сторонние компоненты, их вид в TOC не важен.
+STDLIB_ARCHIVES = ("base_library.zip", "pyz-00.pyz")
 LICENSES_DIR = "licenses"
 LICENSES_MANIFEST = "licenses/manifest.json"
 # Необязательные компоненты: их отсутствие называется замечанием, не отказом.
 OPTIONAL = ("curl_cffi",)
+# Нативный код, который может быть внутри exe: префиксы имён файлов (нижний
+# регистр). Это известный состав - рантайм CPython, нативные расширения
+# stdlib, библиотеки зависимостей и MSVC runtime. Новый нативный файл, которого
+# здесь нет, называется отказом: сначала компонент попадает в notices и карту
+# текстов, потом в этот список - но не наоборот.
+NATIVE_ALLOWED = (
+    "python3",                     # python3.dll, python314.dll
+    "libcrypto-3.dll", "libssl-3.dll", "sqlite3.dll",
+    "libffi-", "libcurl-impersonate-", "libcurl.dll",
+    "vcruntime140", "msvcp140", "concrt140", "ucrtbase", "api-ms-win-",
+    "_sqlite3.pyd", "_ssl.pyd", "_hashlib.pyd", "_socket.pyd", "_ctypes.pyd",
+    "_decimal.pyd", "_zstd.pyd", "_bz2.pyd", "_lzma.pyd", "_uuid.pyd",
+    "pyexpat.pyd", "_elementtree.pyd", "_asyncio.pyd", "_overlapped.pyd",
+    "_queue.pyd", "_multiprocessing.pyd", "select.pyd", "unicodedata.pyd",
+    "_wmi.pyd", "_zoneinfo.pyd", "_tkinter.pyd", "_wrapper.pyd",
+    "_rust", "_cffi_backend", "_speedups",
+)
 
 
 class Stub:
@@ -192,6 +219,54 @@ def is_third_party(where: str, root: pathlib.Path) -> bool:
         return False
 
 
+def native_known(name: str) -> bool:
+    """Нативный файл из allow-list: имя без пути сверяется по префиксу."""
+    base = name.rsplit("/", 1)[-1].lower()
+    return any(base.startswith(token) for token in NATIVE_ALLOWED)
+
+
+def reverse_check(entries: list[tuple[str, str, str]],
+                  license_files: list[str]) -> list[str]:
+    """Обратная сверка: в exe нет записей сверх известного состава.
+
+    Известное - карта текстов лицензий, клиентские файлы раздачи и
+    allow-list нативного кода. Неизвестное называется отказом с именем
+    записи, а не пропускается: иначе чужой DLL или текст без пина уехал бы
+    в релиз молча.
+    """
+    errors: list[str] = []
+    known_license = {name.lower() for name in license_files}
+    client = {name.lower() for name in CLIENT_DATA}
+    root_data = {name.lower() for name in ROOT_DATA_ALLOWED}
+    for name, _where, kind in entries:
+        lower = name.lower()
+        if lower in STDLIB_ARCHIVES:
+            continue  # архив интерпретатора, не сторонний компонент
+        if kind in ("binary", "extension"):
+            if any(lower.endswith(token) for token in FORBIDDEN_BINARIES):
+                continue  # уже назван отдельным отказом выше
+            if not native_known(lower):
+                errors.append(
+                    f"в exe нативный файл {name}, которого нет в allow-list "
+                    "рантайма/нативных расширений/библиотек - состав exe шире "
+                    "известного: компонент обязан быть назван в "
+                    "THIRD_PARTY_NOTICES.md и licenses/manifest.json")
+        elif kind == "data":
+            if lower.startswith(LICENSES_DIR + "/") and lower not in known_license:
+                errors.append(
+                    f"в exe текст {name}, которого нет в карте "
+                    f"{LICENSES_MANIFEST} - текст без пина sha256 не уезжает")
+            elif lower.startswith("ui_src/") and lower not in client:
+                errors.append(
+                    f"в exe клиентский файл {name}, которого нет в списке раздачи "
+                    "CLIENT_DATA - notice или пин вендора не уехал бы с ним")
+            elif "/" not in lower and lower not in root_data:
+                errors.append(
+                    f"в exe файл данных {name} в корне, которого нет в известном "
+                    "составе (LEGAL_DATA) - состав exe шире известного")
+    return errors
+
+
 def check(root: pathlib.Path, build: pathlib.Path, exe: pathlib.Path) -> tuple[list[str], list[str]]:
     """(отказы, замечания). Отказ - то, что против ожидания; замечание - факт."""
     entries, errors = read_entries(build)
@@ -239,6 +314,7 @@ def check(root: pathlib.Path, build: pathlib.Path, exe: pathlib.Path) -> tuple[l
     if not any(name.startswith(LICENSES_DIR + "/") for name in data):
         errors.append(f"в exe нет каталога {LICENSES_DIR}/ - тексты лицензий бандла "
                       "не вшиты (условие weak-notice для получателя копии)")
+    errors += reverse_check(entries, wanted)
 
     # Тексты лицензий (data) не доказывают, что модуль или его нативная либа
     # вошли в сборку: для необязательных компонентов смотрим код и бинари.

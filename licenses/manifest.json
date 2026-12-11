@@ -58,7 +58,7 @@
   {
    "component": "Python",
    "package": "CPython",
-   "version": "3.14.x",
+   "version": "3.14.x (patch не пинится: CI ставит python-version 3.14, локально 3.14.0)",
    "license": "PSF License Agreement",
    "source": {
     "kind": "интерпретатор, из которого собирается exe",
@@ -74,9 +74,27 @@
    ]
   },
   {
+   "component": "Unicode",
+   "package": "Unicode data",
+   "version": "не пинится: данные Unicode в CPython; текст Unicode License V3 из pub-кэша",
+   "license": "Unicode-3.0",
+   "source": {
+    "kind": "кэш Dart-пакетов в окружении",
+    "detail": "C:\\Users\\vilmi\\AppData\\Local\\Pub\\Cache\\hosted\\pub.dev\\characters-1.4.1\\third_party\\Unicode_Consortium\\UNICODE_LICENSE.txt",
+    "fetched": "2026-12-11"
+   },
+   "files": [
+    {
+     "path": "licenses/unicode/LICENSE",
+     "bytes": 1995,
+     "sha256": "f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443"
+    }
+   ]
+  },
+  {
    "component": "UPX",
    "package": "UPX",
-   "version": "",
+   "version": "не пинится: UPX не установлен в окружении, стаб ставится отдельно; текст с devel-ветки",
    "license": "GPL-2.0-or-later + исключение для сжатых программ",
    "source": {
     "kind": "upstream по URL",
@@ -110,6 +128,41 @@
      "path": "licenses/altgraph/LICENSE",
      "bytes": 1002,
      "sha256": "6c194d6db0c64d45535d10c95142b9b0cda7b7dcc7f1ddee302b3d536f3dbe46"
+    }
+   ]
+  },
+  {
+   "component": "brotli",
+   "package": "brotli",
+   "version": "1.2.0 (Python-пакет; версия статической библиотеки в DLL не объявлена)",
+   "license": "MIT",
+   "source": {
+    "kind": "установленный дистрибутив",
+    "detail": "brotli-1.2.0.dist-info/licenses/LICENSE (перевод строк приведён к LF по .gitattributes)"
+   },
+   "files": [
+    {
+     "path": "licenses/brotli/LICENSE",
+     "bytes": 1084,
+     "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+    }
+   ]
+  },
+  {
+   "component": "bzip2",
+   "package": "bzip2",
+   "version": "1.0.8 (названа в тексте)",
+   "license": "BSD (bzip2 license)",
+   "source": {
+    "kind": "интерпретатор, из которого собирается exe",
+    "detail": "C:\\Python314\\LICENSE.txt, раздел bzip2 (извлечён без правок)",
+    "fetched": "2026-12-11"
+   },
+   "files": [
+    {
+     "path": "licenses/bzip2/LICENSE",
+     "bytes": 1743,
+     "sha256": "ae5fa5eed31311c258cba290d163da4207380e7eec8f08da6d8fa58e3dc73591"
     }
    ]
   },
@@ -194,7 +247,7 @@
   {
    "component": "curl-impersonate",
    "package": "curl-impersonate",
-   "version": "",
+   "version": "не пинится: версия не объявлена в метаданных колеса curl_cffi 0.16.3",
    "license": "MIT",
    "source": {
     "kind": "upstream по URL",
@@ -228,6 +281,24 @@
    ]
   },
   {
+   "component": "expat",
+   "package": "expat",
+   "version": "не пинится: версия из сборки CPython",
+   "license": "MIT",
+   "source": {
+    "kind": "интерпретатор, из которого собирается exe",
+    "detail": "C:\\Python314\\Doc\\html\\license.html, раздел expat (текст извлечён из <pre> без правок)",
+    "fetched": "2026-12-11"
+   },
+   "files": [
+    {
+     "path": "licenses/expat/LICENSE",
+     "bytes": 1140,
+     "sha256": "0e5a15440a08015d814b5fee7c1aac9f6c56ee6fc8e8288cba1eef5abd259bfc"
+    }
+   ]
+  },
+  {
    "component": "idna",
    "package": "idna",
    "version": "3.18",
@@ -247,7 +318,7 @@
   {
    "component": "libcurl",
    "package": "libcurl",
-   "version": "",
+   "version": "8.21.0-IMPERSONATE (строка версии в libcurl-impersonate DLL)",
    "license": "curl license",
    "source": {
     "kind": "upstream по URL",
@@ -259,6 +330,60 @@
      "path": "licenses/curl/COPYING",
      "bytes": 1088,
      "sha256": "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681"
+    }
+   ]
+  },
+  {
+   "component": "libffi",
+   "package": "libffi",
+   "version": "не пинится (DLL из сборки CPython; имя libffi-8.dll)",
+   "license": "MIT",
+   "source": {
+    "kind": "интерпретатор, из которого собирается exe",
+    "detail": "C:\\Python314\\LICENSE.txt, раздел libffi (извлечён без правок)",
+    "fetched": "2026-12-11"
+   },
+   "files": [
+    {
+     "path": "licenses/libffi/LICENSE",
+     "bytes": 1132,
+     "sha256": "2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388"
+    }
+   ]
+  },
+  {
+   "component": "mpdecimal",
+   "package": "libmpdec",
+   "version": "не пинится: версия из сборки CPython",
+   "license": "BSD-2-Clause",
+   "source": {
+    "kind": "интерпретатор, из которого собирается exe",
+    "detail": "C:\\Python314\\Doc\\html\\license.html, раздел libmpdec (текст извлечён из <pre> без правок)",
+    "fetched": "2026-12-11"
+   },
+   "files": [
+    {
+     "path": "licenses/mpdecimal/LICENSE",
+     "bytes": 1284,
+     "sha256": "669512af7219f58be03a398766d7c9da11a3b3df9d3f05cb74c5ceca25c8da3b"
+    }
+   ]
+  },
+  {
+   "component": "MSVC runtime",
+   "package": "Microsoft Visual C++ Runtime",
+   "version": "не пинится: версия определяется окружением сборки",
+   "license": "условия Microsoft (Microsoft Distributable Code)",
+   "source": {
+    "kind": "интерпретатор, из которого собирается exe",
+    "detail": "C:\\Python314\\LICENSE.txt, раздел Microsoft Distributable Code (извлечён без правок)",
+    "fetched": "2026-12-11"
+   },
+   "files": [
+    {
+     "path": "licenses/msvc-runtime/LICENSE",
+     "bytes": 1630,
+     "sha256": "fca5bb216f956f6e84f29588699f064d48f7de1287e2dd5e7d6c4a15c4d52241"
     }
    ]
   },
@@ -320,6 +445,23 @@
      "path": "licenses/pycparser/LICENSE",
      "bytes": 1543,
      "sha256": "0c846399369ea76ddd7b5c44fe6d16497415fcf015f5cbb508c24bf98b81c5b1"
+    }
+   ]
+  },
+  {
+   "component": "pyinstaller-hooks-contrib",
+   "package": "pyinstaller-hooks-contrib",
+   "version": "2026.8",
+   "license": "Apache-2.0 (runtime hooks); остальные хуки GPL-2.0-or-later",
+   "source": {
+    "kind": "установленный дистрибутив",
+    "detail": "pyinstaller_hooks_contrib-2026.8.dist-info/licenses/LICENSE"
+   },
+   "files": [
+    {
+     "path": "licenses/pyinstaller-hooks-contrib/LICENSE",
+     "bytes": 27666,
+     "sha256": "91d0baaff00773038e72c0a1fc9d5d2d38706b7a2b9c04f34296608f931b9cd0"
     }
    ]
   },
@@ -425,13 +567,13 @@
    "files": [
     {
      "path": "licenses/libmpv/LICENSE.LGPL",
-     "bytes": 26911,
-     "sha256": "13f4287cd5be7913cf1d39434b6e9fe779be1e56744f6d8f9a5a0121d62f7f17"
+     "bytes": 26410,
+     "sha256": "72b672113d642cbb8ef5dcc76938db801983c56e50b1400ab930f1a64d6dc8d9"
     },
     {
      "path": "licenses/libmpv/Copyright",
-     "bytes": 4174,
-     "sha256": "a09691405e4c9c294f02122d28de355b8c360be4b84accefb8a443e99d1d648c"
+     "bytes": 4096,
+     "sha256": "bfe9ee4cceabcb8ecbfadf208d04156f73d801e6a57369a5606bb8341e204a23"
     },
     {
      "path": "licenses/libmpv/ffmpeg-LGPL-2.1-or-later.txt",
@@ -440,8 +582,8 @@
     },
     {
      "path": "licenses/libmpv/mpv-LGPL-2.1-or-later.txt",
-     "bytes": 26911,
-     "sha256": "13f4287cd5be7913cf1d39434b6e9fe779be1e56744f6d8f9a5a0121d62f7f17"
+     "bytes": 26410,
+     "sha256": "72b672113d642cbb8ef5dcc76938db801983c56e50b1400ab930f1a64d6dc8d9"
     }
    ]
   },
@@ -457,8 +599,26 @@
    "files": [
     {
      "path": "licenses/choreia/LICENSE",
-     "bytes": 1093,
-     "sha256": "2a5b01b1f1875eeb0b3767a648579543a6a3db20f66bf34a4bbf6aa149ca9eab"
+     "bytes": 1072,
+     "sha256": "28463bc87e57f6991795de81fc16731a56deafc9ac13ec4899d9f3bf6c486f42"
+    }
+   ]
+  },
+  {
+   "component": "zstd",
+   "package": "zstd",
+   "version": "не пинится: статически слинкован; текст BSD из CPython",
+   "license": "BSD-3-Clause OR GPL-2.0 (двойная; для распространения выбрана BSD)",
+   "source": {
+    "kind": "интерпретатор, из которого собирается exe",
+    "detail": "C:\\Python314\\LICENSE.txt, раздел Zstandard (BSD; извлечён без правок)",
+    "fetched": "2026-12-11"
+   },
+   "files": [
+    {
+     "path": "licenses/zstd/LICENSE",
+     "bytes": 1549,
+     "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
     }
    ]
   }
@@ -473,6 +633,36 @@
    "component": "hls.js",
    "license": "Apache-2.0",
    "reason": "текст лицензии лежит рядом с файлом в исходниках: ui_src/vendor/hls.js.LICENSE.txt (пин по sha256 в его метадате) и входит в юр-пакет отдельным файлом"
+  },
+  {
+   "component": "BoringSSL",
+   "license": "ISC/OpenSSL-style",
+   "reason": "текст в окружении не найден: библиотека статически слинкована в libcurl-impersonate DLL без исходников; версия не объявлена - не выдумывается"
+  },
+  {
+   "component": "nghttp2",
+   "license": "MIT",
+   "reason": "текст MIT в окружении не найден: статически слинкован в libcurl-impersonate DLL без исходников; версия не объявлена"
+  },
+  {
+   "component": "ngtcp2",
+   "license": "MIT",
+   "reason": "текст MIT в окружении не найден: статически слинкован в libcurl-impersonate DLL без исходников; версия не объявлена"
+  },
+  {
+   "component": "nghttp3",
+   "license": "MIT",
+   "reason": "текст MIT в окружении не найден: статически слинкован в libcurl-impersonate DLL без исходников; версия не объявлена"
+  },
+  {
+   "component": "liblzma",
+   "license": "Public Domain",
+   "reason": "общественное достояние: текста лицензии нет и он не требуется"
+  },
+  {
+   "component": "libuuid",
+   "license": "BSD",
+   "reason": "текст BSD в окружении не найден; версия не объявлена - не выдумывается"
   },
   {
    "component": "ffmpeg",
