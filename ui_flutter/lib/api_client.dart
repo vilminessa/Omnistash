@@ -68,6 +68,11 @@ abstract class Facade {
   Future<Map<String, Object?>> pair(String code);
 }
 
+/// Виды истории аватарок в контракте `get_avatar_history`: обложка строки
+/// видео и аватар канала.
+const String kAvatarHistoryVideo = 'video';
+const String kAvatarHistoryChannel = 'channel';
+
 /// Типизированные обёртки целей фасада: та же проводка [Facade.call], но
 /// аргумент назван полем, а не собран на месте вызова.
 extension FacadeTargets on Facade {
@@ -77,6 +82,16 @@ extension FacadeTargets on Facade {
   /// только data-URI картинки, а отказ молча откатывает на глиф.
   Future<Map<String, Object?>> getChannelAvatar(int channelId) =>
       call('get_channel_avatar', <String, Object?>{'channel_id': channelId});
+
+  /// История аватарок: `get_avatar_history {kind, id}` под правом `read`.
+  /// [kind] - [kAvatarHistoryVideo] (обложки строки) или
+  /// [kAvatarHistoryChannel] (аватар канала), [id] - id строки/канала.
+  /// Ответ: `{ok: true, items: [{captured_at, source_url, data}]}` (не
+  /// больше 20, новые первыми) либо `{ok: false, reason}`. Окно спрашивает
+  /// историю только когда её диалог открыт, и рисует data-URI снимков;
+  /// отказ называется причиной.
+  Future<Map<String, Object?>> getAvatarHistory(String kind, int id) =>
+      call('get_avatar_history', <String, Object?>{'kind': kind, 'id': id});
 }
 
 class ApiClient implements Facade, MediaAccess {

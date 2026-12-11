@@ -529,10 +529,10 @@ void main() {
     // и не уходит в затемнённый список (APG Dialog (Modal)).
     final state = tester.state<VideoCardDialogState>(find.byType(VideoCardDialog));
     final order = state.focusOrder();
-    expect(order.length, 13,
-        reason: 'карточка скачанного видео должна иметь выход, «Открыть», '
-            '«Открыть папку», площадку и ряд пометок (5 звёзд, просмотрено, '
-            'теги, заметка, сохранить) в порядке обхода');
+    expect(order.length, 14,
+        reason: 'карточка скачанного видео должна иметь выход, историю обложек, '
+            '«Открыть», «Открыть папку», площадку и ряд пометок (5 звёзд, '
+            'просмотрено, теги, заметка, сохранить) в порядке обхода');
     for (int step = 1; step < order.length; step++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
@@ -718,6 +718,118 @@ void main() {
     expect(_card(find.text('обложка не скачана')), findsOneWidget,
         reason: 'причина отказа сервера не названа - пустое место вместо неё');
     await _closeCard(tester);
+  });
+
+  /// Снимок истории в форме бэкенда: дата захвата, источник и data-URI.
+  Map<String, Object?> historyItem(String capturedAt, String source,
+          {String? uri}) =>
+      <String, Object?>{
+        'captured_at': capturedAt,
+        'source_url': source,
+        'data': uri ?? thumbPngUri,
+      };
+
+  testWidgets('история обложек: запрос только при открытии, снимки с датой',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: downloadedVideo(),
+      avatarHistory: <String, List<Map<String, Object?>>>{
+        'video:7': <Map<String, Object?>>[
+          historyItem('2026-12-02T10:00:00', 'https://example.invalid/new.jpg'),
+          historyItem('2026-11-01T09:30:00', 'https://example.invalid/old.jpg'),
+        ],
+      },
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    expect(facade.avatarHistoryRequests, isEmpty,
+        reason: 'история запрошена до открытия диалога');
+
+    await _tapCard(tester, _card(find.text('История обложек')));
+    await tester.pump();
+    await tester.pump();
+
+    expect(facade.avatarHistoryRequests,
+        <Map<String, Object?>>[
+          <String, Object?>{'kind': 'video', 'id': 7},
+        ],
+        reason: 'история спрошена не той целью/аргументом');
+    expect(find.text('История обложек (2)'), findsOneWidget,
+        reason: 'заголовок не назвал число снимков');
+    expect(find.text('текущая обложка'), findsOneWidget,
+        reason: 'новый снимок не назван текущим');
+    expect(find.text('прошлая обложка'), findsOneWidget,
+        reason: 'старый снимок не назван прошлым');
+    expect(find.text('захвачено: 2026-12-02 10:00'), findsOneWidget,
+        reason: 'дата захвата текущего снимка не показана');
+    expect(find.text('захвачено: 2026-11-01 09:30'), findsOneWidget,
+        reason: 'дата захвата прошлого снимка не показана');
+    expect(
+        find.descendant(
+            of: find.byType(AvatarHistoryDialog), matching: find.byType(Image)),
+        findsNWidgets(2),
+        reason: 'data-URI снимков не нарисованы картинками');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+  });
+
+  testWidgets('пустая история обложек названа, а не пустым диалогом',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: downloadedVideo(),
+      avatarHistory: <String, List<Map<String, Object?>>>{
+        'video:7': <Map<String, Object?>>[],
+      },
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    await _tapCard(tester, _card(find.text('История обложек')));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('История пуста: сохранённых снимков нет'), findsOneWidget,
+        reason: 'пустая история не названа - диалог выглядит пустым');
+    expect(
+        find.descendant(
+            of: find.byType(AvatarHistoryDialog), matching: find.byType(Image)),
+        findsNothing,
+        reason: 'пустая история нарисовала картинки');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+  });
+
+  testWidgets('отказ истории не ломает карточку: причина названа в диалоге',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: downloadedVideo(),
+      avatarHistoryRefusal: 'нет права read',
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    await _openCard(tester, facade, FakeOpener());
+    await _tapCard(tester, _card(find.text('История обложек')));
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull,
+        reason: 'отказ get_avatar_history уронил карточку');
+    expect(find.text('История не прочитана: нет права read'), findsOneWidget,
+        reason: 'причина отказа фасада не названа');
+    expect(find.byType(VideoCardDialog), findsOneWidget,
+        reason: 'отказ истории закрыл карточку');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(VideoCardDialog), findsOneWidget,
+        reason: 'Escape закрыл карточку, а не только историю');
   });
 
   testWidgets('пометки: save_fields под mark только тронутыми полями',
