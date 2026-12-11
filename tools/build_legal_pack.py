@@ -121,6 +121,7 @@ NOTICES_ASSERTIONS = (
     "zeroconf",
     "LGPL",
     "magic-wormhole",
+    "libmpv",
     "не поставляет",
 )
 
@@ -254,6 +255,8 @@ TEXT_TOKENS = {
     "setuptools": MIT_MARKER,
     "PyInstaller": ("GNU GENERAL PUBLIC LICENSE",),
     "UPX": ("GNU GENERAL PUBLIC LICENSE", "special exception"),
+    "libmpv": ("GNU LESSER GENERAL PUBLIC LICENSE",),
+    "Choreia": ("Permission is hereby granted",),
 }
 
 # Компоненты, у которых текста лицензии нет или он лежит не в licenses/: причина

@@ -66,6 +66,8 @@ CLIENT_DATA = ("ui_src/index.html", "ui_src/app.css", "ui_src/app.js",
                "ui_src/watch.html", "ui_src/watch.js",
                "ui_src/vendor/hls.js", "ui_src/vendor/hls.js.meta.json",
                "ui_src/vendor/hls.js.LICENSE.txt")
+# Условия GPL и путь к Corresponding Source обязаны быть внутри exe.
+LEGAL_DATA = ("LICENSE", "NOTICE", "SOURCE-OFFER.md")
 LICENSES_DIR = "licenses"
 LICENSES_MANIFEST = "licenses/manifest.json"
 # Необязательные компоненты: их отсутствие называется замечанием, не отказом.
@@ -204,8 +206,7 @@ def check(root: pathlib.Path, build: pathlib.Path, exe: pathlib.Path) -> tuple[l
     for token in FORBIDDEN_BINARIES:
         if any(name.lower().endswith(token) for name, _w, k in entries if k == "binary"):
             errors.append(f"в exe есть {token} - проект это не поставляет "
-                          "(THIRD_PARTY_NOTICES.md): сборка нарушает условие "
-                          "лицензии GPL")
+                          "(THIRD_PARTY_NOTICES.md): чужая GPL-сборка вшита в exe")
     for token in FORBIDDEN_PACKAGES:
         hit = [name for name in third
                if re.search(rf"(^|[/.]){token}", name.lower())]
@@ -224,6 +225,10 @@ def check(root: pathlib.Path, build: pathlib.Path, exe: pathlib.Path) -> tuple[l
         if token.lower() not in data:
             errors.append(f"в exe нет {token} - --serve нечем раздавать страницу "
                           "клиента, или notice вендора не уезжает с файлом")
+    for token in LEGAL_DATA:
+        if token.lower() not in data:
+            errors.append(f"в exe нет {token} - получатель копии не получил "
+                          "условия GPL или путь к Corresponding Source")
 
     packed = [name for name in wanted if name.lower() not in data]
     if packed:
@@ -268,7 +273,7 @@ def check(root: pathlib.Path, build: pathlib.Path, exe: pathlib.Path) -> tuple[l
     notes.append(f"записей в TOC: {len(entries)} (EXE, PKG и PYZ)")
     notes.append(f"текстов лицензий бандла внутри exe: {len(wanted) - len(packed)} "
                  f"из {len(wanted)} (карта licenses/manifest.json)")
-    notes.append("LICENSE, NOTICE и SOURCE-OFFER.md вшиты в exe "
+    notes.append("LICENSE, NOTICE и SOURCE-OFFER.md сверены по TOC "
                  "(Omnistash.spec); THIRD_PARTY_NOTICES.md и полный юр-пак "
                  "несёт ассет релиза omnistash-notices.zip "
                  "(tools/build_legal_pack.py)")

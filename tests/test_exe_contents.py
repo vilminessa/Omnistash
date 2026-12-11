@@ -56,6 +56,8 @@ CLIENT_FILES = [
     "ui_src/vendor/hls.js.LICENSE.txt",
 ]
 
+LEGAL_FILES = ["LICENSE", "NOTICE", "SOURCE-OFFER.md"]
+
 SEP = "\\"
 
 
@@ -88,6 +90,8 @@ def good_entries(root: pathlib.Path) -> list[tuple[str, str, str]]:
         ("certifi/cacert.pem", foreign_path("certifi/cacert.pem"), "DATA"),
     ]
     for name in CLIENT_FILES:
+        entries.append((name, repo_path(root, name), "DATA"))
+    for name in LEGAL_FILES:
         entries.append((name, repo_path(root, name), "DATA"))
     for name in ("licenses/manifest.json", "licenses/cffi/LICENSE",
                  "licenses/yt-dlp/LICENSE"):

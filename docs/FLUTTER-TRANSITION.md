@@ -1052,7 +1052,7 @@ Python-набор не ослабляется: число проверок то�
 | Flutter engine и Material-компоненты | BSD-3-Clause | несём лицензию |
 | Dart SDK | BSD-3-Clause | несём лицензию |
 | media_kit (Dart-слой плеера) | MIT | используется только поверх нашей сборки libmpv (см. ниже), его стандартные нативные пакеты скачивают GPL-сборки mpv и не используются |
-| mpv / libmpv | GPLv2+ по умолчанию, LGPLv2.1+ при сборке `-Dgpl=false` | вшивание GPL-сборок запрещено нашей GPL-позицией (docs/LEGAL-REVIEW.md §6: ffmpeg и zeroconf вынесены наружу); допустимы либо наша сборка LGPL с динамической DLL, notices и возможностью замены, либо отдельный процесс по кнопке |
+| mpv / libmpv | GPLv2+ по умолчанию, LGPLv2.1+ при сборке `-Dgpl=false` | проект не вшивает GPL-сборку mpv (размер/конфигурация); используется наша LGPL-сборка `-Dgpl=false` с динамической DLL, текстами LGPL/FFmpeg в `licenses/libmpv/`, source offer и возможностью замены DLL |
 | FFmpeg-библиотеки в составе плеера | LGPLv2.1+ при сборке без GPL-компонентов | сборка без GPL-компонентов, notices |
 | libass | ISC | несём лицензию |
 | harfbuzz, fribidi | MIT | несём лицензию |

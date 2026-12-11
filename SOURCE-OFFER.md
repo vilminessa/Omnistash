@@ -14,10 +14,27 @@ That source tree includes the build scripts (`Omnistash.spec`, `tools/`,
 the legal texts (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`).
 
 Third-party components and their source locations are listed in
-`THIRD_PARTY_NOTICES.md`; versions are pinned in `licenses/manifest.json`.
+`THIRD_PARTY_NOTICES.md`; versions and license texts are mapped in
+`licenses/manifest.json` (a license-text map, not a full SBOM).
+
+Components whose source lives outside this repository:
+
+- **Flutter SDK / engine / Dart** (BSD-3-Clause and other permissive
+  licenses): <https://github.com/flutter/flutter>, version pinned in
+  `tools/flutter_pin.json`.
+- **Choreia** (MIT): <https://github.com/vilminessa/Choreia>, version and
+  commit pinned in `ui_flutter/choreia_pin.json` (local development uses a
+  sibling working tree; a release is built from the pinned commit).
+- **libmpv** (LGPL-2.1-or-later), built from mpv commit
+  `afd386480c27e8556e9fdef503a9ca82ab754d4f` and FFmpeg 8.1 with
+  `-Dgpl=false`: build recipe `tool/build_mpv.md` in the Choreia repository,
+  build record `BUILD-INFO.txt` in the libmpv bundle, license texts and
+  copyright in `licenses/libmpv/`.
+- **Python packages**: `requirements.txt`; their license texts are in
+  `licenses/`.
 
 The binaries are offered from the same place as this source, at no extra
-charge (GPLv3 section 6(d)(4)). If you received a binary without access to the
+charge (GPLv3 section 6(d)). If you received a binary without access to the
 source, or you need a copy on another medium, contact
 <vilminessa@gmail.com>.
 

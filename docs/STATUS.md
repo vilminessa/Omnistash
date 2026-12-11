@@ -387,7 +387,7 @@ exe и прямые зависимости из `requirements.txt`, и отка�
 
 Упаковка (W5) собирается своим инструментом (`python tools/build_installer.py`):
 portable ZIP (`Omnistash.exe`, окно `omnistash_ui.exe` со своим `data/`, юр-пак,
-`README.md`/`LICENSE`/`THIRD_PARTY_NOTICES.md`) и установщик Inno Setup `Omnistash-Setup.exe`.
+`README.md`/`LICENSE`/`NOTICE`/`SOURCE-OFFER.md`/`THIRD_PARTY_NOTICES.md`) и установщик Inno Setup `Omnistash-Setup.exe`.
 `installer/omnistash.iss` генерируется из того же манифеста и лежит в
 репозитории: `--check` сверяет его с манифестом без сборки (шаг в `ci.yml`).
 Установщик кладёт программу в `%ProgramData%\Omnistash`, создаёт ярлыки и

@@ -84,13 +84,13 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 |---|---|---|
 | Flutter SDK (framework, engine, Dart) | не проверено (Flutter SDK в этом worktree не установлен) | окно и движок; версия закреплена в `tools/flutter_pin.json` (3.47.9) |
 | Пакеты Dart из `ui_flutter/pubspec.lock` | BSD-3-Clause (большинство), Apache-2.0 (`clock`, `fake_async`, `material_color_utilities`), MIT (`cupertino_icons`) | зависимости окна из pub.dev; тексты сверены по pub cache |
-| Choreia (`../../Choreia`) | MIT | локальный пакет плеера; текст - `LICENSE` в репозитории Choreia |
+| Choreia (`../../Choreia`) | MIT | локальный пакет плеера; исходник - <https://github.com/vilminessa/Choreia> (версия и коммит в `ui_flutter/choreia_pin.json`), текст - `licenses/choreia/LICENSE` |
 
 Тексты лицензий Dart-пакетов Flutter собирает в `NOTICES` внутри бандла окна.
-Если в окно попадает `libmpv-2.dll` (LGPL-2.1+, его приносит Choreia), вместе
-с окном обязаны уехать текст LGPL-2.1 и возможность заменить DLL: сейчас в
-`licenses/` такого текста нет - это открытый вопрос аудита лицензий в
-репозитории.
+`libmpv-2.dll` (LGPL-2.1+, его приносит Choreia) поставляется вместе с окном:
+текст LGPL-2.1, copyright и лицензии mpv/FFmpeg лежат в `licenses/libmpv/`,
+путь к исходнику и рецепту сборки - в [SOURCE-OFFER.md](SOURCE-OFFER.md), а
+заменить DLL можно файлом рядом с окном.
 
 ### Что выведено из состава exe
 
