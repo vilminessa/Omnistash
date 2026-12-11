@@ -198,6 +198,9 @@ class FakeFacade implements Facade, MediaAccess {
     this.thumbsRefusal,
     this.thumbReason,
     this.thumbPending = false,
+    this.channelAvatars = const <String, String>{},
+    this.channelAvatarRefusal,
+    this.channelAvatarReason,
     bool httpMode = false,
     this.serverSide = true,
     this.ffmpegState,
@@ -554,6 +557,15 @@ class FakeFacade implements Facade, MediaAccess {
   /// подписи, как канон `img` без src (app.js:3003-3010, 3053-3060).
   final bool thumbPending;
 
+  /// Аватары каналов (`get_channel_avatar` -> app/gui.py): id канала ->
+  /// data-URI профиля. Ответ той же формы, что у `get_thumb`:
+  /// `{ok: true, data}` либо `{ok: false, reason}` (`channelAvatarReason`).
+  /// `channelAvatarRefusal` - отказ транспорта (ApiFailure), который окно
+  /// обязано проглотить и оставить глиф.
+  final Map<String, String> channelAvatars;
+  final String? channelAvatarRefusal;
+  final String? channelAvatarReason;
+
   /// Карточка доступа по HTTPS (W3b): режим фасада (`_http` - http-клиент
   /// или mock-окно), человек у сервера (§5, §7) и ответы целей `serve_*` /
   /// `/pair` в тех же формах, что app/gui.py и app/http/server.py
@@ -800,6 +812,10 @@ class FakeFacade implements Facade, MediaAccess {
   /// Проводка батчей обложек: список id каждого вызова `get_thumbs` - тест
   /// сверяет размер батча и дробление очереди, а не «по ощущению».
   final List<List<int>> thumbRequests = <List<int>>[];
+
+  /// Проводка аватаров: id канала каждого вызова `get_channel_avatar` -
+  /// тест сверяет, что запрос ушёл только при `has_avatar` и один раз.
+  final List<int> channelAvatarRequests = <int>[];
 
   final List<String> calls = <String>[];
   final List<Map<String, Object?>?> sortRequests = <Map<String, Object?>?>[];
@@ -2641,6 +2657,23 @@ class FakeFacade implements Facade, MediaAccess {
         if (uri == null) {
           return <String, Object?>{'ok': false,
             'reason': thumbReason ?? 'обложка не скачана'};
+        }
+        return <String, Object?>{'ok': true, 'data': uri};
+      case 'get_channel_avatar':
+        // Контракт с бэкендом: {ok:true, data: data-URI} либо {ok:false,
+        // reason} - та же форма, что у get_thumb; отказ транспорта бросается
+        // ApiFailure, как у живого клиента.
+        final request = arg as Map<String, Object?>;
+        final int id = request['channel_id'] is num
+            ? (request['channel_id'] as num).toInt() : 0;
+        channelAvatarRequests.add(id);
+        if (channelAvatarRefusal != null) {
+          throw ApiFailure('get_channel_avatar', channelAvatarRefusal!);
+        }
+        final String? uri = channelAvatars['$id'];
+        if (uri == null) {
+          return <String, Object?>{'ok': false,
+            'reason': channelAvatarReason ?? 'аватар не скачан'};
         }
         return <String, Object?>{'ok': true, 'data': uri};
       case 'mesh_fetch_video': {

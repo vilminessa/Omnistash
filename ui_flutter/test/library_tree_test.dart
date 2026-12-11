@@ -17,13 +17,22 @@ import 'package:omnistash_ui/library_view.dart'
 import 'fake_facade.dart';
 import 'harness.dart';
 
+/// PNG 1x1 в форме data-URI бэкенда (`app/gui.py: _thumb_data_uri`): аватар
+/// приходит тем же декодером, что обложка (`decodeThumbDataUri`).
+const String kChannelAvatarPngUri =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1Pe'
+    'AAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+
 /// Снимок repo.tree той же формы, что отдаёт сервер (app/repo.py: tree):
-/// пул со счётчиком, канал, плейлист, папка и медиатека.
-Map<String, Object?> treeFixture() => <String, Object?>{
+/// пул со счётчиком, канал, плейлист, папка и медиатека. `channelHasAvatar`
+/// добавляет поле канала из контракта с бэкендом (`has_avatar`), не выдавая
+/// его за уже пришедшее, когда параметр не задан.
+Map<String, Object?> treeFixture({bool? channelHasAvatar}) => <String, Object?>{
   'pool': <String, Object?>{'total': 12},
   'channels': <Map<String, Object?>>[
     <String, Object?>{
       'id': 2, 'title': 'Канал А', 'total': 5, 'downloaded': 3,
+      'has_avatar': ?channelHasAvatar,
     },
   ],
   'playlists': <Map<String, Object?>>[
@@ -100,6 +109,71 @@ void main() {
     expect(find.bySemanticsLabel('Медиатека В, 9'), findsOneWidget,
         reason: 'счётчик медиатеки не из libraries_list total');
     handle.dispose();
+  });
+
+  testWidgets('аватар канала рисуется при has_avatar и не спрашивается дважды',
+      (tester) async {
+    final facade = FakeFacade(
+      tree: treeFixture(channelHasAvatar: true),
+      total: 0,
+      channelAvatars: <String, String>{'2': kChannelAvatarPngUri},
+    );
+    await pumpLibrary(tester, facade);
+    // Права приходят ответом whoami: аватар спрашивается, когда они уже
+    // прочитаны, - лишний кадр отдаёт ответ виджету.
+    await tester.pump();
+
+    expect(facade.channelAvatarRequests, <int>[2],
+        reason: 'аватар спрошен не для той строки или повторно после poll');
+    expect(
+        find.descendant(
+            of: find.byType(LibraryTree), matching: find.byType(Image)),
+        findsOneWidget,
+        reason: 'data-URI аватара не нарисован картинкой');
+    expect(
+        find.descendant(
+            of: find.byType(LibraryTree), matching: find.text(kTreeChannelIcon)),
+        findsNothing,
+        reason: 'глиф остался рядом с аватаром');
+  });
+
+  testWidgets('без has_avatar строка остаётся глифом и аватар не спрашивается',
+      (tester) async {
+    final facade = FakeFacade(
+      tree: treeFixture(channelHasAvatar: false),
+      total: 0,
+      channelAvatars: <String, String>{'2': kChannelAvatarPngUri},
+    );
+    await pumpLibrary(tester, facade);
+
+    expect(facade.channelAvatarRequests, isEmpty,
+        reason: 'аватар спрошен у строки без has_avatar');
+    expect(find.text(kTreeChannelIcon), findsOneWidget,
+        reason: 'глиф канала пропал без аватара');
+    expect(
+        find.descendant(
+            of: find.byType(LibraryTree), matching: find.byType(Image)),
+        findsNothing,
+        reason: 'картинка нарисована без has_avatar');
+  });
+
+  testWidgets('отказ фасада аватара не ломает строку - тихий глиф',
+      (tester) async {
+    final facade = FakeFacade(
+      tree: treeFixture(channelHasAvatar: true),
+      total: 0,
+      channelAvatarRefusal: 'нет права read',
+    );
+    await pumpLibrary(tester, facade);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull,
+        reason: 'отказ get_channel_avatar уронил дерево');
+    expect(facade.channelAvatarRequests, <int>[2]);
+    expect(find.text('Канал А'), findsOneWidget,
+        reason: 'строка канала пропала из дерева');
+    expect(find.text(kTreeChannelIcon), findsOneWidget,
+        reason: 'отказ не откатился на глиф');
   });
 
   testWidgets('непрочитанное дерево названо, а не пустыми группами',

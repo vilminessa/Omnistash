@@ -68,6 +68,17 @@ abstract class Facade {
   Future<Map<String, Object?>> pair(String code);
 }
 
+/// Типизированные обёртки целей фасада: та же проводка [Facade.call], но
+/// аргумент назван полем, а не собран на месте вызова.
+extension FacadeTargets on Facade {
+  /// Аватар канала: `get_channel_avatar {channel_id}` под правом `read`
+  /// (app/http/scopes.py). Ответ - та же форма, что у `get_thumb`:
+  /// `{ok: true, data: data-URI}` либо `{ok: false, reason}`. Окно рисует
+  /// только data-URI картинки, а отказ молча откатывает на глиф.
+  Future<Map<String, Object?>> getChannelAvatar(int channelId) =>
+      call('get_channel_avatar', <String, Object?>{'channel_id': channelId});
+}
+
 class ApiClient implements Facade, MediaAccess {
   ApiClient({
     required this.host,

@@ -1900,6 +1900,8 @@ class _LibraryHomeState extends State<LibraryHome> {
                     scope: _scope,
                     onScope: _selectScope,
                     onCreate: _createCollection,
+                    facade: widget.facade,
+                    access: _access,
                   ),
                 ),
                 // Полоса медиатек - быстрый переход, синхронный с деревом:

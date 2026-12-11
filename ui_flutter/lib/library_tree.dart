@@ -27,11 +27,16 @@
 ///   выбранных строк.
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
+import 'access.dart';
+import 'api_client.dart';
 import 'bulk_bar.dart' show pluralRows, kAcceptLabel, kDeclineLabel;
 import 'dialog_trap.dart';
 import 'theme.dart';
+import 'tiles.dart' show decodeThumbDataUri;
 
 /// Ключ дерева в снимке poll: app/api/core.py: poll -> heavy["tree"].
 const String kTreeKey = 'tree';
@@ -71,6 +76,10 @@ const String kTreeChannelIcon = '▶';
 const String kTreePlaylistIcon = '☰';
 const String kTreeCollectionIcon = '📁';
 const String kTreeLibraryIcon = '📚';
+
+/// Размер круглого аватара канала: 24 px (kMetrics.s6) - верх задания
+/// 20-24, строка дерева выше не растёт.
+const double kTreeAvatarSize = 24;
 
 /// Полоса медиатек над списком - быстрый переход в область медиатеки.
 /// Канон этой ревизии её не рисует (медиатеки в браузере - только узлы
@@ -167,6 +176,10 @@ Map<String, Object?>? _map(Object? raw) =>
 String _name(Object? raw) =>
     raw is String && raw.isNotEmpty ? raw : kTreeUnnamed;
 
+/// Поле строки канала в repo.tree: у профиля есть аватар (контракт с
+/// бэкендом `has_avatar`). Имя поля живёт здесь, а не разбросано по дереву.
+bool _hasAvatar(Map<String, Object?> channel) => channel['has_avatar'] == true;
+
 /// Дерево областей библиотеки: пул, каналы (площадки), плейлисты, коллекции
 /// (папки) и медиатеки - ровно то, что отдаёт `poll.tree`.
 ///
@@ -180,6 +193,8 @@ class LibraryTree extends StatelessWidget {
     required this.scope,
     required this.onScope,
     required this.onCreate,
+    required this.facade,
+    this.access,
   });
 
   /// Снимок poll.tree; null - ещё не прочитан.
@@ -193,6 +208,14 @@ class LibraryTree extends StatelessWidget {
   /// «+» заголовка коллекций: создать папку (право sources подписывает
   /// хозяин экрана до вызова).
   final VoidCallback onCreate;
+
+  /// Фасад окна: аватары каналов спрашиваются той же целью
+  /// (`get_channel_avatar`), что и остальные данные.
+  final Facade facade;
+
+  /// Права ключа: аватар читается под правом read; null - права ещё не
+  /// прочитаны, и аватар ждёт, оставаясь глифом.
+  final Access? access;
 
   Widget _group(BuildContext context, String label) {
     final ThemeData theme = Theme.of(context);
@@ -272,6 +295,8 @@ class LibraryTree extends StatelessWidget {
     int? total,
     int? done,
     String? error,
+    int? channelId,
+    bool hasAvatar = false,
   }) {
     final ThemeData theme = Theme.of(context);
     final String themeId = themeIdOf(context);
@@ -309,7 +334,15 @@ class LibraryTree extends StatelessWidget {
           ),
           child: Row(
             children: <Widget>[
-              Text(icon, style: theme.textTheme.bodySmall),
+              if (channelId != null && hasAvatar)
+                ChannelAvatar(
+                  key: ValueKey<String>('channel-avatar-$channelId'),
+                  facade: facade,
+                  channelId: channelId,
+                  access: access,
+                )
+              else
+                Text(icon, style: theme.textTheme.bodySmall),
               SizedBox(width: kMetrics.s2),
               Expanded(
                 child: Text(label,
@@ -357,7 +390,9 @@ class LibraryTree extends StatelessWidget {
                   icon: kTreeChannelIcon,
                   label: _name(ch['title']),
                   total: _int(ch['total']),
-                  done: _int(ch['downloaded']))),
+                  done: _int(ch['downloaded']),
+                  channelId: _int(ch['id']),
+                  hasAvatar: _hasAvatar(ch))),
           _group(context, kTreePlaylistsLabel),
           ..._section(context, snapshot, 'playlists', kTreeNoPlaylists,
               (Map<String, Object?> pl) => _item(context,
@@ -390,6 +425,98 @@ class LibraryTree extends StatelessWidget {
       child: SingleChildScrollView(
         padding: EdgeInsets.all(kMetrics.s2),
         child: body,
+      ),
+    );
+  }
+}
+
+/// Круглый аватар канала из профиля: `get_channel_avatar {channel_id}` под
+/// правом read. Запрос уходит только когда repo.tree назвал `has_avatar`
+/// ([_hasAvatar]); ответ кэшируется на время жизни виджета (как обложки), а
+/// отказ фасада и битый data-URI молча откатываются на глиф
+/// [kTreeChannelIcon] - строка дерева остаётся целой, без красного экрана.
+class ChannelAvatar extends StatefulWidget {
+  const ChannelAvatar({
+    super.key,
+    required this.facade,
+    required this.channelId,
+    this.access,
+    this.size = kTreeAvatarSize,
+  });
+
+  final Facade facade;
+  final int channelId;
+
+  /// Права ключа; null - ещё не прочитаны, аватар ждёт и остаётся глифом.
+  final Access? access;
+
+  final double size;
+
+  @override
+  State<ChannelAvatar> createState() => _ChannelAvatarState();
+}
+
+class _ChannelAvatarState extends State<ChannelAvatar> {
+  Uint8List? _bytes;
+
+  /// Ответ уже спрошен (успех или отказ) - второй запрос на то же дерево не
+  /// уходит: кэш живёт, пока живёт строка.
+  bool _asked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant ChannelAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.channelId != widget.channelId) {
+      _bytes = null;
+      _asked = false;
+      _load();
+    } else if (!_asked && widget.access?.has('read') == true) {
+      // Права прочитались позже первого кадра - догоняем один раз.
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    if (_asked || widget.access?.has('read') != true) return;
+    _asked = true;
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.getChannelAvatar(widget.channelId);
+      if (!mounted || res['ok'] != true) return;
+      final Uint8List? bytes = decodeThumbDataUri(res['data']);
+      if (bytes != null) setState(() => _bytes = bytes);
+    } on Object {
+      // Отказ фасада - тихий откат на глиф, без сообщения в строке.
+    }
+  }
+
+  Widget _glyph(BuildContext context) => SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: Center(
+          child: Text(kTreeChannelIcon,
+              style: Theme.of(context).textTheme.bodySmall),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final Uint8List? bytes = _bytes;
+    if (bytes == null) return _glyph(context);
+    return ClipOval(
+      child: Image.memory(
+        bytes,
+        width: widget.size,
+        height: widget.size,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _glyph(context),
       ),
     );
   }
