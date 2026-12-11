@@ -243,6 +243,16 @@ class FakeFacade implements Facade, MediaAccess {
     this.wormholeReceiveRefusal,
     this.firstSendAccepted = false,
     this.aupAcceptedAt = '2026-12-01T10:00:00',
+    this.facesEnabled = false,
+    this.facesConsentAt = '',
+    this.facesModelPresent = true,
+    this.facesFfmpeg = true,
+    this.facesCounts = const <String, Object?>{
+      'persons': 0, 'faces': 0, 'unassigned': 0, 'videos': 0,
+    },
+    this.facesStatusRefusal,
+    this.facesEnableRefusal,
+    this.facesDisableRefusal,
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -687,6 +697,21 @@ class FakeFacade implements Facade, MediaAccess {
   final String aupAcceptedAt;
   final List<Map<String, Object?>> legalRequests =
       <Map<String, Object?>>[];
+
+  /// Распознавание лиц (Ф8): состояние живое, как app/legal.py - включение
+  /// пишет дату согласия один раз и не откатывает её, выключение гасит
+  /// переключатель, не стирая дату. Отказы целей - текстом в поле error.
+  bool facesEnabled;
+  String facesConsentAt;
+  final bool facesModelPresent;
+  final bool facesFfmpeg;
+  final Map<String, Object?> facesCounts;
+  final String? facesStatusRefusal;
+  final String? facesEnableRefusal;
+  final String? facesDisableRefusal;
+  /// Проводка целей карточки: имя + тело запроса (faces_enable читает
+  /// явный флаг согласия) - тест сверяет форму, а не «по ощущению».
+  final List<Map<String, Object?>> facesRequests = <Map<String, Object?>>[];
 
   /// Взрослая вкладка (M15): факт 18+ (дата, '' = нет) и флаг показа живые,
   /// как в app/legal.py и в настройке: legal_accept ставит дату (один раз,
@@ -1263,6 +1288,60 @@ class FakeFacade implements Facade, MediaAccess {
         adultShown = false;
         return <String, Object?>{'ok': true,
           'confirmed': adultOk.isNotEmpty, 'shown': false, 'visible': false};
+      }
+      case 'faces_status': {
+        // Форма app/api/faces.py faces_status: согласие и переключатель из
+        // app/legal.py, модели/ffmpeg - поля, running честно false.
+        if (facesStatusRefusal != null) {
+          return <String, Object?>{'error': facesStatusRefusal!};
+        }
+        final bool consent = facesConsentAt.isNotEmpty;
+        return <String, Object?>{
+          'ok': true,
+          'enabled': facesEnabled,
+          'consent': consent,
+          'consent_at': facesConsentAt,
+          'consent_note': consent ? facesConsentAt : 'не настроено',
+          'model_present': facesModelPresent,
+          'ffmpeg': facesFfmpeg,
+          'counts': facesCounts,
+          'running': false,
+          'reason': !consent
+              ? 'нужно согласие на биометрию'
+              : !facesEnabled ? 'распознавание лиц выключено' : '',
+          'running_reason': 'не построено: воркер индексации лиц',
+        };
+      }
+      case 'faces_enable': {
+        final Map<String, Object?> request =
+            arg is Map ? Map<String, Object?>.from(arg) : <String, Object?>{};
+        facesRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (facesEnableRefusal != null) {
+          return <String, Object?>{'error': facesEnableRefusal!};
+        }
+        final bool explicit = request['biometrics'] == true ||
+            request['biometrics_ok'] == true || request['consent'] == true;
+        if (facesConsentAt.isEmpty && !explicit) {
+          return <String, Object?>{
+            'ok': false, 'need_consent': true, 'consent': false,
+            'error': 'Нужно явное согласие на биометрию: без него '
+                'распознавание лиц не включается',
+          };
+        }
+        if (facesConsentAt.isEmpty) facesConsentAt = '2026-12-09T09:00:00';
+        facesEnabled = true;
+        return <String, Object?>{'ok': true, 'enabled': true,
+          'consent': true, 'consent_at': facesConsentAt};
+      }
+      case 'faces_disable': {
+        facesRequests.add(<String, Object?>{'name': name, 'request': arg});
+        if (facesDisableRefusal != null) {
+          return <String, Object?>{'error': facesDisableRefusal!};
+        }
+        facesEnabled = false;
+        return <String, Object?>{'ok': true, 'enabled': false,
+          'consent': facesConsentAt.isNotEmpty,
+          'consent_at': facesConsentAt};
       }
       case 'peer_profile': {
         peerRequests.add(<String, Object?>{'name': 'peer_profile'});

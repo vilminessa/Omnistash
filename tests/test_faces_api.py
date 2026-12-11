@@ -28,6 +28,9 @@ SCOPE_OF_FACES = {
     "faces_recluster": "sources", "person_merge": "sources",
     "person_split": "sources", "person_delete": "sources",
     "faces_wipe_all": "sources",
+    # согласие: включение решает человек у машины сервера (server_config),
+    # выключение доступно и удалённо (sources)
+    "faces_enable": "server_config", "faces_disable": "sources",
 }
 
 

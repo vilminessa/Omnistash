@@ -44,6 +44,7 @@ import 'access.dart';
 import 'account_card.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart' show DialogScaffold, DialogTrap, dialogHint;
+import 'faces_card.dart';
 import 'ffmpeg_card.dart';
 import 'i18n.dart';
 import 'peers_card.dart';
@@ -1259,6 +1260,13 @@ class _SettingsHomeState extends State<SettingsHome> {
               'карточкой: ${entry['type']} - названо, не промолчано')));
       }
     }
+    // Лица (Ф8) - отдельная секция после зеркала: согласие на биометрию и
+    // переключатель живут в legal.json, а не в форме настроек (app/legal.py),
+    // поэтому поля схемы у неё нет; карточка сама читает состояние и ничего
+    // не включает без явного нажатия.
+    rows.add(_sectionHeader(
+        t(context, (AppLocalizations l10n) => l10n.facesTitle, kFacesTitle)));
+    rows.add(FacesCard(facade: widget.facade));
     rows.add(_sectionHeader(
         t(context, (AppLocalizations l10n) => l10n.aboutTitle, 'О программе')));
     rows.add(ListTile(

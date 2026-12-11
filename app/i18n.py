@@ -360,6 +360,27 @@ _TEXTS: dict = {
               "удалить их можно по человеку или все сразу",
         "en": "Recognition is off; faces, embeddings and crops are kept - "
               "delete them per person or all at once"},
+    "faces.title": {"ru": "Распознавание лиц", "en": "Face recognition"},
+    "faces.status_unread": {
+        "ru": "состояние лиц не прочитано",
+        "en": "face state not read"},
+    "faces.model_missing": {
+        "ru": "Модели лиц не найдены в профиле: распознавание не запустится, "
+              "пока вы не положите веса в папку профиля",
+        "en": "Face models are not in the profile: recognition will not run "
+              "until you put the weights into the profile folder"},
+    "faces.ffmpeg_missing": {
+        "ru": "ffmpeg не найден: кадры из видео не извлечь",
+        "en": "ffmpeg not found: frames cannot be extracted from video"},
+    "faces.indexing_idle": {
+        "ru": "Индексация лиц не идёт: прогон не запущен",
+        "en": "Face indexing is not running: no run started"},
+    "faces.indexing_running": {
+        "ru": "Индексация лиц идёт", "en": "Face indexing is running"},
+    "faces.counts_persons": {"ru": "Люди:", "en": "People:"},
+    "faces.counts_faces": {"ru": "Лица:", "en": "Faces:"},
+    "faces.counts_unassigned": {"ru": "Без группы:", "en": "Unassigned:"},
+    "faces.counts_videos": {"ru": "Видео:", "en": "Videos:"},
 
     # ---- служебные подсказки -------------------
     "toast.saved": {"ru": "Сохранено", "en": "Saved"},

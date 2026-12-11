@@ -1204,6 +1204,14 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         """Состояние лицевого домена: модели, ffmpeg, счётчики, прогон."""
         return super().faces_status()
 
+    def faces_enable(self, request=None) -> dict:
+        """Включить распознавание лиц: машина сервера + явное согласие."""
+        return super().faces_enable(request)
+
+    def faces_disable(self, request=None) -> dict:
+        """Выключить распознавание лиц, не удаляя данные и согласие."""
+        return super().faces_disable(request)
+
     def people_list(self, request=None) -> dict:
         """Люди с числом лиц и флагом взрослости."""
         return super().people_list(request)

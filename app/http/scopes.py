@@ -51,7 +51,8 @@ SCOPE_OF: dict[str, str] = {
     # sources: хранилища, коллекции, скан, синк, перенос, целостность;
     # пересборка и ручные операции над людьми - тоже запись в индекс
     "bulk_collection": "sources", "bulk_remove_rows": "sources",
-    "faces_recluster": "sources", "faces_wipe_all": "sources",
+    "faces_disable": "sources", "faces_recluster": "sources",
+    "faces_wipe_all": "sources",
     "person_delete": "sources", "person_merge": "sources",
     "person_split": "sources",
     "collection_create": "sources", "collection_delete": "sources",
@@ -89,6 +90,7 @@ SCOPE_OF: dict[str, str] = {
 
     # server_config: настройки программы и установка инструментов
     "adult_tab_hide": "server_config", "adult_tab_show": "server_config",
+    "faces_enable": "server_config",
     "ffmpeg_start": "server_config", "ffmpeg_stop": "server_config",
     "rotate_log_file": "server_config", "wormhole_setup": "server_config",
     "save_setting": "server_config",

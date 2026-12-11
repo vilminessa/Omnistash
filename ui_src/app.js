@@ -330,8 +330,8 @@
     "person_hide", "person_rename", "save_fields",
     // sources: хранилища, коллекции, скан, синк, перенос, целостность
     "bulk_collection", "bulk_remove_rows", "collection_create",
-    "faces_recluster", "faces_wipe_all", "person_delete", "person_merge",
-    "person_split",
+    "faces_disable", "faces_recluster", "faces_wipe_all", "person_delete",
+    "person_merge", "person_split",
     "collection_delete", "collection_edit", "collection_rename",
     "dedupe_resolve", "library_create", "library_delete", "library_edit",
     "migrate_start", "migrate_stop", "rebind_file",
@@ -352,8 +352,8 @@
     "account_forget", "account_import", "oauth_forget", "oauth_start",
     "oauth_status",
     // server_config: настройки программы и установка инструментов
-    "adult_tab_hide", "adult_tab_show", "ffmpeg_start", "ffmpeg_stop",
-    "rotate_log_file", "save_setting", "wormhole_setup",
+    "adult_tab_hide", "adult_tab_show", "faces_enable", "ffmpeg_start",
+    "ffmpeg_stop", "rotate_log_file", "save_setting", "wormhole_setup",
     // S6: состояние доступа, ключи и привязка. serve_pair_begin и
     // serve_consent_accept решает только человек у сервера (WINDOW_ONLY):
     // процесс сервера или HTTP с loopback этой машины и server_config;
@@ -420,7 +420,8 @@
     // sources
     "bulk_collection": "sources", "bulk_remove_rows": "sources",
     "collection_create": "sources", "collection_delete": "sources",
-    "faces_recluster": "sources", "faces_wipe_all": "sources",
+    "faces_disable": "sources", "faces_recluster": "sources",
+    "faces_wipe_all": "sources",
     "person_delete": "sources", "person_merge": "sources",
     "person_split": "sources",
     "collection_edit": "sources", "collection_rename": "sources",
@@ -452,7 +453,8 @@
     "oauth_status": "accounts",
     // server_config
     "adult_tab_hide": "server_config", "adult_tab_show": "server_config",
-    "ffmpeg_start": "server_config", "ffmpeg_stop": "server_config",
+    "faces_enable": "server_config", "ffmpeg_start": "server_config",
+    "ffmpeg_stop": "server_config",
     "rotate_log_file": "server_config", "save_setting": "server_config",
     "wormhole_setup": "server_config",
     "serve_state": "server_config", "serve_pair_status": "server_config",
