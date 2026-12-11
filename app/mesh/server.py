@@ -48,9 +48,14 @@ CHUNK = 256 * 1024
 # 413 с причиной, тело дочитывается и выбрасывается.
 RELAY_MAX_BODY = 64 * 1024
 # Сколько ждём заголовки/тело запроса после рукопожатия: медленный клиент
-# не держит рабочий поток вечно. Раздача файла снимает лимит сама -
-# большой файл идёт долго и честно.
+# не держит рабочий поток вечно. Для ТЕЛА это общий дедлайн на весь запрос,
+# а не таймаут каждого recv: иначе клиент, присылающий по байту, держал бы
+# поток бесконечно. Раздача файла живёт по своему правилу ниже.
 REQUEST_TIMEOUT = 30.0
+# Отдача файла: большому файлу можно отдаваться минутами (общего дедлайна
+# нет), но если клиент перестал читать и TCP-окно не двигается - соединение
+# закрывается, а не висит вечно в wfile.write.
+FILE_SEND_TIMEOUT = 120.0
 # Предел одновременных соединений: поток на соединение не бесконечен.
 MAX_CONNECTIONS = 32
 
@@ -207,9 +212,11 @@ class _Handler(BaseHTTPRequestHandler):
         # truststore_add и не трогаем решение человека - только адрес.
         device = repo.truststore_get(self.database.conn, key) or {}
         known = str(device.get("last_addr") or "")
-        observed = f"{self.client_address[0]}:{self.client_address[1]}"
-        repo.peer_addr_add(self.database.conn, key, known or observed,
-                           "catalog")
+        if known:
+            # Порт источника у HTTP-клиента эфемерный: записать
+            # "ip:случайный_порт" значило бы дать редиалу мёртвый адрес.
+            # Нет известного рабочего адреса - не записываем ничего.
+            repo.peer_addr_add(self.database.conn, key, known, "catalog")
         self._send_catalog()
 
     def _send_catalog(self) -> None:
@@ -263,7 +270,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         eph, eph_pub_hex = sas_mod.own_ephemeral()
         own_id = identity.get_identity()[1].hex()
-        digest = sas_mod.digest_for(eph, peer_eph_hex, client_id, own_id)
+        try:
+            digest = sas_mod.digest_for(eph, peer_eph_hex, client_id, own_id)
+        except ValueError as exc:
+            # Нулевой/малого порядка ephemeral: сверка ничего не докажет.
+            self._error(400, f"эфемерный ключ отклонён: {exc}")
+            return
         rendered = sas_mod.render(method, digest)
         if method == "icons":
             shown = "индексы " + " ".join(
@@ -346,24 +358,51 @@ class _Handler(BaseHTTPRequestHandler):
     def _read_body(self, limit: int) -> tuple[bytes | None, int, str]:
         """Тело запроса целиком -> (байты, 0, "") или (None, код, причина).
 
+        Дедлайн ОДИН на всё тело (REQUEST_TIMEOUT), а не на каждый recv:
+        медленный клиент не может удлинить ожидание, присылая по байту.
         Больше лимита тело дочитывается и выбрасывается: иначе остаток
-        «съел» бы следующий запрос в том же соединении.
+        «съел» бы следующий запрос в том же соединении; не успели
+        дочитать - соединение закрывается (close_connection).
         """
+        deadline = time.monotonic() + REQUEST_TIMEOUT
         try:
             length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
+        except (TypeError, ValueError):
             return None, 400, "битая длина тела"
         if length <= 0:
             return None, 400, "пустое тело запроса"
-        if length > limit:
-            left = length
-            while left > 0:
-                piece = self.rfile.read(min(CHUNK, left))
+
+        def read_exact(count: int) -> bytes | None:
+            """Прочитать count байт до общего дедлайна; None - не успели."""
+            chunks: list[bytes] = []
+            while count > 0:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                self.connection.settimeout(left)
+                try:
+                    piece = self.rfile.read(min(CHUNK, count))
+                except (TimeoutError, OSError):
+                    return None       # дедлайн или обрыв - тело не получено
                 if not piece:
-                    break
-                left -= len(piece)
+                    return None
+                chunks.append(piece)
+                count -= len(piece)
+            return b"".join(chunks)
+
+        if length > limit:
+            if read_exact(length) is None:
+                # Остаток не дочитан: следующий запрос в этом соединении
+                # разбирать уже нельзя - закрываем.
+                self.close_connection = True
             return None, 413, f"тело больше лимита {limit} байт"
-        return self.rfile.read(length), 0, ""
+        body = read_exact(length)
+        if body is None:
+            self.close_connection = True
+            return None, 408, f"тело не получено за {REQUEST_TIMEOUT:g} с"
+        # Ответ надо успеть записать: read_exact оставил таймаут «до дедлайна».
+        self.connection.settimeout(REQUEST_TIMEOUT)
+        return body, 0, ""
 
     def _relay_request(self) -> None:
         """POST /request: друг просит файл у меня как у ретранслятора.
@@ -379,6 +418,9 @@ class _Handler(BaseHTTPRequestHandler):
         from . import identity
         from . import relay
 
+        # Адрес источника - вторая ось квот: новый ключ с того же адреса
+        # не обнуляет израсходованное (relay.usage).
+        source = str(self.client_address[0])
         raw, code, reason = self._read_body(RELAY_MAX_BODY)
         if raw is None:
             self._json(code, {"ok": False, "reason": reason})
@@ -401,7 +443,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             size = int(payload.get("size") or 0)
             ts = int(payload.get("ts") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            # JSON 1e400 -> float('inf'): int() бросает OverflowError, и без
+            # него запрос уходил бы в 500 вместо честного 400.
             self._json(400, {"ok": False, "reason": "size/ts - не числа"})
             return
         if size < 0 or ts <= 0:
@@ -433,7 +477,7 @@ class _Handler(BaseHTTPRequestHandler):
             relay.decline(self.database.conn,
                           requester="-",
                           remote_id=remote_id, size=size,
-                          reason=reason)
+                          reason=reason, source=source)
             self._json(403, {"ok": False,
                              "reason": "подпись запроса не сошлась"})
             return
@@ -444,14 +488,14 @@ class _Handler(BaseHTTPRequestHandler):
         if device and device.get("revoked_at"):
             relay.decline(self.database.conn, requester=claimed,
                           remote_id=remote_id, size=size,
-                          reason="доверие устройству отозвано")
+                          reason="доверие устройству отозвано", source=source)
             self._json(403, {"ok": False,
                              "reason": "доверие устройству отозвано"})
             return
         if abs(time.time() - ts) > relay.WINDOW_SECONDS:
             relay.decline(self.database.conn, requester=claimed,
                           remote_id=remote_id, size=size,
-                          reason="запрос вне окна 5 минут")
+                          reason="запрос вне окна 5 минут", source=source)
             self._json(403, {"ok": False, "reason":
                              "запрос вне окна 5 минут - повторите"})
             return
@@ -460,7 +504,8 @@ class _Handler(BaseHTTPRequestHandler):
             # пришла повторно (replay/двойная отправка) - не исполняем.
             relay.decline(self.database.conn, requester=claimed,
                           remote_id=remote_id, size=size,
-                          reason="повтор запроса (nonce уже использован)")
+                          reason="повтор запроса (nonce уже использован)",
+                          source=source)
             self._json(403, {"ok": False, "reason":
                              "повтор запроса - nonce уже использован"})
             return
@@ -477,7 +522,7 @@ class _Handler(BaseHTTPRequestHandler):
             size = actual
         self._json(200, relay.accept(self.database.conn, requester=claimed,
                                      remote_id=remote_id, size=size,
-                                     config=self.settings()))
+                                     config=self.settings(), source=source))
 
     def _send_file(self, remote_id: str, query: str = "") -> None:
         import os
@@ -530,7 +575,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(crypt_mod.HEADER,
                              crypt_mod.envelope_header(envelope))
             self.end_headers()
-            self.connection.settimeout(None)   # шифропоток идёт долго
+            # Не общий дедлайн (файл может идти долго), а простой на
+            # запись: клиент, переставший читать, не держит поток вечно.
+            self.connection.settimeout(FILE_SEND_TIMEOUT)
             try:
                 # Темп действует и на шифропоток: обёртка пишет и
                 # учитывает байты, не меняя crypt-код. Лимитер общий на
@@ -542,6 +589,9 @@ class _Handler(BaseHTTPRequestHandler):
                     limiter.consume(len(data))
 
                 crypt_mod.seal_file(writer, path, envelope, eph)
+            except TimeoutError:
+                self.server.log("Mesh-сервер: отдача прервана - клиент "
+                                "не читает")
             except (OSError, crypt_mod.CryptError):
                 pass                        # файл пропал во время отдачи
             return
@@ -585,18 +635,25 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Range",
                                  f"bytes {start}-{end}/{total}")
             self.end_headers()
-            # Отдача файла может идти минутами: таймаут чтения запроса
-            # здесь больше не нужен (он был для заголовков/тела).
-            self.connection.settimeout(None)
+            # Отдача файла может идти минутами - общего дедлайна нет, но
+            # простой на запись ограничен: нечитающий клиент не блокирует
+            # поток навсегда.
+            self.connection.settimeout(FILE_SEND_TIMEOUT)
             limiter = self.server.rate_limiter
             left = length
-            while left > 0:
-                chunk = handle.read(min(CHUNK, left))
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
-                limiter.consume(len(chunk))
-                left -= len(chunk)
+            try:
+                while left > 0:
+                    chunk = handle.read(min(CHUNK, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    limiter.consume(len(chunk))
+                    left -= len(chunk)
+            except TimeoutError:
+                self.server.log("Mesh-сервер: отдача прервана - клиент "
+                                "не читает")
+            except OSError:
+                pass                        # клиент отключился - не беда
         finally:
             handle.close()
 

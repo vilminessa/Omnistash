@@ -77,6 +77,14 @@ def restore(conn, row: dict, settings: dict, dest_dir, *,
         log(message)
         return False
 
+    # remote_id приходит из своей базы/зеркала каталога, но это кусок
+    # ПУТИ для .part и URL - проверяем его ДО склейки путей, а не после
+    # (тот же барьер, что в client.fetch, только раньше).
+    remote_id = str(row.get("remote_id") or "")
+    if not catalog.remote_id_ok(remote_id):
+        return give_up(f"Mesh: небезопасный remote_id {remote_id[:40]!r} - "
+                       "восстановление отменено")
+
     # Адреса участников: "ip:port" или "ip:port@ключ" (ключ - сразу пин
     # для TLS-канала: запрос id уйдёт только по подтверждённой личности).
     expects: dict = {}
@@ -146,7 +154,7 @@ def restore(conn, row: dict, settings: dict, dest_dir, *,
     log(f"Mesh: ищу «{row.get('title') or row.get('key')}» "
         f"у {len(addrs)} адресатов" + (f" (причина: {reason})" if reason else ""))
     try:
-        pairs = client.collect_manifests(row["remote_id"], addrs,
+        pairs = client.collect_manifests(remote_id, addrs,
                                          expects=expects or None)
     except Exception as exc:  # noqa: BLE001 - сбой не должен ронять поток
         return give_up(f"Mesh: манифесты не получены: {exc}")
@@ -180,7 +188,7 @@ def restore(conn, row: dict, settings: dict, dest_dir, *,
     if not peer:
         return give_up("Mesh: адресат с принятым хешом недоступен")
 
-    part = os.path.join(dest_dir, f".{row['remote_id']}.mesh.part")
+    part = os.path.join(dest_dir, f".{remote_id}.mesh.part")
     try:
         os.makedirs(dest_dir, exist_ok=True)
     except OSError as exc:
@@ -198,7 +206,7 @@ def restore(conn, row: dict, settings: dict, dest_dir, *,
             log("Mesh: перенос шифруется под мой ключ (блоки 128 КБ)")
         # Лимиты B1.7: размер и скорость - из настроек (0 = без ограничения);
         # отказ по размеру происходит ДО записи part.
-        client.fetch(row["remote_id"], peer, part, stop=stop,
+        client.fetch(remote_id, peer, part, stop=stop,
                      expect=str(item.get("pubkey") or "") or None,
                      encrypt_to=encrypt_to,
                      max_bytes=pacing.mb_to_bytes(
@@ -240,8 +248,8 @@ def restore(conn, row: dict, settings: dict, dest_dir, *,
     # Имя формируем САМИ по шаблону (с [id] - скан опознаёт), расширение -
     # по сигнатуре содержимого, не по чужим словам.
     ext = client.sniffer_ext(part)
-    title = sanitize_name(meta["title"] or row["remote_id"])
-    final = os.path.join(dest_dir, f"{title} [{row['remote_id']}].{ext}")
+    title = sanitize_name(meta["title"] or remote_id)
+    final = os.path.join(dest_dir, f"{title} [{remote_id}].{ext}")
     try:
         os.replace(part, final)
         stat = os.stat(final)

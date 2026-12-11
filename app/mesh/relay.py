@@ -46,6 +46,12 @@ NONCE_TTL_S = WINDOW_SECONDS * 2
 # Потолок отказов для requester="-": подпись таких запросов не доказана,
 # и неаутентифицированный поток не должен растить журнал без предела.
 DECLINED_ANON_LIMIT = 500
+# Общий потолок НЕ-выдач: новый ключ на каждый запрос не должен растить
+# журнал бесконечно (выдачи не трогаются - по ним считаются квоты).
+JOURNAL_DECLINED_LIMIT = 5000
+# Потолок запомненных nonce: подпись бесплатна, и поток запросов не должен
+# раздувать таблицу между чистками по TTL.
+NONCE_LIMIT = 20000
 # Префикс канона подписи: запрос, подписанный для другого маршрута, не
 # должен сойтись здесь, даже если поля совпали.
 REQUEST_PREFIX = "omnistash-relay-request-v1"
@@ -74,11 +80,26 @@ def nonce_ok(nonce) -> bool:
             and all(ch in "0123456789abcdef" for ch in text))
 
 
-def prune_nonces(conn, *, now: float | None = None) -> int:
-    """Забыть nonce старше окна: реплей такого запроса режет проверка ts."""
+def prune_nonces(conn, *, now: float | None = None,
+                 limit: int | None = None) -> int:
+    """Забыть nonce старше окна: реплей такого запроса режет проверка ts.
+
+    Сверх TTL действует потолок размера: подпись запроса бесплатна, и
+    поток уникальных nonce внутри окна иначе рос бы без предела. При
+    переполнении уходят самые старые записи (их окно ближе всего к концу).
+    """
     now = time.time() if now is None else now
     cutoff = _stamp(now - NONCE_TTL_S)
     cur = conn.execute("DELETE FROM relay_nonces WHERE ts < ?", (cutoff,))
+    limit = NONCE_LIMIT if limit is None else max(0, int(limit))
+    count = int(conn.execute(
+        "SELECT COUNT(*) FROM relay_nonces").fetchone()[0])
+    extra = count - limit
+    if extra > 0:
+        conn.execute(
+            "DELETE FROM relay_nonces WHERE rowid IN ("
+            "SELECT rowid FROM relay_nonces ORDER BY ts, rowid LIMIT ?)",
+            (extra,))
     return int(cur.rowcount or 0)
 
 
@@ -130,21 +151,39 @@ def _own_file(conn, remote_id: str) -> bool:
     return row is not None
 
 
-def usage(conn, *, requester: str, now: float | None = None) -> dict:
-    """Израсходовано запросчиком: файлы/МиБ за UTC-сутки и МиБ за месяц."""
+def usage(conn, *, requester: str, source: str | None = None,
+          now: float | None = None) -> dict:
+    """Израсходовано запросчиком: файлы/МиБ за UTC-сутки и МиБ за месяц.
+
+    Считается ДВАЖДЫ - по ключу и по адресу источника: ключ бесплатен
+    (новый на каждый запрос обходил бы квоту), а адрес менять дорого.
+    Честный TOFU-участник с одним ключом видит те же лимиты, что раньше;
+    source_files_today/... - счётчики адреса (0, если адрес не назван).
+    """
     now = time.time() if now is None else now
     stamp = _stamp(now)
     day, month = stamp[:10], stamp[:7]
-    row = conn.execute(
-        "SELECT COUNT(*) n, COALESCE(SUM(size),0) b FROM relay_journal "
-        "WHERE requester=? AND decision='accepted' AND ts LIKE ?",
-        (requester, day + "%")).fetchone()
-    month_row = conn.execute(
-        "SELECT COALESCE(SUM(size),0) b FROM relay_journal "
-        "WHERE requester=? AND decision='accepted' AND ts LIKE ?",
-        (requester, month + "%")).fetchone()
-    return {"files_today": int(row["n"]), "bytes_today": int(row["b"]),
-            "bytes_month": int(month_row["b"])}
+
+    def totals(column: str, value: str) -> dict:
+        if not value:
+            return {"files_today": 0, "bytes_today": 0, "bytes_month": 0}
+        row = conn.execute(
+            f"SELECT COUNT(*) n, COALESCE(SUM(size),0) b FROM relay_journal "
+            f"WHERE {column}=? AND decision='accepted' AND ts LIKE ?",
+            (value, day + "%")).fetchone()
+        month_row = conn.execute(
+            f"SELECT COALESCE(SUM(size),0) b FROM relay_journal "
+            f"WHERE {column}=? AND decision='accepted' AND ts LIKE ?",
+            (value, month + "%")).fetchone()
+        return {"files_today": int(row["n"]), "bytes_today": int(row["b"]),
+                "bytes_month": int(month_row["b"])}
+
+    by_key = totals("requester", str(requester or "-"))
+    by_source = totals("source", str(source or ""))
+    return {**by_key,
+            "source_files_today": by_source["files_today"],
+            "source_bytes_today": by_source["bytes_today"],
+            "source_bytes_month": by_source["bytes_month"]}
 
 
 def prune(conn, *, now: float | None = None,
@@ -157,16 +196,18 @@ def prune(conn, *, now: float | None = None,
 
 
 def _record(conn, *, stamp: str, requester: str, remote_id: str,
-            size: int, decision: str, reason: str) -> None:
+            size: int, decision: str, reason: str,
+            source: str = "") -> None:
     conn.execute(
         "INSERT INTO relay_journal "
-        "(ts, requester, remote_id, size, decision, reason) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (stamp, requester, remote_id, size, decision, reason))
+        "(ts, requester, remote_id, size, decision, reason, source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (stamp, requester, remote_id, size, decision, reason, source))
 
 
 def admit(conn, *, requester: str, remote_id: str, size: int,
-          config: dict, now: float | None = None) -> dict:
+          config: dict, now: float | None = None,
+          source: str = "") -> dict:
     """Решение по запросу + запись в журнал. Атомарно.
 
     Возвращает {"allowed", "reason", "files_today", "bytes_today",
@@ -178,9 +219,10 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
     stamp = _stamp(now)
     requester = str(requester or "").strip()
     remote_id = str(remote_id or "").strip()
+    source = str(source or "").strip()
     try:
         size = max(0, int(size))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         size = 0
     limit_mb = max(0, _int(config, "relay_daily_mb", DEFAULT_DAILY_MB))
     limit_files = max(0, _int(config, "relay_daily_files", DEFAULT_DAILY_FILES))
@@ -191,9 +233,17 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
         conn.execute("BEGIN IMMEDIATE")
     try:
         prune(conn, now=now)
-        used = usage(conn, requester=requester or "-", now=now)
+        used = usage(conn, requester=requester or "-", source=source, now=now)
         result = {"allowed": False, "reason": "", **used,
                   "limit_files": limit_files, "limit_mb": limit_mb}
+        # Квота - строже из двух счётчиков: новый ключ с того же адреса
+        # не обнуляет израсходованное, а честный ключ не страдает.
+        files_used = max(used["files_today"], used["source_files_today"])
+        bytes_used = max(used["bytes_today"], used["source_bytes_today"])
+        month_used = max(used["bytes_month"], used["source_bytes_month"])
+        by_source = (used["source_files_today"] > used["files_today"]
+                     or used["source_bytes_today"] > used["bytes_today"])
+        where = " (адрес источника)" if by_source else ""
 
         on, why = enabled(config)
         if not requester:
@@ -205,19 +255,19 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
         elif not remote_id or not _own_file(conn, remote_id):
             result["reason"] = "файла нет в своей библиотеке"
             decision = "declined"
-        elif limit_files <= 0 or used["files_today"] >= limit_files:
+        elif limit_files <= 0 or files_used >= limit_files:
             result["reason"] = (f"квота исчерпана: файлов за сутки "
-                                f"{used['files_today']}/{limit_files}")
+                                f"{files_used}/{limit_files}{where}")
             decision = "quota"
-        elif used["bytes_today"] + size > limit_mb * MIB:
+        elif bytes_used + size > limit_mb * MIB:
             result["reason"] = (f"квота исчерпана: объём за сутки "
-                                f"{used['bytes_today'] / MIB:.1f}"
-                                f"/{limit_mb} МиБ")
+                                f"{bytes_used / MIB:.1f}"
+                                f"/{limit_mb} МиБ{where}")
             decision = "quota"
-        elif limit_month and used["bytes_month"] + size > limit_month * MIB:
+        elif limit_month and month_used + size > limit_month * MIB:
             result["reason"] = (f"квота исчерпана: месяц "
-                                f"{used['bytes_month'] / MIB:.1f}"
-                                f"/{limit_month} МиБ")
+                                f"{month_used / MIB:.1f}"
+                                f"/{limit_month} МиБ{where}")
             decision = "quota"
         else:
             result["allowed"] = True
@@ -226,13 +276,18 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
             # файл уже считается в квоте.
             result.update(files_today=used["files_today"] + 1,
                           bytes_today=used["bytes_today"] + size,
-                          bytes_month=used["bytes_month"] + size)
+                          bytes_month=used["bytes_month"] + size,
+                          source_files_today=used["source_files_today"] + 1,
+                          source_bytes_today=used["source_bytes_today"] + size,
+                          source_bytes_month=used["source_bytes_month"] + size)
 
         _record(conn, stamp=stamp, requester=requester or "-",
                 remote_id=remote_id, size=size, decision=decision,
-                reason=result["reason"])
+                reason=result["reason"], source=source)
         if not requester:
             _cap_anonymous(conn)
+        if decision != "accepted":
+            _cap_declined(conn)
         if own_tx:
             conn.execute("COMMIT")
         return result
@@ -262,8 +317,28 @@ def _cap_anonymous(conn) -> None:
             "AND decision='declined' ORDER BY id LIMIT ?)", (extra,))
 
 
+def _cap_declined(conn) -> None:
+    """Держать НЕ-выдачи в пределе: новый ключ не растит журнал вечно.
+
+    Выдачи (accepted) не удаляются никогда - по ним считаются квоты и
+    живёт история для обращений. Отказы и квоты - диагностика, и её
+    хватает в объёме потолка; уходят самые старые.
+    """
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM relay_journal "
+        "WHERE decision IN ('declined','quota')").fetchone()
+    extra = int(row["n"]) - JOURNAL_DECLINED_LIMIT
+    if extra > 0:
+        conn.execute(
+            "DELETE FROM relay_journal WHERE id IN ("
+            "SELECT id FROM relay_journal "
+            "WHERE decision IN ('declined','quota') "
+            "ORDER BY id LIMIT ?)", (extra,))
+
+
 def decline(conn, *, requester: str, remote_id: str = "", size: int = 0,
-            reason: str, now: float | None = None) -> None:
+            reason: str, now: float | None = None,
+            source: str = "") -> None:
     """Записать отказ в журнал: факт, а не только решение admit.
 
     Нужен там, где решение принимается ДО/вне политики: запрос отклонён
@@ -276,17 +351,20 @@ def decline(conn, *, requester: str, remote_id: str = "", size: int = 0,
     now = time.time() if now is None else now
     try:
         size = max(0, int(size))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         size = 0
     prune(conn, now=now)
     _record(conn, stamp=_stamp(now), requester=str(requester or "-"),
             remote_id=str(remote_id or ""), size=size,
-            decision="declined", reason=str(reason or ""))
+            decision="declined", reason=str(reason or ""),
+            source=str(source or "").strip())
     _cap_anonymous(conn)
+    _cap_declined(conn)
 
 
 def accept(conn, *, requester: str, remote_id: str, size: int,
-           config: dict, now: float | None = None) -> dict:
+           config: dict, now: float | None = None,
+           source: str = "") -> dict:
     """Валидный запрос: admit -> постановка в очередь -> состояние строки.
 
     Возвращает {"ok", "reason"?, "state"?, "remote_id"?}. В очередь
@@ -298,7 +376,7 @@ def accept(conn, *, requester: str, remote_id: str, size: int,
     from .. import repo
 
     decision = admit(conn, requester=requester, remote_id=remote_id,
-                     size=size, config=config, now=now)
+                     size=size, config=config, now=now, source=source)
     if not decision["allowed"]:
         return {"ok": False, "reason": decision["reason"]}
     row = conn.execute(

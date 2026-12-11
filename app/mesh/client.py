@@ -22,7 +22,6 @@ import json
 import secrets
 import ssl
 import time
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from . import auth
@@ -150,9 +149,16 @@ def collect_manifests(remote_id: str, addrs: list[str],
         finally:
             conn.close()
         item = json.loads(raw.decode("utf-8"))
+        if not isinstance(item, dict):
+            raise RuntimeError("манифест - не объект")
         channel_key = getattr(conn, "mesh_identity", "")
         if channel_key and str(item.get("pubkey") or "") != channel_key:
             raise RuntimeError("манифест подписан другим ключом, чем канал")
+        mismatch = manifest_mod.check_id(item, remote_id)
+        if mismatch:
+            # Подпись верна, но манифест про ДРУГОЙ файл: подсунуть чужое
+            # валидное заявление под нашим id нельзя (см. manifest.check_id).
+            raise RuntimeError(mismatch)
         return addr, item
 
     out: list[tuple] = []
@@ -168,16 +174,25 @@ def collect_manifests(remote_id: str, addrs: list[str],
 
 
 def pick_digest(pairs: list[tuple], banned=frozenset()) -> str | None:
-    """Хеш для загрузки: мажоритарный среди подписанных незабаненных."""
-    counts: Counter = Counter()
+    """Хеш для загрузки: мажоритарный среди подписанных незабаненных.
+
+    Голос - УНИКАЛЬНЫЙ ключ, а не адрес: один узел, отвечающий с нескольких
+    адресов, не получает несколько голосов (адреса дёшевы). Ничью решает
+    лексикографически меньший хеш, а не порядок ответов - результат не
+    зависит от того, кто ответил первым.
+    """
+    votes: dict[str, set] = {}
     for _addr, item in pairs:
         if manifest_mod.verify(item) is not None:
             continue
         digest = str(item.get("sha256") or "")
-        if not digest or digest in banned:
+        key = str(item.get("pubkey") or "").lower()
+        if not digest or digest in banned or not key:
             continue
-        counts[digest] += 1
-    return counts.most_common(1)[0][0] if counts else None
+        votes.setdefault(digest, set()).add(key)
+    if not votes:
+        return None
+    return min(votes, key=lambda digest: (-len(votes[digest]), digest))
 
 
 def _http_reason(status: int, raw: bytes) -> str:
