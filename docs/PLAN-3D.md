@@ -54,7 +54,7 @@
   + скоупы, затем Flutter-селектор.
 - [x] **Б7 (P1) Адаптеры:** `docs/adapters/` (10 документов), kemono-семейство,
   pixiv с тестами на фикстурах. `x`/`instagram` остаются не реализованными -
-  их документы честно это говорят.
+  их документы честно это говорят. Pixiv сделан 11.12; x/instagram не реализованы.
 - [x] **Б8 (P2) Лица:** дизайн от analyst по отчёту исследователя; при
   одобренном стеке - spike без UI. Сделано сверх пункта: ядро, API, Ф2-Ф6,
   Ф8 и карточка согласия/включения в UI. Упаковка весов и калибровка
@@ -79,7 +79,8 @@
 тестами, `x`/`instagram` не реализованы и описаны; Б8 - UI согласия и
 включения лиц готов, упаковка весов и калибровка остаются за
 человеком/данными; Б12 - `ui_src` остаётся fallback'ом, удаление -
-отдельная волна после X. Финал: после сведения с `origin/main` прогоны
+отдельная волна после X. Адаптер pixiv реализован 11.12; x/instagram
+остаются документами-планами. Финал: после сведения с `origin/main` прогоны
 идут заново (Python-набор и Flutter-набор), история коммитов - в журнале.
 
 ## Журнал
@@ -122,17 +123,17 @@
 ## Бэклог находок (11.12, сверка кода)
 
 Адаптеры (`docs/adapters/`):
-- [ ] `app/metadata.py::flat_entry`: фолбэк `webpage_url` всегда YouTube-адрес - неверная ссылка для VK/взрослой/составных id.
-- [ ] `app/metadata.py::classify_url`: чужой хост получает `platform="youtube"`; `add_start`/`data_api_meta` компенсируют, прямые вызовы `sources.classify` - нет.
-- [ ] `FetchError` docstring: не описан `unsupported`.
-- [ ] `app/data_api.py`: docstring говорит, что RSS в `app/sources.py`, а он в `app/catalog.py`.
-- [ ] `app/sources.py::classify`: мёртвая ветка `if info["kind"] == "channel": info["kind"] = "channel"`.
-- [ ] `hentaichan` реестр: `account: true`, но адаптер не читает куки аккаунта.
-- [ ] `KEMONO_MEDIA_PARALLEL = 5` объявлена, но нигде не enforced.
-- [ ] `_kemono_timeout` читает `socket_timeout`, которого нет в `app/settings_schema.py`.
-- [ ] `hitomi`: нет паузы 1 rps и Range в снапшоте каталога.
-- [ ] `kemono_post` сливает `videos`, но `kemono_files` их не читает.
-- [ ] Реестр: `mail.ru` без поддомена матчит любой `*.mail.ru`; `pawchive.st` есть, но API/медиа всегда на `pawchive.pw`.
+- [x] `app/metadata.py::flat_entry`: фолбэк `webpage_url` всегда YouTube-адрес - неверная ссылка для VK/взрослой/составных id. (фолбэк через `video_url(platform, id)`; чужая площадка без шаблона - None)
+- [x] `app/metadata.py::classify_url`: чужой хост получает `platform="youtube"`; `add_start`/`data_api_meta` компенсируют, прямые вызовы `sources.classify` - нет. (чужой хост - platform None и без youtube-правил; youtube-дефолт только для текста без хоста)
+- [x] `FetchError` docstring: не описан `unsupported`.
+- [x] `app/data_api.py`: docstring говорит, что RSS в `app/sources.py`, а он в `app/catalog.py`.
+- [x] `app/sources.py::classify`: мёртвая ветка `if info["kind"] == "channel": info["kind"] = "channel"`.
+- [x] `hentaichan` реестр: `account: true`, но адаптер не читает куки аккаунта. (куки аккаунта/`cookies_file` теперь доходят до HTTP-адаптера)
+- [x] `KEMONO_MEDIA_PARALLEL = 5` объявлена, но нигде не enforced. (объявление убрано)
+- [x] `_kemono_timeout` читает `socket_timeout`, которого нет в `app/settings_schema.py`. (общая константа `HTTP_TIMEOUT = 25`)
+- [x] `hitomi`: нет паузы 1 rps и Range в снапшоте каталога. (`HITOMI_INTERVAL`, `fetch_hitomi_nozomi_all`)
+- [x] `kemono_post` сливает `videos`, но `kemono_files` их не читает.
+- [x] Реестр: `mail.ru` без поддомена матчит любой `*.mail.ru`; `pawchive.st` есть, но API/медиа всегда на `pawchive.pw`. (оставлен `my.mail.ru`; для pawchive `.st` - только страница-зеркало, канон API/медиа `.pw` подтверждён тестом)
 
 Юридическое:
 - [ ] `libmpv`/MSYS2: часть текстов есть только в Choreia-бандле; нужен полный source offer при поставке DLL.

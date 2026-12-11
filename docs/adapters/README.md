@@ -29,7 +29,7 @@ Omnistash. Цель - чтобы знание о площадке не теря�
 | `kemono-family.md` | Kemono / Coomer / Pawchive | реализовано (свой HTTP JSON) | `app/sources.py`, `app/metadata.py` |
 | `hitomi.md` | Hitomi.la | реализовано (свой HTTP) | `app/sources.py`, `app/metadata.py` |
 | `hentaichan.md` | HentaiChan | реализовано (свой HTTP HTML/RSC) | `app/sources.py`, `app/metadata.py` |
-| `pixiv.md` | Pixiv | **не реализовано** | нет записи в реестре |
+| `pixiv.md` | Pixiv | реализовано (свой HTTP JSON) | `app/sources.py`, `app/metadata.py` |
 | `x.md` | X (бывший Twitter) | **не реализовано** | нет записи в реестре |
 | `instagram.md` | Instagram | **не реализовано** | нет записи в реестре |
 
@@ -54,19 +54,20 @@ Omnistash. Цель - чтобы знание о площадке не теря�
 ```
 kind        playlist | channel | video | tag | uploads | unknown
 url         исходная ссылка
-platform    id площадки (или "youtube" как исторический дефолт)
+platform    id площадки; None у чужого хоста, youtube - только для
+            текста без хоста (исторический дефолт)
 video_id    id записи (у каждой площадки своя схема)
 playlist_id id списка
-channel_id  id канала (составной у Kemono/Hitomi/HentaiChan)
+channel_id  id канала (составной у Kemono/Hitomi/HentaiChan/Pixiv)
 handle      @имя / slug автора
 tag         имя тега
 media_kind  "audio" у аудио-площадок, иначе None
 ```
 
 `add-flow` (`app/api/add.py::add_start`) ДО сети сверяет хост с реестром через
-`metadata.url_host` и отклоняет чужие адреса (`kind: "unsupported"`). Это
-важно потому, что `classify_url` без записи в реестре исторически считает
-ссылку YouTube (`metadata.PLATFORM`).
+`metadata.url_host` и отклоняет чужие адреса (`kind: "unsupported"`).
+`classify_url` больше не подставляет youtube чужому хосту: без записи в
+реестре платформа - `None`, и youtube-правила к ней не применяются.
 
 ### Снапшот и добавление
 
@@ -126,7 +127,7 @@ media_kind  "audio" у аудио-площадок, иначе None
 | `network` | прочий сетевой отказ |
 | `empty` | площадка ответила, но описания/данных нет |
 | `quota` | исчерпана квота официального API (YouTube Data API) |
-| `unsupported` | ссылка/страница не поддержана адаптером (используется в коде, но в docstring `FetchError` не перечислена) |
+| `unsupported` | ссылка/страница не поддержана адаптером (не сетевой отказ, повтор не поможет) |
 
 `Aborted` - отмена человеком между чанками; БД не тронута.
 
@@ -149,5 +150,5 @@ media_kind  "audio" у аудио-площадок, иначе None
 
 ### Чего нет
 
-Pixiv, X и Instagram в реестре отсутствуют; их документы - план и вопросы
+X и Instagram в реестре отсутствуют; их документы - план и вопросы
 для исследования, а не описание кода.

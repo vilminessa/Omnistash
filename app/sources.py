@@ -337,7 +337,12 @@ def fetch_video(url: str, *, settings: dict | None = None, stop=None,
     if (classified.get("platform") == "hentaichan"
             and classified.get("kind") == "video"):
         # HentaiChan: свой HTTP-парсер HTML/RSC; /read/* не запрашивается.
-        return _hentaichan_video_info(classified, settings)
+        return _hentaichan_video_info(classified, settings,
+                                      cookiefile=cookiefile)
+    if (classified.get("platform") == "pixiv"
+            and classified.get("kind") == "video"):
+        # Pixiv: свой HTTP JSON адаптер AJAX API вместо yt-dlp.
+        return _pixiv_video_info(classified, settings, cookiefile)
     opts = {
         "noplaylist": True,           # одиночное видео, даже если в ссылке list
         "skip_download": True,
@@ -2156,6 +2161,332 @@ def fetch_hentaichan_listing(url: str, *, settings: dict | None = None,
                                on_progress, stop, cookiefile=cookiefile)
 
 
+# ---------------------------------------------------------------------- #
+#  Pixiv (pixiv.net): HTTP JSON адаптер AJAX API веб-клиента
+# ---------------------------------------------------------------------- #
+# Официального открытого API у площадки нет: веб-клиент ходит в
+# недокументированный /ajax/...; cookie PHPSESSID обязательна (значение может
+# быть и фиктивным), User-Agent должен содержать Mozilla/5.0. Картинки
+# отдаются с i.pximg.net и требуют Referer. Мобильный app API на OAuth не
+# используем. Живого прогона адаптера нет: формы разобраны по публичной
+# документации (docs/adapters/pixiv.md), отсутствующие поля - None, а не
+# выдумка.
+
+PIXIV_FRONT = "https://www.pixiv.net"
+PIXIV_API = PIXIV_FRONT + "/ajax"
+PIXIV_REFERER = PIXIV_FRONT + "/"
+# UA обязан выглядеть браузерным (Mozilla/5.0), но не притворяется чужим
+# браузером: после маркера честно назван Omnistash.
+PIXIV_USER_AGENT = (f"Mozilla/5.0 (compatible; Omnistash/{__version__}; "
+                    "+https://github.com/vilminessa/Omnistash)")
+PIXIV_INTERVAL = 1.0        # секунд между запросами: не чаще 1 rps
+
+# illustType AJAX-ответа -> тип работы (id-пространства могут пересекаться).
+_PIXIV_TYPES = {0: "illust", 1: "manga", 2: "ugoira"}
+
+_pixiv_last_request = 0.0
+
+
+def _pixiv_pause() -> None:
+    """Не чаще PIXIV_INTERVAL: вежливость к площадке."""
+    global _pixiv_last_request
+    if PIXIV_INTERVAL > 0:
+        wait = PIXIV_INTERVAL - (time.monotonic() - _pixiv_last_request)
+        if wait > 0:
+            time.sleep(wait)
+    _pixiv_last_request = time.monotonic()
+
+
+def pixiv_headers(cookie: str | None = None) -> dict:
+    """Заголовки AJAX-запроса: браузерный UA, Referer, JSON и куки."""
+    headers = {"User-Agent": PIXIV_USER_AGENT, "Referer": PIXIV_REFERER,
+               "Accept": "application/json"}
+    if cookie:
+        headers["Cookie"] = cookie
+    return headers
+
+
+def _pixiv_open(url: str, headers: dict, timeout: float):
+    """Один HTTP-запрос (тесты подменяют сеть здесь, не трогая urllib)."""
+    request = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _pixiv_get_json(url: str, settings: dict | None = None, *,
+                    cookiefile=None):
+    """JSON из AJAX API; отказы - FetchError с честным kind.
+
+    403 у Pixiv - это Cloudflare/вход: без PHPSESSID API не отвечает,
+    поэтому kind=bot с подсказкой про куки, а не «сеть».
+    """
+    _pixiv_pause()
+    cookie = _cookie_header(
+        cookiefile or (settings or {}).get("cookies_file"), "pixiv.net")
+    try:
+        with _pixiv_open(url, pixiv_headers(cookie),
+                         _http_timeout()) as got:
+            payload = got.read()
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        exc.close()       # тело ошибки не читаем: не держим ответ открытым
+        if code == 404:
+            raise FetchError(
+                "Pixiv не нашёл работу или автора (404): удалено или ссылка "
+                "неверна", kind="unavailable") from exc
+        if code in (401, 403):
+            raise FetchError(
+                "Pixiv требует вход/подтверждение (403): нужна cookie "
+                "PHPSESSID аккаунта или браузера", kind="bot") from exc
+        if code == 429:
+            raise FetchError(
+                "Pixiv ограничил запросы (429): подождите или смените сеть",
+                kind="blocked") from exc
+        raise FetchError(f"Pixiv ответил ошибкой {code}: {exc.reason}",
+                         kind="network" if code >= 500 else "blocked") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        detail = clean_text(getattr(exc, "reason", exc))
+        raise FetchError(f"Pixiv не ответил: {detail}",
+                         kind="blocked") from exc
+    try:
+        data = json.loads(payload.decode("utf-8", "replace"))
+    except json.JSONDecodeError as exc:
+        raise FetchError("Pixiv вернул не JSON - изменился формат API?",
+                         kind="empty") from exc
+    if isinstance(data, dict) and data.get("error"):
+        message = to_text(data.get("message")) or "Pixiv вернул ошибку"
+        raise FetchError(message, kind="unavailable")
+    return data
+
+
+def _pixiv_body(data):
+    """Тело AJAX-ответа: конверт {error, message, body} или сам body."""
+    if (isinstance(data, dict) and "body" in data
+            and ("error" in data or "message" in data)):
+        return data["body"]
+    return data
+
+
+def parse_pixiv_illust(data) -> dict:
+    """Ответ /ajax/illust/<id> -> поля работы (неизвестное - None)."""
+    body = _pixiv_body(data)
+    if not isinstance(body, dict):
+        return {}
+    work_id = to_text(body.get("id"))
+    if not work_id or not work_id.isdigit():
+        return {}
+    urls = body.get("urls") if isinstance(body.get("urls"), dict) else {}
+    raw_tags = body.get("tags")
+    tag_items = raw_tags.get("tags") if isinstance(raw_tags, dict) else raw_tags
+    tags = [to_text(item.get("tag")) if isinstance(item, dict)
+            else to_text(item) for item in tag_items or []]
+    return {
+        "id": work_id,
+        "kind": _PIXIV_TYPES.get(to_int(body.get("illustType"))),
+        "title": to_text(body.get("title")),
+        "description": to_text(body.get("description")),
+        "user_id": to_text(body.get("userId")),
+        "user_name": to_text(body.get("userName")),
+        "upload_date": (to_text(body.get("uploadDate"))
+                        or to_text(body.get("createDate"))),
+        "page_count": to_int(body.get("pageCount")) or 0,
+        "thumbnail": (to_text(urls.get("thumb"))
+                      or to_text(urls.get("small"))
+                      or to_text(urls.get("regular"))),
+        "original": to_text(urls.get("original")),
+        "tags": [tag for tag in tags if tag],
+    }
+
+
+def parse_pixiv_pages(data) -> list[dict]:
+    """Ответ /ajax/illust/<id>/pages -> страницы (original, иначе regular)."""
+    body = _pixiv_body(data)
+    if not isinstance(body, list):
+        return []
+    pages = []
+    for item in body:
+        if not isinstance(item, dict):
+            continue
+        urls = item.get("urls") if isinstance(item.get("urls"), dict) else {}
+        url = to_text(urls.get("original")) or to_text(urls.get("regular"))
+        if not url:
+            continue
+        pages.append({"url": url, "width": to_int(item.get("width")),
+                      "height": to_int(item.get("height"))})
+    return pages
+
+
+def parse_pixiv_profile(data) -> dict:
+    """Ответ /ajax/user/<id> -> имя автора и id (неизвестное - None)."""
+    body = _pixiv_body(data)
+    if not isinstance(body, dict):
+        return {}
+    return {"user_id": to_text(body.get("userId")) or to_text(body.get("id")),
+            "name": to_text(body.get("name")) or to_text(body.get("userName")),
+            "comment": to_text(body.get("comment"))}
+
+
+def parse_pixiv_user_all(data) -> list[tuple[str, str]]:
+    """Ответ /ajax/user/<id>/profile/all -> [(тип, id)] иллюстраций и манги.
+
+    Романы (novels) не берём: это текст, а не медиа-запись.
+    """
+    body = _pixiv_body(data)
+    if not isinstance(body, dict):
+        return []
+    works: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for kind, key in (("illust", "illusts"), ("manga", "manga")):
+        items = body.get(key)
+        if isinstance(items, dict):
+            values = list(items.keys())
+        elif isinstance(items, list):
+            values = [item.get("id") if isinstance(item, dict) else item
+                      for item in items]
+        else:
+            continue
+        for value in values:
+            work_id = to_text(value)
+            pair = (kind, work_id)
+            if work_id and work_id.isdigit() and pair not in seen:
+                seen.add(pair)
+                works.append(pair)
+    return works
+
+
+def _pixiv_files(illust: dict, pages: list[dict]) -> list[dict]:
+    """Страницы работы -> файлы записи (без списка - основная картинка)."""
+    source = pages or ([{"url": illust["original"]}]
+                       if illust.get("original") else [])
+    files = []
+    for index, page in enumerate(source, start=1):
+        url = to_text(page.get("url"))
+        if not url:
+            continue
+        ext = url.split("?", 1)[0].rsplit(".", 1)[-1].lower() or "jpg"
+        files.append({"name": f"{index:03d}.{ext}", "url": url,
+                      "ext": ext, "kind": "image",
+                      "width": page.get("width"),
+                      "height": page.get("height")})
+    return files
+
+
+def _pixiv_info(illust: dict, pages: list[dict],
+                profile: dict | None = None) -> dict:
+    """Разобранная работа -> info-dict конвейера (media_kind image)."""
+    remote_id = metadata.pixiv_work_id(illust.get("kind"), illust.get("id"))
+    if not remote_id:
+        return {}
+    files = _pixiv_files(illust, pages)
+    user_id = illust.get("user_id") or (profile or {}).get("user_id")
+    author = illust.get("user_name") or (profile or {}).get("name")
+    info = {
+        "id": remote_id,
+        "extractor": "pixiv",
+        "title": illust.get("title") or f"Работа {illust['id']}",
+        "description": illust.get("description"),
+        "upload_date": iso_date(illust.get("upload_date")),
+        "thumbnail": illust.get("thumbnail"),
+        "webpage_url": metadata.video_url("pixiv", remote_id),
+        "channel_id": metadata.pixiv_channel_id(user_id),
+        "channel": author,
+        "uploader": author,
+        "tags": illust.get("tags") or None,
+        "files": files,
+        "file_count": len(files),
+        "playlist_count": illust.get("page_count") or len(files),
+        "media_kind": "image",
+    }
+    if files:
+        info["url"] = files[0]["url"]
+        info["ext"] = files[0]["ext"]
+    return info
+
+
+def _pixiv_work(work_id: str, settings: dict | None,
+                cookiefile=None) -> tuple[dict, list[dict]]:
+    """Работа и её страницы: страницы необязательны для одно-страничной."""
+    base = f"{PIXIV_API}/illust/{quote(str(work_id), safe='')}"
+    illust = parse_pixiv_illust(
+        _pixiv_get_json(base, settings, cookiefile=cookiefile))
+    if not illust:
+        raise FetchError("Pixiv не вернул описание работы", kind="empty")
+    pages: list[dict] = []
+    try:
+        pages = parse_pixiv_pages(
+            _pixiv_get_json(base + "/pages", settings, cookiefile=cookiefile))
+    except FetchError as exc:
+        if exc.kind != "unavailable" or (illust.get("page_count") or 0) > 1:
+            raise
+    return illust, pages
+
+
+def _pixiv_video_info(classified: dict, settings: dict | None,
+                      cookiefile=None) -> dict:
+    """Одна работа - info-dict для _snapshot_video и refresh метаданных."""
+    work_id = metadata.split_pixiv_artwork_id(classified.get("video_id"))
+    if not work_id:
+        raise FetchError("Ссылка не оказалась работой Pixiv",
+                         kind="unsupported")
+    illust, pages = _pixiv_work(work_id, settings, cookiefile)
+    info = _pixiv_info(illust, pages)
+    if not info:
+        raise FetchError("Pixiv не вернул описание работы", kind="empty")
+    return info
+
+
+def _snapshot_pixiv(url: str, kind: str, classified: dict,
+                    settings: dict | None, on_progress, stop,
+                    cookiefile=None) -> dict:
+    """Страница автора: профиль + все иллюстрации/манга по id."""
+    if kind != "channel":
+        raise FetchError("Pixiv: поддерживаются работа и страница автора",
+                         kind="unsupported")
+    user_id = metadata.split_pixiv_channel_id(classified.get("channel_id"))
+    if not user_id:
+        raise FetchError("Ссылка не оказалась автором Pixiv",
+                         kind="unsupported")
+    quoted = quote(user_id, safe="")
+    profile = parse_pixiv_profile(
+        _pixiv_get_json(f"{PIXIV_API}/user/{quoted}", settings,
+                        cookiefile=cookiefile))
+    works = parse_pixiv_user_all(
+        _pixiv_get_json(f"{PIXIV_API}/user/{quoted}/profile/all", settings,
+                        cookiefile=cookiefile))
+    if not works:
+        raise FetchError("У автора нет работ или профиль недоступен",
+                         kind="empty")
+    entries: list[dict] = []
+    seen: set[str] = set()
+    total = len(works)
+    for index, (_hint, work_id) in enumerate(works, start=1):
+        if stop_requested(stop):
+            raise Aborted()
+        try:
+            illust, pages = _pixiv_work(work_id, settings, cookiefile)
+        except FetchError as exc:
+            if exc.kind != "unavailable":
+                raise
+            illust, pages = {}, []      # удалённую работу каталог помнит
+        info = _pixiv_info(illust, pages, profile) if illust else {}
+        if info and info["id"] not in seen:
+            seen.add(info["id"])
+            entries.append(flat_entry(info, len(entries) + 1,
+                                      platform="pixiv"))
+        if on_progress:
+            on_progress(index, total)
+    if not entries:
+        raise FetchError("Автор пуст или все работы недоступны", kind="empty")
+    channel_id = metadata.pixiv_channel_id(user_id)
+    name = profile.get("name") or user_id
+    playlist = normalize_playlist(
+        {"id": channel_id, "title": name, "webpage_url": url,
+         "playlist_count": total, "channel_id": channel_id,
+         "channel": name, "uploader": name},
+        kind="uploads", platform="pixiv")
+    return {"playlist": playlist, "entries": entries,
+            "total": total, "url": url}
+
+
 @contextlib.contextmanager
 def _account_cookiefile(account_id):
     """Куки аккаунта источника на время снапшота (см. google_auth).
@@ -2212,9 +2543,16 @@ def fetch_snapshot(url: str, *, settings: dict | None = None,
         return _snapshot_hitomi(url, kind, settings, on_progress, stop)
     if platform == "hentaichan":
         # HentaiChan: серия - страница /manga, канал - каталог автора/
-        # переводчика; куки аккаунта не нужны (анонимное чтение работает).
-        return _snapshot_hentaichan(url, kind, info, settings,
-                                   on_progress, stop)
+        # переводчика; куки аккаунта подключаются, если они есть.
+        with _account_cookiefile(account_id) as cookiefile:
+            return _snapshot_hentaichan(url, kind, info, settings,
+                                       on_progress, stop,
+                                       cookiefile=cookiefile)
+    if platform == "pixiv":
+        # Pixiv: работа - один запрос, автор - профиль + все работы.
+        with _account_cookiefile(account_id) as cookiefile:
+            return _snapshot_pixiv(url, kind, info, settings,
+                                   on_progress, stop, cookiefile=cookiefile)
 
     with _account_cookiefile(account_id) as cookiefile:
         return _snapshot(url, kind, platform=platform, settings=settings,

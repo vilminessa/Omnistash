@@ -18,6 +18,8 @@ CDN `*.gold-usergeneratedcontent.net` в реестре нет: это не ст
 | `HITOMI_CDN_DOMAIN` | `gold-usergeneratedcontent.net` |
 | `HITOMI_REFERER` | `https://hitomi.la/` (CDN отдаёт 404 без Referer) |
 | `HITOMI_USER_AGENT` | тот же честный UA, что у Kemono |
+| `HITOMI_INTERVAL` | `1.0` с - не чаще 1 rps (`_hitomi_pause`) |
+| `HITOMI_NOZOMI_CHUNK` | `1000` id на один Range-запрос nozomi |
 
 ## Классификация ссылок
 
@@ -65,6 +67,10 @@ GET `https://<HITOMI_DATA_HOST>/<area>/<name>-<language>.nozomi`.
 при `start` без `count` - `bytes=<start*4>-`. `hitomi_nozomi_path`
 кодирует имя с сохранением `:`.
 
+`fetch_hitomi_nozomi_all` читает весь список кусками по
+`HITOMI_NOZOMI_CHUNK` через Range; если сервер игнорирует Range и отдаёт
+всё сразу, кусок длиннее лимита завершает цикл.
+
 ## Медиа
 
 `Gg.media_url(hash, hasavif)`: поддомен `w<N>` для webp или `a<N>` для
@@ -89,11 +95,12 @@ avif, где `N = 1 + m(s(hash))`; путь
 
 - Галерея: `fetch_snapshot` -> `_snapshot_video` -> `fetch_video` ->
   `_hitomi_video_info`; плейлист `kind = "video"`.
-- Канал артиста: `_snapshot_hitomi` - nozomi-список id -> по очереди
-  galleryinfo; 404 на галерею пропускается (каталог мог помнить удалённую),
-  прочие отказы валят снапшот; `playlist.id = <area>:<name>:<language>`,
-  `kind = "uploads"`, `playlist_count = len(ids)`; прогресс идёт по
-  индексу списка (дубли id в nozomi считаются, но запись добавляется один раз).
+- Канал артиста: `_snapshot_hitomi` - nozomi-список id (Range-кусками,
+  `fetch_hitomi_nozomi_all`) -> по очереди galleryinfo; 404 на галерею
+  пропускается (каталог мог помнить удалённую), прочие отказы валят
+  снапшот; `playlist.id = <area>:<name>:<language>`, `kind = "uploads"`,
+  `playlist_count = len(ids)`; прогресс идёт по индексу списка (дубли id
+  в nozomi считаются, но запись добавляется один раз).
 - Тег/каталог: `fetch_hitomi_listing(url)` - тот же `_snapshot_hitomi` с
   `kind = "tag"`; add-flow его не вызывает (`tag` не в `SUPPORTED`).
 
@@ -115,21 +122,16 @@ avif, где `N = 1 + m(s(hash))`; путь
 
 ## Лимиты и куки
 
-- Отдельной вежливой паузы у Hitomi в коде НЕТ (в отличие от Kemono и
-  HentaiChan): запросы идут последовательно без `sleep`.
-- Timeout - `_hitomi_timeout` = тот же разбор `socket_timeout` с зажимом
-  10-30 с (фактически 10 с: настройки в схеме нет).
+- `HITOMI_INTERVAL = 1.0` - не чаще 1 запроса в секунду (`_hitomi_pause`
+  вызывается в `_hitomi_get`).
+- Timeout - общая константа адаптеров `HTTP_TIMEOUT = 25` с (`_http_timeout`).
 - `account: false`: куки аккаунта не используются; `account_id` в
   `_snapshot_hitomi` не передаётся.
 
 ## Что не поддержано / открытые места
 
 - Поиск и прочие listings, не сводящиеся к nozomi-пути - `unknown`.
-- `fetch_hitomi_nozomi` умеет Range-кусок, но `_snapshot_hitomi` всегда берёт
-  весь nozomi целиком и потом ходит за каждой галереей - для больших
-  каталогов это много запросов.
 - Выбор языка: берётся язык из URL (`-all` или `-english` и т. п.).
-- Нет rate-limit/паузы (см. выше).
 
 ## Тесты
 

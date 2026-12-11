@@ -3,11 +3,12 @@
 Статус: реализовано через yt-dlp (отдельного API-адаптера нет).
 
 Реестр (`app/platforms.py`): `id: "vk"`, label «VK Видео», домены `vk.com`,
-`vkvideo.ru`, `mail.ru`, `my.mail.ru`, `adult: false`, `account: true`,
+`vkvideo.ru`, `my.mail.ru`, `adult: false`, `account: true`,
 `token_capability: null`.
 
-Замечание по доменам: `mail.ru` в реестре означает, что ЛЮБОЙ поддомен
-mail.ru считается VK - так задумано реестром, но это широкое совпадение.
+Замечание по доменам: `my.mail.ru` - видео-портал VK; голого `mail.ru` в
+реестре нет, поэтому `cloud.mail.ru` и прочие поддомены почты не считаются
+VK (конечное сравнение домена матчит только `my.mail.ru` и его поддомены).
 
 ## Классификация ссылок
 

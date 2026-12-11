@@ -771,8 +771,9 @@ _PH_VIEWKEY_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 def classify_url(url: str) -> dict:
     """Что перед нами: playlist / channel / video / tag / unknown.
 
-    Платформа определяется доменом (PH1): youtube - дефолт и классика
-    (youtu.be/shorts/@handle), pornhub.com - свои правила (_classify_ph).
+    Платформа определяется доменом (PH1): youtube - дефолт для текста БЕЗ
+    хоста и классика (youtu.be/shorts/@handle), pornhub.com - свои правила
+    (_classify_ph); чужой хост без записи в реестре - platform None.
 
     Для youtube порядок важен: `watch?v=ID&list=PL...` - это плейлист
     (именно так пользователь и вставляет ссылки), одиночное видео -
