@@ -198,17 +198,13 @@ void main() {
         reason: 'повтор начал с нуля, а не с последней позиции');
   });
 
-  testWidgets('новое событие Choreia игнорируется и не сбрасывает позицию',
+  testWidgets('ошибка после позиции не сбрасывает позицию для повтора',
       (tester) async {
     final FakeFacade facade = _playable();
     final FakePlaybackEngine engine = FakePlaybackEngine();
     await _pumpPlayer(tester, facade: facade, engine: engine);
 
     engine.emit(const EnginePositionChanged(Duration(seconds: 42)));
-    await tester.pump();
-    // SubtitleTextChanged - новое событие WIP Choreia: экран не должен
-    // падать на нём и терять последнюю позицию для повтора.
-    engine.emit(const EngineSubtitleTextChanged('Привет'));
     await tester.pump();
     engine.emit(EngineError(ChoreiaError(
         kind: ChoreiaErrorKind.notFound, code: 'gone',

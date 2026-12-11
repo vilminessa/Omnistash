@@ -976,6 +976,18 @@ TestDartLegalGates` теперь сверяет структуру гейта (�
 кандидаты и меряет их на машинах; лицензионные гейты в разделе 5. Выбор
 нативного плеера - решение человека по цифрам этой волны.
 
+**Сделано частично (W4, прогон 10.12.2026):** встраиваемый плеер подтянут
+из отдельного проекта Choreia: `vendor/choreia` (MIT, коммит d3853aa,
+патчи - VENDOR.md), страница `/media/<id>` с Bearer и пином
+(`ui_flutter/lib/embedded_player.dart`), opener для адресов нашего сервера,
+фоллбэк в браузер с названной причиной. Нативная сборка проверена:
+`flutter build windows --release` даёт `choreia_plugin.dll` и
+`libmpv-2.dll` рядом с окном. Меры: flutter analyze - чисто, flutter test
+- 212 (все зелёные), run_tests - 2052 OK (skipped=17), legal pack - 0.
+Остаток W4: HLS-адрес вместо `/media` (сервер отдаёт `/hls/<id>/index.m3u8`),
+замеры NFR-1..NFR-3 на референсной машине, выбор движка закрыт в пользу
+LGPL-libmpv (Media Foundation - нет HLS, fvp/libmdk - проприетарный движок).
+Открытый вопрос: `MPV_ROOT` для CI (beta/release).
 ### W5 - упаковка и CI
 Inno Setup 6 (версия пинится по sha256 в репозитории): установщик кладёт код и
 ассеты в `%ProgramData%\Omnistash\`, создаёт ярлык и запись в списке

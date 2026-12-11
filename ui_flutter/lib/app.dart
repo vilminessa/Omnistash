@@ -42,6 +42,7 @@ import 'package:flutter/material.dart';
 
 import 'access.dart';
 import 'api_client.dart';
+import 'embedded_player.dart';
 import 'dialog_trap.dart';
 import 'first_run.dart';
 import 'i18n.dart';
@@ -592,9 +593,16 @@ class _OmnistashAppState extends State<OmnistashApp> {
               media: media,
               engineFactory: widget.engineFactory,
               settings: _settings,
-              // Карточка строки (W2, шаг 3) открывает адрес: системный
-              // браузер поверх того же `--serve`, новых зависимостей нет.
-              opener: widget.opener ?? const BrowserOpener(),
+              // Карточка строки (W2, шаг 3) открывает адрес: адрес НАШЕГО
+              // сервера (`/watch/<id>`) идёт во встроенный плеер Choreia
+              // (W4), внешний адрес площадки - в системный браузер, как
+              // раньше. Без HTTP-фасада (mock-окно) opener остаётся
+              // браузерным.
+              opener: widget.opener ??
+                  EmbeddedPlayerOpener(
+                    navigator: _navigator,
+                    client: facade is ApiClient ? facade : null,
+                  ),
               // Карточка настроек (W3, шаг 1) после успешной записи
               // перечитывает снимок: тема и размер текста обновляются.
               onReload: _loadSettings,

@@ -28,7 +28,7 @@ packages:
   choreia:
     dependency: "direct main"
     description:
-      path: "../../Choreia"
+      path: "../vendor/choreia"
       relative: true
     source: path
     version: "0.1.0-dev"
