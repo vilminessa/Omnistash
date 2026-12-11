@@ -203,7 +203,9 @@ class _Handler(BaseHTTPRequestHandler):
         if code:
             self._error(code, reason)
             return
-        device = repo.truststore_add(self.database.conn, key)
+        # Запись уже есть (её проверил auth.check_request): не зовём
+        # truststore_add и не трогаем решение человека - только адрес.
+        device = repo.truststore_get(self.database.conn, key) or {}
         known = str(device.get("last_addr") or "")
         observed = f"{self.client_address[0]}:{self.client_address[1]}"
         repo.peer_addr_add(self.database.conn, key, known or observed,
@@ -373,6 +375,7 @@ class _Handler(BaseHTTPRequestHandler):
         повтор той же подписи отвергается). Дальше relay.accept: AUP, своя
         библиотека, квоты и журнал; ответ называет итог, а не молчит.
         """
+        from .. import repo
         from . import identity
         from . import relay
 
@@ -433,6 +436,17 @@ class _Handler(BaseHTTPRequestHandler):
                           reason=reason)
             self._json(403, {"ok": False,
                              "reason": "подпись запроса не сошлась"})
+            return
+        # Отзыв действует всегда: подпись доказала ключ, а отозванному
+        # устройству relay не помогает. Незнакомый ключ не запрещаем -
+        # обмен по id рассчитан и на участников без SAS (TOFU).
+        device = repo.truststore_get(self.database.conn, claimed)
+        if device and device.get("revoked_at"):
+            relay.decline(self.database.conn, requester=claimed,
+                          remote_id=remote_id, size=size,
+                          reason="доверие устройству отозвано")
+            self._json(403, {"ok": False,
+                             "reason": "доверие устройству отозвано"})
             return
         if abs(time.time() - ts) > relay.WINDOW_SECONDS:
             relay.decline(self.database.conn, requester=claimed,

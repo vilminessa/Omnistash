@@ -255,6 +255,20 @@ class TestRefused(RelayServerCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row["decision"] == "declined" for row in rows))
 
+    def test_revoked_device_refused(self):
+        """Отзыв действует и на relay: подпись верна, но устройство отозвано."""
+        self.seed_own()
+        pubkey = identity.get_identity()[1].hex()
+        repo.truststore_add(self.db.conn, pubkey)
+        repo.truststore_revoke(self.db.conn, pubkey)
+        status, answer = self.raw_post("/request", self.signed())
+        self.assertEqual(status, 403)
+        self.assertIn("отозвано", answer["reason"])
+        rows = self.journal()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["decision"], "declined")
+        self.assertIn("отозвано", rows[0]["reason"])
+
     def test_unknown_remote_id_declined(self):
         """Неизвестная строка: отказ политики с причиной и declined."""
         self.seed_own()
