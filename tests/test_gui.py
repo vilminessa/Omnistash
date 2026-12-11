@@ -12,6 +12,7 @@ from app import settings as settings_mod
 from app import ui
 from app.db import Database
 from app.gui import MAX_LOG_BYTES, Api
+from app.http import scopes
 from app.mesh import channel as mesh_channel
 from app.mesh import identity as mesh_identity
 from app.mesh import server as mesh_server
@@ -39,6 +40,11 @@ class GuiCase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = mock.patch("app.db.db_path", return_value=self.dir / "library.db")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Профиль целиком (аватары, кэш обложек) - в temp: тесты не пишут
+        # в настоящий %LOCALAPPDATA%\Omnistash.
+        patcher = mock.patch("app.paths.profile_dir", return_value=self.dir)
         patcher.start()
         self.addCleanup(patcher.stop)
         # Журнал тоже в профиль теста: без патча _log писал бы в настоящий
@@ -949,6 +955,13 @@ class TestPeerApi(GuiCase):
         self.assertEqual(calls, ["vilmi", "vilm"],
                          "второй ник обязан объявиться после первого")
         self.assertEqual(api._nick_last, {"nick": "vilm", "accepted": 7})
+
+
+class TestAvatarHistoryScope(unittest.TestCase):
+    """История аватарок - только чтение: ни файлов, ни истории не меняет."""
+
+    def test_read_scope(self):
+        self.assertEqual(scopes.scope_for("get_avatar_history"), "read")
 
 
 class TestLegalApi(GuiCase):

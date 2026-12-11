@@ -5,6 +5,7 @@
 наборе нет: скачивание подменяется фикстурой.
 """
 
+import base64
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ from app.db import Database
 from app.gui import Api
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+PNG_2 = b"\x89PNG\r\n\x1a\n" + b"\x11" * 16
 UC = "UCaaaaaaaaaaaaaaaaaaaaaa"
 
 
@@ -140,6 +142,122 @@ class TestGetChannelAvatar(ProfileCase):
         result = self.api.get_channel_avatar({"channel_id": 999})
         self.assertFalse(result.get("ok"))
         self.assertIn("не найден", result.get("reason", ""))
+
+    def test_avatar_change_keeps_old_file_and_adds_version(self):
+        """Новый URL аватара - новая версия; старый файл не тронут."""
+        channel_id = self.add_channel("https://example.invalid/a.png")
+        with mock.patch.object(avatars, "fetch", side_effect=[PNG, PNG_2]):
+            first = self.api.get_channel_avatar({"channel_id": channel_id})
+            self.api.db.conn.execute(
+                "UPDATE channels SET raw_json=? WHERE id=?",
+                (avatars.raw_with_avatar("https://example.invalid/b.png"),
+                 channel_id))
+            changed = self.api.get_channel_avatar({"channel_id": channel_id})
+        self.assertTrue(first.get("ok"), first)
+        self.assertTrue(changed.get("ok"), changed)
+        self.assertNotEqual(first["data"], changed["data"])
+        rows = repo.avatar_history(self.api.db.conn, "channel", channel_id)
+        self.assertEqual(len(rows), 2, rows)
+        self.assertEqual([row["is_current"] for row in rows], [True, False])
+        self.assertIn(rows[0]["sha256"][:8], rows[0]["path"])
+        old_file = self.dir / "avatars" / rows[1]["path"]
+        new_file = self.dir / "avatars" / rows[0]["path"]
+        self.assertNotEqual(old_file, new_file, "старый файл перезаписан")
+        self.assertEqual(old_file.read_bytes(), PNG, "старая картинка потеряна")
+        self.assertEqual(new_file.read_bytes(), PNG_2)
+
+    def test_same_image_from_new_url_does_not_add_version(self):
+        """Дубль по sha256 не растёт, но URL версии освежается."""
+        channel_id = self.add_channel("https://example.invalid/a.png")
+        with mock.patch.object(avatars, "fetch", side_effect=[PNG, PNG]):
+            self.api.get_channel_avatar({"channel_id": channel_id})
+            self.api.db.conn.execute(
+                "UPDATE channels SET raw_json=? WHERE id=?",
+                (avatars.raw_with_avatar("https://example.invalid/b.png"),
+                 channel_id))
+            self.api.get_channel_avatar({"channel_id": channel_id})
+        rows = repo.avatar_history(self.api.db.conn, "channel", channel_id)
+        self.assertEqual(len(rows), 1, "одинаковая картинка - не новая версия")
+        self.assertEqual(rows[0]["source_url"], "https://example.invalid/b.png")
+        self.assertEqual(len(list((self.dir / "avatars").iterdir())), 1)
+
+
+class TestGetAvatarHistory(ProfileCase):
+    """Фасад get_avatar_history: data-URI, лимит, битые файлы, пустота."""
+
+    def setUp(self):
+        super().setUp()
+        for target, value in (("app.settings.settings_path",
+                               self.dir / "settings.json"),
+                              ("app.db.db_path", self.dir / "library.db"),
+                              ("app.gui.log_path", self.dir / "omnistash.log")):
+            patcher = mock.patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.api = Api()
+        self.addCleanup(self.api._close)
+
+    def add_version(self, kind: str, subject_id: int, body: bytes) -> str:
+        digest = avatars.sha256_bytes(body)
+        path = self.dir / f"{kind}_{subject_id}_{digest[:8]}.png"
+        path.write_bytes(body)
+        repo.record_avatar(self.api.db.conn, kind, subject_id, str(path),
+                           sha256=digest)
+        return str(path)
+
+    def test_empty_history_is_named(self):
+        result = self.api.get_avatar_history({"kind": "channel", "id": 999})
+        self.assertFalse(result.get("ok"), result)
+        self.assertEqual(result.get("reason"), "история пуста")
+
+    def test_returns_data_uri_newest_first(self):
+        self.add_version("video", 7, PNG)
+        self.add_version("video", 7, PNG_2)
+        result = self.api.get_avatar_history({"kind": "video", "id": 7})
+        self.assertTrue(result.get("ok"), result)
+        self.assertEqual(len(result["items"]), 2)
+        self.assertTrue(result["items"][0]["data"].startswith(
+            "data:image/png;base64,"))
+        self.assertGreaterEqual(result["items"][0]["captured_at"],
+                                result["items"][1]["captured_at"])
+
+    def test_limit_is_twenty_newest(self):
+        for index in range(25):
+            self.add_version("video", 7, PNG + bytes([index]))
+        result = self.api.get_avatar_history({"kind": "video", "id": 7})
+        self.assertTrue(result.get("ok"), result)
+        self.assertEqual(len(result["items"]), 20)
+        # Самая свежая версия - последняя записанная, а не первая.
+        newest = self.api.db.conn.execute(
+            """SELECT sha256 FROM avatar_history WHERE subject_id=7
+                ORDER BY id DESC LIMIT 1""").fetchone()["sha256"]
+        self.assertEqual(result["items"][0]["data"],
+                         _data_uri_for(newest))
+
+    def test_broken_file_is_skipped(self):
+        self.add_version("video", 7, PNG)
+        repo.record_avatar(self.api.db.conn, "video", 7,
+                           str(self.dir / "нет-такого.png"),
+                           sha256="b" * 64)
+        result = self.api.get_avatar_history({"kind": "video", "id": 7})
+        self.assertTrue(result.get("ok"), result)
+        self.assertEqual(len(result["items"]), 1)
+
+    def test_unknown_kind_and_id_are_rejected(self):
+        self.assertFalse(self.api.get_avatar_history(
+            {"kind": "person", "id": 1}).get("ok"))
+        self.assertFalse(self.api.get_avatar_history(
+            {"kind": "video", "id": 0}).get("ok"))
+
+
+def _data_uri_for(sha256: str) -> str:
+    """data-URI версии по её sha256 (те же тела, что пишет limit-тест)."""
+    for index in range(25):
+        body = PNG + bytes([index])
+        if avatars.sha256_bytes(body) == sha256:
+            return ("data:image/png;base64," +
+                    base64.b64encode(body).decode("ascii"))
+    raise AssertionError(f"нет картинки с хешем {sha256}")
 
 
 if __name__ == "__main__":

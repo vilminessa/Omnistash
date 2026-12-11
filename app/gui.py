@@ -99,6 +99,7 @@ MAX_LOG_BYTES = 1_000_000   # ротация файла журнала: боль
 KEEP_LOG_BYTES = 512_000    # сколько хвоста храним после ротации
 THUMB_MAX_BYTES = 4 * 1024 * 1024   # обложку больше этой не тащим в data-URI
 THUMB_BATCH_LIMIT = 100       # id за один вызов get_thumbs
+AVATAR_HISTORY_LIMIT = 20     # версий истории за один вызов get_avatar_history
 THUMB_MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
               ".png": "image/png", ".webp": "image/webp",
               ".avif": "image/avif"}
@@ -1160,9 +1161,12 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
     def get_channel_avatar(self, request=None) -> dict:
         """Аватар канала как data-URI (для дерева библиотеки).
 
-        Файл в профиле уже есть - читаем. Нет, но в raw_json канала
-        сохранён URL - скачиваем один раз в рабочем потоке сервера и
-        запоминаем в channels.avatar_path. Отказ сети назван, а не пустой.
+        Файл в профиле уже есть - читаем. URL в raw_json канала новый
+        (отличается от source_url текущей версии истории) или файла ещё
+        нет - скачиваем один раз в рабочем потоке сервера. Новая картинка
+        ложится отдельным файлом с sha8 в имени: старый файл не
+        перезаписывается, в avatar_history появляется версия, is_current
+        переключается на неё. Отказ сети назван, а не пустой.
         """
         try:
             channel_id = int((request or {}).get("channel_id") or 0)
@@ -1173,27 +1177,73 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
             (channel_id,)).fetchone()
         if not row:
             return {"ok": False, "reason": "канал не найден"}
-        name = row["avatar_path"]
-        if not name:
-            url = avatars.url_from_raw(row["raw_json"])
-            body = avatars.fetch(url) if url else None
-            if body:
-                name = f"channel_{channel_id}{avatars.extension(body)}"
-                try:
-                    (avatars.avatars_dir() / name).write_bytes(body)
-                except OSError:
-                    name = None
-                if name:
-                    self.db.conn.execute(
-                        "UPDATE channels SET avatar_path=? WHERE id=?",
-                        (name, channel_id))
+        current = self.db.conn.execute(
+            """SELECT path, source_url FROM avatar_history
+                WHERE subject_kind='channel' AND subject_id=? AND is_current=1
+             ORDER BY captured_at DESC, id DESC LIMIT 1""",
+            (channel_id,)).fetchone()
+        name = row["avatar_path"] or (current["path"] if current else None)
+        # Указатель мог отстать/протухнуть: текущая версия истории - тоже
+        # кандидат, если файла по указателю уже нет.
+        if name and current and not avatars.avatar_path(name).is_file():
+            name = current["path"]
+        have_file = bool(name) and avatars.avatar_path(name).is_file()
+        url = avatars.url_from_raw(row["raw_json"])
+        known_url = current["source_url"] if current else None
+        # Файла нет (потерян/указатель протух) - качаем заново, даже если
+        # URL тот же: иначе пропавший аватар остался бы пропавшим навсегда.
+        if url and (not have_file or url != known_url):
+            body = avatars.fetch(url)
+            stored = avatars.store_version(f"channel_{channel_id}", body) \
+                if body else None
+            if stored:
+                name, digest = stored
+                repo.record_avatar(self.db.conn, "channel", channel_id,
+                                   name, source_url=url, sha256=digest)
+                self.db.conn.execute(
+                    "UPDATE channels SET avatar_path=? WHERE id=?",
+                    (name, channel_id))
         if not name:
             return {"ok": False, "reason": "аватар не скачан"}
-        data = _thumb_data_uri(str(avatars.avatars_dir() / name))
+        data = _thumb_data_uri(str(avatars.avatar_path(name)))
         if data is None:
             return {"ok": False,
                     "reason": "аватар не прочитался или слишком большой"}
         return {"ok": True, "data": data}
+
+    def get_avatar_history(self, request=None) -> dict:
+        """История аватарок: обложки видео или аватары канала как data-URI.
+
+        Не больше AVATAR_HISTORY_LIMIT самых свежих версий. Битый или
+        пропавший файл версии пропускается: одна испорченная картинка не
+        прячет остальную историю. Пустая история названа, а не отдана
+        пустым списком без объяснения.
+        """
+        request = request or {}
+        kind = str(request.get("kind") or "")
+        try:
+            subject_id = int(request.get("id") or 0)
+        except (TypeError, ValueError):
+            subject_id = 0
+        if kind not in repo.AVATAR_KINDS:
+            return {"ok": False, "reason": "неизвестный вид истории"}
+        if subject_id <= 0:
+            return {"ok": False, "reason": "нет id"}
+        rows = repo.avatar_history(self.db.conn, kind, subject_id)
+        if not rows:
+            return {"ok": False, "reason": "история пуста"}
+        items = []
+        for row in rows[:AVATAR_HISTORY_LIMIT]:
+            path = row["path"]
+            if kind == "channel" and not os.path.isabs(path):
+                path = str(avatars.avatar_path(path))
+            data = _thumb_data_uri(path)
+            if data is None:
+                continue
+            items.append({"captured_at": row["captured_at"],
+                          "source_url": row["source_url"],
+                          "data": data})
+        return {"ok": True, "items": items}
 
     def get_thumbs(self, request=None) -> dict:
         """Пачка обложек для плиток: {"thumbs": {video_id: data-URI}}.

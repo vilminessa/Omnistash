@@ -23,6 +23,7 @@ SCOPE_OF: dict[str, str] = {
     "adult_tab": "read", "collections_list": "read", "data_api_meta": "read",
     "data_api_status": "read", "duplicates": "read", "faces_status": "read",
     "get_face_thumbs": "read", "get_initial": "read",
+    "get_avatar_history": "read",
     "get_channel_avatar": "read", "get_thumb": "read",
     "get_thumbs": "read", "get_video": "read",
     "language_list": "read", "legal_state": "read", "libraries_list": "read",

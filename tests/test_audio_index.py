@@ -74,6 +74,10 @@ class AudioScanCase(unittest.TestCase):
         self.roots = [{"path": str(self.root), "recursive": True, "enabled": True}]
         covers = self.dir / "covers"
         covers.mkdir()
+        # Архив версий обложек (avatar_history) тоже в профиль теста.
+        patcher = mock.patch("app.paths.profile_dir", return_value=self.dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch("app.audio.cover_dir", return_value=covers)
         patcher.start()
         # Cleanup LIFO: патч обложек -> закрытие БД -> удаление папки.

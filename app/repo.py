@@ -42,6 +42,9 @@ KIND_LABELS = {"uploads": "загрузки канала", "remote": "плейл
 # Подпись типа дорожки для колонки «Тип»: картинка - не видео.
 MEDIA_LABELS = {"video": "видео", "audio": "аудио", "image": "изображение"}
 
+# Виды субъектов истории аватарок (avatar_history.subject_kind).
+AVATAR_KINDS = ("video", "channel")
+
 
 def media_label(media_kind: str | None) -> str:
     """Подпись типа дорожки (audio/video/image); неизвестный тип - видео."""
@@ -91,8 +94,10 @@ def upsert_channel(conn: sqlite3.Connection, ref: dict | None) -> int | None:
             conn.execute("UPDATE channels SET title=?, updated_at=? WHERE id=?",
                          (title, now, row["id"]))
         # URL аватара - в raw_json: файл скачает только запрос окна
-        # (avatars.fetch), не этот цикл по строкам индекса.
-        if avatar and not row["avatar_path"]:
+        # (avatars.fetch), не этот цикл по строкам индекса. URL обновляем
+        # и когда файл уже есть: иначе смену аватара на площадке не увидит
+        # get_channel_avatar (он сравнивает URL с source_url истории).
+        if avatar:
             conn.execute("UPDATE channels SET raw_json=? WHERE id=?",
                          (avatars.raw_with_avatar(avatar), row["id"]))
         return row["id"]
@@ -763,12 +768,81 @@ def record_file(conn: sqlite3.Connection, video_id: int, path: str, kind: str,
         (video_id, kind, path, size, digest, mtime, 0,
          storage["id"] if storage else None, rel if storage else None,
          format_json))
+    if kind == "thumbnail":
+        # Обложка - версия картинки: копируем в профиль под именем с sha8
+        # и пишем в историю. Так перезапись исходного пути (аудио-кэш
+        # кладёт новую картинку поверх старой) не теряет прошлую версию.
+        archived, sha = avatars.archive_version(path, f"video_{video_id}")
+        row = conn.execute("SELECT thumb_url FROM videos WHERE id=?",
+                           (video_id,)).fetchone()
+        record_avatar(conn, "video", video_id, archived,
+                      source_url=row["thumb_url"] if row else None,
+                      sha256=sha or digest)
     if kind == "video":
         conn.execute(
             """UPDATE videos SET status='downloaded', downloaded_at=coalesce(downloaded_at, ?)
                WHERE id=? AND status IN ('known','queued','downloading',
                                          'failed','missing','detached')""",
             (now_iso(), video_id))
+
+
+def record_avatar(conn: sqlite3.Connection, kind: str, subject_id: int,
+                  path: str, source_url: str | None = None,
+                  sha256: str | None = None) -> bool:
+    """Версия картинки -> avatar_history; True - появилась новая строка.
+
+    sha256 - уже посчитанный хеш (hex, с префиксом или без). Дубль по нему
+    строку не добавляет: та же картинка с нового URL снова становится
+    текущей, а source_url обновляется (иначе следующий запрос окна
+    сравнивал бы URL со старым и качал бы заново каждый раз).
+    """
+    if kind not in AVATAR_KINDS:
+        raise ValueError(f"неизвестный вид истории аватарок: {kind!r}")
+    subject_id = int(subject_id)
+    digest = avatars.normalize_sha256(sha256)
+    if digest:
+        row = conn.execute(
+            """SELECT id FROM avatar_history
+                WHERE subject_kind=? AND subject_id=? AND sha256=?""",
+            (kind, subject_id, digest)).fetchone()
+        if row:
+            conn.execute(
+                """UPDATE avatar_history SET is_current=0
+                    WHERE subject_kind=? AND subject_id=? AND is_current=1""",
+                (kind, subject_id))
+            conn.execute(
+                """UPDATE avatar_history
+                      SET is_current=1, path=?,
+                          source_url=coalesce(?, source_url)
+                    WHERE id=?""", (path, source_url, row["id"]))
+            return False
+    conn.execute(
+        """UPDATE avatar_history SET is_current=0
+            WHERE subject_kind=? AND subject_id=? AND is_current=1""",
+        (kind, subject_id))
+    conn.execute(
+        """INSERT INTO avatar_history
+               (subject_kind, subject_id, path, source_url, sha256,
+                captured_at, is_current)
+           VALUES (?,?,?,?,?,?,1)""",
+        (kind, subject_id, path, source_url, digest, now_iso()))
+    return True
+
+
+def avatar_history(conn: sqlite3.Connection, kind: str,
+                   subject_id: int) -> list[dict]:
+    """Версии картинки субъекта от новых к старым.
+
+    Порядок - captured_at DESC, id DESC: метка времени хранится с точностью
+    до секунды, и две версии одной секунды иначе зависели бы от плана.
+    """
+    if kind not in AVATAR_KINDS:
+        raise ValueError(f"неизвестный вид истории аватарок: {kind!r}")
+    return [dict(row) for row in conn.execute(
+        """SELECT captured_at, source_url, sha256, path, is_current
+             FROM avatar_history
+            WHERE subject_kind=? AND subject_id=?
+         ORDER BY captured_at DESC, id DESC""", (kind, int(subject_id)))]
 
 
 def set_last_error(conn: sqlite3.Connection, video_id: int,

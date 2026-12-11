@@ -19,7 +19,9 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import avatars
 from .paths import db_path
+from .util import now_iso
 
 # Статусы видео (смысл каждого - см. repo.status_label).
 STATUSES = (
@@ -981,12 +983,103 @@ def _migrate_v19(conn: sqlite3.Connection) -> None:
             fetched_at   TEXT NOT NULL)""")
 
 
+def _migrate_v20(conn: sqlite3.Connection) -> None:
+    """История аватарок видео и каналов: версии не перезаписываются.
+
+    До этого шага текущая картинка жила одним указателем
+    (videos.thumb_path / channels.avatar_path) и строкой files по пути:
+    новая версия по тому же пути затирала старую. avatar_history хранит
+    каждую версию отдельной строкой, is_current отмечает показываемую.
+    Уникальность по sha256 не даёт плодить дубли одной картинки; индекс
+    по (subject_kind, subject_id, captured_at) - порядок «от новых».
+
+    Бэкфилл: текущая обложка каждого видео (первая строка files
+    kind='thumbnail', missing=0 - та же, что отдаёт get_thumb) и текущий
+    channels.avatar_path становятся первой версией is_current=1. Хеш
+    берём готовый (files.hash) или считаем по файлу; файла нет - sha256
+    остаётся NULL, версия всё равно видна в истории.
+
+    Идемпотентность: IF NOT EXISTS и проверка дубля перед вставкой -
+    обрыв на середине лечится повтором, не плодя версий.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS avatar_history (
+            id           INTEGER PRIMARY KEY,
+            subject_kind TEXT CHECK (subject_kind IN ('video','channel')),
+            subject_id   INTEGER NOT NULL,
+            path         TEXT NOT NULL,
+            source_url   TEXT,
+            sha256       TEXT,
+            captured_at  TEXT NOT NULL,
+            is_current   INTEGER NOT NULL DEFAULT 0)""")
+    conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS avatar_history_sha_idx
+            ON avatar_history(subject_kind, subject_id, sha256)""")
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS avatar_history_subject_idx
+            ON avatar_history(subject_kind, subject_id, captured_at)""")
+    _backfill_avatar_history(conn)
+
+
+def _backfill_avatar_history(conn: sqlite3.Connection) -> None:
+    """Текущие обложки и аватары -> первые версии истории (миграция v20)."""
+    captured_at = now_iso()
+    # Одна версия на видео: get_thumb показывает первую строку по id.
+    for row in conn.execute(
+            """SELECT f.video_id, f.path, f.hash, v.thumb_url
+                 FROM files f JOIN videos v ON v.id = f.video_id
+                WHERE f.kind='thumbnail' AND f.missing=0
+                  AND f.id = (SELECT MIN(f2.id) FROM files f2
+                               WHERE f2.video_id = f.video_id
+                                 AND f2.kind='thumbnail' AND f2.missing=0)
+             ORDER BY f.video_id"""):
+        _backfill_avatar(
+            conn, "video", row["video_id"], row["path"], row["thumb_url"],
+            avatars.normalize_sha256(row["hash"])
+            or avatars.sha256_file(row["path"]), captured_at)
+    # channels.avatar_path - имя файла в профиле, не полный путь.
+    for row in conn.execute(
+            """SELECT id, avatar_path, raw_json FROM channels
+                WHERE avatar_path IS NOT NULL AND avatar_path <> ''
+             ORDER BY id"""):
+        _backfill_avatar(
+            conn, "channel", row["id"], row["avatar_path"],
+            avatars.url_from_raw(row["raw_json"]),
+            avatars.sha256_file(avatars.avatar_path(row["avatar_path"])),
+            captured_at)
+
+
+def _backfill_avatar(conn: sqlite3.Connection, kind: str, subject_id: int,
+                     path: str, source_url: str | None,
+                     digest: str | None, captured_at: str) -> None:
+    """Одна версия бэкфилла, если такой ещё нет (повтор шага безопасен)."""
+    if digest:
+        exists = conn.execute(
+            """SELECT 1 FROM avatar_history
+                WHERE subject_kind=? AND subject_id=? AND sha256=?""",
+            (kind, subject_id, digest)).fetchone()
+    else:
+        exists = conn.execute(
+            """SELECT 1 FROM avatar_history
+                WHERE subject_kind=? AND subject_id=? AND path=?
+                  AND sha256 IS NULL""",
+            (kind, subject_id, path)).fetchone()
+    if exists:
+        return
+    conn.execute(
+        """INSERT INTO avatar_history
+               (subject_kind, subject_id, path, source_url, sha256,
+                captured_at, is_current)
+           VALUES (?,?,?,?,?,?,1)""",
+        (kind, subject_id, path, source_url, digest, captured_at))
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
               _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
               _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16,
-              _migrate_v17, _migrate_v18, _migrate_v19)
+              _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20)
 
 
 class Database:

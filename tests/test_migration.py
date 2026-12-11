@@ -7,11 +7,14 @@ CASCADE - индекс мог бы исчезнуть целиком. Тесты
 перестройки.
 """
 
+import hashlib
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from app import avatars
 from app import db as db_mod
 from app import repo
 
@@ -871,6 +874,125 @@ class TestRelayNoncesV18(unittest.TestCase):
         self.assertEqual(conn.execute(
             "SELECT COUNT(*) n FROM relay_nonces").fetchone()["n"], 1,
             "повтор шага не должен терять накопленные nonce")
+
+
+class TestAvatarHistoryV20(unittest.TestCase):
+    """Миграция v20: история аватарок и бэкфилл текущих версий из v19."""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name)
+        patcher = mock.patch("app.paths.profile_dir", return_value=self.dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.path = self.dir / "v19.db"
+        self.cover = self.dir / "cover.png"
+        self.cover.write_bytes(self.PNG)
+        self.cover2 = self.dir / "cover2.png"
+        self.cover2.write_bytes(self.PNG)
+        self.avatar = self.dir / "avatars" / "channel_1.png"
+        self.avatar.parent.mkdir(parents=True)
+        self.avatar.write_bytes(self.PNG + b"avatar")
+        self.cover_hash = hashlib.sha256(self.PNG).hexdigest()
+        self.avatar_hash = hashlib.sha256(self.PNG + b"avatar").hexdigest()
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        for step in db_mod.MIGRATIONS[:19]:          # база до шага v20
+            step(conn)
+        conn.execute("PRAGMA user_version = 19")
+        conn.execute(
+            "INSERT INTO channels (platform, remote_id, title, avatar_path, "
+            "raw_json, created_at, updated_at) VALUES "
+            "('youtube','UCold','Автор','channel_1.png',?, 't','t')",
+            (avatars.raw_with_avatar("https://example.invalid/a.png"),))
+        conn.execute(
+            "INSERT INTO videos (key, platform, remote_id, channel_id, title, "
+            "thumb_url, first_seen_at, updated_at) VALUES "
+            "('youtube:v1','youtube','v1',1,'С хешем',"
+            "'https://i.ytimg.com/1.jpg','t','t')")
+        conn.execute(
+            "INSERT INTO videos (key, platform, remote_id, channel_id, title, "
+            "first_seen_at, updated_at) VALUES "
+            "('youtube:v2','youtube','v2',1,'Без хеша','t','t')")
+        # v1: готовый files.hash (с префиксом); v2: хеша нет - считаем файл.
+        conn.execute(
+            "INSERT INTO files (video_id, kind, path, hash) VALUES "
+            "(1,'thumbnail',?,?)",
+            (str(self.cover), "sha256:" + self.cover_hash))
+        conn.execute(
+            "INSERT INTO files (video_id, kind, path) VALUES "
+            "(2,'thumbnail',?)", (str(self.cover2),))
+        conn.commit()
+        conn.close()
+
+    def open_db(self):
+        database = db_mod.Database(self.path)
+        self.addCleanup(database.close)
+        return database
+
+    def test_backfills_current_versions(self):
+        conn = self.open_db().conn
+        self.assertEqual(
+            int(conn.execute("PRAGMA user_version").fetchone()[0]),
+            len(db_mod.MIGRATIONS))
+        self.assertTrue(db_mod._table_exists(conn, "avatar_history"))
+        self.assertEqual(
+            db_mod._columns(conn, "avatar_history"),
+            {"id", "subject_kind", "subject_id", "path", "source_url",
+             "sha256", "captured_at", "is_current"})
+        video = conn.execute(
+            """SELECT * FROM avatar_history
+                WHERE subject_kind='video' AND subject_id=1""").fetchall()
+        self.assertEqual(len(video), 1)
+        self.assertEqual(video[0]["sha256"], self.cover_hash)
+        self.assertEqual(video[0]["path"], str(self.cover))
+        self.assertEqual(video[0]["source_url"],
+                         "https://i.ytimg.com/1.jpg")
+        self.assertEqual(video[0]["is_current"], 1)
+        # Второе видео без files.hash: sha256 посчитан по файлу.
+        computed = conn.execute(
+            """SELECT sha256, is_current FROM avatar_history
+                WHERE subject_kind='video' AND subject_id=2""").fetchone()
+        self.assertEqual(computed["sha256"], self.cover_hash)
+        self.assertEqual(computed["is_current"], 1)
+        channel = conn.execute(
+            """SELECT * FROM avatar_history
+                WHERE subject_kind='channel' AND subject_id=1""").fetchone()
+        self.assertEqual(channel["path"], "channel_1.png")
+        self.assertEqual(channel["sha256"], self.avatar_hash)
+        self.assertEqual(channel["is_current"], 1)
+        self.assertEqual(channel["source_url"],
+                         "https://example.invalid/a.png")
+        self.assertEqual(conn.execute(
+            "PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_second_run_does_not_duplicate(self):
+        database = self.open_db()
+        conn = database.conn
+        before = conn.execute(
+            "SELECT COUNT(*) n FROM avatar_history").fetchone()["n"]
+        db_mod._migrate_v20(conn)                 # обрыв + повтор
+        after = conn.execute(
+            "SELECT COUNT(*) n FROM avatar_history").fetchone()["n"]
+        self.assertEqual(after, before)
+        self.assertEqual(before, 3)
+
+    def test_sha_uniqueness_and_subject_index(self):
+        conn = self.open_db().conn
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO avatar_history (subject_kind, subject_id, "
+                "path, sha256, captured_at, is_current) VALUES "
+                "('video', 1, 'x', ?, 't', 0)", (self.cover_hash,))
+        indexes = {row["name"] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' "
+            "AND tbl_name='avatar_history'")}
+        self.assertIn("avatar_history_sha_idx", indexes)
+        self.assertIn("avatar_history_subject_idx", indexes)
 
 
 if __name__ == "__main__":

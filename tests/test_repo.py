@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from app import repo
 from app.db import Database
@@ -302,6 +303,57 @@ class TestRead(RepoCase):
         vid = repo.video_id_by_key(self.conn, "youtube:vid000000002")
         self.conn.execute("UPDATE videos SET status='downloaded' WHERE id=?", (vid,))
         self.assertEqual(repo.enqueue(self.conn, [vid]), 0)
+
+
+class TestAvatarHistory(RepoCase):
+    """Обложка видео - версия картинки: перезапись пути не теряет старую."""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch("app.paths.profile_dir",
+                             return_value=Path(self._tmp.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.vid, _ = repo.upsert_video(self.conn, {
+            "platform": "youtube", "remote_id": "vid000000001",
+            "key": "youtube:vid000000001", "title": "Видео",
+            "raw_json": "{}", "origin": "yt-dlp",
+            "thumb_url": "https://i.ytimg.com/vi/x/hq.jpg"})
+
+    def record_cover(self, path: Path, body: bytes) -> None:
+        path.write_bytes(body)
+        repo.record_file(self.conn, self.vid, str(path), "thumbnail",
+                         size=len(body), mtime=1.0)
+
+    def test_new_cover_version_keeps_old_content(self):
+        cover = Path(self._tmp.name) / "cover.png"
+        second = self.PNG + b"new"
+        self.record_cover(cover, self.PNG)
+        self.record_cover(cover, second)      # тот же путь перезаписан
+        rows = repo.avatar_history(self.conn, "video", self.vid)
+        self.assertEqual(len(rows), 2, rows)
+        self.assertEqual([row["is_current"] for row in rows], [True, False])
+        self.assertEqual(rows[0]["source_url"],
+                         "https://i.ytimg.com/vi/x/hq.jpg")
+        self.assertNotEqual(rows[0]["path"], rows[1]["path"])
+        self.assertEqual(Path(rows[1]["path"]).read_bytes(), self.PNG,
+                         "старая обложка потеряна")
+        self.assertEqual(Path(rows[0]["path"]).read_bytes(), second)
+
+    def test_duplicate_sha_does_not_grow(self):
+        first = Path(self._tmp.name) / "a.png"
+        second = Path(self._tmp.name) / "b.png"
+        self.record_cover(first, self.PNG)
+        self.record_cover(second, self.PNG)   # та же картинка другим путём
+        rows = repo.avatar_history(self.conn, "video", self.vid)
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0]["is_current"], 1)
+
+    def test_unknown_kind_is_rejected(self):
+        with self.assertRaises(ValueError):
+            repo.avatar_history(self.conn, "person", 1)
 
 
 class TestListVideosSort(RepoCase):
