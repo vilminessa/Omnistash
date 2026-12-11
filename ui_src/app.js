@@ -313,8 +313,8 @@
   var HTTP_METHODS = [
     // read: чтение библиотеки и diagnostics
     "adult_tab", "collections_list", "data_api_meta", "data_api_status",
-    "duplicates", "faces_status", "get_channel_avatar", "get_face_thumbs",
-    "get_initial", "get_thumb", "get_thumbs", "get_video",
+    "duplicates", "faces_status", "get_avatar_history", "get_channel_avatar",
+    "get_face_thumbs", "get_initial", "get_thumb", "get_thumbs", "get_video",
     "language_list", "legal_state", "libraries_list", "library_preview",
     "list_videos", "migrate_preview", "people_list", "person_get",
     "platforms_list", "poll", "relay_journal", "repack_preview", "site_catalog",
@@ -396,8 +396,8 @@
     // read
     "adult_tab": "read", "collections_list": "read", "data_api_meta": "read",
     "data_api_status": "read", "duplicates": "read", "faces_status": "read",
-    "get_channel_avatar": "read", "get_face_thumbs": "read",
-    "get_initial": "read",
+    "get_avatar_history": "read", "get_channel_avatar": "read",
+    "get_face_thumbs": "read", "get_initial": "read",
     "get_thumb": "read", "get_thumbs": "read", "get_video": "read",
     "language_list": "read", "legal_state": "read", "libraries_list": "read",
     "library_preview": "read", "list_videos": "read",

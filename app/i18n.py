@@ -742,6 +742,36 @@ _TEXTS: dict = {
               "with the player, libmpv (LGPL-2.1-or-later) with parts of mpv "
               "and FFmpeg. Full component texts are in the list above and in "
               "the repository's THIRD_PARTY_NOTICES.md."},
+
+    # ---- история обложек/аватаров (окно Flutter) -------------------------
+    # Диалог спрашивает `get_avatar_history {kind, id}` под правом read и
+    # показывает снимки с датой захвата; пустая история и отказ названы, а не
+    # оставлены пустым местом.
+    "detail.avatar_history": {"ru": "История обложек",
+                              "en": "Cover history"},
+    "detail.avatar_history.channel": {"ru": "История аватара",
+                                      "en": "Avatar history"},
+    "detail.avatar_history.loading": {"ru": "История загружается…",
+                                      "en": "Loading history…"},
+    "detail.avatar_history.empty": {
+        "ru": "История пуста: сохранённых снимков нет",
+        "en": "History is empty: no saved snapshots"},
+    "detail.avatar_history.refused": {"ru": "История не прочитана",
+                                      "en": "History could not be read"},
+    "detail.avatar_history.no_reason": {"ru": "ответ без причины",
+                                        "en": "no reason given"},
+    "detail.avatar_history.bad_items": {
+        "ru": "ответ без списка снимков",
+        "en": "response has no snapshot list"},
+    "detail.avatar_history.current": {"ru": "текущая обложка",
+                                      "en": "current cover"},
+    "detail.avatar_history.past": {"ru": "прошлая обложка",
+                                   "en": "past cover"},
+    "detail.avatar_history.captured": {"ru": "захвачено",
+                                       "en": "captured"},
+    "detail.avatar_history.source": {"ru": "источник", "en": "source"},
+    "detail.avatar_history.image_broken": {"ru": "снимок не разобран",
+                                           "en": "snapshot could not be decoded"},
 }
 
 _BY_KEY = dict(_TEXTS)

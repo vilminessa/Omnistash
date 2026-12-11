@@ -56,6 +56,7 @@ import 'package:flutter/services.dart';
 import 'access.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart';
+import 'i18n.dart';
 import 'player.dart';
 import 'theme.dart';
 
@@ -501,6 +502,200 @@ String storageLabel(Map<String, Object?> storage) {
   return storage['available'] == true ? label : '$label$kNoMediaText';
 }
 
+/// Диалог истории обложек/аватаров: `get_avatar_history {kind, id}` под
+/// правом `read`. Запрос уходит только при открытии диалога (конструктор -
+/// по нажатию, не в карточке). Ответ - `{ok: true, items}` (новые первыми,
+/// не больше 20) либо `{ok: false, reason}`; отказ транспорта тоже назван
+/// причиной. Пустая история не рисует пустой экран: подпись говорит, что
+/// снимков нет.
+class AvatarHistoryDialog extends StatefulWidget {
+  const AvatarHistoryDialog({
+    super.key,
+    required this.facade,
+    required this.access,
+    required this.kind,
+    required this.id,
+  });
+
+  final Facade facade;
+  final Access access;
+
+  /// [kAvatarHistoryVideo] или [kAvatarHistoryChannel].
+  final String kind;
+  final int id;
+
+  @override
+  State<AvatarHistoryDialog> createState() => _AvatarHistoryDialogState();
+}
+
+class _AvatarHistoryDialogState extends State<AvatarHistoryDialog> {
+  bool _loading = true;
+  String? _error;
+  List<Map<String, Object?>> _items = const <Map<String, Object?>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (!widget.access.has('read')) {
+      // До первого кадра: setState не нужен, поля читает первый build.
+      _loading = false;
+      _error = widget.access.denial('read');
+      return;
+    }
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.getAvatarHistory(widget.kind, widget.id);
+      if (!mounted) return;
+      final Object? reason = res['reason'];
+      final Object? raw = res['items'];
+      final List<Map<String, Object?>>? items = raw is List
+          ? raw
+              .whereType<Map>()
+              .map((Map item) => Map<String, Object?>.from(item))
+              .toList(growable: false)
+          : null;
+      setState(() {
+        _loading = false;
+        if (res['ok'] != true) {
+          _error = reason is String && reason.isNotEmpty
+              ? reason
+              : t(context, (l10n) => l10n.detailAvatarHistoryNoReason,
+                  'ответ без причины');
+        } else if (items == null) {
+          _error = t(context, (l10n) => l10n.detailAvatarHistoryBadItems,
+              'ответ без списка снимков');
+        } else {
+          _items = items;
+          _error = null;
+        }
+      });
+    } on ApiFailure catch (failure) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = failure.reason;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  String _title(BuildContext context) {
+    final String base = widget.kind == kAvatarHistoryChannel
+        ? t(context, (l10n) => l10n.detailAvatarHistoryChannel,
+            'История аватара')
+        : t(context, (l10n) => l10n.detailAvatarHistory, 'История обложек');
+    return _items.isEmpty ? base : '$base (${_items.length})';
+  }
+
+  Widget _body(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    if (_loading) {
+      return Text(
+          t(context, (l10n) => l10n.detailAvatarHistoryLoading,
+              'История загружается…'),
+          style: theme.textTheme.bodySmall);
+    }
+    if (_error != null) {
+      final String prefix = t(context,
+          (l10n) => l10n.detailAvatarHistoryRefused, 'История не прочитана');
+      return Text('$prefix: $_error',
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: theme.colorScheme.error));
+    }
+    if (_items.isEmpty) {
+      return Text(
+          t(context, (l10n) => l10n.detailAvatarHistoryEmpty,
+              'История пуста: сохранённых снимков нет'),
+          style: theme.textTheme.bodySmall);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        for (int index = 0; index < _items.length; index++)
+          _historyRow(context, _items[index], current: index == 0),
+      ],
+    );
+  }
+
+  /// Снимок истории: картинка data-URI, дата захвата и источник. Новый
+  /// снимок - текущая обложка, остальные - прошлые.
+  Widget _historyRow(BuildContext context, Map<String, Object?> entry,
+      {required bool current}) {
+    final ThemeData theme = Theme.of(context);
+    final Uint8List? bytes = thumbBytesOf(entry['data']);
+    final String source =
+        entry['source_url'] is String ? entry['source_url'] as String : '';
+    return Padding(
+      padding: EdgeInsets.only(bottom: kMetrics.s3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: kMetrics.s6 * 2,
+            height: kMetrics.s6 * 2,
+            child: bytes == null
+                ? Text(
+                    t(context,
+                        (l10n) => l10n.detailAvatarHistoryImageBroken,
+                        'снимок не разобран'),
+                    style: theme.textTheme.bodySmall)
+                : Image.memory(bytes,
+                    fit: BoxFit.cover, gaplessPlayback: true),
+          ),
+          SizedBox(width: kMetrics.s3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                    current
+                        ? t(context,
+                            (l10n) => l10n.detailAvatarHistoryCurrent,
+                            'текущая обложка')
+                        : t(context, (l10n) => l10n.detailAvatarHistoryPast,
+                            'прошлая обложка'),
+                    style: theme.textTheme.titleSmall),
+                Text(
+                    '${t(context, (l10n) => l10n.detailAvatarHistoryCaptured, 'захвачено')}: '
+                    '${shortTimeOf(entry['captured_at'])}',
+                    style: theme.textTheme.bodySmall),
+                if (source.isNotEmpty)
+                  Text(
+                      '${t(context, (l10n) => l10n.detailAvatarHistorySource, 'источник')}: '
+                      '$source',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DialogScaffold(
+      title: _title(context),
+      exitName: 'exit',
+      body: (BuildContext context, DialogTrap trap) => <Widget>[
+        _body(context),
+      ],
+    );
+  }
+}
+
 /// Карточка видео: поля из `get_video`, действия по статусу, диалог §3.8.
 class VideoCardDialog extends StatefulWidget {
   const VideoCardDialog({
@@ -574,6 +769,7 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   // Узлы фокуса контролов карточки: вход - на выход (§3.8), обход - внутри
   // маршрута (closedLoop), возврат - на инициатора (делает вызывающий код).
   final FocusNode _exitNode = FocusNode();
+  final FocusNode _historyNode = FocusNode();
   final FocusNode _storageNode = FocusNode();
   final FocusNode _downloadNode = FocusNode();
   final FocusNode _queueNode = FocusNode();
@@ -595,6 +791,7 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   /// пометок.
   List<FocusNode> focusOrder() {
     final order = <FocusNode>[_exitNode];
+    order.add(_historyNode);
     if (_downloadVisible) order.add(_storageNode);
     if (_downloadVisible) order.add(_downloadNode);
     if (_queueVisible) order.add(_queueNode);
@@ -724,6 +921,7 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   @override
   void dispose() {
     _exitNode.dispose();
+    _historyNode.dispose();
     _storageNode.dispose();
     _downloadNode.dispose();
     _queueNode.dispose();
@@ -909,6 +1107,28 @@ class VideoCardDialogState extends State<VideoCardDialog> {
         _thumbNote = 'обложка не прочитана: $error';
       });
     }
+  }
+
+  /// История обложек: диалог открывается по нажатию и только тогда
+  /// спрашивает `get_avatar_history {kind, id}` - карточка не грузит историю
+  /// заранее. После закрытия фокус возвращается на кнопку (§3.8).
+  Future<void> _openHistory() async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть историю',
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      requestFocus: false,
+      routeSettings: const RouteSettings(name: 'avatar-history'),
+      builder: (context) => AvatarHistoryDialog(
+        facade: widget.facade,
+        access: widget.access,
+        kind: kAvatarHistoryVideo,
+        id: widget.videoId,
+      ),
+    );
+    if (!mounted) return;
+    _historyNode.requestFocus();
   }
 
   /// Значения пометок из get_video в редактор - поля `detailMarksHtml` и
@@ -1280,6 +1500,25 @@ class VideoCardDialogState extends State<VideoCardDialog> {
     );
   }
 
+  /// Кнопка истории обложек: сама история не грузится, пока диалог не открыт
+  /// ([_openHistory]). Подпись переводится словарём окна.
+  Widget _coverHistory(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: kMetrics.s3),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          key: const ValueKey<String>('cover-history'),
+          focusNode: _historyNode,
+          onPressed: _openHistory,
+          icon: const Icon(Icons.history),
+          label: Text(t(context, (l10n) => l10n.detailAvatarHistory,
+              'История обложек')),
+        ),
+      ),
+    );
+  }
+
   /// Редактор пометок строки (канон detailMarksHtml + detailFields):
   /// рейтинг звёздами (повтор снимает), «просмотрено», локальные теги,
   /// заметка и «Сохранить пометки» под правом mark.
@@ -1480,6 +1719,7 @@ class VideoCardDialogState extends State<VideoCardDialog> {
                                   color: theme.colorScheme.error)),
                         if (!_loading && _error == null && _data != null) ...[
                           _thumbBlock(context),
+                          _coverHistory(context),
                           Padding(
                             padding: EdgeInsets.only(bottom: kMetrics.s3),
                             child: _actions(context),

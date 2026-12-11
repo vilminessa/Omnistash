@@ -201,6 +201,9 @@ class FakeFacade implements Facade, MediaAccess {
     this.channelAvatars = const <String, String>{},
     this.channelAvatarRefusal,
     this.channelAvatarReason,
+    this.avatarHistory = const <String, List<Map<String, Object?>>>{},
+    this.avatarHistoryRefusal,
+    this.avatarHistoryReason,
     bool httpMode = false,
     this.serverSide = true,
     this.ffmpegState,
@@ -566,6 +569,14 @@ class FakeFacade implements Facade, MediaAccess {
   final String? channelAvatarRefusal;
   final String? channelAvatarReason;
 
+  /// История аватарок (`get_avatar_history`): ключ `<kind>:<id>` -> снимки
+  /// `[{captured_at, source_url, data}]`, новые первыми - та же форма, что у
+  /// бэкенда. `avatarHistoryRefusal` - отказ транспорта (ApiFailure),
+  /// `avatarHistoryReason` - отказ в теле `{ok: false, reason}`.
+  final Map<String, List<Map<String, Object?>>> avatarHistory;
+  final String? avatarHistoryRefusal;
+  final String? avatarHistoryReason;
+
   /// Карточка доступа по HTTPS (W3b): режим фасада (`_http` - http-клиент
   /// или mock-окно), человек у сервера (§5, §7) и ответы целей `serve_*` /
   /// `/pair` в тех же формах, что app/gui.py и app/http/server.py
@@ -816,6 +827,11 @@ class FakeFacade implements Facade, MediaAccess {
   /// Проводка аватаров: id канала каждого вызова `get_channel_avatar` -
   /// тест сверяет, что запрос ушёл только при `has_avatar` и один раз.
   final List<int> channelAvatarRequests = <int>[];
+
+  /// Проводка истории аватарок: `{kind, id}` каждого вызова
+  /// `get_avatar_history` - тест сверяет, что история не грузится заранее.
+  final List<Map<String, Object?>> avatarHistoryRequests =
+      <Map<String, Object?>>[];
 
   final List<String> calls = <String>[];
   final List<Map<String, Object?>?> sortRequests = <Map<String, Object?>?>[];
@@ -2676,6 +2692,26 @@ class FakeFacade implements Facade, MediaAccess {
             'reason': channelAvatarReason ?? 'аватар не скачан'};
         }
         return <String, Object?>{'ok': true, 'data': uri};
+      case 'get_avatar_history':
+        // Контракт с бэкендом: {ok:true, items:[{captured_at, source_url,
+        // data}]} (новые первыми) либо {ok:false, reason}; отказ транспорта
+        // бросается ApiFailure, как у живого клиента.
+        final request = arg as Map<String, Object?>;
+        final String kind = request['kind'] is String
+            ? request['kind'] as String : '';
+        final int id =
+            request['id'] is num ? (request['id'] as num).toInt() : 0;
+        avatarHistoryRequests.add(<String, Object?>{'kind': kind, 'id': id});
+        if (avatarHistoryRefusal != null) {
+          throw ApiFailure('get_avatar_history', avatarHistoryRefusal!);
+        }
+        final List<Map<String, Object?>>? items =
+            avatarHistory['$kind:$id'];
+        if (items == null) {
+          return <String, Object?>{'ok': false,
+            'reason': avatarHistoryReason ?? 'история не найдена'};
+        }
+        return <String, Object?>{'ok': true, 'items': items};
       case 'mesh_fetch_video': {
         // app/api/peers.py:332-377: запрос файлу; ответ ok/title или error.
         final Map<String, Object?> request = arg as Map<String, Object?>;
