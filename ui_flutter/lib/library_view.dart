@@ -74,7 +74,9 @@ import 'library_filter.dart';
 import 'library_tree.dart';
 import 'media_access.dart';
 import 'migrate_dialog.dart';
+import 'motion.dart';
 import 'native.dart';
+import 'neumorphism.dart';
 import 'player.dart';
 import 'player_screen.dart';
 import 'repack_dialog.dart';
@@ -1761,14 +1763,16 @@ class _LibraryHomeState extends State<LibraryHome> {
     final hovered = _hoverId == id;
     final focused = _focusedId == id;
     final ring = focusRing(themeId);
+    final ColorScheme scheme = theme.colorScheme;
     // hover/selected - роли --hover и --selected из реестра (тот же порядок
     // различимости, что `.row:hover`/`.row.selected` в ui_src/app.css: выбор
-    // виден и под курсором, поэтому выбор приоритетнее наведения).
-    final background = picked
+    // виден и под курсором, поэтому выбор приоритетнее наведения). Покой
+    // прозрачен: строка лежит на плоскости панели, а не на своём тоне.
+    final Color background = picked
         ? roleColor(themeId, 'selected')
         : hovered
             ? roleColor(themeId, 'hover')
-            : theme.colorScheme.surfaceContainerLowest;
+            : Colors.transparent;
     return Focus(
       // Стабильный ключ строки: после перезагрузки страницы/сортировки
       // элемент находит свою строку по id, а не по номеру в списке.
@@ -1807,8 +1811,28 @@ class _LibraryHomeState extends State<LibraryHome> {
             onTap: () => _openCard(row, id, node),
             child: Stack(
               children: <Widget>[
+                // Плоский слой строки: подсветка hover/selected, разделитель
+                // канона (`.row` border-bottom --line) и левая полоса выбора
+                // (`.row.picked` inset 3px --accent; здесь --s-1 - ближайший
+                // шаг kMetrics, расхождение в 1 px названо). Это заливка и
+                // границы, а не пара теней: строки виртуализированы и длинны,
+                // тень на каждой - paint-цена (DESIGN-NEOMORPHISM §1.3, §5.7).
+                Positioned.fill(
+                  child: DecoratedBox(
+                    key: ValueKey<String>('row-surface-$id'),
+                    decoration: BoxDecoration(
+                      color: background,
+                      border: Border(
+                        bottom: BorderSide(color: scheme.outlineVariant),
+                        left: picked
+                            ? BorderSide(
+                                color: scheme.primary, width: kMetrics.s1)
+                            : BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
                 Container(
-                  color: background,
                   padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
                   child: Center(
                     // Ячейки канона `rowHtml` (grid_cells.dart): тот же
@@ -1875,19 +1899,27 @@ class _LibraryHomeState extends State<LibraryHome> {
         kTileSizes[_tileSize] ?? kTileSizes['medium']!;
     final int cols = tileColsFor(width, _tileSize);
     final int itemCount = _rows.length + (_rows.length < _total ? 1 : 0);
-    return GridView.builder(
-      padding: EdgeInsets.all(cfg.gap),
-      itemCount: itemCount,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: cols,
-        mainAxisSpacing: cfg.gap,
-        crossAxisSpacing: cfg.gap,
-        childAspectRatio: cfg.w / cfg.row,
+    return NeumorphicSurface(
+      // Один колодец на всю сетку, а не пара теней на каждой плитке: глубина
+      // региона, не 120 отдельных отрисовок (DESIGN-NEOMORPHISM §1.3, §5.7).
+      // Плитки (tiles.dart) остаются плоскими карточками на этой подложке.
+      depth: NeumorphicDepth.inset,
+      radius: BorderRadius.circular(kMetrics.r3),
+      color: Theme.of(context).colorScheme.surfaceContainerLowest,
+      child: GridView.builder(
+        padding: EdgeInsets.all(cfg.gap),
+        itemCount: itemCount,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: cols,
+          mainAxisSpacing: cfg.gap,
+          crossAxisSpacing: cfg.gap,
+          childAspectRatio: cfg.w / cfg.row,
+        ),
+        itemBuilder: (BuildContext ctx, int index) {
+          if (index >= _rows.length) return _moreCell(ctx);
+          return _buildTile(ctx, index);
+        },
       ),
-      itemBuilder: (BuildContext ctx, int index) {
-        if (index >= _rows.length) return _moreCell(ctx);
-        return _buildTile(ctx, index);
-      },
     );
   }
 
@@ -1933,15 +1965,27 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// `--list-w`, здесь flex по доступной ширине с весами канонных px-ширин:
   /// расхождение названо, скролл и грид-роли канона не перенесены.
   Widget _buildHeader(BuildContext context, double availableWidth) {
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
-      child: headerCells(context, widget.settings, _sortCol, _sortDir,
-          availableWidth, _allChecked,
-          // Галка канона: click из unchecked ставит checked -> все строки,
-          // из checked снимает -> снять всех (тот же change-делелегат
-          // app.js:7282-7289); mixed в каноне не arises - input обычный,
-          // частичный выбор называет счётчик «Выбрано: N» (grid_cells.dart).
-          (bool? on) => _selectAll(on == true), _toggleSort),
+    final ThemeData theme = Theme.of(context);
+    // Шапка колонок - плоскость, не материал: тон --surface-2 отличает её
+    // от панели, как sticky-шапку канона (`.grid-head`, app.css:871-884).
+    // Тени нет: заголовки читаются текстом, а не глубиной.
+    return DecoratedBox(
+      key: const ValueKey<String>('library-head-plane'),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        border:
+            Border(bottom: BorderSide(color: theme.colorScheme.outlineVariant)),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+        child: headerCells(context, widget.settings, _sortCol, _sortDir,
+            availableWidth, _allChecked,
+            // Галка канона: click из unchecked ставит checked -> все строки,
+            // из checked снимает -> снять всех (тот же change-делелегат
+            // app.js:7282-7289); mixed в каноне не arises - input обычный,
+            // частичный выбор называет счётчик «Выбрано: N» (grid_cells.dart).
+            (bool? on) => _selectAll(on == true), _toggleSort),
+      ),
     );
   }
 
@@ -2046,24 +2090,48 @@ class _LibraryHomeState extends State<LibraryHome> {
                 // возврат фокуса после диалога ведёт обход на инициатора (§3.8,
                 // dialogLeave app.js:4810).
                 if (_selected.isNotEmpty)
-                  SelectionBar(
-                    count: _selected.length,
-                    storages: _storages,
-                    storageId: _storageId,
-                    nodes: <String, FocusNode>{
-                      'storage': _barNode('storage'),
-                      'mark': _barNode('mark'),
-                      'migrate': _barNode('sel-migrate'),
-                      'bulk': _barNode('bulk'),
-                      'download': _barNode('download'),
-                      'clear': _barNode('clear'),
-                    },
-                    onStorage: (String? id) => setState(() => _storageId = id ?? _storageId),
-                    onMark: () => _openMark(_barNode('mark')),
-                    onMove: () => _openMigrate('sel-migrate'),
-                    onBulk: () => _openBulk(_barNode('bulk')),
-                    onDownload: _downloadSelected,
-                    onClear: _clearSelection,
+                  // Короткий вход сдвигом: панель не задерживает действие, а
+                  // reduced motion даёт Duration.zero (motion.dart) -
+                  // состояние появляется сразу, без движения. Затухание
+                  // здесь не используется: Opacity(0) первого кадра
+                  // исключает семантику панели из дерева AT (RenderOpacity
+                  // без alwaysIncludeSemantics), а сдвиг её сохраняет.
+                  // Outer-поля и границы нет: панель стоит в прокрутке шапки,
+                  // и лишний размер сдвигал список (факт прогона
+                  // library_bulk_test); raised читается парой теней по тону
+                  // --surface. Скрытие - снятие узла: держать невидимую панель
+                  // ради обратного хода значило бы оставить её цели в обходе
+                  // и отнять высоту у списка.
+                  MotionSlide(
+                    duration: MotionName.medium,
+                    // Вход сверху: панель стоит у нижней границы шапки, и
+                    // сдвиг вниз уводил бы её цели под обрез прокрутки
+                    // (факт прогона library_bulk_test).
+                    offset: Offset(0, -kMetrics.s2),
+                    child: NeumorphicSurface(
+                      depth: NeumorphicDepth.raised,
+                      radius: BorderRadius.circular(kMetrics.r3),
+                      child: SelectionBar(
+                        count: _selected.length,
+                        storages: _storages,
+                        storageId: _storageId,
+                        nodes: <String, FocusNode>{
+                          'storage': _barNode('storage'),
+                          'mark': _barNode('mark'),
+                          'migrate': _barNode('sel-migrate'),
+                          'bulk': _barNode('bulk'),
+                          'download': _barNode('download'),
+                          'clear': _barNode('clear'),
+                        },
+                        onStorage: (String? id) =>
+                            setState(() => _storageId = id ?? _storageId),
+                        onMark: () => _openMark(_barNode('mark')),
+                        onMove: () => _openMigrate('sel-migrate'),
+                        onBulk: () => _openBulk(_barNode('bulk')),
+                        onDownload: _downloadSelected,
+                        onClear: _clearSelection,
+                      ),
+                    ),
                   ),
                 // Панель открытой папки - канон col-bar (index.html:204-216):
                 // видна только в области коллекции (updateCollectionBar
@@ -2202,7 +2270,11 @@ class _LibraryHomeState extends State<LibraryHome> {
               ),
               // Полоса переиндексации - тот же снимок poll (поле scan):
               // ход прогона и сводка сервера после него.
-              if (_scan != null) ScanBar(scan: _scan!),
+              if (_scan != null)
+                MotionSlide(
+                  duration: MotionName.fast,
+                  child: ScanBar(scan: _scan!),
+                ),
               // Шапка колонок рисуется только в списке: тот же канон
               // `$("grid-head").hidden = grid` (app.js:2974-2985) - в режиме
               // плитки колонок нет, шапка не имеет смысла.
@@ -2354,10 +2426,13 @@ class ScanBar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          LinearProgressIndicator(
-            value: value,
-            minHeight: kMetrics.s1,
-            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+          // Прогресс - материал кита: вдавленный жёлоб и заполнение accent
+          // (DESIGN-NEOMORPHISM §4.10). Появление - короткое затухание только
+          // у полосы; подпись хода ниже остаётся живым регионом и не прячется
+          // за Opacity (данные несут текст и цвет, а не глубина).
+          MotionFade(
+            duration: MotionName.fast,
+            child: NeumorphicProgress(value: value, height: kMetrics.s2),
           ),
           SizedBox(height: kMetrics.s1),
           Semantics(
