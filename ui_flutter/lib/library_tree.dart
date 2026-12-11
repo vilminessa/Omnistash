@@ -309,6 +309,9 @@ class LibraryTree extends StatelessWidget {
                 ? '$done/$total'
                 : '$total';
     Widget node = Semantics(
+      // Стабильный ключ узла: снимок poll приходит новым Map, но элемент
+      // узла остаётся тем же - состояние аватара не теряется.
+      key: ValueKey<String>('tree-${scopeKey(entry)}'),
       button: true,
       // Эквивалент aria-current канона: отдельного флага в семантике Flutter
       // нет - AT читает «выбрано» (расхождение названо в шапке файла).
@@ -509,6 +512,9 @@ class _ChannelAvatarState extends State<ChannelAvatar> {
   Widget build(BuildContext context) {
     final Uint8List? bytes = _bytes;
     if (bytes == null) return _glyph(context);
+    // Аватар не декодирует полный кадр профиля: размер ячейки в физических
+    // пикселях (логический размер × dpr), число не хардкодится.
+    final int px = (widget.size * MediaQuery.devicePixelRatioOf(context)).round();
     return ClipOval(
       child: Image.memory(
         bytes,
@@ -516,6 +522,8 @@ class _ChannelAvatarState extends State<ChannelAvatar> {
         height: widget.size,
         fit: BoxFit.cover,
         gaplessPlayback: true,
+        cacheWidth: px,
+        cacheHeight: px,
         errorBuilder: (_, _, _) => _glyph(context),
       ),
     );

@@ -10,13 +10,13 @@
 /// сверяет их с app.js, index.html, app.css и схемой настроек.
 library;
 
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import 'grid_cells.dart';
 import 'theme.dart';
+import 'thumb_decode.dart';
 import 'video_card.dart';
 
 /// Размерный ряд канона `TILE` (app.js:28-32): ширина плитки, высота ряда
@@ -70,49 +70,11 @@ const Set<String> kThumbMimes = <String>{
   'image/jpeg', 'image/png', 'image/webp', 'image/avif',
 };
 
-/// Кэш декодированных обложек поверх [decodeThumbDataUri]: один и тот же
-/// data-URI (плитка -> карточка -> повторный build) не декодируется заново.
-/// Пределы по числу и по сумме байт, чтобы окно не росло бесконечно.
-class DecodedThumbCache {
-  DecodedThumbCache({this.capacity = 32, this.maxBytes = 16 << 20});
-
-  final int capacity;
-  final int maxBytes;
-  final Map<String, Uint8List> _items = <String, Uint8List>{};
-  int _bytes = 0;
-
-  int get size => _items.length;
-  int get bytes => _bytes;
-
-  Uint8List? operator [](String key) {
-    final Uint8List? hit = _items.remove(key);
-    if (hit != null) _items[key] = hit;   // LRU: свежий в конец
-    return hit;
-  }
-
-  void put(String key, Uint8List value) {
-    final Uint8List? old = _items.remove(key);
-    if (old != null) _bytes -= old.length;
-    _items[key] = value;
-    _bytes += value.length;
-    while (_items.length > capacity || _bytes > maxBytes) {
-      final String first = _items.keys.first;
-      _bytes -= _items.remove(first)!.length;
-    }
-  }
-
-  void clear() {
-    _items.clear();
-    _bytes = 0;
-  }
-}
-
-final DecodedThumbCache _decodedThumbs = DecodedThumbCache();
-
 /// Декод data-URI обложки (`app/gui.py:76-92 _thumb_data_uri`): байты из
 /// base64 после `;base64,`. Возвращает null, когда URI не картинка или
-/// основание битое - заглушка называется, а не молчит. Успешный декод
-/// кэшируется: один и тот же URI отдаётся тем же экземпляром байтов.
+/// основание битое - заглушка называется, а не молчит. Сам base64 живёт в
+/// общем LRU окна (thumb_decode.dart): повторный build того же URI не
+/// декодирует его заново.
 Uint8List? decodeThumbDataUri(Object? dataUri) {
   if (dataUri is! String) return null;
   if (!dataUri.startsWith('data:')) return null;
@@ -120,15 +82,7 @@ Uint8List? decodeThumbDataUri(Object? dataUri) {
   if (comma < 0) return null;
   final String mime = dataUri.substring(5, comma);
   if (!kThumbMimes.contains(mime)) return null;
-  final Uint8List? cached = _decodedThumbs[dataUri];
-  if (cached != null) return cached;
-  try {
-    final Uint8List bytes = base64Decode(dataUri.substring(comma + 8));
-    _decodedThumbs.put(dataUri, bytes);
-    return bytes;
-  } on FormatException {
-    return null;
-  }
+  return decodeDataUriBytes(dataUri);
 }
 
 /// Кэш обложек по канону `thumbCache` (app.js:2989-2999): LRU на
@@ -215,7 +169,8 @@ String tileSubOf(Map<String, Object?> row) {
 /// `bytes == null` и `awaiting == false` - заглушка «нет обложки»
 /// (`tile-nothumb`, app.js:3013-3018). Битый декод ведёт ту же заглушку
 /// (форма названа расхождением выше).
-Widget tileThumb(BuildContext context, Uint8List? bytes, bool awaiting) {
+Widget tileThumb(BuildContext context, Uint8List? bytes, bool awaiting,
+    {int? cacheWidth}) {
   final ThemeData theme = Theme.of(context);
   final Widget missing = Center(
     child: Text(kNoThumbLabel, style: theme.textTheme.labelSmall),
@@ -228,6 +183,10 @@ Widget tileThumb(BuildContext context, Uint8List? bytes, bool awaiting) {
       child: bytes == null
           ? (awaiting ? const SizedBox.shrink() : missing)
           : Image.memory(bytes, fit: BoxFit.cover,
+              // Декодер уменьшает кадр до ячейки: полный 1280×720 в плитку
+              // 240×135 - лишняя память и работа. Ширина - в физических
+              // пикселях, её считает раскладка (ширина плитки × dpr).
+              cacheWidth: cacheWidth,
               errorBuilder: (BuildContext ctx, Object error, StackTrace? stack) => missing),
     ),
   );
@@ -249,6 +208,7 @@ Widget tileCard(
   required VoidCallback onOpen,
   required VoidCallback onPlay,
   required FocusNode playNode,
+  int? cacheWidth,
 }) {
   final ThemeData theme = Theme.of(context);
   final Color line = roleColor(themeId, picked ? 'accent' : 'line');
@@ -283,7 +243,7 @@ Widget tileCard(
           children: <Widget>[
             Stack(
               children: <Widget>[
-                tileThumb(context, bytes, awaiting),
+                tileThumb(context, bytes, awaiting, cacheWidth: cacheWidth),
                 // `.tile-check-wrap` и `.tile-badges`: top/left и top/right
                 // 6px - вне токен-шкалы, ближайший шаг s3 (тот же приём шага 1).
                 Positioned(

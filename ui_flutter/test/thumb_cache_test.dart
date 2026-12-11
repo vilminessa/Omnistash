@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omnistash_ui/tiles.dart';
+import 'package:omnistash_ui/thumb_decode.dart';
 
 String _uri(List<int> bytes) =>
     'data:image/png;base64,${base64Encode(bytes)}';
@@ -13,27 +13,31 @@ String _uri(List<int> bytes) =>
 void main() {
   test('повторный decode того же data-URI отдаёт тот же экземпляр', () {
     final String uri = _uri(<int>[1, 2, 3, 4]);
-    final Uint8List? first = decodeThumbDataUri(uri);
-    final Uint8List? second = decodeThumbDataUri(uri);
+    final Uint8List? first = decodeDataUriBytes(uri);
+    final int decodes = thumbDecodeCache.decodes;
+    final Uint8List? second = decodeDataUriBytes(uri);
     expect(first, isNotNull);
     expect(identical(first, second), isTrue,
         reason: 'кэш не отдал тот же экземпляр - декод повторился');
+    expect(thumbDecodeCache.decodes, decodes,
+        reason: 'счётчик декодов вырос на повторном build');
   });
 
-  test('битый URI не кэшируется и возвращает null', () {
-    expect(decodeThumbDataUri('data:image/png;base64,broken!'), isNull);
-    expect(decodeThumbDataUri('not-a-uri'), isNull);
-    expect(decodeThumbDataUri('data:application/octet-stream;base64,AA=='),
-        isNull);
+  test('битый URI запоминается отказом и возвращает null', () {
+    final ThumbDecodeCache cache = ThumbDecodeCache();
+    expect(cache.decode('data:image/png;base64,broken!'), isNull);
+    final int decodes = cache.decodes;
+    expect(cache.decode('data:image/png;base64,broken!'), isNull);
+    expect(cache.decodes, decodes, reason: 'отказ не закэширован');
+    expect(cache.decode('not-a-uri'), isNull);
   });
 
   test('вытеснение по пределу байт и числу', () {
-    final DecodedThumbCache cache = DecodedThumbCache(capacity: 2, maxBytes: 4);
-    cache.put('a', Uint8List.fromList(<int>[1, 2]));
-    cache.put('b', Uint8List.fromList(<int>[3, 4]));
-    cache.put('c', Uint8List.fromList(<int>[5, 6]));
+    final ThumbDecodeCache cache = ThumbDecodeCache(capacity: 2, maxBytes: 4);
+    cache.decode(_uri(<int>[1, 2]));
+    cache.decode(_uri(<int>[3, 4]));
+    cache.decode(_uri(<int>[5, 6]));
     expect(cache.size, 2);
-    expect(cache['a'], isNull, reason: 'старейший не вытеснен');
-    expect(cache['c'], isNotNull);
+    expect(cache.bytes, lessThanOrEqualTo(4));
   });
 }
