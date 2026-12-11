@@ -84,6 +84,20 @@ class TestBuildVerify(CatalogCase):
         self.assertIsNone(entries)
         self.assertIn("повторяющийся", error)
 
+    def test_missing_generated_at_refused(self):
+        """Без метки свежести старый снимок не отличить от нового."""
+        snapshot = catalog.build([entry()])
+        snapshot["generated_at"] = ""
+        snapshot["sig"] = identity.sign(catalog._canonical(snapshot)).hex()
+        entries, error = catalog.verify(snapshot)
+        self.assertIsNone(entries)
+        self.assertIn("метка", error)
+
+    def test_build_skips_unsafe_remote_id(self):
+        snapshot = catalog.build([entry("../../x"), entry("vid1")])
+        self.assertEqual([item["remote_id"] for item in snapshot["entries"]],
+                         ["vid1"], "небезопасное имя в каталог не попадает")
+
 
 class TestApplyMirror(CatalogCase):
     def test_lww_by_own_version(self):
@@ -112,6 +126,29 @@ class TestApplyMirror(CatalogCase):
         self.assertEqual(stats["removed"], 1)
         rows = repo.catalog_list(self.conn)
         self.assertEqual([r["remote_id"] for r in rows], ["vid2"])
+
+    def test_older_snapshot_does_not_roll_back(self):
+        """Старый снимок не удаляет строки, которых в нём «ещё нет»."""
+        repo.catalog_apply(self.conn, KEY_A, [entry("vid1"), entry("vid2")],
+                           generated_at="200")
+        stats = repo.catalog_apply(self.conn, KEY_A, [], generated_at="100")
+        self.assertTrue(stats["stale"])
+        self.assertEqual((stats["removed"], stats["added"]), (0, 0))
+        self.assertEqual(len(repo.catalog_list(self.conn)), 2)
+
+        stats = repo.catalog_apply(self.conn, KEY_A, [entry("vid1")],
+                                   generated_at="300")
+        self.assertFalse(stats["stale"])
+        self.assertEqual(stats["removed"], 1, "новый снимок - авторитетен")
+
+    def test_forget_resets_freshness_watermark(self):
+        """После «Забыть» старый снимок снова полноправен."""
+        repo.catalog_apply(self.conn, KEY_A, [entry()], generated_at="200")
+        self.assertEqual(repo.catalog_clear(self.conn, KEY_A), 1)
+        stats = repo.catalog_apply(self.conn, KEY_A, [entry()],
+                                   generated_at="100")
+        self.assertFalse(stats["stale"])
+        self.assertEqual(stats["added"], 1)
 
     def test_origins_are_independent(self):
         repo.catalog_apply(self.conn, KEY_A, [entry(title="У А")])

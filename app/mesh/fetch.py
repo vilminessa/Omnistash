@@ -19,7 +19,7 @@ import os
 
 from ..indexer import file_hash
 from ..util import human_size, sanitize_name
-from . import client, crypt, dht, feedback, manifest, pacing, verify
+from . import catalog, client, crypt, dht, feedback, manifest, pacing, verify
 
 
 def _drop_revoked(conn, pairs, log):
@@ -298,6 +298,12 @@ def restore_friend(conn, catalog_row: dict, addr: str, dest_dir, *,
     title = str(catalog_row.get("title") or "") or remote_id
     if not remote_id or not origin or not addr:
         return False
+    if not catalog.remote_id_ok(remote_id):
+        # Строка зеркала пришла от участника: '..'/'/' в ней увели бы
+        # .part-файл из каталога назначения (и попали бы в URL).
+        log(f"Mesh: небезопасный remote_id {remote_id[:40]!r} - забор "
+            "у друга отменён")
+        return False
     banned = feedback.banned_set(conn)
     expects = {addr: origin}
     pairs = client.collect_manifests(remote_id, [addr], expects=expects)
@@ -404,6 +410,9 @@ def fetch_from_network(conn, remote_id: str, *, platform: str, dest_dir,
     log = log or (lambda message: None)
     from .. import repo
     from ..util import now_iso
+    remote_id = str(remote_id or "")
+    if not catalog.remote_id_ok(remote_id):
+        return {"ok": False, "reason": "небезопасный remote_id"}
     banned = feedback.banned_set(conn)
     addrs, expects = network_sources(conn, remote_id, log)
     title = str(title_hint or "").strip()

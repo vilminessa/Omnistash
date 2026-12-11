@@ -823,7 +823,7 @@ class TestPeerApi(GuiCase):
                     "updated_at": "2026-10-01T10:00:00",
                     "sha256": "sha256:" + "ab" * 32}]
         with mock.patch("app.gui.mesh_client.collect_catalogs",
-                        return_value=[(addr, "ab" * 32, entries)]):
+                        return_value=[(addr, "ab" * 32, entries, "100.0")]):
             res = api.catalog_refresh()
         self.assertTrue(res.get("ok"), res)
         self.assertEqual(res["fetched"][0]["added"], 1)
@@ -844,6 +844,24 @@ class TestPeerApi(GuiCase):
         res = api.catalog_forget({"origin": "ab" * 32})
         self.assertEqual(res["removed"], 1)
         self.assertEqual(api.catalog_list({})["rows"], [])
+
+    def test_catalog_refresh_reports_http_refusal_by_address(self):
+        """401/403 не проглатываются: адрес и код видны в ответе."""
+        api = self._api()
+        addr = "127.0.0.1:38574"
+        api._current_settings = lambda: {"mesh_enabled": True,
+                                         "mesh_nick": "Иван Тест",
+                                         "mesh_peers": addr}
+
+        def refuse(_addrs, expects=None, errors=None):
+            errors[addr] = "участник ответил 403: strict: устройство "
+            return []
+
+        with mock.patch("app.gui.mesh_client.collect_catalogs",
+                        side_effect=refuse):
+            res = api.catalog_refresh()
+        self.assertIn("403", res.get("error", ""))
+        self.assertIn(addr, res.get("error", ""))
 
     def test_mdns_found_flow_and_profile_status(self):
         """B4: находка mDNS живёт в памяти, своё объявление отфильтровано."""

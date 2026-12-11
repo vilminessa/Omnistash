@@ -14,10 +14,12 @@ from pathlib import Path
 from unittest import mock
 
 from app import db as db_mod, repo
+from app.mesh import auth
 from app.mesh import channel as channel_mod
 from app.mesh import catalog as catalog_mod
 from app.mesh import client, fetch as mesh_fetch, identity, manifest, server
 from app.mesh import crypt as crypt_mod
+from app.mesh import pacing
 from app.mesh import verify as mesh_verify
 
 
@@ -53,6 +55,28 @@ class MeshNetCase(unittest.TestCase):
     def tearDown(self):
         if self.server is not None:
             self.server.stop()
+
+    def trust_self(self, *, verified: bool = False) -> str:
+        """Свой ключ - в truststore узла А (non-strict: TOFU достаточно)."""
+        key = identity.get_identity()[1].hex()
+        repo.truststore_add(self.db_a.conn, key)
+        if verified:
+            repo.truststore_verify(self.db_a.conn, key)
+        return key
+
+    def signed_get(self, path: str, *, key=None, ts: int | None = None,
+                   nonce: str | None = None, addr: str | None = None):
+        """GET с подписью; key - чужой Ed25519-ключ (для отказов)."""
+        from cryptography.hazmat.primitives import serialization
+        if key is None:
+            private_key, public_raw = identity.get_identity()
+        else:
+            private_key = key
+            public_raw = key.public_key().public_bytes(
+                serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        headers = auth.sign_request(private_key, public_raw, path,
+                                    ts=ts, nonce=nonce)
+        return self.raw_get(path, headers=headers, addr=addr)
 
     def raw_get(self, path: str, headers: dict | None = None,
                 addr: str | None = None):
@@ -954,7 +978,8 @@ class TestCatalog(MeshNetCase):
 
     def test_catalog_endpoint_signed_and_truthful(self):
         holder = self.seed_holder()
-        status, _headers, body = self.raw_get("/catalog")
+        self.trust_self()
+        status, _headers, body = self.signed_get("/catalog")
         self.assertEqual(status, 200)
         snapshot = json.loads(body)
         self.assertEqual(snapshot["pubkey"],
@@ -969,7 +994,8 @@ class TestCatalog(MeshNetCase):
     def test_tampered_catalog_refused_by_client(self):
         """Подмена тела после подписи ловится проверкой каталога."""
         self.seed_holder()
-        status, _headers, body = self.raw_get("/catalog")
+        self.trust_self()
+        status, _headers, body = self.signed_get("/catalog")
         snapshot = json.loads(body)
         snapshot["entries"][0]["sha256"] = "sha256:" + "ff" * 32
         entries, error = catalog_mod.verify(snapshot)
@@ -980,24 +1006,27 @@ class TestCatalog(MeshNetCase):
     def test_collect_and_apply_lww_snapshot(self):
         self.seed_holder()
         receiver = self.seed_receiver()
+        self.trust_self()
         found = client.collect_catalogs([receiver["addr"]])
         self.assertEqual(len(found), 1)
-        addr, pubkey, entries = found[0]
+        addr, pubkey, entries, generated_at = found[0]
         self.assertEqual(pubkey, identity.get_identity()[1].hex())
+        self.assertTrue(generated_at, "снимок несёт метку свежести")
 
         stats = repo.catalog_apply(self.db_b.conn, pubkey, entries,
-                                   addr=addr)
+                                   addr=addr, generated_at=generated_at)
         self.assertEqual(stats["added"], 1)
         rows = repo.catalog_list(self.db_b.conn)
         self.assertEqual(rows[0]["remote_id"], "vid000000001")
         self.assertEqual(rows[0]["own"], 1, "строка есть и в моём индексе")
 
         stats = repo.catalog_apply(self.db_b.conn, pubkey, entries,
-                                   addr=addr)
+                                   addr=addr, generated_at=generated_at)
         self.assertEqual((stats["added"], stats["updated"]), (0, 0),
                          "повторный снапшот без изменений - тихо")
 
-        stats = repo.catalog_apply(self.db_b.conn, pubkey, [], addr=addr)
+        stats = repo.catalog_apply(self.db_b.conn, pubkey, [], addr=addr,
+                                   generated_at=str(float(generated_at) + 1))
         self.assertEqual(stats["removed"], 1,
                          "снимок без строки = файл у участника ушёл")
         self.assertEqual(repo.catalog_list(self.db_b.conn), [])
@@ -1006,9 +1035,11 @@ class TestCatalog(MeshNetCase):
         """Зеркало -> своя строка -> восстановление с expect=origin."""
         self.seed_holder()
         receiver = self.seed_receiver()
+        self.trust_self()
         found = client.collect_catalogs([receiver["addr"]])
-        addr, pubkey, entries = found[0]
-        repo.catalog_apply(self.db_b.conn, pubkey, entries, addr=addr)
+        addr, pubkey, entries, generated_at = found[0]
+        repo.catalog_apply(self.db_b.conn, pubkey, entries, addr=addr,
+                           generated_at=generated_at)
 
         own = repo.catalog_own(self.db_b.conn, "vid000000001")
         self.assertIsNotNone(own)
@@ -1026,6 +1057,119 @@ class TestCatalog(MeshNetCase):
                                     str(dest), reason="каталог")
         self.assertTrue(ok, "восстановление из зеркала должно пройти")
         self.assertTrue((dest / "Клип [vid000000001].mp4").is_file())
+
+
+class TestCatalogAuth(MeshNetCase):
+    """Б1: /catalog - только подписанный запрос доверенного устройства."""
+
+    def test_unsigned_catalog_401(self):
+        self.seed_holder()
+        status, _headers, body = self.raw_get("/catalog")
+        self.assertEqual(status, 401)
+        self.assertIn("не подписан", json.loads(body)["error"])
+
+    def test_unknown_key_403(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+            Ed25519PrivateKey
+        self.seed_holder()
+        status, _headers, body = self.signed_get(
+            "/catalog", key=Ed25519PrivateKey.generate())
+        self.assertEqual(status, 403)
+        self.assertIn("не знакомо", json.loads(body)["error"])
+
+    def test_revoked_key_403(self):
+        self.seed_holder()
+        key = self.trust_self()
+        repo.truststore_revoke(self.db_a.conn, key)
+        status, _headers, body = self.signed_get("/catalog")
+        self.assertEqual(status, 403)
+        self.assertIn("отозвано", json.loads(body)["error"])
+
+    def test_replayed_nonce_403(self):
+        self.seed_holder()
+        self.trust_self()
+        nonce = "ab" * 16
+        first, _h, _b = self.signed_get("/catalog", nonce=nonce)
+        second, _h2, body = self.signed_get("/catalog", nonce=nonce)
+        self.assertEqual(first, 200)
+        self.assertEqual(second, 403)
+        self.assertIn("повтор", json.loads(body)["error"])
+
+    def test_stale_timestamp_403(self):
+        import time
+        self.seed_holder()
+        self.trust_self()
+        status, _headers, body = self.signed_get(
+            "/catalog", ts=int(time.time()) - 301)
+        self.assertEqual(status, 403)
+        self.assertIn("окна", json.loads(body)["error"])
+
+    def test_strict_requires_verified(self):
+        self.seed_holder()
+        key = self.trust_self()               # TOFU - в strict недостаточно
+        self.server.stop()
+        self.server = server.PeerServer(
+            self.db_a, port=0, settings=lambda: {"mesh_strict": True})
+        self.port = self.server.start()
+        status, _headers, body = self.signed_get("/catalog")
+        self.assertEqual(status, 403)
+        self.assertIn("strict", json.loads(body)["error"])
+        repo.truststore_verify(self.db_a.conn, key)
+        status, _headers, _body = self.signed_get("/catalog")
+        self.assertEqual(status, 200, "verified - каталог отдаётся")
+
+    def test_collect_catalogs_signed_end_to_end(self):
+        self.seed_holder()
+        receiver = self.seed_receiver()
+        self.trust_self()
+        found = client.collect_catalogs([receiver["addr"]])
+        self.assertEqual(len(found), 1, "подписанный запрос принят")
+        _addr, _key, entries, generated_at = found[0]
+        self.assertEqual(entries[0]["remote_id"], "vid000000001")
+        self.assertTrue(generated_at)
+
+    def test_collect_catalogs_reports_403_by_address(self):
+        """Отказ не проглатывается: адрес и причина видны вызывающему."""
+        self.seed_holder()
+        receiver = self.seed_receiver()
+        errors: dict = {}
+        found = client.collect_catalogs([receiver["addr"]], errors=errors)
+        self.assertEqual(found, [])
+        self.assertIn(receiver["addr"], errors)
+        self.assertIn("403", errors[receiver["addr"]])
+
+    def test_unsafe_remote_id_refused(self):
+        """remote_id от участника - не кусок пути: '..' не проходит."""
+        import time
+        self.assertFalse(catalog_mod.remote_id_ok("../../x"))
+        self.assertFalse(catalog_mod.remote_id_ok("a/b"))
+        self.assertFalse(catalog_mod.remote_id_ok("a\\b"))
+        self.assertTrue(catalog_mod.remote_id_ok("vid000000001"))
+
+        snapshot = {
+            "generated_at": str(time.time()),
+            "entries": [{"remote_id": "../../x", "title": "x",
+                         "duration_s": None, "synced_at": "",
+                         "updated_at": "", "sha256": ""}],
+            "pubkey": identity.get_identity()[1].hex()}
+        snapshot["sig"] = identity.sign(
+            catalog_mod._canonical(snapshot)).hex()
+        entries, error = catalog_mod.verify(snapshot)
+        self.assertIsNone(entries)
+        self.assertIn("небезопасный", error)
+
+        with self.assertRaises(ValueError):
+            client.fetch("../../x", "127.0.0.1:1", str(self.root / "p.part"))
+
+    def test_shared_rate_limiter_per_server(self):
+        """Один лимитер на сервер, а не на каждое из 32 соединений."""
+        self.seed_holder()
+        self.server.stop()
+        self.server = server.PeerServer(self.db_a, port=0, rate_bps=1_000_000)
+        self.port = self.server.start()
+        limiter = self.server._httpd.rate_limiter
+        self.assertIsInstance(limiter, pacing.SharedRateLimiter)
+        self.assertEqual(limiter.rate, 1_000_000)
 
 
 class TestEncryptedFetch(MeshNetCase):

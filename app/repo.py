@@ -1997,8 +1997,18 @@ def truststore_import_pins(conn: sqlite3.Connection, pins: dict) -> int:
 #  Mesh: зеркало каталогов участников (B3, синхронизация индекса)
 # --------------------------------------------------------------------------- #
 
+def _snapshot_time(value) -> float | None:
+    """Метка снимка числом; None - нет/битая (старые базы, ручные вызовы)."""
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError):
+        return None
+    return stamp if stamp > 0 else None
+
+
 def catalog_apply(conn: sqlite3.Connection, origin: str,
-                  entries: list, addr: str = "") -> dict:
+                  entries: list, addr: str = "",
+                  generated_at=None) -> dict:
     """Применить подписанный снапшот участника: LWW + чистка ушедших.
 
     origin - ключ автора (его подпись уже проверена в mesh.client).
@@ -2006,9 +2016,23 @@ def catalog_apply(conn: sqlite3.Connection, origin: str,
     сравниваются (иначе перевод часов одного ПК «побеждал» бы записи
     другого). Снимок авторитетен для своего origin: строк, которых в нём
     больше нет, в зеркале не остаётся - отдельные тамбстоуны не нужны.
+
+    generated_at - метка снимка (catalog.build): снимок СТАРЕЕ уже
+    применённого не трогает зеркало и возвращает stale=True. Иначе
+    потерянный/повторный пакет удалял бы строки, которых в нём «ещё
+    нет». Без метки (ручной вызов/старый путь) поведение прежнее.
     """
     origin = _trust_key(origin)
     now = now_iso()
+    stamp = _snapshot_time(generated_at)
+    if stamp is not None:
+        mark = conn.execute(
+            "SELECT generated_at FROM mesh_catalog_snapshots WHERE origin=?",
+            (origin,)).fetchone()
+        previous = _snapshot_time(mark["generated_at"]) if mark else None
+        if previous is not None and stamp < previous:
+            return {"origin": origin, "added": 0, "updated": 0,
+                    "unchanged": 0, "removed": 0, "stale": True}
     added = updated = unchanged = 0
     seen: set[str] = set()
     for entry in entries or []:
@@ -2060,8 +2084,17 @@ def catalog_apply(conn: sqlite3.Connection, origin: str,
     else:
         cursor = conn.execute("DELETE FROM mesh_catalog WHERE origin=?",
                               (origin,))
+    if stamp is not None:
+        conn.execute(
+            "INSERT INTO mesh_catalog_snapshots "
+            "(origin, generated_at, addr, fetched_at) VALUES (?,?,?,?) "
+            "ON CONFLICT(origin) DO UPDATE SET "
+            "generated_at=excluded.generated_at, addr=excluded.addr, "
+            "fetched_at=excluded.fetched_at",
+            (origin, str(generated_at), str(addr or ""), now))
     return {"origin": origin, "added": added, "updated": updated,
-            "unchanged": unchanged, "removed": int(cursor.rowcount or 0)}
+            "unchanged": unchanged, "removed": int(cursor.rowcount or 0),
+            "stale": False}
 
 
 def catalog_list(conn: sqlite3.Connection, query: str = "",
@@ -2109,9 +2142,15 @@ def catalog_origins(conn: sqlite3.Connection) -> list[dict]:
 
 
 def catalog_clear(conn: sqlite3.Connection, origin: str) -> int:
-    """Забыть зеркало участника; возвращает число удалённых строк."""
-    cursor = conn.execute("DELETE FROM mesh_catalog WHERE origin=?",
-                          (_trust_key(origin),))
+    """Забыть зеркало участника; возвращает число удалённых строк.
+
+    Водяной знак снимков уходит вместе с зеркалом: после «Забыть» старый
+    снимок снова полноправен - иначе устройство не смогло бы наполнить
+    зеркало заново, пока его generated_at не перегонит забытый.
+    """
+    key = _trust_key(origin)
+    cursor = conn.execute("DELETE FROM mesh_catalog WHERE origin=?", (key,))
+    conn.execute("DELETE FROM mesh_catalog_snapshots WHERE origin=?", (key,))
     return int(cursor.rowcount or 0)
 
 

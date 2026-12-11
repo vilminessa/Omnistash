@@ -961,12 +961,32 @@ def _migrate_v18(conn: sqlite3.Connection) -> None:
             ts    TEXT NOT NULL)""")
 
 
+def _migrate_v19(conn: sqlite3.Connection) -> None:
+    """Водяной знак снимков каталогов: свежесть зеркала (B3).
+
+    mesh_catalog хранит строки, но не помнит, какой снимок применён
+    последним: без этого более старый подписанный снимок (потерянный
+    пакет, повтор после перезапуска, откат часов участника) удалял бы
+    строки, которых в нём «ещё нет». Одна строка на origin - метка
+    generated_at последнего применённого снимка; addr/fetched_at - для
+    разбора «откуда и когда».
+
+    Идемпотентность: IF NOT EXISTS - обрыв на середине лечится повтором.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS mesh_catalog_snapshots (
+            origin       TEXT PRIMARY KEY,
+            generated_at TEXT NOT NULL,
+            addr         TEXT NOT NULL DEFAULT '',
+            fetched_at   TEXT NOT NULL)""")
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
                _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
               _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16,
-              _migrate_v17, _migrate_v18)
+              _migrate_v17, _migrate_v18, _migrate_v19)
 
 
 class Database:
