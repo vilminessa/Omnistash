@@ -210,6 +210,17 @@ class DevLaunchCase(unittest.TestCase):
         self.assertIn("debug.bat [I]", result["error"],
                       "отказ не называет, где собирать бинарь")
 
+    class Process:
+        """Замена Popen: poll() отдаёт код выхода (None - процесс жив)."""
+
+        pid = 4242
+
+        def __init__(self, code=None):
+            self.code = code
+
+        def poll(self):
+            return self.code
+
     def test_spawn_passes_env_and_log_mode(self):
         exe = self.root / "omnistash_ui.exe"
         exe.write_bytes(b"MZ")
@@ -218,13 +229,15 @@ class DevLaunchCase(unittest.TestCase):
         def fake_popen(argv, env=None, stdout=None, stderr=None, **kwargs):
             calls.append({"argv": argv, "env": env, "stdout": stdout,
                           "stderr": stderr})
-            return object()
+            return self.Process()
 
         env = {"OMNISTASH_API_URL": "https://127.0.0.1:1",
                "OMNISTASH_API_TOKEN": "t", "OMNISTASH_API_CERT_SHA256": "p"}
-        with mock.patch.object(devlaunch.subprocess, "Popen", fake_popen):
+        with mock.patch.object(devlaunch.subprocess, "Popen", fake_popen), \
+                mock.patch.object(devlaunch, "SPAWN_SETTLE_SECONDS", 0):
             quiet = devlaunch.spawn_window(env, exe=exe)
             self.assertTrue(quiet["ok"])
+            self.assertEqual(quiet["pid"], 4242)
             self.assertEqual(calls[0]["stdout"], devlaunch.subprocess.DEVNULL,
                              "окно без режима логов не DEVNULL")
             loud = devlaunch.spawn_window(env, logs=True, exe=exe)
@@ -235,6 +248,48 @@ class DevLaunchCase(unittest.TestCase):
         self.assertEqual(calls[0]["env"]["OMNISTASH_API_URL"],
                          "https://127.0.0.1:1")
         self.assertEqual(calls[0]["argv"], [str(exe)])
+
+    def test_spawn_names_immediate_exit_code(self):
+        """Popen успешен, но окно упало с 0xC0000135 (нет DLL) - отказ."""
+        exe = self.root / "omnistash_ui.exe"
+        exe.write_bytes(b"MZ")
+        with mock.patch.object(devlaunch.subprocess, "Popen",
+                               return_value=self.Process(0xC0000135)), \
+                mock.patch.object(devlaunch, "SPAWN_SETTLE_SECONDS", 0):
+            result = devlaunch.spawn_window({}, exe=exe)
+        self.assertFalse(result["ok"], "упавшее окно названо успехом")
+        self.assertIn("0xC0000135", result["error"])
+        self.assertIn("DLL", result["error"])
+        self.assertIn("Visual C++", result["error"])
+        self.assertEqual(result["exit_code"], 0xC0000135)
+
+    def test_spawn_decodes_signed_exit_code_and_dll_init(self):
+        """Windows отдаёт код знаковым - маска 32 бита сохраняет 0xC0000142."""
+        exe = self.root / "omnistash_ui.exe"
+        exe.write_bytes(b"MZ")
+        signed = 0xC0000142 - 2 ** 32
+        with mock.patch.object(devlaunch.subprocess, "Popen",
+                               return_value=self.Process(signed)), \
+                mock.patch.object(devlaunch, "SPAWN_SETTLE_SECONDS", 0):
+            result = devlaunch.spawn_window({}, exe=exe)
+        self.assertFalse(result["ok"])
+        self.assertIn("0xC0000142", result["error"])
+        self.assertIn("DLL не инициализировалась", result["error"])
+
+    def test_popen_refusal_is_named(self):
+        exe = self.root / "omnistash_ui.exe"
+        exe.write_bytes(b"MZ")
+        with mock.patch.object(devlaunch.subprocess, "Popen",
+                               side_effect=OSError("нет прав")):
+            result = devlaunch.spawn_window({}, exe=exe)
+        self.assertFalse(result["ok"])
+        self.assertIn("не запущено", result["error"])
+        self.assertIn("нет прав", result["error"])
+
+    def test_exit_reason_unknown_code_still_names_a_number(self):
+        text = devlaunch.exit_reason(1)
+        self.assertIn("0x00000001", text)
+        self.assertIn("завершилось", text)
 
 
 def load_launch_ui():

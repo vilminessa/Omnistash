@@ -18,6 +18,10 @@ from ..http import tokens as serve_tokens_mod
 from ..mesh import firewall as mesh_firewall
 from ..mesh import pacing as mesh_pacing
 
+# Срок на снятие старого слушателя в цикле stop->build->start. Дольше ждать
+# нечего: serve_forever просыпается каждые 0.1 с, остальное - авария.
+SERVE_STOP_SECONDS = 5.0
+
 
 class ServeMixin:
     """Доступ по HTTPS: слушатель, привязка и согласие (SV-C)."""
@@ -44,7 +48,18 @@ class ServeMixin:
         журнале с причиной, окно не падает.
         """
         with self._serve_lock:
-            self._serve_apply_locked()
+            closing = getattr(self, "_closing", None)
+            if closing is not None and closing.is_set():
+                # Закрытие уже идёт: поднимать слушатель заново нельзя -
+                # он пережил бы закрытие базы.
+                return
+            try:
+                self._serve_apply_locked()
+            except Exception as exc:  # noqa: BLE001 - окно не падает из-за слушателя
+                # Ошибка не теряется: она в состоянии слушателя и в журнале,
+                # а не превращается в «Api не построился» без причины.
+                self._serve_listen_error = str(exc)
+                self._log(f"Доступ по HTTPS: сбой применения настроек: {exc}")
 
     def _serve_apply_locked(self) -> None:
         """Тело _serve_apply: вызывается только под _serve_lock."""
@@ -65,11 +80,18 @@ class ServeMixin:
         target = (expose["address"], port, self._serve_mode,
                   self._serve_allow, limits)
         if target != self._serve_target:
-            if self._serve_server.running:
-                self._serve_server.stop()
+            # Снимаем старый слушатель ВСЕГДА, даже если running ложно: после
+            # неудачного start() мог остаться привязанный сокет без живого
+            # потока, и новый start() упал бы на своём же порту.
+            was_running = self._serve_server.running
+            self._serve_server.stop(timeout=SERVE_STOP_SECONDS)
+            if was_running:
                 self._log("Доступ по HTTPS: перезапуск - изменился адрес, "
                           "режим, allowlist, порт или лимиты")
             self._serve_target = target
+            # Старая причина отказа относится к старой цели: не выдаём её
+            # за состояние нового слушателя.
+            self._serve_listen_error = ""
             self._serve_server = self._build_serve_server(
                 bind=expose["address"], port=port, limits=limits,
                 mode=self._serve_mode, allow_text=self._serve_allow,
@@ -77,19 +99,53 @@ class ServeMixin:
             self._serve_bind, self._serve_port = expose["address"], port
             self._serve_limits = limits
             self._serve_dpi_hinted = False
-        if want:
-            # Подсказка про зону перехвата DPI: тот же приём, что mesh-порт -
-            # выключать программу не просим, говорим, что порт вне зоны.
-            if not self._serve_dpi_hinted and mesh_firewall.in_dpi_zone(port):
-                self._serve_dpi_hinted = True
-                threading.Thread(target=self._serve_dpi_warn, args=(port,),
-                                 daemon=True,
-                                 name="omnistash-serve-dpi-hint").start()
-            if not self._serve_server.running:
+        if not want:
+            was_running = self._serve_server.running
+            self._serve_server.stop(timeout=SERVE_STOP_SECONDS)
+            self._serve_listen_error = ""
+            if was_running:
+                self._log("Доступ по HTTPS остановлен")
+            return
+        # Подсказка про зону перехвата DPI: тот же приём, что mesh-порт -
+        # выключать программу не просим, говорим, что порт вне зоны.
+        if not self._serve_dpi_hinted and mesh_firewall.in_dpi_zone(port):
+            self._serve_dpi_hinted = True
+            threading.Thread(target=self._serve_dpi_warn, args=(port,),
+                             daemon=True,
+                             name="omnistash-serve-dpi-hint").start()
+        if not self._serve_server.running:
+            try:
+                self._serve_server.start()
+            except Exception as exc:  # noqa: BLE001 - старта нет = наружу тихо
+                self._serve_listen_error = str(exc)
+                self._log(f"Доступ по HTTPS не поднят (порт {port}): {exc}")
+                # Остаток неудачного старта (сокет/поток) не оставляем
+                # следующему вызову в наследство.
                 try:
-                    self._serve_server.start()
+                    self._serve_server.stop(timeout=SERVE_STOP_SECONDS)
+                except Exception as stop_exc:  # noqa: BLE001 - уже отказ
+                    self._log("Доступ по HTTPS: остаток слушателя не снят: "
+                              f"{stop_exc}")
+            else:
+                if not self._serve_server.running:
+                    # start() вернулся, а поток уже мёртв: «поднят» было бы
+                    # враньём, как и молчание.
+                    self._serve_listen_error = (
+                        "слушатель не остался запущенным после start()")
+                    self._log(f"Доступ по HTTPS не поднят (порт {port}): "
+                              f"{self._serve_listen_error}")
+                    try:
+                        self._serve_server.stop(timeout=SERVE_STOP_SECONDS)
+                    except Exception as stop_exc:  # noqa: BLE001 - уже отказ
+                        self._log("Доступ по HTTPS: остаток слушателя не "
+                                  f"снят: {stop_exc}")
+                else:
                     self._serve_listen_error = ""
-                    keys = self._serve_server.tokens_state().get("count", 0)
+                    try:
+                        keys = self._serve_server.tokens_state().get("count", 0)
+                    except Exception as exc:  # noqa: BLE001 - подъём состоялся
+                        keys = "?"
+                        self._log(f"Доступ по HTTPS: ключи не прочитаны: {exc}")
                     self._log(f"Доступ по HTTPS поднят: "
                               f"{self._serve_server.base_url()} (TLS, слушает "
                               f"{self._serve_bind}, режим {self._serve_mode}; "
@@ -97,13 +153,6 @@ class ServeMixin:
                     if self._serve_server.pairing is None:
                         self._log("Привязка не работает: реестр ключей не "
                                   "открыт - код привязки не выдаётся")
-                except Exception as exc:  # noqa: BLE001 - старта нет = наружу тихо
-                    self._serve_listen_error = str(exc)
-                    self._log(f"Доступ по HTTPS не поднят (порт {port}): {exc}")
-        elif self._serve_server.running:
-            self._serve_server.stop()
-            self._serve_listen_error = ""
-            self._log("Доступ по HTTPS остановлен")
 
     def _serve_store(self) -> serve_tokens_mod.TokenStore | None:
         """Реестр ключей доступа (DPAPI). None - файл не открылся: причина в журнале."""

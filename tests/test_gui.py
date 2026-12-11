@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -11,10 +12,12 @@ from app import repo
 from app import settings as settings_mod
 from app import ui
 from app.db import Database
-from app.gui import MAX_LOG_BYTES, Api
+from app.gui import MAX_LOG_BYTES, Api, _wait_for_listener
 from app.http import scopes
 from app.mesh import channel as mesh_channel
+from app.mesh import dht as mesh_dht
 from app.mesh import identity as mesh_identity
+from app.mesh import mdns as mesh_mdns
 from app.mesh import server as mesh_server
 
 
@@ -1016,6 +1019,168 @@ class TestLegalApi(GuiCase):
             res = api.wormhole_send({"path": "x.mp4"})
         self.assertNotIn("need_confirm", res,
                          "после согласия wormhole идёт своим ходом")
+
+
+class TestApiClose(GuiCase):
+    """Закрытие: порядок (сеть и слушатель до базы), срок и повторный вызов."""
+
+    def test_close_stops_network_before_db_and_runs_once(self):
+        api = self.make_api()
+        order: list[str] = []
+
+        class FakeServe:
+            running = True
+
+            def stop(self, timeout=None):
+                order.append("serve")
+                self.running = False
+
+        class FakeHealth:
+            def stop(self, timeout=None):
+                order.append("health")
+
+        api._serve_server = FakeServe()
+        api._mdns_stop_all = lambda: order.append("mdns")
+        api._health = FakeHealth()
+        api._nat_stop = lambda: order.append("upnp")
+        real_close = api.db.close
+        api.db.close = lambda: (order.append("db"), real_close())
+
+        api._close()
+        api._close()          # повтор не должен ничего делать второй раз
+
+        self.assertEqual(order.count("db"), 1, "база закрыта дважды")
+        for name in ("serve", "mdns", "health", "upnp"):
+            self.assertIn(name, order)
+            self.assertLess(order.index(name), order.index("db"),
+                            f"{name} остановлен после закрытия базы")
+
+    def test_close_is_bounded_when_a_worker_hangs(self):
+        api = self.make_api()
+        release = threading.Event()
+        hang = threading.Thread(target=release.wait, daemon=True,
+                                name="omnistash-hang")
+        hang.start()
+        api._scan_thread = hang
+        try:
+            with mock.patch("app.api.core.CLOSE_DEADLINE", 1.0), \
+                    mock.patch("app.api.core.CLOSE_THREAD_SLICE", 0.2):
+                started = time.monotonic()
+                api._close()
+                elapsed = time.monotonic() - started
+        finally:
+            release.set()
+            hang.join(2)
+        self.assertLess(elapsed, 5.0, "закрытие ждало зависший поток без срока")
+        self.assertIn("omnistash-hang", " ".join(api._logs),
+                      "истёкшее ожидание потока не названо")
+
+
+class TestListenerWait(unittest.TestCase):
+    """Ожидание слушателя после Api(): не ждать заведомый отказ."""
+
+    class Fake:
+        def __init__(self, running=False, error="", enabled=True):
+            self._serve_server = type("State", (), {"running": running})()
+            self._serve_listen_error = error
+            self._enabled = enabled
+
+        def _current_settings(self):
+            return {"serve_enabled": self._enabled}
+
+    def test_known_refusal_returns_immediately(self):
+        started = time.monotonic()
+        self.assertFalse(_wait_for_listener(self.Fake(error="порт занят"),
+                                           timeout=5.0))
+        self.assertLess(time.monotonic() - started, 1.0,
+                        "отказ слушателя ждали как успех")
+
+    def test_disabled_access_returns_immediately(self):
+        started = time.monotonic()
+        self.assertFalse(_wait_for_listener(self.Fake(enabled=False),
+                                           timeout=5.0))
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_running_listener_returns_immediately(self):
+        self.assertTrue(_wait_for_listener(self.Fake(running=True),
+                                           timeout=5.0))
+
+
+class TestMdnsApply(GuiCase):
+    """mDNS: половина «объявление живо, поиск умер» не считается готовой."""
+
+    def test_dead_browser_is_rebuilt_even_when_announcer_matches(self):
+        api = self.make_api()
+        events: list[str] = []
+
+        class Announcer:
+            def __init__(self, port, nick="", log=None):
+                self.port = port
+                self.running = True
+
+            def set_nick(self, nick):
+                events.append("set_nick")
+
+            def start(self):
+                events.append("start_announcer")
+                self.running = True
+                return True
+
+            def stop(self):
+                events.append("stop_announcer")
+                self.running = False
+
+        class Browser:
+            def __init__(self, on_found, log=None):
+                self.running = False
+
+            def start(self):
+                events.append("start_browser")
+                self.running = True
+                return True
+
+            def stop(self):
+                events.append("stop_browser")
+                self.running = False
+
+        api._mdns_announcer = Announcer(38574)
+        api._mdns_browser = Browser(None)
+        with mock.patch.object(mesh_mdns, "Announcer", Announcer), \
+                mock.patch.object(mesh_mdns, "Browser", Browser):
+            api._mdns_apply({"mesh_mdns": True, "mesh_port": 38574,
+                             "mesh_nick": "тест"})
+        self.assertIn("stop_announcer", events,
+                      "мёртвый поиск оставлен без перезапуска")
+        self.assertIn("start_browser", events)
+        self.assertNotIn("set_nick", events)
+
+
+class TestDhtApply(GuiCase):
+    """DHT: start_sync без живого transport не считается успехом."""
+
+    def test_start_sync_without_running_is_a_named_refusal(self):
+        api = self.make_api()
+        announced: list[str] = []
+
+        class FakeDHT:
+            running = False
+
+            def start_sync(self):
+                return 38574
+
+            def stop_sync(self, timeout=10.0):
+                return None
+
+        api._mesh_dht = FakeDHT()
+        api._start_announce = lambda: announced.append("files")
+        api._start_nick_announce = lambda: announced.append("nick")
+        with mock.patch.object(mesh_dht, "set_current") as set_current:
+            api._dht_apply()
+        self.assertEqual(announced, [],
+                         "объявления стартовали на мёртвом DHT-узле")
+        set_current.assert_not_called()
+        self.assertTrue(any("DHT-узел не поднялся" in line
+                            for line in api._logs))
 
 
 if __name__ == "__main__":

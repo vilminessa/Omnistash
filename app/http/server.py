@@ -1075,7 +1075,11 @@ class ServeServer:
             self._log("Привязка не настроена: окно не показывало код - "
                       "POST /pair ответит причиной")
 
-        self._audit.rotate()
+        try:
+            self._audit.rotate()
+        except Exception as exc:  # noqa: BLE001 - сокет не должен остаться
+            httpd.server_close()
+            raise ServeError(f"журнал аудита не открыт: {exc}") from exc
         self._httpd = httpd
         # Что человек может открыть: главная страница и плеер по id строки
         # (порт уже известен: base_url читает фактический адрес слушателя).
@@ -1091,28 +1095,50 @@ class ServeServer:
             # плавающего зависания; чаще просыпаться дешевле, чем ждать.
             target=httpd.serve_forever, kwargs={"poll_interval": 0.1},
             daemon=True, name="omnistash-serve")
-        self._thread.start()
+        try:
+            self._thread.start()
+        except BaseException:
+            # Поток не пошёл: сокет уже привязан - закрываем его здесь, иначе
+            # он остался бы жить без владельца, а stop() ждал бы shutdown()
+            # у serve_forever, который никогда не запускался.
+            self._thread = None
+            self._httpd = None
+            try:
+                httpd.server_close()
+            except Exception:  # noqa: BLE001 - уже закрываем после отказа
+                pass
+            raise
         return self.port
 
-    def stop(self) -> None:
-        """Снять слушатель; соединение в середине ответа не валит выход."""
-        with self._lock:
-            self._stop_locked()
+    def stop(self, timeout: float = 10.0) -> None:
+        """Снять слушатель; соединение в середине ответа не валит выход.
 
-    def _stop_locked(self) -> None:
+        timeout ограничивает ожидание потока serve_forever: закрытие не
+        должно жить дольше отведённого ему времени (Api._close зовёт с
+        остатком общего срока)."""
+        with self._lock:
+            self._stop_locked(timeout)
+
+    def _stop_locked(self, timeout: float = 10.0) -> None:
         httpd, self._httpd = self._httpd, None
         thread, self._thread = self._thread, None
         if httpd is not None:
-            try:
-                httpd.shutdown()
-            except Exception:  # noqa: BLE001
-                pass
+            # shutdown() ждёт события, которое ставит serve_forever. Если
+            # поток так и не стартовал, ждать нечего - только закрываем сокет.
+            if thread is not None and thread.is_alive():
+                try:
+                    httpd.shutdown()
+                except Exception as exc:  # noqa: BLE001 - выход важнее
+                    self._log(f"Слушатель: остановка не удалась: {exc}")
             try:
                 httpd.server_close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001 - выход важнее
+                self._log(f"Слушатель: сокет не закрыт: {exc}")
         if thread is not None and thread.is_alive():
-            thread.join(timeout=10)
+            thread.join(timeout=max(0.0, float(timeout)))
+            if thread.is_alive():
+                self._log(f"Слушатель: поток не остановился за "
+                          f"{max(0.0, float(timeout)):.1f} с")
 
     def tokens_state(self) -> dict:
         """Сколько ключей живёт и какие права (значений токенов здесь нет)."""

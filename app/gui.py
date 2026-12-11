@@ -147,16 +147,22 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         # Легаси G1: одиночный google_cookies.bin -> первый аккаунт реестра.
         try:
             migrated = google_auth.migrate_legacy(settings.read_raw())
-        except Exception:  # noqa: BLE001 - миграция не должна ронять старт
+        except Exception as exc:  # noqa: BLE001 - миграция не роняет старт
             migrated = None
+            # Журнала ещё нет (_lock создаётся ниже): говорим в консоль,
+            # чтобы отказ миграции не выглядел как «кук не было».
+            print(f"[аккаунт] миграция старых кук не выполнена: {exc}",
+                  file=sys.stderr)
         if migrated:
             print(f"[аккаунт] старая копия кук перенесена в реестр "
                   f"(id {migrated})")
         # Призраки (запись без копии кук) - в реестр не попадают.
         try:
             pruned = google_auth.prune_registry().get("removed") or []
-        except Exception:  # noqa: BLE001 - чистка не должна ронять старт
+        except Exception as exc:  # noqa: BLE001 - чистка не роняет старт
             pruned = []
+            print(f"[аккаунт] чистка реестра не выполнена: {exc}",
+                  file=sys.stderr)
         if pruned:
             print(f"[аккаунт] убраны записи без копий кук: "
                   f"{', '.join(pruned)}")
@@ -165,8 +171,10 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         # файлы и только старые - живая копия другого окна не трогается.
         try:
             swept = google_auth.sweep_orphan_cookiefiles()
-        except OSError:
+        except OSError as exc:
             swept = 0
+            print(f"[аккаунт] остатки временных кук не убраны: {exc}",
+                  file=sys.stderr)
         if swept:
             print(f"[аккаунт] убраны остатки временных кук: {swept}")
         if self._boot.get("default") and not settings.read_raw().get(
@@ -328,6 +336,13 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         # Один замок на цикл stop->build->start слушателя (окно и HTTP-вызов
         # server_config могут менять его одновременно).
         self._serve_lock = threading.Lock()
+        # Закрытие процесса: один раз, без новых подъёмов слушателя из
+        # запроса, который успел прийти в закрывающийся Api.
+        self._closing = threading.Event()
+        # RLock: если _close позовут из останавливаемого потока, он вернётся
+        # по флагу _closed, а не встанет на собственном замке.
+        self._close_lock = threading.RLock()
+        self._closed = False
         self._serve_server = self._build_serve_server(
             bind=self._serve_bind, port=self._serve_port,
             limits=self._serve_limits, mode=self._serve_mode,
@@ -1845,6 +1860,26 @@ def headless_sync() -> int:
         api._close()
 
 
+LISTENER_WAIT_SECONDS = 10.0
+
+
+def _wait_for_listener(api, timeout: float = LISTENER_WAIT_SECONDS) -> bool:
+    """Дождаться слушателя после Api(), но не ждать заведомый отказ.
+
+    `_serve_apply` в Api.__init__ синхронный: к возврату Api уже известно
+    либо «поднят», либо причина отказа. Ждать десять секунд после отказа или
+    при выключенном доступе - это и был молчаливый простой dev-запуска.
+    """
+    if not api._current_settings().get("serve_enabled"):
+        return api._serve_server.running
+    deadline = time.time() + timeout
+    while not api._serve_server.running and not api._serve_listen_error:
+        if time.time() >= deadline:
+            break
+        time.sleep(0.05)
+    return api._serve_server.running
+
+
 def run(serve: bool = False, dev_window: bool = False) -> int:
     """Запуск процесса сервера - headless (решение человека от 09.11.2026:
     окно программы - Flutter `omnistash_ui.exe`, старое pywebview-окно
@@ -1888,11 +1923,8 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
     try:
         api = Api()
         if serve or dev_window:
-            # Слушатель поднимается в фоновом потоке boot'а: ждём, но не
-            # больше 10 секунд - «не поднят» называется причиной, не молчанием.
-            deadline = time.time() + 10.0
-            while not api._serve_server.running and time.time() < deadline:
-                time.sleep(0.2)
+            # Ждём не дольше 10 с и не ждём заведомый отказ: причина уже есть.
+            _wait_for_listener(api)
 
         state = api.serve_state()
         if state["running"]:
@@ -1940,7 +1972,13 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
                       file=sys.stderr)
                 api._close()
                 return 1
-            result = devlaunch.issue_key(tokens, pairing)
+            try:
+                result = devlaunch.issue_key(tokens, pairing)
+            except Exception as exc:  # noqa: BLE001 - причина важнее трейса
+                print(f"Ключ окна не выдан: {exc}", file=sys.stderr)
+                api._log(f"Dev-запуск: ключ не выдан: {exc}")
+                api._close()
+                return 1
             if not result.get("ok"):
                 print(f"Ключ окна не выдан: {result['error']}", file=sys.stderr)
                 api._log(f"Dev-запуск: ключ не выдан: {result['error']}")
@@ -1953,17 +1991,35 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
                 api._log("Dev-запуск: сертификат слушателя не разобран - пин пуст")
                 api._close()
                 return 1
-            devlaunch.write_env(devlaunch.env_path(), state["url"],
-                                result["token"], pin)
+            try:
+                devlaunch.write_env(devlaunch.env_path(), state["url"],
+                                    result["token"], pin)
+            except OSError as exc:
+                print(f"Dev-ключ не записан в dev_client.env: {exc}",
+                      file=sys.stderr)
+                api._log(f"Dev-запуск: dev_client.env не записан: {exc}")
+                api._close()
+                return 1
             print(f"Dev-ключ выдан окну (права: {'+'.join(result['scopes'])}, "
                   f"прежних dev-ключей снято: {result['dev_revoked_prev']})")
             print("Значение токена в консоль не печатается: dev_client.env "
                   "в папке профиля")
             api._log(f"Dev-запуск: ключ выдан ({result['label']}), слушатель "
                      "на loopback, окно - Flutter omnistash_ui.exe")
+            window_env = devlaunch.read_env(devlaunch.env_path())
+            missing = [key for key in devlaunch.ENV_KEYS
+                       if not window_env.get(key)]
+            if missing:
+                # read_env не бросает на битом/чужом файле - окно получило
+                # бы пустое окружение и упало бы «непонятно почему».
+                print("Flutter-окно не запущено: dev_client.env не прочитан "
+                      f"(нет ключей: {', '.join(missing)})", file=sys.stderr)
+                api._log("Dev-запуск: dev_client.env не прочитан (нет ключей: "
+                         + ", ".join(missing) + ")")
+                api._close()
+                return 1
             spawn = devlaunch.spawn_window(
-                devlaunch.read_env(devlaunch.env_path()),
-                logs=os.environ.get("OMNISTASH_LOG_STDOUT") == "1")
+                window_env, logs=os.environ.get("OMNISTASH_LOG_STDOUT") == "1")
             if not spawn["ok"]:
                 print(spawn["error"], file=sys.stderr)
                 api._log(f"Dev-запуск: {spawn['error']}")

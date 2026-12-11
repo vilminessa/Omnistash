@@ -188,6 +188,30 @@ class ServeCase(unittest.TestCase):
             self.assertLess(elapsed, 5.0,
                             f"цикл {index}: старт+стоп заняли {elapsed:.1f} с")
 
+    def test_failed_thread_start_releases_the_socket(self):
+        """Старт упал после bind: сокет закрыт, stop() не ждёт несуществующий поток."""
+        import threading
+        server = serve_http.ServeServer(
+            FakeApi(), bind="127.0.0.1", port=0,
+            tokens=self.store, audit=self.journal, language=lambda: "ru")
+        with mock.patch.object(serve_http.threading.Thread, "start",
+                               side_effect=RuntimeError("нет потока")):
+            with self.assertRaises(RuntimeError):
+                server.start()
+        self.assertFalse(server.running)
+        self.assertIsNone(server._httpd,
+                         "сокет остался привязанным после отказа потока")
+        stopper = threading.Thread(target=server.stop, daemon=True)
+        stopper.start()
+        stopper.join(2)
+        self.assertFalse(
+            stopper.is_alive(),
+            "stop() завис: shutdown() ждал serve_forever, который не стартовал")
+        # После отказа тот же объект снова поднимается - состояние чистое.
+        server.start()
+        self.assertTrue(server.running)
+        server.stop()
+
     # -- помощь ------------------------------------------------------------
 
     def request(self, method, path, body=None, token=None, raw=None, headers=None):
@@ -1270,6 +1294,7 @@ class TestGuiWiring(GuiCase):
             self.started = 0
             self.stopped = 0
             self.fail_start = False
+            self.pairing = None
 
         def start(self):
             if self.fail_start:
@@ -1278,7 +1303,7 @@ class TestGuiWiring(GuiCase):
             self.running = True
             return int(self.kwargs.get("port") or 0)
 
-        def stop(self):
+        def stop(self, timeout=None):
             self.running = False
             self.stopped += 1
 
@@ -1375,6 +1400,58 @@ class TestGuiWiring(GuiCase):
         self.assertTrue(any("Доступ по HTTPS не поднят" in line for line in notes),
                         "отказ старта обязан быть виден в журнале")
         self.assertFalse(api._serve_state()["running"])
+
+    def test_start_failure_is_named_and_retry_clears_it(self):
+        api = self.make_api()
+        api.save_setting({"key": "serve_enabled", "value": True})
+        recorder = self.built[-1]
+        recorder.fail_start = True
+        recorder.running = False
+        api._serve_apply()
+        self.assertIn("порт занят", api._serve_listen_error,
+                      "причина отказа старта потерялась")
+        self.assertFalse(api._serve_state()["running"])
+        recorder.fail_start = False
+        api._serve_apply()
+        self.assertEqual(api._serve_listen_error, "",
+                         "успешный повторный старт оставил старую ошибку")
+        self.assertTrue(api._serve_state()["running"])
+        self.assertEqual(recorder.started, 2)
+
+    def test_rebuild_stops_a_server_that_is_not_running(self):
+        """После неудачного старта running ложно, но сокет мог остаться."""
+        api = self.make_api()
+        api.save_setting({"key": "serve_enabled", "value": True})
+        first = self.built[-1]
+        first.running = False
+        api.save_setting({"key": "serve_port", "value": 444})
+        self.assertEqual(first.stopped, 1,
+                         "старый слушатель не снят, потому что running ложно")
+        self.assertIsNot(self.built[-1], first)
+        self.assertEqual(self.built[-1].kwargs["port"], 444)
+
+    def test_disable_clears_a_previous_start_error(self):
+        api = self.make_api()
+        api.save_setting({"key": "serve_enabled", "value": True})
+        recorder = self.built[-1]
+        recorder.fail_start = True
+        recorder.running = False
+        api._serve_apply()
+        self.assertTrue(api._serve_listen_error)
+        api.save_setting({"key": "serve_enabled", "value": False})
+        self.assertEqual(api._serve_listen_error, "",
+                         "выключение оставило причину отказа прошлой попытки")
+
+    def test_apply_after_close_does_not_restart(self):
+        api = Api()
+        api.save_setting({"key": "serve_enabled", "value": True})
+        recorder = self.built[-1]
+        self.assertTrue(recorder.running)
+        api._close()
+        api._serve_apply()
+        self.assertEqual(recorder.started, 1,
+                         "слушатель поднят после закрытия Api")
+        self.assertFalse(recorder.running)
 
     def test_close_stops_the_listener(self):
         api = Api()
