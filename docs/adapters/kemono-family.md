@@ -1,0 +1,163 @@
+# Kemono-семейство (Kemono / Coomer / Pawchive)
+
+Статус: реализовано своим HTTP JSON адаптером в `app/sources.py` (не yt-dlp).
+Три площадки - одна схема URL и API, разные хосты и контент.
+
+## Реестр и хосты
+
+`app/platforms.py`:
+
+| id | label | domains | adult | account | token |
+| --- | --- | --- | --- | --- | --- |
+| `kemono` | Kemono | `kemono.cr` | true | false | null |
+| `coomer` | Coomer | `coomer.st` | true | false | null |
+| `pawchive` | Pawchive | `pawchive.pw`, `pawchive.st` | true | false | null |
+
+Основной хост API/медиа - `metadata._KEMONO_HOSTS` через
+`metadata.kemono_host`: kemono.cr, coomer.st, pawchive.pw. У Pawchive `pawchive.st`
+- зеркало страницы, а медиа отдаётся только с `.pw`; канонические URL
+(`metadata.kemono_channel_url`, `metadata.video_url`) всегда строятся на
+основном хосте.
+
+Все три помечены взрослыми: площадки сами не гейтят контент (у Kemono он
+смешанный, у Coomer - только взрослый), поэтому решение остаётся за
+пользователем через гейт 18+.
+
+## Классификация ссылок
+
+`app/metadata.py::_classify_kemono` (вызывается из `classify_url`).
+
+| Форма | kind | id |
+| --- | --- | --- |
+| `/<service>/user/<creator>/post/<post>` | `video` | `video_id = service:creator:post` |
+| `/<service>/user/<creator>` | `channel` | `channel_id = service:creator`, `handle = creator` |
+| `/posts?tag=<tag>` | `unknown` | `tag` |
+| `/posts?q=<q>` | `unknown` | поле не кладётся |
+
+Первый сегмент, который не может быть сервисом (`_KEMONO_RESERVED`:
+`posts`, `api`, `data`, `thumbnail`, `account`, `artists`, …), не считается
+каналом.
+
+Составные id (`metadata.kemono_channel_id`/`kemono_video_id`): id поста
+уникален только в пределах сервиса, поэтому `service` и `creator` обязательны.
+Обратный разбор (`split_kemono_*`) терпит двоеточия в `creator`:
+первая часть - service, последняя - post.
+
+## API
+
+База: `https://<host>/api/v1` (`KEMONO_API`).
+
+| Эндпоинт | Что даёт | Код |
+| --- | --- | --- |
+| `/<service>/user/<creator>?o=<offset>` | посты канала | `_kemono_user_api` |
+| `/<service>/user/<creator>/profile` | профиль автора (`name`, `public_id`, `post_count`) | `_kemono_user_api(profile=True)`, `kemono_profile` |
+| `/<service>/user/<creator>/post/<post>` | один пост | `_kemono_post_api`, `kemono_post` |
+| `/posts?tag=<tag>&o=<offset>` | лента тега | `_kemono_posts_api`, `kemono_tag_posts` |
+| `/posts?q=<query>&o=<offset>` | поиск | `_kemono_posts_api`, `kemono_search_posts` |
+
+### Конверты ответов
+
+- kemono/coomer: `{count, true_count, posts}` для списков и
+  `{post, attachments, previews, videos, props}` для поста.
+  `count` урезан 50 000, `true_count` полный - `_kemono_page_posts`
+  предпочитает `true_count`.
+- pawchive: голый массив постов и голый объект поста; итог не заявлен
+  (`total = 0`, «пока не назван»).
+
+## Пагинация и лимиты
+
+- `KEMONO_PAGE = 50` постов на страницу; смещение `?o=`.
+- `KEMONO_MAX_PAGES = 1000` - защита от зацикливания (до 50 000 постов).
+- Короткая страница (`len < 50`) - конец списка; `count` площадки для этого
+  не нужен.
+- `KEMONO_INTERVAL = 1.0` - не чаще 1 запроса в секунду (`_kemono_pause`,
+  глобальная для процесса).
+- `KEMONO_MEDIA_PARALLEL = 5` - заявленный предел одновременных
+  скачиваний медиа; в текущем коде константа нигде не используется.
+- Timeout: `_kemono_timeout` берёт `socket_timeout` из настроек и зажимает
+  в 10-30 с. В пользовательской схеме такой настройки нет, поэтому
+  фактически 10 с.
+
+## Заголовки
+
+`KEMONO_USER_AGENT` - честный UA `Omnistash/<версия> (+https://github.com/vilminessa/Omnistash)`
+(медиахост требует идентифицируемый UA). `kemono_headers`: для kemono/coomer
+обязателен `Accept: text/css` (без него 403; тело всё равно JSON), для
+Pawchive - `application/json`. `kemono_media_headers` - только UA.
+
+## Медиа и файлы
+
+- `kemono_media_url(platform, path, server=..., thumb=...)`:
+  `server + path` (Pawchive), иначе `https://<host>/data<path>` (редирект
+  на `nN`-хосты) или `/thumbnail/data<path>` для миниатюры.
+- `kemono_files`: файлы из `file` и `attachments`; тип по расширению
+  (`_KEMONO_VIDEO_EXT`, `_KEMONO_AUDIO_EXT`, `_KEMONO_IMAGE_EXT`, иначе
+  `text`).
+- `_kemono_primary`: первый `video`, иначе `audio`, `image`, иначе первый
+  файл.
+- `_kemono_thumb`: `previews[0]` (с его `server`), иначе миниатюра `file`.
+
+## Поля info-dict
+
+`_kemono_info(post, platform, profile)`:
+
+`id` (составной), `extractor`, `title` (`title` или `Пост <id>`),
+`description` (`content`), `upload_date` (`published`), `thumbnail`,
+`webpage_url`, `channel_id`, `channel` (имя профиля или `user`), `uploader`,
+`files`, `file_count`, `tags` (если есть). Если есть основной файл -
+`url`, `ext`, `media_kind` ("audio"/"image") или `format_note` для текста.
+В `raw_json` через `slim_info` остаются `content`, `file`, `attachments`,
+`previews`, `tags` и пр.
+
+`metadata.channel_ref` для Kemono принимает только составной
+`channel_id`; иначе `None` (без title-фолбэка).
+
+## Точки входа
+
+- `fetch_snapshot` для канала: `_snapshot_kemono` - профиль + все посты,
+  `playlist.kind = "uploads"`, `item_count = post_count` профиля (или
+  число постов), дедуп по `remote_id`; пустой канал - `FetchError("empty")`.
+- `fetch_snapshot` для поста: `_kemono_video_info` - один пост; профиль
+  добирается ради имени, его отказ не валит карточку.
+- `fetch_kemono_listing(platform, tag=..., query=...)` - снапшот ленты
+  тега/поиска в общем формате (`playlist.kind = "tag"`/`"search"`,
+  `remote_id = tag:<tag>`/`q:<query>`). Add-flow эту точку не вызывает:
+  `classify_url` отдаёт `unknown`, а `SUPPORTED` - только
+  playlist/channel/video.
+
+## Отказы
+
+`_kemono_get`:
+
+| Ответ | kind |
+| --- | --- |
+| 404 | `unavailable` |
+| 403, 429 | `blocked` |
+| 5xx | `network` |
+| прочие 4xx | `blocked` |
+| обрыв/таймаут | `blocked` |
+| не-JSON | `empty` |
+
+Плюс `unsupported` для не-Kemono платформы или пустого тега/запроса в
+`fetch_kemono_listing`.
+
+## Куки и аккаунт
+
+`account: false`, `_snapshot_kemono`/`_kemono_video_info` не принимают
+`account_id`: куки аккаунта к API не подключаются. Площадка работает
+анонимно, лимит - вежливый интервал 1 rps.
+
+## Что не поддержано / открытые места
+
+- Тег и поиск через add-flow (адаптер умеет, очередь добавления - нет).
+- `videos` из конверта поста сливается в `post` в `kemono_post`, но
+  `kemono_files` читает только `file` и `attachments`: видео из массива
+  `videos` не становится файлом записи.
+- Отдельного UI для ленты тега/поиска нет.
+
+## Тесты
+
+`tests/test_sources.py` (`KemonoCase` и классы `TestHeaders`,
+`TestChannelPagination`, `TestPostAndProfile`, `TestErrors`, `TestMedia`,
+`TestSnapshots`), `tests/test_platforms.py::TestKemonoFamilyRegistry`,
+`tests/test_metadata.py::TestClassifyKemono`.
