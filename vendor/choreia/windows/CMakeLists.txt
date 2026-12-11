@@ -49,6 +49,11 @@ apply_standard_settings(${PLUGIN_NAME})
 set_target_properties(${PLUGIN_NAME} PROPERTIES
   CXX_VISIBILITY_PRESET hidden)
 target_compile_definitions(${PLUGIN_NAME} PRIVATE FLUTTER_PLUGIN_IMPL)
+# MSVC 14.52: <experimental/coroutine> из C++/WinRT помечен deprecated и с
+# /W4 /WX даёт ошибку C2338. Макрос глушит ровно это предупреждение
+# (патч Omnistash, см. vendor/choreia/VENDOR.md).
+target_compile_definitions(${PLUGIN_NAME} PRIVATE
+  _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 
 # Source include directories and library dependencies. Add any plugin-specific
 # dependencies here.

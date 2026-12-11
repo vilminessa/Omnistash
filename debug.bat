@@ -136,10 +136,17 @@ echo Сервер запущен в фоне; журнал консоли: %LOCA
 rem Не притворяемся успехом: слушатель мог не подняться (порт занят) и окно
 rem не стартовать. Ждём коротко и читаем журнал консоли.
 set "LOG=%LOCALAPPDATA%\Omnistash\server_console.log"
-ping -n 6 127.0.0.1 >nul
+ping -n 9 127.0.0.1 >nul
 findstr /c:"Flutter-окно не запущено" /c:"Сервер не поднялся" /c:"Traceback" "%LOG%" >nul 2>nul
 if not errorlevel 1 (
   echo Сервер или окно не поднялись - журнал:
+  type "%LOG%"
+  set "rc=1"
+  goto after
+)
+tasklist /FI "IMAGENAME eq omnistash_ui.exe" 2>nul | "%SystemRoot%\System32\find.exe" /i "omnistash_ui.exe" >nul
+if errorlevel 1 (
+  echo Окно omnistash_ui.exe не запустилось - журнал:
   type "%LOG%"
   set "rc=1"
 ) else (
@@ -500,6 +507,11 @@ rem  Процессы и данные
 rem ---------------------------------------------------------------
 
 :op_kill
+if not defined scripted (
+  echo Останавливаются ВСЕ процессы Omnistash на машине - любой профиль и любая копия.
+  set /p "ok=Остановить? [y/N] "
+  if /i not "%ok%"=="y" (echo Отменено. & set "rc=1" & goto after)
+)
 echo Ищу процессы сервера (python с omnistash.py)...
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.CommandLine -like '*omnistash.py*' } | ForEach-Object { Write-Host ('kill сервер ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 echo Ищу Flutter-окно (omnistash_ui.exe)...

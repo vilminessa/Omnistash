@@ -15,7 +15,10 @@ bundling for Explorer launches; document it», 10.12.2026). Копия нужн�
 
 ## Отличия от источника (патчи)
 
-1. `windows/CMakeLists.txt` - разрешение `MPV_ROOT` сделано переносимым:
+1. `windows/CMakeLists.txt` - `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS`
+   для MSVC 14.52: `<experimental/coroutine>` из C++/WinRT с `/W4 /WX` даёт
+   C2338 без этого макроса.
+2. `windows/CMakeLists.txt` - разрешение `MPV_ROOT` сделано переносимым:
    `MPV_ROOT` из окружения → `<vendor>/mpv` (если положите DLL туда) →
    легаси-путь `D:/projs/Choreia/.deps/...` → именованный `FATAL_ERROR`
    с причиной. В оригинале были только легаси-пути абсолютного каталога.
