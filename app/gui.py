@@ -311,6 +311,9 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         self._serve_allow = str(config0.get("serve_allowlist") or "")
         self._serve_note = expose["note"]
         self._serve_error = expose["error"]
+        # Причина отказа слушателя (порт занят, TLS и т.п.) - её читает
+        # serve_state и печатает dev-запуск, а не общее «включите serve_enabled».
+        self._serve_listen_error = ""
         self._serve_port = int(config0.get("serve_port") or 1001)
         self._serve_limits = (mesh_pacing.mbit_to_bps(config0.get("serve_rate_mbit")),
                               int(config0.get("serve_watchers_max") or 0))
@@ -1899,6 +1902,16 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
                   f"ключей: {state['count']})")
             api._log(f"Доступ по HTTPS поднят: {state['url']} "
                      f"(режим {state['mode']}, ключей: {state['count']})")
+        elif state.get("listen_error"):
+            reason = str(state["listen_error"])
+            hint = ""
+            if "10013" in reason or "10048" in reason:
+                hint = (" - порт занят другим процессом; смените serve_port "
+                        "или остановите службу, которая его держит")
+            print(f"Доступ по HTTPS не поднят (порт {state.get('port')}): "
+                  f"{reason}{hint}", file=sys.stderr)
+            api._log(f"Доступ по HTTPS не поднят (порт {state.get('port')}): "
+                     f"{reason}{hint}")
         elif state["problem"]:
             print(f"Доступ по HTTPS: {state['problem']}", file=sys.stderr)
             api._log(f"Доступ по HTTPS: {state['problem']}")

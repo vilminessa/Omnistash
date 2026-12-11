@@ -88,6 +88,7 @@ class ServeMixin:
             if not self._serve_server.running:
                 try:
                     self._serve_server.start()
+                    self._serve_listen_error = ""
                     keys = self._serve_server.tokens_state().get("count", 0)
                     self._log(f"Доступ по HTTPS поднят: "
                               f"{self._serve_server.base_url()} (TLS, слушает "
@@ -97,9 +98,11 @@ class ServeMixin:
                         self._log("Привязка не работает: реестр ключей не "
                                   "открыт - код привязки не выдаётся")
                 except Exception as exc:  # noqa: BLE001 - старта нет = наружу тихо
+                    self._serve_listen_error = str(exc)
                     self._log(f"Доступ по HTTPS не поднят (порт {port}): {exc}")
         elif self._serve_server.running:
             self._serve_server.stop()
+            self._serve_listen_error = ""
             self._log("Доступ по HTTPS остановлен")
 
     def _serve_store(self) -> serve_tokens_mod.TokenStore | None:
@@ -210,6 +213,9 @@ class ServeMixin:
             "mode": self._serve_mode,
             "note": self._serve_note,
             "problem": self._serve_error,
+            # Отказ bind/start (порт занят, TLS): конкретная причина, а не
+            # молчание; пусто - слушатель поднялся или ещё не пробовал.
+            "listen_error": self._serve_listen_error,
             "consent": bool(config.get("serve_expose_consent")),
             "allowlist": self._serve_allow,
             "pair_scope": str(config.get("serve_pair_scope") or "viewer"),
