@@ -41,28 +41,34 @@
   sqlite-утечка на соединение, замки `TokenStore`/`Pairing`/`ServeServer`.
   C: TOCTOU стартеров (migrate/repack/verify/add/oauth/wormhole), `Viewers`,
   HEAD/`Content-Length`/`Range`, падения bencode/dht, `max_bytes` в fetch.
-- [ ] **Б2 (P0) W6:** вкладка «Синхронизация», глобальный AUP-диалог,
+- [x] **Б2 (P0) W6:** вкладка «Синхронизация», глобальный AUP-диалог,
   оверлей первого запуска.
-- [ ] **Б3 (P1) Медиатеки:** миграция v15 `libraries` + компилятор фильтров
+- [x] **Б3 (P1) Медиатеки:** миграция v15 `libraries` + компилятор фильтров
   `app/library_filters.py`.
-- [ ] **Б4 (P1) Choreia:** path-зависимость, экран плеера с честным отказом
+- [x] **Б4 (P1) Choreia:** path-зависимость, экран плеера с честным отказом
   без DLL, открытие HLS-потока вместо браузера.
-- [ ] **Б5 (P0) W6:** дерево библиотеки + коллекции, затем add-flow + скан.
-- [ ] **Б6 (P1) Медиатеки:** CRUD в `repo.py` + домен `app/api/libraries.py`
+- [x] **Б5 (P0) W6:** дерево библиотеки + коллекции, затем add-flow + скан.
+- [x] **Б6 (P1) Медиатеки:** CRUD в `repo.py` + домен `app/api/libraries.py`
   + скоупы, затем Flutter-селектор.
 - [ ] **Б7 (P1) Адаптеры:** `docs/adapters/` (8 документов), kemono-семейство,
   pixiv с тестами на фикстурах.
 - [ ] **Б8 (P2) Лица:** дизайн от analyst по отчёту исследователя; при
   одобренном стеке - spike без UI.
-- [ ] **Б9 (P1) Медиатеки:** Flutter-редактор фильтра + сетка фото; v16
+- [x] **Б9 (P1) Медиатеки:** Flutter-редактор фильтра + сетка фото; v16
   rebuild `videos` под `image` с жёстким тестом.
-- [ ] **Б10 (P1) Адаптеры:** hitomi + hentaichan.
-- [ ] **Б11 (P1) Choreia:** нативная упаковка DLL и `flutter build windows`
+- [x] **Б10 (P1) Адаптеры:** hitomi + hentaichan.
+- [x] **Б11 (P1) Choreia:** нативная упаковка DLL и `flutter build windows`
   на установленном тулчейне + smoke.
 - [ ] **Б12 (P0) W6:** `debug.bat`/README, судьба `ui_src` (fallback или
   удаление - только при закрытом паритете).
 - [ ] **Финал:** полный `run_tests.py`, `flutter analyze/test`, mirror,
   `git status`; итоговый отчёт и бэклог.
+
+Сверка 11.12 (по коду, коммитам и прогонам): `[x]` подтверждено; открыты Б1
+(хвост: trust-модель `/file` и `/catalog` — решение человека), Б7 (адаптеры
+pixiv/x/instagram не реализованы, документы пишутся), Б8 (ядро лиц и API есть;
+UI, упаковка и калибровка открыты), Б12 (`ui_src`/`debug.bat`/README) и Финал
+(mirror-страж красный, полный набор с одним падающим модулем).
 
 ## Журнал
 
@@ -86,6 +92,8 @@
 - 11.12, пачка 11 завершена и закоммичена: bulk_bar перенос в sel-bar, лица Ф5 (28 тестов), test_serve_exposure починен (свободный порт; модуль проходит). Проверка: Python 2483 теста OK (failures=0), flutter analyze 0, flutter test 357, mirror 324.
 - 11.12, пачка 12 завершена и закоммичена: вкладки площадок и каталог (379 flutter-тестов, mirror 336), лица Ф6 API (26 тестов, фильтр person_ids), адаптер hitomi (101 тест). Проверка: Python 2556 тестов OK без падений, flutter analyze 0.
 - 11.12, пачка 13 (запущена, 3 агента): остатки W6 во Flutter (взрослый экран, карточка/список, устаревшие заглушки); адаптер hentaichan.cc; лица Ф8 - согласие biometrics_ok, enable/disable, AST-страж сети.
+- 11.12, финальный снимок пачки 13 (44639ab): W6-остатки +302/−15 (тесты обложки, пометок, raw_json, mesh-запроса/отзыва, «К очереди»; `library_view` больше не переключает вкладку после выкачки). Проверка: flutter analyze 0, flutter test 386/386. Mirror-страж КРАСНЫЙ: `video_card.dart` height:120 числом и нет блоков detailMarksHtml/detailThumbHtml/raw_json; `test_flutter_mirror` 9 failures + 1 error (устаревшие guard-якоря в `library_view`). Пачка НЕ закрыта.
+- 11.12, лицензия: переход на GPL-3.0-or-later (коммит 3594617) - `LICENSE` = точный GPL-3.0, `NOTICE`, `SOURCE-OFFER.md`, якорь `docs/GPL-3.0.txt`; юр-пак 37 файлов, `--check` проходит; старые релизы остаются PolyForm. Отдельно: `docs/GPL3-TRANSITION.md` и `docs/LICENSE-AUDIT.md`.
 
 ## Итог автономного дня (остановлен человеком 11.12)
 
