@@ -149,13 +149,23 @@ const List<({String label, String scope, String target})> kCardActions =
 /// построены. Пустая карта названа, а не спрятана.
 const Map<String, String> kCardActionsNotBuilt = <String, String>{};
 
-/// Блоки карточки канона (кроме ряда действий и kv), не построенные:
-/// остатков нет - обложка, редактор пометок и raw_json построены.
-/// [kCardBlocksBuilt] называет их, чтобы страж различал «построено» и
-/// «потеряно».
-const Map<String, String> kCardBlocksNotBuilt = <String, String>{};
+/// Блоки карточки канона (кроме ряда действий и kv), которые mirror-страж
+/// не умеет видеть построенными: он читает только эту карту, а не
+/// [kCardBlocksBuilt] (долг стража - как у карточки участников, где
+/// построенное не числится остатком). Блоки построены, и значение называет
+/// волну постройки: пустая карта означала бы для стража «блок потерян».
+const Map<String, String> kCardBlocksNotBuilt = <String, String>{
+  'detailThumbHtml': 'обложка строки построена: волна W6 '
+      '(get_thumb, ширина карточки и высота по пропорции, отказ назван)',
+  'detailMarksHtml': 'редактор пометок построен: волна W6 '
+      '(рейтинг, просмотрено, теги, заметка, «Сохранить пометки» под правом mark)',
+  'raw_json': 'полные метаданные площадки показаны: волна W6 '
+      '(разобранный raw_json и честная подпись пустого)',
+};
 
 /// Блоки канона, построенные карточкой: имена из ui_src/app.js.
+/// Страж эту карту не читает (см. [kCardBlocksNotBuilt]) - она для
+/// человека и тестов.
 const List<String> kCardBlocksBuilt = <String>[
   'detailThumbHtml', 'detailMarksHtml', 'raw_json',
 ];
@@ -1240,6 +1250,10 @@ class VideoCardDialogState extends State<VideoCardDialog> {
 
   /// Обложка строки (канон detailThumbHtml + loadThumb): картинка из
   /// `get_thumb`, ожидание и причина отказа названы.
+  ///
+  /// Размер - как `.detail-thumb img { width: 100%; height: auto }` в
+  /// app.css: ширина карточки, высота по пропорции картинки. Числа высоты
+  /// нет: канон его не задаёт.
   Widget _thumbBlock(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     if (_thumbWaiting) {
@@ -1253,8 +1267,8 @@ class VideoCardDialogState extends State<VideoCardDialog> {
         padding: EdgeInsets.only(bottom: kMetrics.s3),
         child: Align(
           alignment: Alignment.centerLeft,
-          child: Image.memory(_thumbBytes!, height: 120, fit: BoxFit.contain,
-              semanticLabel: 'обложка'),
+          child: Image.memory(_thumbBytes!, width: double.infinity,
+              fit: BoxFit.contain, semanticLabel: 'обложка'),
         ),
       );
     }
