@@ -20,6 +20,32 @@ class _NeumorphismPreviewState extends State<NeumorphismPreview> {
   bool _switchOn = true;
   bool _buttonEnabled = true;
   double _progress = 0.4;
+  bool _chipSelected = true;
+  int _tabIndex = 0;
+  final TextEditingController _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openDialog() => showDialog<void>(
+        context: context,
+        builder: (BuildContext context) => NeumorphicDialog(
+          title: 'Демо-диалог',
+          onClose: () => Navigator.of(context).pop(),
+          actions: <Widget>[
+            NeumorphicButton(
+              onPressed: () => Navigator.of(context).pop(),
+              label: 'Закрыть',
+            ),
+          ],
+          child: Text(
+              'Тело диалога плоское: неоморфизм живёт на его плоскости, а не на подложке.',
+              style: Theme.of(context).textTheme.bodyMedium),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +103,93 @@ class _NeumorphismPreviewState extends State<NeumorphismPreview> {
                 ],
               ),
               _Section(
+                title: 'Иконка-кнопка и чипс',
+                children: <Widget>[
+                  NeumorphicIconButton(
+                    icon: Icons.add,
+                    label: 'Добавить',
+                    onTap: () {},
+                  ),
+                  const NeumorphicIconButton(
+                    icon: Icons.delete_outline,
+                    label: 'Удалить',
+                    enabled: false,
+                  ),
+                  NeumorphicChip(
+                    label: 'Фильтр',
+                    selected: _chipSelected,
+                    onTap: () =>
+                        setState(() => _chipSelected = !_chipSelected),
+                  ),
+                  NeumorphicChip(
+                    label: 'С крестиком',
+                    onTap: () {},
+                    onDeleted: () {},
+                    deleteLabel: 'Убрать фильтр',
+                  ),
+                  const NeumorphicChip(label: 'Недоступен', enabled: false),
+                ],
+              ),
+              _Section(
+                title: 'Поле ввода',
+                children: <Widget>[
+                  SizedBox(
+                    width: kMetrics.tileMin,
+                    child: NeumorphicTextField(
+                      controller: _text,
+                      label: 'Поиск',
+                      hint: 'Подпись не заменяется хинтом',
+                      semanticLabel: 'Демо-поле поиска',
+                    ),
+                  ),
+                  SizedBox(
+                    width: kMetrics.tileMin,
+                    child: const NeumorphicTextField(
+                      label: 'Недоступное',
+                      hint: 'Поле выключено',
+                      enabled: false,
+                    ),
+                  ),
+                  SizedBox(
+                    width: kMetrics.tileMin,
+                    child: const NeumorphicTextField(
+                      label: 'С ошибкой',
+                      errorText: 'Значение не подходит',
+                    ),
+                  ),
+                ],
+              ),
+              _Section(
+                title: 'Табы',
+                children: <Widget>[
+                  NeumorphicSegmented(
+                    labels: <String>[
+                      'Библиотека',
+                      'Синхронизация',
+                      'Очередь',
+                    ],
+                    selectedIndex: _tabIndex,
+                    onChanged: (int index) =>
+                        setState(() => _tabIndex = index),
+                    semanticLabel: 'Разделы окна',
+                  ),
+                  NeumorphicTab(
+                    label: 'Отдельный таб',
+                    selected: true,
+                    onTap: () {},
+                  ),
+                ],
+              ),
+              _Section(
+                title: 'Диалог',
+                children: <Widget>[
+                  NeumorphicButton(
+                    onPressed: _openDialog,
+                    label: 'Открыть диалог',
+                  ),
+                ],
+              ),
+              _Section(
                 title: 'Карточка',
                 children: <Widget>[
                   NeumorphicCard(
@@ -111,6 +224,14 @@ class _NeumorphismPreviewState extends State<NeumorphismPreview> {
                     child: NeumorphicProgress(
                       value: _progress,
                       semanticLabel: 'Демо-прогресс',
+                    ),
+                  ),
+                  SizedBox(
+                    width: kMetrics.tileMin,
+                    child: const NeumorphicProgress(
+                      value: 0.3,
+                      semanticLabel: 'Демо-ошибка',
+                      errorText: 'Не удалось прочитать источник',
                     ),
                   ),
                 ],
