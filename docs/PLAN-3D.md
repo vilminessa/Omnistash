@@ -59,8 +59,13 @@
 - [x] **Б10 (P1) Адаптеры:** hitomi + hentaichan.
 - [x] **Б11 (P1) Choreia:** нативная упаковка DLL и `flutter build windows`
   на установленном тулчейне + smoke.
-- [ ] **Б12 (P0) W6:** `debug.bat`/README, судьба `ui_src` (fallback или
+- [x] **Б12 (P0) W6:** `debug.bat`/README, судьба `ui_src` (fallback или
   удаление - только при закрытом паритете).
+  Решение 11.12: `ui_src` остаётся fallback'ом - это ещё и единственный
+  браузерный клиент `/` и `/watch`. Удаление - отдельная волна после X:
+  закрытый parity-чеклист (включая Narrator/GPU), замена mirror-канона
+  Dart golden-тестами и решение, остаётся ли браузерный клиент. Сам
+  `debug.bat` при fallback не меняется.
 - [x] **Финал:** полный `run_tests.py`, `flutter analyze/test`, mirror,
   `git status`; итоговый отчёт и бэклог.
 
@@ -95,6 +100,8 @@
 - 11.12, пачка 13 (запущена, 3 агента): остатки W6 во Flutter (взрослый экран, карточка/список, устаревшие заглушки); адаптер hentaichan.cc; лица Ф8 - согласие biometrics_ok, enable/disable, AST-страж сети.
 - 11.12, финальный снимок пачки 13 (44639ab): W6-остатки +302/−15 (тесты обложки, пометок, raw_json, mesh-запроса/отзыва, «К очереди»; `library_view` больше не переключает вкладку после выкачки). Проверка: flutter analyze 0, flutter test 386/386. Mirror-страж КРАСНЫЙ: `video_card.dart` height:120 числом и нет блоков detailMarksHtml/detailThumbHtml/raw_json; `test_flutter_mirror` 9 failures + 1 error (устаревшие guard-якоря в `library_view`). Пачка НЕ закрыта.
 - 11.12, лицензия: переход на GPL-3.0-or-later (коммит 3594617) - `LICENSE` = точный GPL-3.0, `NOTICE`, `SOURCE-OFFER.md`, якорь `docs/GPL-3.0.txt`; юр-пак 37 файлов, `--check` проходит; старые релизы остаются PolyForm. Отдельно: `docs/GPL3-TRANSITION.md` и `docs/LICENSE-AUDIT.md`.
+- 11.12, сведение с origin/main: влит `0260a24` (встроенный плеер Choreia, вендор `vendor/choreia`). Это закрывает source offer для Choreia (копия в репозитории) и делает `main` впереди origin без расхождения. Конфликты: README-журнал, pubspec, lock - разведены, Flutter 402 теста зелёные, mirror 0.
+- 11.12, trust-модель `/file` и `/catalog` (хвост Б1) - решение: `/manifest` и `/file` остаются обменом по id без аутентификации запросчика (целостность проверяет принимающая сторона); `/catalog` закрывается подписанным запросом подтверждённого устройства. Отдельно: форма `remote_id`, общий лимитер отдачи и свежесть каталога. Реализация - отдельный агент.
 
 ## Итог автономного дня (остановлен человеком 11.12)
 
