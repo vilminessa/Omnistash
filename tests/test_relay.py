@@ -53,12 +53,12 @@ class RelayCase(GuiCase):
         return vid
 
     def admit(self, *, requester="peer-a", remote_id=None, size=MIB,
-              config=None, now=None):
+              config=None, now=None, source=""):
         return relay.admit(
             self.conn, requester=requester,
             remote_id=remote_id or self.own_id, size=size,
             config=config if config is not None else self.config,
-            now=now)
+            now=now, source=source)
 
 
 class TestGate(RelayCase):
@@ -133,6 +133,23 @@ class TestQuotas(RelayCase):
         self.assertFalse(self.admit(requester="peer-a")["allowed"])
         self.assertTrue(self.admit(requester="peer-b")["allowed"])
 
+    def test_quota_also_counts_source_address(self):
+        """Новый ключ с того же адреса не обнуляет квоту (ключ бесплатен)."""
+        config = dict(self.config, relay_daily_files=2)
+        self.assertTrue(self.admit(requester="peer-a", source="1.2.3.4",
+                                   config=config)["allowed"])
+        self.assertTrue(self.admit(requester="peer-a", source="1.2.3.4",
+                                   config=config)["allowed"])
+        third = self.admit(requester="peer-b", source="1.2.3.4",
+                           config=config)
+        self.assertFalse(third["allowed"],
+                         "свежий ключ с того же адреса обошёл квоту")
+        self.assertIn("квота", third["reason"])
+        self.assertIn("адрес источника", third["reason"])
+        self.assertTrue(self.admit(requester="peer-c", source="5.6.7.8",
+                                   config=config)["allowed"],
+                        "другой адрес - своя квота")
+
     def test_utc_day_resets(self):
         """S-D2: счётчики календарные по UTC - новые сутки начинаются заново."""
         import calendar
@@ -184,6 +201,19 @@ class TestJournal(RelayCase):
                 if row["requester"] == "-"]
         self.assertEqual(len(rows), 5)
         self.assertEqual(rows[0]["remote_id"], "vid000000008",
+                         "новые отказы остаются, старые уходят")
+
+    def test_declined_rows_are_capped(self):
+        """Новый ключ на каждый запрос не должен растить журнал вечно."""
+        with mock.patch.object(relay, "JOURNAL_DECLINED_LIMIT", 5):
+            for index in range(9):
+                relay.decline(self.conn, requester=f"peer-{index}",
+                              remote_id=f"vid{index:09d}", size=1,
+                              reason="отказ")
+        rows = [row for row in relay.journal(self.conn, limit=100)
+                if row["decision"] != "accepted"]
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[0]["requester"], "peer-8",
                          "новые отказы остаются, старые уходят")
 
     def test_decline_prunes_old_rows(self):
@@ -240,6 +270,20 @@ class TestNonces(RelayCase):
         self.assertFalse(relay.nonce_ok("zz" * 16), "только hex")
         self.assertFalse(relay.nonce_ok("ab"), "слишком короткий")
 
+    def test_nonce_table_is_capped(self):
+        """Подпись бесплатна: таблица nonce не растёт без предела."""
+        base = time.time()
+        with mock.patch.object(relay, "NONCE_LIMIT", 5):
+            for index in range(9):
+                self.assertTrue(relay.remember_nonce(
+                    self.conn, f"{index:032x}", now=base + index))
+            relay.prune_nonces(self.conn, now=base + 10)
+        rows = self.conn.execute(
+            "SELECT nonce FROM relay_nonces ORDER BY ts, rowid").fetchall()
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[-1]["nonce"], f"{8:032x}",
+                         "самые старые nonce уходят, свежие остаются")
+
     def test_prune_forgets_old(self):
         """Nonce старше окна забывается: ts-проверка уже режет такой запрос."""
         base = time.time()
@@ -257,6 +301,11 @@ class TestFacade(RelayCase):
         answer = self.api.relay_journal({"limit": 5})
         self.assertEqual(len(answer["rows"]), 1)
         self.assertEqual(answer["rows"][0]["decision"], "accepted")
+
+    def test_relay_journal_scope_is_mesh(self):
+        """Журнал relay - часть mesh-права, а не общего чтения."""
+        from app.http import scopes
+        self.assertEqual(scopes.scope_for("relay_journal"), "mesh")
 
     def test_relay_cancel_target(self):
         """«Отклонить» из фасада снимает relay-строку и пишет declined."""

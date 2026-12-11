@@ -241,9 +241,9 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
         files_used = max(used["files_today"], used["source_files_today"])
         bytes_used = max(used["bytes_today"], used["source_bytes_today"])
         month_used = max(used["bytes_month"], used["source_bytes_month"])
-        by_source = (used["source_files_today"] > used["files_today"]
-                     or used["source_bytes_today"] > used["bytes_today"])
-        where = " (адрес источника)" if by_source else ""
+
+        def where(source_used: int, key_used: int) -> str:
+            return " (адрес источника)" if source_used > key_used else ""
 
         on, why = enabled(config)
         if not requester:
@@ -256,18 +256,22 @@ def admit(conn, *, requester: str, remote_id: str, size: int,
             result["reason"] = "файла нет в своей библиотеке"
             decision = "declined"
         elif limit_files <= 0 or files_used >= limit_files:
-            result["reason"] = (f"квота исчерпана: файлов за сутки "
-                                f"{files_used}/{limit_files}{where}")
+            result["reason"] = (
+                f"квота исчерпана: файлов за сутки {files_used}/"
+                f"{limit_files}"
+                + where(used["source_files_today"], used["files_today"]))
             decision = "quota"
         elif bytes_used + size > limit_mb * MIB:
-            result["reason"] = (f"квота исчерпана: объём за сутки "
-                                f"{bytes_used / MIB:.1f}"
-                                f"/{limit_mb} МиБ{where}")
+            result["reason"] = (
+                f"квота исчерпана: объём за сутки {bytes_used / MIB:.1f}"
+                f"/{limit_mb} МиБ"
+                + where(used["source_bytes_today"], used["bytes_today"]))
             decision = "quota"
         elif limit_month and month_used + size > limit_month * MIB:
-            result["reason"] = (f"квота исчерпана: месяц "
-                                f"{month_used / MIB:.1f}"
-                                f"/{limit_month} МиБ{where}")
+            result["reason"] = (
+                f"квота исчерпана: месяц {month_used / MIB:.1f}"
+                f"/{limit_month} МиБ"
+                + where(used["source_bytes_month"], used["bytes_month"]))
             decision = "quota"
         else:
             result["allowed"] = True

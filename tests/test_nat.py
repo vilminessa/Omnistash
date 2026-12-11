@@ -14,9 +14,11 @@
 """
 
 import re
+import socket
 import threading
 import time
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
@@ -43,6 +45,11 @@ DESCRIPTION_REL = DESCRIPTION_ABS.replace("<controlURL>/ctl</controlURL>",
 NOT_A_GATEWAY = """<?xml version="1.0"?>
 <root><device><deviceType>urn:schemas-upnp-org:device:Basic:1</deviceType>
 </device></root>"""
+
+# controlURL уводит на ЧУЖОЙ origin - такой сервис принимать нельзя.
+DESCRIPTION_EVIL = DESCRIPTION_ABS.replace(
+    "<controlURL>/ctl</controlURL>",
+    "<controlURL>http://evil.invalid:9/ctl</controlURL>")
 
 
 class FakeRouter(BaseHTTPRequestHandler):
@@ -73,6 +80,13 @@ class FakeRouter(BaseHTTPRequestHandler):
             self._send_xml(DESCRIPTION_REL)
         elif self.path == "/other.xml":
             self._send_xml(NOT_A_GATEWAY)
+        elif self.path == "/evil.xml":
+            self._send_xml(DESCRIPTION_EVIL)
+        elif self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/rootDesc.xml")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
         else:
             self._send_xml("<error/>", status=404)
 
@@ -138,6 +152,38 @@ class TestSsdpHelpers(unittest.TestCase):
                          "http://192.168.1.1:5000/d.xml")
         self.assertIsNone(nat._location_of("HTTP/1.1 200 OK\r\n\r\n"))
 
+    def test_location_must_be_http_and_from_responder(self):
+        """LOCATION - чужие слова: file:// и чужой хост отбрасываются."""
+        replies = [
+            ("HTTP/1.1 200 OK\r\nLOCATION: file:///etc/passwd\r\n\r\n",
+             ("192.168.1.1", 1900)),
+            ("HTTP/1.1 200 OK\r\nLOCATION: http://10.0.0.66:5000/x.xml\r\n\r\n",
+             ("192.168.1.1", 1900)),
+            ("HTTP/1.1 200 OK\r\nLOCATION: http://192.168.1.1:5000/d.xml\r\n\r\n",
+             ("192.168.1.1", 1900)),
+        ]
+
+        class FakeSock:
+            def settimeout(self, value):
+                pass
+
+            def sendto(self, data, addr):
+                pass
+
+            def recvfrom(self, size):
+                if replies:
+                    text, addr = replies.pop(0)
+                    return text.encode("utf-8"), addr
+                raise socket.timeout
+
+            def close(self):
+                pass
+
+        with mock.patch.object(nat.socket, "socket", return_value=FakeSock()):
+            found = nat._discover_locations(timeout=0.05)
+        self.assertEqual(found, ["http://192.168.1.1:5000/d.xml"],
+                         "чужой хост и file:// не должны дойти до urlopen")
+
     def test_igd_reply_detection(self):
         self.assertTrue(nat._is_igd_reply(
             "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1"))
@@ -160,6 +206,10 @@ class TestDescriptionParsing(RouterCase):
         self.assertIsNotNone(igd)
         self.assertEqual(igd.control_url, f"{self.base}/desc/ctl",
                          "относительный путь - рядом с description.xml")
+
+    def test_foreign_control_url_rejected(self):
+        """controlURL с чужого origin - не IGD (SOAP ушёл бы туда)."""
+        self.assertIsNone(nat.IGD.from_description(f"{self.base}/evil.xml"))
 
     def test_foreign_device_is_not_a_gateway(self):
         self.assertIsNone(nat.IGD.from_description(f"{self.base}/other.xml"))
@@ -199,6 +249,21 @@ class TestSoapCalls(RouterCase):
         self.assertFalse(igd.add_port(38574, "TCP"),
                          "отказ роутера - это False, а не падение")
         self.assertIsNone(igd.get_external_ip())
+
+
+class TestHttpGuards(RouterCase):
+    def test_non_http_scheme_refused(self):
+        for url in ("file:///etc/passwd", "ftp://127.0.0.1/x", "gopher://x/"):
+            with self.assertRaises(ValueError, msg=url):
+                nat._http(url)
+
+    def test_redirect_refused(self):
+        """Проверенный адрес не должен уводиться 302-редиректом."""
+        with self.assertRaises(urllib.error.HTTPError):
+            nat._http(f"{self.base}/redirect")
+
+    def test_plain_description_still_reads(self):
+        self.assertIn(b"WANIPConnection", nat._http(f"{self.base}/rootDesc.xml"))
 
 
 class TestPortMapper(RouterCase):

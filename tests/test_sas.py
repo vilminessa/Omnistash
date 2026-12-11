@@ -110,6 +110,15 @@ class TestEcdhWrappers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sas.shared_secret(priv, bad)
 
+    def test_low_order_points_refused_with_reason(self):
+        """Точки малого порядка дают предсказуемый/нулевой секрет - отказ."""
+        priv, _pub = sas.own_ephemeral()
+        for point in sas.LOW_ORDER_POINTS:
+            with self.assertRaises(sas.SasError) as caught:
+                sas.shared_secret(priv, point.hex())
+            self.assertIn("малого порядка", str(caught.exception))
+        self.assertEqual(len(sas.LOW_ORDER_POINTS), 7)
+
 
 class TestLiveExchange(unittest.TestCase):
     """Живой TLS-сервер участника: рендер клиента == рендер сервера."""
@@ -184,6 +193,18 @@ class TestLiveExchange(unittest.TestCase):
             self.assertEqual(svg, sas.svg_icon(index),
                              "иконка клиента обязана совпадать с индексом, "
                              "который журналировал сервер")
+
+    def test_low_order_ephemeral_refused_by_server(self):
+        """Сервер не считает SAS с нулевым ephemeral - честный 400."""
+        addr = f"127.0.0.1:{self.server.port}"
+        conn, response = self.client._request(
+            addr, f"/sas/?eph={'00' * 32}&id={ID_A}&method=words")
+        try:
+            body = response.read().decode("utf-8")
+            self.assertEqual(response.status, 400, body)
+            self.assertIn("малого порядка", body)
+        finally:
+            conn.close()
 
     def test_unknown_method_refused(self):
         with self.assertRaises(RuntimeError):

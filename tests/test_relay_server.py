@@ -284,6 +284,15 @@ class TestRefused(RelayServerCase):
         self.assertEqual(status, 400)
         self.assertIn("remote_id", answer["reason"])
 
+    def test_infinite_size_is_400_not_500(self):
+        """JSON 1e400 -> float('inf'): int() бросает OverflowError - 400."""
+        body = self.signed()
+        body["size"] = float("inf")
+        raw = json.dumps(body).replace("Infinity", "1e400").encode("utf-8")
+        status, answer = self.raw_post("/request", raw)
+        self.assertEqual(status, 400, answer)
+        self.assertFalse(answer["ok"])
+
     def test_bad_json_refused(self):
         status, answer = self.raw_post("/request", b"not json")
         self.assertEqual(status, 400)
@@ -310,6 +319,22 @@ class TestRefused(RelayServerCase):
 
 
 class TestQuota(RelayServerCase):
+    def test_new_key_from_same_address_hits_quota(self):
+        """Свежий ключ на каждый запрос не обходит квоту: считаем и адрес."""
+        self.seed_own()
+        self.config["relay_daily_files"] = 1
+        first = client.relay_request(self.addr, REMOTE_ID, MIB)
+        self.assertTrue(first["ok"], first)
+        # Новый Ed25519-ключ - новый "запросчик", но адрес тот же.
+        other = Ed25519PrivateKey.generate()
+        status, answer = self.raw_post("/request", self.signed(key=other))
+        self.assertEqual(status, 200)
+        self.assertFalse(answer["ok"])
+        self.assertIn("квота", answer["reason"])
+        rows = self.journal()
+        self.assertEqual(rows[0]["source"], "127.0.0.1",
+                         "адрес источника обязан храниться в журнале")
+
     def test_second_request_hits_file_quota(self):
         """Квота: вторая выдача - отказ quota, причина названа."""
         self.seed_own("vid000000001")

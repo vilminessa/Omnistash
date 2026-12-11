@@ -505,6 +505,49 @@ class TestClient(MeshNetCase):
                          "манифест о vid000000002 не должен пройти как ответ "
                          "на запрос vid000000001")
 
+    def test_pick_digest_counts_keys_not_addresses(self):
+        """Один узел с трёх адресов - один голос; ничья не зависит от
+        порядка ответов."""
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+            Ed25519PrivateKey
+        key_a, key_b = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        a = signed_manifest(key_a, "vid000000001", "sha256:" + "aa" * 32)
+        b = signed_manifest(key_b, "vid000000001", "sha256:" + "bb" * 32)
+        pairs = [("addr1", a), ("addr2", a), ("addr3", b)]
+        first = client.pick_digest(pairs)
+        self.assertEqual(first, client.pick_digest(list(reversed(pairs))),
+                         "порядок адресов не должен решать ничью")
+        self.assertEqual(first, "sha256:" + "aa" * 32,
+                         "ничья - детерминированно меньший хеш")
+        # Два РАЗНЫХ ключа за bb перевешивают один голос aa.
+        extra = signed_manifest(Ed25519PrivateKey.generate(),
+                                "vid000000001", "sha256:" + "bb" * 32)
+        self.assertEqual(client.pick_digest([("a", a), ("b", b), ("c", extra)]),
+                         "sha256:" + "bb" * 32)
+
+    def test_manifest_for_other_file_rejected(self):
+        """Чужой подписанный манифест под нашим id не принимается."""
+        foreign = manifest.build("vid000000002", "sha256:" + "aa" * 32, 5)
+
+        class FakeConn:
+            mesh_identity = foreign["pubkey"]
+
+            def close(self):
+                pass
+
+        class FakeResponse:
+            status = 200
+
+            def read(self, size=-1):
+                return json.dumps(foreign).encode("utf-8")
+
+        with mock.patch.object(client, "_request",
+                               return_value=(FakeConn(), FakeResponse())):
+            pairs = client.collect_manifests("vid000000001", ["127.0.0.1:1"])
+        self.assertEqual(pairs, [],
+                         "манифест о vid000000002 не должен пройти как ответ "
+                         "на запрос vid000000001")
+
     def test_fetch_resumes_from_part(self):
         holder = self.seed_holder()
         part = self.root / "resume.part"
