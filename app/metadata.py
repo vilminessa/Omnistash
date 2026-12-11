@@ -450,6 +450,36 @@ def slim_info(info: dict) -> str:
         return ""
 
 
+def _avatar_url(info: dict) -> str | None:
+    """URL аватара автора из info-dict: явные поля или лучший thumbnail."""
+    if not isinstance(info, dict):
+        return None
+    for key in ("channel_thumbnail", "uploader_avatar", "avatar"):
+        value = info.get(key)
+        if isinstance(value, str) and value.startswith(("http://", "https://")):
+            return value
+    best = None
+    for item in info.get("thumbnails") or []:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            continue
+        width = item.get("width") or 0
+        if best is None or width > best[0]:
+            best = (width, url)
+    return best[1] if best else None
+
+
+def _with_avatar(ref, info: dict):
+    """Добавить avatar_url к ссылке канала: repo сохранит URL в raw_json."""
+    if isinstance(ref, dict):
+        url = _avatar_url(info)
+        if url:
+            return {**ref, "avatar_url": url}
+    return ref
+
+
 def channel_ref(info: dict, platform: str = PLATFORM) -> dict | None:
     """Автор из info-dict: предпочитаем канонический UC-id, иначе заголовок.
 
@@ -567,7 +597,7 @@ def normalize_video(info: dict, platform: str = PLATFORM, origin: str = "yt-dlp"
         "thumb_url": thumb,
         "raw_json": slim_info(info),
         "origin": origin,
-        "channel": channel_ref(info, platform),
+        "channel": _with_avatar(channel_ref(info, platform), info),
         "platform_tags": _platform_tags(info),
         # Тип дорожки (E0): 'audio' по честным признакам info (см. _audio_hint),
         # None - «не известно» (площадка про тип молчит, coalesce не трогает).
@@ -676,7 +706,7 @@ def normalize_playlist(info: dict, kind: str = "remote", platform: str = PLATFOR
         "url": to_text(info.get("webpage_url")) or to_text(info.get("url")),
         "item_count": to_int(info.get("playlist_count") or info.get("n_entries")),
         "raw_json": slim_info(info),
-        "channel": channel_ref(info, platform),
+        "channel": _with_avatar(channel_ref(info, platform), info),
     }
 
 
@@ -725,7 +755,7 @@ def flat_entry(entry, position: int, platform: str = PLATFORM) -> dict:
         "webpage_url": (to_text(entry.get("webpage_url"))
                         or to_text(entry.get("url"))
                         or video_url(platform, remote_id)),
-        "channel": channel_ref(entry, platform),
+        "channel": _with_avatar(channel_ref(entry, platform), entry),
         # Теги площадки (PH2): строки площадки; None = в источнике их не
         # было (не трогаем связи), [] = площадка явно вернула пусто.
         "platform_tags": _platform_tags(entry),

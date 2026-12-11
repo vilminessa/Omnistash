@@ -18,6 +18,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+from . import avatars
 from . import platforms as platforms_mod
 from . import storages as storages_mod
 from .db import MEDIA_KINDS, STATUSES, SYNC_MODES
@@ -78,9 +79,10 @@ def upsert_channel(conn: sqlite3.Connection, ref: dict | None) -> int | None:
         return None
     now = now_iso()
     row = conn.execute(
-        "SELECT id, title FROM channels WHERE platform=? AND remote_id=?",
+        "SELECT id, title, avatar_path FROM channels WHERE platform=? AND remote_id=?",
         (platform, remote_id),
     ).fetchone()
+    avatar = ref.get("avatar_url")
     if row:
         # Название площадка может сменить (ребрендинг канала) - обновляем,
         # но не затираем существующее пустым.
@@ -88,13 +90,19 @@ def upsert_channel(conn: sqlite3.Connection, ref: dict | None) -> int | None:
         if title and title != row["title"]:
             conn.execute("UPDATE channels SET title=?, updated_at=? WHERE id=?",
                          (title, now, row["id"]))
+        # URL аватара - в raw_json: файл скачает только запрос окна
+        # (avatars.fetch), не этот цикл по строкам индекса.
+        if avatar and not row["avatar_path"]:
+            conn.execute("UPDATE channels SET raw_json=? WHERE id=?",
+                         (avatars.raw_with_avatar(avatar), row["id"]))
         return row["id"]
     cur = conn.execute(
         """INSERT INTO channels (platform, remote_id, title, handle, url,
                                  raw_json, created_at, updated_at)
            VALUES (?,?,?,?,?,?,?,?)""",
         (platform, remote_id, ref.get("title") or "", ref.get("handle"),
-         ref.get("url"), ref.get("raw_json"), now, now),
+         ref.get("url"), ref.get("raw_json") or avatars.raw_with_avatar(avatar),
+         now, now),
     )
     return int(cur.lastrowid)
 
@@ -1190,15 +1198,22 @@ def tree(conn: sqlite3.Connection, *, pool: dict | None = None) -> dict:
     """
     if pool is None:
         pool = stats(conn)
-    channels = [dict(row) for row in conn.execute(
-        """SELECT c.id, c.title, c.remote_id,
-                  COUNT(v.id) total,
-                  SUM(CASE WHEN v.status='downloaded' THEN 1 ELSE 0 END) downloaded
-             FROM channels c
-             JOIN videos v ON v.channel_id = c.id
-            GROUP BY c.id
-            ORDER BY total DESC, c.title COLLATE NOCASE
-            LIMIT 500""")]
+    channels = []
+    for row in conn.execute(
+            """SELECT c.id, c.title, c.remote_id, c.avatar_path, c.raw_json,
+                      COUNT(v.id) total,
+                      SUM(CASE WHEN v.status='downloaded' THEN 1 ELSE 0 END) downloaded
+                 FROM channels c
+                 JOIN videos v ON v.channel_id = c.id
+                GROUP BY c.id
+                ORDER BY total DESC, c.title COLLATE NOCASE
+                LIMIT 500"""):
+        channel = dict(row)
+        # has_avatar - булево для окна (JSON true, а не 1): либо файл уже
+        # в профиле, либо есть URL и его скачает первый запрос аватара.
+        channel["has_avatar"] = bool(channel.pop("avatar_path", None)) or bool(
+            avatars.url_from_raw(channel.pop("raw_json", None)))
+        channels.append(channel)
     playlists = [dict(row) for row in conn.execute(
         """SELECT p.id, p.title, p.kind, p.sync_mode, p.last_synced_at,
                   p.item_count, p.remote_id,

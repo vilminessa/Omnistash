@@ -33,7 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import __version__, indexer, migrate as migrate_mod, repo, settings
+from . import __version__, avatars, indexer, migrate as migrate_mod, repo, settings
 from . import downloader as downloader_mod
 from . import ffmpeg_installer as ffmpeg_mod
 from . import google_auth
@@ -1155,6 +1155,44 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         if data is None:
             return {"ok": False,
                     "reason": "не прочиталась или слишком большая"}
+        return {"ok": True, "data": data}
+
+    def get_channel_avatar(self, request=None) -> dict:
+        """Аватар канала как data-URI (для дерева библиотеки).
+
+        Файл в профиле уже есть - читаем. Нет, но в raw_json канала
+        сохранён URL - скачиваем один раз в рабочем потоке сервера и
+        запоминаем в channels.avatar_path. Отказ сети назван, а не пустой.
+        """
+        try:
+            channel_id = int((request or {}).get("channel_id") or 0)
+        except (TypeError, ValueError):
+            return {"ok": False, "reason": "нет канала"}
+        row = self.db.conn.execute(
+            "SELECT avatar_path, raw_json FROM channels WHERE id=?",
+            (channel_id,)).fetchone()
+        if not row:
+            return {"ok": False, "reason": "канал не найден"}
+        name = row["avatar_path"]
+        if not name:
+            url = avatars.url_from_raw(row["raw_json"])
+            body = avatars.fetch(url) if url else None
+            if body:
+                name = f"channel_{channel_id}{avatars.extension(body)}"
+                try:
+                    (avatars.avatars_dir() / name).write_bytes(body)
+                except OSError:
+                    name = None
+                if name:
+                    self.db.conn.execute(
+                        "UPDATE channels SET avatar_path=? WHERE id=?",
+                        (name, channel_id))
+        if not name:
+            return {"ok": False, "reason": "аватар не скачан"}
+        data = _thumb_data_uri(str(avatars.avatars_dir() / name))
+        if data is None:
+            return {"ok": False,
+                    "reason": "аватар не прочитался или слишком большой"}
         return {"ok": True, "data": data}
 
     def get_thumbs(self, request=None) -> dict:
