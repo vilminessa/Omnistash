@@ -130,7 +130,7 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 |---|---|---|
 | Flutter SDK (framework, engine, Dart) | не проверено (Flutter SDK в этом worktree не установлен) | окно и движок; версия закреплена в `tools/flutter_pin.json` (3.47.9) |
 | Пакеты Dart из `ui_flutter/pubspec.lock` | BSD-3-Clause (большинство), Apache-2.0 (`clock`, `fake_async`, `material_color_utilities`), MIT (`cupertino_icons`) | зависимости окна из pub.dev; тексты сверены по pub cache |
-| Choreia (`../../Choreia`) | MIT | локальный пакет плеера; исходник - <https://github.com/vilminessa/Choreia> (версия и коммит в `ui_flutter/choreia_pin.json`), текст - `licenses/choreia/LICENSE` |
+| Choreia (`vendor/choreia`) | MIT | вендоренная копия плеера (коммит-источник и патчи - `vendor/choreia/VENDOR.md`); текст - `licenses/choreia/LICENSE` |
 
 Тексты лицензий Dart-пакетов Flutter собирает в `NOTICES` внутри бандла окна.
 `libmpv-2.dll` (LGPL-2.1+, его приносит Choreia) поставляется вместе с окном:

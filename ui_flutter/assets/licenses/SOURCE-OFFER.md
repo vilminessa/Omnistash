@@ -25,9 +25,8 @@ Components whose source lives outside this repository:
 - **Flutter SDK / engine / Dart** (BSD-3-Clause and other permissive
   licenses): <https://github.com/flutter/flutter>, version pinned in
   `tools/flutter_pin.json`.
-- **Choreia** (MIT): <https://github.com/vilminessa/Choreia>, version and
-  commit pinned in `ui_flutter/choreia_pin.json` (local development uses a
-  sibling working tree; a release is built from the pinned commit).
+- **Choreia** (MIT): vendored in `vendor/choreia`; the upstream commit and
+  the patches are named in `vendor/choreia/VENDOR.md`.
 - **libmpv** (LGPL-2.1-or-later), built from mpv commit
   `afd386480c27e8556e9fdef503a9ca82ab754d4f` and FFmpeg 8.1 with
   `-Dgpl=false`: build recipe `tool/build_mpv.md` in the Choreia repository,

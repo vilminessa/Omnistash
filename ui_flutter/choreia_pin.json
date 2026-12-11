@@ -1,10 +1,9 @@
 {
   "package": "choreia",
   "version": "0.1.0-dev",
-  "path": "../../Choreia",
+  "path": "vendor/choreia",
   "path_relative_to": "ui_flutter",
   "source": "https://github.com/vilminessa/Choreia",
-  "commit": "fa27fd45998710e5733915e29f21bb579e7b8b36",
-  "commit_note": "HEAD публичного репозитория на момент сверки 11.12.2026. Локальная разработка идёт в соседнем рабочем дереве Choreia (там есть незакоммиченный WIP), поэтому для GPL-релиза его состояние обязано быть закоммичено, а этот пин - обновлён.",
-  "note": "Локальный пакет плеера (не pub.dev): путь от ui_flutter до соседнего репозитория B:\\projs\\Choreia. Сверяется с pubspec.yaml и pubspec.lock. Нативная часть (libmpv-2.dll) в этот пин не входит - без неё экран плеера честно отказывает."
+  "commit": "d3853aa",
+  "note": "Вендоренная копия Choreia в репозитории; происхождение, коммит-источник, патчи и порядок синхронизации - vendor/choreia/VENDOR.md. Сверяется с ui_flutter/pubspec.yaml и pubspec.lock. Нативная часть (libmpv-2.dll) в этот пин не входит - без неё экран плеера честно отказывает."
 }
