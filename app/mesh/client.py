@@ -25,6 +25,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+from . import auth
 from . import catalog as catalog_mod
 from . import channel as channel_mod
 from . import crypt as crypt_mod
@@ -111,6 +112,18 @@ def _request(addr: str, path: str, *, timeout: float = CONNECT_TIMEOUT,
         raise
 
 
+def _checked_id(remote_id: str) -> str:
+    """remote_id перед подстановкой в URL: только безопасный сегмент.
+
+    Значение приходит из своей базы, зеркала каталога или манифеста -
+    доверять ему как куску пути нельзя ('?', '#', '/', '..').
+    """
+    text = str(remote_id or "")
+    if not catalog_mod.remote_id_ok(text):
+        raise ValueError(f"небезопасный remote_id: {text[:40]!r}")
+    return text
+
+
 def collect_manifests(remote_id: str, addrs: list[str],
                       expects: dict | None = None) -> list[tuple]:
     """Манифесты всех адресатов: [(addr, manifest)], сбой - молча мимо.
@@ -123,6 +136,7 @@ def collect_manifests(remote_id: str, addrs: list[str],
     expects: {addr: pubkey_hex} - ожидаемый ключ (DHT/пины/друзья).
     """
     expects = expects or {}
+    remote_id = _checked_id(remote_id)
 
     def one(addr: str):
         conn, response = _request(addr, f"/manifest/{remote_id}",
@@ -166,24 +180,44 @@ def pick_digest(pairs: list[tuple], banned=frozenset()) -> str | None:
     return counts.most_common(1)[0][0] if counts else None
 
 
-def collect_catalogs(addrs: list[str],
-                     expects: dict | None = None) -> list[tuple]:
-    """Каталоги адресатов (B3): [(addr, pubkey, чистые записи)].
+def _http_reason(status: int, raw: bytes) -> str:
+    """«участник ответил N: причина» из JSON-тела отказа (или текста)."""
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+        detail = str(payload.get("error") or "") if isinstance(
+            payload, dict) else ""
+    except (UnicodeDecodeError, ValueError):
+        detail = raw.decode("utf-8", "replace")
+    detail = " ".join(detail.split())[:160]
+    return (f"участник ответил {status}" + (f": {detail}" if detail else ""))
+
+
+def collect_catalogs(addrs: list[str], expects: dict | None = None,
+                     errors: dict | None = None) -> list[tuple]:
+    """Каталоги адресатов (B3): [(addr, pubkey, записи, generated_at)].
+
+    Запрос /catalog подписан ключом устройства (auth.signed_headers):
+    сервер отдаёт снимок только доверенному устройству, поэтому адресат
+    обязан знать наш ключ в своём truststore.
 
     Сбой одного адресата не валит остальных (как в манифестах). Ключ
     канала обязан совпасть с ключом подписи каталога: чужой каталог,
     подсунутый по нашему каналу, отбрасывается.
+
+    errors (если дан) - словарь addr -> причина отказа: вызывающий
+    показывает 401/403 ПО АДРЕСУ, а не «никто не ответил».
     """
     expects = expects or {}
 
     def one(addr: str):
         conn, response = _request(addr, "/catalog",
                                   timeout=CONNECT_TIMEOUT,
-                                  expect=expects.get(addr))
+                                  expect=expects.get(addr),
+                                  headers=auth.signed_headers("/catalog"))
         try:
             if response.status != 200:
-                response.read()
-                raise RuntimeError(f"участник ответил {response.status}")
+                raise RuntimeError(_http_reason(response.status,
+                                                response.read(4096)))
             raw = response.read(MAX_CATALOG_BYTES)
         finally:
             conn.close()
@@ -197,16 +231,20 @@ def collect_catalogs(addrs: list[str],
         entries, error = catalog_mod.verify(snapshot)
         if error:
             raise RuntimeError(f"каталог не прошёл проверку: {error}")
-        return addr, channel_key, entries or []
+        return (addr, channel_key, entries or [],
+                str((snapshot or {}).get("generated_at") or ""))
 
     out: list[tuple] = []
     if not addrs:
         return out
     with ThreadPoolExecutor(max_workers=min(8, len(addrs))) as pool:
-        for future in [pool.submit(one, addr) for addr in addrs]:
+        pending = {pool.submit(one, addr): addr for addr in addrs}
+        for future, addr in pending.items():
             try:
                 out.append(future.result())
-            except Exception:  # noqa: BLE001 - участник недоступен/соврал
+            except Exception as exc:  # noqa: BLE001 - участник недоступен/соврал
+                if errors is not None:
+                    errors[addr] = str(exc)
                 continue
     return out
 
@@ -359,6 +397,7 @@ def fetch(remote_id: str, addr: str, part_path, *, progress=None,
     приёма: размер проверяем ДО записи part, темп держим на чтении.
     """
     import os
+    remote_id = _checked_id(remote_id)
     existing = 0
     path = f"/file/{remote_id}"
     if encrypt_to:

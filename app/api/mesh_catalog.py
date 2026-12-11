@@ -71,15 +71,17 @@ class MeshCatalogMixin:
                              "mesh_peers в настройках Mesh или проверьте "
                              "адрес устройства"}
         expects = {addr: key for addr, key in pairs if key}
+        errors: dict[str, str] = {}
         try:
             found = mesh_client.collect_catalogs([a for a, _k in pairs],
-                                                 expects=expects or None)
+                                                 expects=expects or None,
+                                                 errors=errors)
         except Exception as exc:  # noqa: BLE001 - сбой не должен ронять окно
             return {"error": f"Каталоги не получены: {exc}"}
         summary = []
-        for addr, pubkey, entries in found:
+        for addr, pubkey, entries, generated_at in found:
             stats = repo.catalog_apply(self.db.conn, pubkey, entries,
-                                       addr=addr)
+                                       addr=addr, generated_at=generated_at)
             # Автор каталога - устройство: запомнить адрес не помешает
             # (решения человека не переписываются - см. truststore_add).
             repo.truststore_add(self.db.conn, pubkey, addr=addr)
@@ -92,12 +94,22 @@ class MeshCatalogMixin:
                             **stats})
             self._log(f"Mesh: каталог {addr} ({len(entries)} строк): "
                       f"+{stats['added']} ~{stats['updated']} "
-                      f"-{stats['removed']}")
+                      f"-{stats['removed']}"
+                      + (" [старый снимок - пропущен]"
+                         if stats.get("stale") else ""))
         if not summary:
+            if errors:
+                detail = "; ".join(f"{addr}: {reason}"
+                                   for addr, reason in errors.items())
+                return {"error": f"Каталоги не получены: {detail}"}
             return {"error": "Ни один участник не ответил каталогом "
                              "(адреса недоступны или старая версия) - "
                              "см. журнал"}
-        return {"ok": True, "fetched": summary}
+        result = {"ok": True, "fetched": summary}
+        if errors:
+            result["failed"] = [{"addr": addr, "reason": reason}
+                                for addr, reason in errors.items()]
+        return result
 
     def catalog_list(self, request=None) -> dict:
         """Зеркало для диалога: строки с автором и признаком «есть у меня»."""

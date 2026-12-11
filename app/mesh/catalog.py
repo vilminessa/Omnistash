@@ -27,6 +27,32 @@ from . import identity
 ENTRY_KEYS = ("remote_id", "title", "duration_s", "synced_at",
               "updated_at", "sha256")
 MAX_ENTRIES = 5000            # больше - уже не каталог, а выгрузка базы
+REMOTE_ID_MAX = 128          # как relay.MAX_REMOTE_ID - один порядок длины
+# remote_id приходит от участника и попадает в URL /file/<id> и в имена
+# .part-файлов: только буквы/цифры/._- и никогда '..' или разделитель пути.
+_REMOTE_ID_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+
+
+def remote_id_ok(value) -> bool:
+    """Безопасен ли remote_id как сегмент URL и как часть имени файла.
+
+    Граница доверия: значение пришло от участника (каталог/манифест/
+    строка БД). '..', '/', '\\', пробелы и управляющие символы не
+    проходят - иначе '../../x' увёл бы .part за пределы каталога назначения.
+    """
+    text = str(value or "")
+    return (0 < len(text) <= REMOTE_ID_MAX and ".." not in text
+            and all(ch in _REMOTE_ID_CHARS for ch in text))
+
+
+def _generated_at(snapshot: dict) -> float | None:
+    """Метка снимка числом; None - её нет/она битая."""
+    try:
+        value = float(snapshot.get("generated_at"))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 def _canonical(snapshot: dict) -> bytes:
@@ -42,8 +68,11 @@ def build(entries: list[dict], now: int | None = None) -> dict:
     """Снапшот собственного каталога, подписанный нашим ключом."""
     clean = []
     for item in (entries or [])[:MAX_ENTRIES]:
+        remote_id = str(item.get("remote_id") or "")
+        if not remote_id_ok(remote_id):
+            continue                    # небезопасное имя не раздаём
         clean.append({
-            "remote_id": str(item.get("remote_id") or ""),
+            "remote_id": remote_id,
             "title": str(item.get("title") or ""),
             "duration_s": (int(item["duration_s"])
                            if isinstance(item.get("duration_s"), int)
@@ -82,6 +111,10 @@ def verify(snapshot) -> tuple[list[dict] | None, str | None]:
         return None, "недопустимая длина ключа"
     if not identity.verify(pub, _canonical(snapshot), sig):
         return None, "подпись каталога не сходится"
+    if _generated_at(snapshot) is None:
+        # Метка нужна свежести зеркала: без неё старый снимок не отличить
+        # от нового, и он молча откатил бы строки назад.
+        return None, "нет/битая метка снимка (generated_at)"
 
     clean: list[dict] = []
     seen: set[str] = set()
@@ -91,6 +124,8 @@ def verify(snapshot) -> tuple[list[dict] | None, str | None]:
         remote_id = str(item.get("remote_id") or "")
         if not remote_id or remote_id in seen:
             return None, "пустой или повторяющийся remote_id"
+        if not remote_id_ok(remote_id):
+            return None, f"небезопасный remote_id: {remote_id[:40]!r}"
         seen.add(remote_id)
         clean.append({
             "remote_id": remote_id,

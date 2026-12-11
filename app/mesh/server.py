@@ -5,6 +5,15 @@ sha256 (files.hash) - ничем непроверенным не делимся.
 подписывается нашим ключом на лету (manifest.build), поэтому дата синка
 и хеш всегда свежие относительно базы.
 
+Модель доверия GET-маршрутов (подробно - auth.py и docs/mesh-platform.md):
+  * /manifest/<id> и /file/<id> - обмен по id: запросчик НЕ
+    аутентифицируется, сервер доказывает личность TLS-аттестацией, а
+    принимающая сторона проверяет подпись манифеста (ключ = ключ
+    канала), sha256, свою строку, стоп-лист, отзыв и strict;
+  * /catalog - снимок индекса: только устройству из truststore с
+    подписанным запросом (auth.check_request; без подписи - 401,
+    незнакомому/отозванному - 403, в strict - только verified).
+
 POST /request - канал «друг просит файл у меня как у ретранслятора»:
 подписанный запрос проверяется здесь (ключ, окно 5 минут, лимит тела),
 а решение выдаёт relay.accept (AUP, своя библиотека, квоты, журнал).
@@ -25,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from urllib.parse import parse_qs
 
+from . import auth
 from . import catalog as catalog_mod
 from . import channel as channel_mod
 from . import crypt as crypt_mod
@@ -63,8 +73,11 @@ class _Server(ThreadingHTTPServer):
     log = staticmethod(lambda message: None)
     max_connections = MAX_CONNECTIONS
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, rate_bps: int = 0, **kwargs) -> None:
         self._slots = threading.BoundedSemaphore(self.max_connections)
+        # Один лимит отдачи на сервер, а не свой на каждое из 32
+        # соединений: иначе суммарная скорость была бы в N раз выше.
+        self.rate_limiter = pacing.SharedRateLimiter(rate_bps)
         super().__init__(*args, **kwargs)
 
     def server_bind(self) -> None:
@@ -138,9 +151,8 @@ class _Server(ThreadingHTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "OmnistashMesh/1"
-    database = None          # app.db.Database (свое соединение - в потоке)
+    database = None          # app.db.Database (своё соединение - в потоке)
     max_bytes = 0            # лимит размера файла (0 = без лимита)
-    rate_bps = 0             # лимит отдачи в байтах/с (0 = без лимита)
     settings = staticmethod(lambda: {})   # настройки для relay-политики
 
     def log_message(self, *args) -> None:   # noqa: D102 - в stderr не пишем
@@ -174,11 +186,36 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         return dict(row)
 
+    def _send_catalog_auth(self) -> None:
+        """GET /catalog: снимок индекса - только доверенному устройству.
+
+        Не обмен по id: запрос обязан быть подписан ключом устройства
+        (auth.check_request) и устройство - быть в truststore. Успех
+        обновляет контакты: truststore (last_addr не трогаем - порт
+        источника эфемерный, по нему не дозвониться) и peer_addrs
+        (источник catalog; известный рабочий адрес важнее наблюдённого).
+        """
+        from .. import repo
+
+        key, code, reason = auth.check_request(
+            self.database.conn, "/catalog", self.headers,
+            strict=bool(self.settings().get("mesh_strict")))
+        if code:
+            self._error(code, reason)
+            return
+        device = repo.truststore_add(self.database.conn, key)
+        known = str(device.get("last_addr") or "")
+        observed = f"{self.client_address[0]}:{self.client_address[1]}"
+        repo.peer_addr_add(self.database.conn, key, known or observed,
+                           "catalog")
+        self._send_catalog()
+
     def _send_catalog(self) -> None:
         """Снапшот «что у меня есть» (B3): подписывается на лету.
 
         Попадают только строки с проверенным файлом - каталог не должен
-        обещать того, чем участник не готов делиться.
+        обещать того, чем участник не готов делиться. Вызывается только
+        после auth.check_request (см. _send_catalog_auth).
         """
         conn = self.database.conn
         entries = [dict(row) for row in conn.execute(
@@ -244,7 +281,7 @@ class _Handler(BaseHTTPRequestHandler):
         path, _, query = raw_path.partition("?")
         try:
             if path == "/catalog":
-                self._send_catalog()
+                self._send_catalog_auth()
                 return
 
             if path == "/sas/":
@@ -482,8 +519,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(None)   # шифропоток идёт долго
             try:
                 # Темп действует и на шифропоток: обёртка пишет и
-                # учитывает байты, не меняя crypt-код.
-                limiter = pacing.RateLimiter(self.rate_bps)
+                # учитывает байты, не меняя crypt-код. Лимитер общий на
+                # сервер - параллельные отдачи делят одну полосу.
+                limiter = self.server.rate_limiter
 
                 def writer(data: bytes) -> None:
                     self.wfile.write(data)
@@ -536,7 +574,7 @@ class _Handler(BaseHTTPRequestHandler):
             # Отдача файла может идти минутами: таймаут чтения запроса
             # здесь больше не нужен (он был для заголовков/тела).
             self.connection.settimeout(None)
-            limiter = pacing.RateLimiter(self.rate_bps)
+            limiter = self.server.rate_limiter
             left = length
             while left > 0:
                 chunk = handle.read(min(CHUNK, left))
@@ -582,9 +620,9 @@ class PeerServer:
         handler = type("_BoundHandler", (_Handler,),
                        {"database": self._database,
                         "max_bytes": self._max_bytes,
-                        "rate_bps": self._rate_bps,
                         "settings": staticmethod(self._settings)})
-        httpd = _Server(("0.0.0.0", self._port), handler)
+        httpd = _Server(("0.0.0.0", self._port), handler,
+                        rate_bps=self._rate_bps)
         httpd.daemon_threads = True
         httpd.log = self._log
         # TLS обязателен: материал эфемерный (память), аттестация - в

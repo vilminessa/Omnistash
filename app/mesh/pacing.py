@@ -9,6 +9,7 @@ TCP-бэкпрессур, а не складываются. Расписание
 
 from __future__ import annotations
 
+import threading
 import time
 
 MBIT = 1_000_000              # бит в мегабите (десятичный, как каналы)
@@ -46,3 +47,26 @@ class RateLimiter:
         due = self._start + self._passed / self.rate
         if due > now:
             time.sleep(due - now)
+
+
+class SharedRateLimiter:
+    """Один лимит на весь сервер, а не свой на каждое соединение.
+
+    RateLimiter не потокобезопасен, а mesh-сервер отдаёт несколько файлов
+    параллельно (поток на соединение): без общего замка каждый поток
+    получал бы полный лимит, и суммарная скорость была бы в N раз выше
+    настройки. Замок держится и во время паузы - отдачи стоят в одной
+    честной очереди, суммарная скорость равна лимиту.
+    """
+
+    def __init__(self, rate_bps):
+        self._inner = RateLimiter(rate_bps)
+        self._lock = threading.Lock()
+
+    @property
+    def rate(self) -> float:
+        return self._inner.rate
+
+    def consume(self, nbytes: int) -> None:
+        with self._lock:
+            self._inner.consume(nbytes)
