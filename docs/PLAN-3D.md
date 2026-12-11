@@ -61,14 +61,15 @@
   на установленном тулчейне + smoke.
 - [ ] **Б12 (P0) W6:** `debug.bat`/README, судьба `ui_src` (fallback или
   удаление - только при закрытом паритете).
-- [ ] **Финал:** полный `run_tests.py`, `flutter analyze/test`, mirror,
+- [x] **Финал:** полный `run_tests.py`, `flutter analyze/test`, mirror,
   `git status`; итоговый отчёт и бэклог.
 
 Сверка 11.12 (по коду, коммитам и прогонам): `[x]` подтверждено; открыты Б1
-(хвост: trust-модель `/file` и `/catalog` — решение человека), Б7 (адаптеры
-pixiv/x/instagram не реализованы, документы пишутся), Б8 (ядро лиц и API есть;
-UI, упаковка и калибровка открыты), Б12 (`ui_src`/`debug.bat`/README) и Финал
-(mirror-страж красный, полный набор с одним падающим модулем).
+(хвост: trust-модель `/file` и `/catalog` — решение человека), Б7 (документы
+адаптеров сохранены в `docs/adapters/`, сами адаптеры pixiv/x/instagram не
+реализованы), Б8 (ядро лиц и API есть; UI, упаковка и калибровка открыты) и
+Б12 (`ui_src`/`debug.bat`/README). Финал зелёный на 11.12: mirror exit 0,
+полный Python-набор 2605 OK (13 skip), flutter test 386/386 у W6-агента.
 
 ## Журнал
 
@@ -101,4 +102,25 @@ UI, упаковка и калибровка открыты), Б12 (`ui_src`/`de
 - Пачка 13 остановлена «с тем что есть»: hentaichan.cc - реализация и 135 целевых тестов зелёные (полный набор догонялся в фоне); остатки W6 и лица Ф8 - в процессе, mirror-страж на момент снимка красный (во Flutter не хватает `detailMarksHtml`/`detailThumbHtml`/`raw_json`).
 - Инфраструктура дня: Flutter SDK 3.47.9 во временном каталоге (sha256 сверен с пином), C++ тулчейн (VS BuildTools 2026 + CMake 4.4.4 + Ninja), LGPL libmpv собран для Choreia (`MPV_ROOT = B:\projs\Choreia\.deps\libmpv-native`).
 - Проверки дня: Python-набор на пике 2556 тестов OK без падений; Flutter 379 тестов; mirror 336; Windows-окно с libmpv собралось и запустилось.
-- Не сделано/открыто: `docs/adapters/` не сохранены в репо; адаптеры x/instagram не реализованы; лица - UI, упаковка, калибровка; W6 - удаление `ui_src` после паритета; Stashroom W3d; живые прогоны Narrator/GPU/воспроизведения - за человеком.
+- Не сделано/открыто: адаптеры pixiv/x/instagram не реализованы (документы - в `docs/adapters/`); лица - UI, упаковка, калибровка; W6 - удаление `ui_src` после паритета; Stashroom W3d; живые прогоны Narrator/GPU/воспроизведения - за человеком.
+
+## Бэклог находок (11.12, сверка кода)
+
+Адаптеры (`docs/adapters/`):
+- [ ] `app/metadata.py::flat_entry`: фолбэк `webpage_url` всегда YouTube-адрес - неверная ссылка для VK/взрослой/составных id.
+- [ ] `app/metadata.py::classify_url`: чужой хост получает `platform="youtube"`; `add_start`/`data_api_meta` компенсируют, прямые вызовы `sources.classify` - нет.
+- [ ] `FetchError` docstring: не описан `unsupported`.
+- [ ] `app/data_api.py`: docstring говорит, что RSS в `app/sources.py`, а он в `app/catalog.py`.
+- [ ] `app/sources.py::classify`: мёртвая ветка `if info["kind"] == "channel": info["kind"] = "channel"`.
+- [ ] `hentaichan` реестр: `account: true`, но адаптер не читает куки аккаунта.
+- [ ] `KEMONO_MEDIA_PARALLEL = 5` объявлена, но нигде не enforced.
+- [ ] `_kemono_timeout` читает `socket_timeout`, которого нет в `app/settings_schema.py`.
+- [ ] `hitomi`: нет паузы 1 rps и Range в снапшоте каталога.
+- [ ] `kemono_post` сливает `videos`, но `kemono_files` их не читает.
+- [ ] Реестр: `mail.ru` без поддомена матчит любой `*.mail.ru`; `pawchive.st` есть, но API/медиа всегда на `pawchive.pw`.
+
+Юридическое:
+- [ ] `libmpv`/MSYS2: часть текстов есть только в Choreia-бандле; нужен полный source offer при поставке DLL.
+- [ ] AUP: юридическая проверка на GPLv3 §10; возрастной гейт и согласия оставить.
+- [ ] CLA/вкладная лицензия: решить до приёма чужих PR в GPL-трек.
+- [ ] `main` впереди `origin/main` (behind 1: `0260a24`), нужно сведение веток.
