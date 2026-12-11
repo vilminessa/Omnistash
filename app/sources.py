@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import html
+import http.cookiejar
 import json
 import re
 import struct
@@ -41,6 +42,10 @@ DEEP_CHUNK = 25    # записей на запрос в полном режим
                    # должен дышать чаще
 MAX_CHUNKS = 500   # защита от зацикливания (50 000 записей)
 SUPPORTED = ("playlist", "channel", "video")
+# Таймаут одного HTTP-запроса адаптеров (секунды). Тот же, что у yt-dlp-пути
+# (opts socket_timeout = 25): отдельной настройки в схеме нет, а читать
+# несуществующий ключ - ложь.
+HTTP_TIMEOUT = 25.0
 
 
 class FetchError(Exception):
@@ -60,7 +65,10 @@ class FetchError(Exception):
       empty       - площадка ответила, но описания нет;
       quota       - квота API исчерпана или отказ по лимиту (G2:
         YouTube Data API): лечится скрейпом либо ожиданием суточного лимита
-        (app/data_api.py).
+        (app/data_api.py);
+      unsupported - ссылка/страница не поддержана адаптером: это не сетевой
+        отказ, повтор не поможет; нужна другая ссылка или обновление
+        адаптера.
     """
 
     def __init__(self, message: str, kind: str = "network") -> None:
@@ -188,6 +196,35 @@ def _platform_of(url: str) -> str:
 def _download_error(exc) -> bool:
     """Дороги пробуют только отказ площадки; прочий исключение - не повтор."""
     return isinstance(exc, yt_dlp.utils.DownloadError)
+
+
+def _http_timeout() -> float:
+    """Таймаут HTTP-адаптеров: одна константа на все площадки."""
+    return float(HTTP_TIMEOUT)
+
+
+def _cookie_header(cookiefile, host: str) -> str | None:
+    """Cookie-заголовок из Netscape-файла для хоста (None - кук нет).
+
+    Куки аккаунта и файла - обычный Netscape txt; домен сверяется
+    конечным сравнением, как у реестра площадок. Битый или чужой файл -
+    честно без кук: чтение не должно падать из-за формата.
+    """
+    path = to_text(cookiefile)
+    host = to_text(host) or ""
+    if not path or not host:
+        return None
+    try:
+        jar = http.cookiejar.MozillaCookieJar(path)
+        jar.load(ignore_discard=True, ignore_expires=True)
+    except (OSError, http.cookiejar.LoadError):
+        return None
+    pairs = []
+    for cookie in jar:
+        domain = (cookie.domain or "").lstrip(".").lower()
+        if domain and (host == domain or host.endswith("." + domain)):
+            pairs.append(f"{cookie.name}={cookie.value}")
+    return "; ".join(pairs) if pairs else None
 
 
 def _impersonate_probe():
@@ -358,11 +395,7 @@ def classify(url: str) -> dict:
     здесь сохраняется как есть - add-flow ветит диалог по типу дорожки,
     а качалка для аудио идёт по кнопке человека (enqueue include_audio).
     """
-    info = metadata.classify_url(url)
-    if info["kind"] == "channel":
-        # Канал - это тот же плейлист загрузок: yt-dlp сам развернёт @handle.
-        info["kind"] = "channel"
-    return info
+    return metadata.classify_url(url)
 
 
 # ---------------------------------------------------------------------- #
@@ -382,7 +415,6 @@ KEMONO_MAX_PAGES = 1000     # защита от зацикливания (50 000
 KEMONO_USER_AGENT = (f"Omnistash/{__version__} "
                      "(+https://github.com/vilminessa/Omnistash)")
 KEMONO_INTERVAL = 1.0      # секунд между запросами: не чаще 1 rps
-KEMONO_MEDIA_PARALLEL = 5  # одновременных скачиваний медиа - предел площадки
 
 _KEMONO_VIDEO_EXT = {"mp4", "webm", "mkv", "mov", "m4v", "avi", "wmv", "ts"}
 _KEMONO_AUDIO_EXT = {"mp3", "m4a", "ogg", "opus", "wav", "flac", "aac"}
@@ -428,20 +460,12 @@ def _kemono_open(url: str, headers: dict, timeout: float):
     return urllib.request.urlopen(request, timeout=timeout)
 
 
-def _kemono_timeout(settings: dict | None) -> float:
-    try:
-        value = int((settings or {}).get("socket_timeout") or 0)
-    except (TypeError, ValueError):
-        value = 0
-    return float(min(max(value, 10), 30))
-
-
 def _kemono_get(url: str, platform: str, settings: dict | None = None):
     """JSON с площадки; отказы - FetchError с честным kind."""
     _kemono_pause()
     try:
         with _kemono_open(url, kemono_headers(platform),
-                          _kemono_timeout(settings)) as got:
+                          _http_timeout()) as got:
             payload = got.read()
     except urllib.error.HTTPError as exc:
         code = int(exc.code)
@@ -630,6 +654,12 @@ def kemono_files(post: dict, platform: str) -> list[dict]:
     attachments = post.get("attachments")
     if isinstance(attachments, list):
         raw.extend(item for item in attachments
+                   if isinstance(item, dict) and to_text(item.get("path")))
+    # videos - отдельный массив конверта поста (kemono_post его сливает в
+    # post): без этого видео-файл не попадал в files записи.
+    videos = post.get("videos")
+    if isinstance(videos, list):
+        raw.extend(item for item in videos
                    if isinstance(item, dict) and to_text(item.get("path")))
     out = []
     for item in raw:
@@ -832,6 +862,20 @@ HITOMI_CDN_DOMAIN = "gold-usergeneratedcontent.net"
 # CDN и galleryblock отдают 404 без Referer'а (именно 404, не 403).
 HITOMI_REFERER = HITOMI_FRONT + "/"
 HITOMI_USER_AGENT = KEMONO_USER_AGENT
+HITOMI_INTERVAL = 1.0      # секунд между запросами: не чаще 1 rps
+HITOMI_NOZOMI_CHUNK = 1000  # id за один Range-запрос nozomi (4 байта на id)
+
+_hitomi_last_request = 0.0
+
+
+def _hitomi_pause() -> None:
+    """Не чаще HITOMI_INTERVAL: вежливость к площадке и её CDN."""
+    global _hitomi_last_request
+    if HITOMI_INTERVAL > 0:
+        wait = HITOMI_INTERVAL - (time.monotonic() - _hitomi_last_request)
+        if wait > 0:
+            time.sleep(wait)
+    _hitomi_last_request = time.monotonic()
 
 
 def hitomi_headers(range_header: str | None = None) -> dict:
@@ -840,10 +884,6 @@ def hitomi_headers(range_header: str | None = None) -> dict:
     if range_header:
         headers["Range"] = range_header
     return headers
-
-
-def _hitomi_timeout(settings: dict | None) -> float:
-    return _kemono_timeout(settings)     # тот же разбор socket_timeout
 
 
 def _hitomi_open(url: str, headers: dict, timeout: float):
@@ -855,9 +895,10 @@ def _hitomi_open(url: str, headers: dict, timeout: float):
 def _hitomi_get(url: str, settings: dict | None = None,
                 range_header: str | None = None) -> bytes:
     """Байты с Hitomi; 404 - галерея удалена, 403/429 - блокировка."""
+    _hitomi_pause()
     try:
         with _hitomi_open(url, hitomi_headers(range_header),
-                          _hitomi_timeout(settings)) as got:
+                          _http_timeout()) as got:
             return got.read()
     except urllib.error.HTTPError as exc:
         code = int(exc.code)
@@ -1072,6 +1113,28 @@ def fetch_hitomi_nozomi(area, name, language="all",
     return parse_nozomi(_hitomi_get(url, settings, range_header))
 
 
+def fetch_hitomi_nozomi_all(area, name, language="all",
+                            settings: dict | None = None, *,
+                            stop=None) -> list[str]:
+    """Весь nozomi Range-кусками: большой каталог не тянется одним ответом.
+
+    Сервер может игнорировать Range и отдать всё сразу - тогда кусок будет
+    длиннее HITOMI_NOZOMI_CHUNK, и цикл честно заканчивается после него.
+    """
+    ids: list[str] = []
+    start = 0
+    while True:
+        if stop_requested(stop):
+            raise Aborted()
+        chunk = fetch_hitomi_nozomi(area, name, language, settings,
+                                    start=start, count=HITOMI_NOZOMI_CHUNK)
+        ids.extend(chunk)
+        if len(chunk) != HITOMI_NOZOMI_CHUNK:
+            break
+        start += len(chunk)
+    return ids
+
+
 def fetch_hitomi_galleryinfo(gallery_id, settings: dict | None = None) -> dict:
     """Метаданные галереи: GET galleries/<id>.js (404 - удалена)."""
     gallery_id = metadata.hitomi_gallery_id(gallery_id)
@@ -1171,7 +1234,7 @@ def _snapshot_hitomi(url: str, kind: str, settings: dict | None,
         raise FetchError("Ссылка не оказалась каталогом Hitomi",
                          kind="unsupported")
     area, name, language = target
-    ids = fetch_hitomi_nozomi(area, name, language, settings, stop=stop)
+    ids = fetch_hitomi_nozomi_all(area, name, language, settings, stop=stop)
     if not ids:
         raise FetchError("Каталог Hitomi пуст", kind="empty")
     gg = fetch_hitomi_gg(settings)
@@ -1257,13 +1320,18 @@ def _hentaichan_pause() -> None:
     _hentaichan_last_request = time.monotonic()
 
 
-def hentaichan_headers(rsc: bool = False) -> dict:
-    """Заголовки запроса: честный UA; для RSC-payload - ещё RSC: 1."""
+def hentaichan_headers(rsc: bool = False, cookie: str | None = None) -> dict:
+    """Заголовки запроса: честный UA; для RSC-payload - ещё RSC: 1.
+
+    cookie - готовый Cookie-заголовок из кук аккаунта/файла (если есть).
+    """
     headers = {"User-Agent": HENTAICHAN_USER_AGENT,
                "Accept": ("text/x-component" if rsc
                           else "text/html,application/xhtml+xml")}
     if rsc:
         headers["RSC"] = "1"
+    if cookie:
+        headers["Cookie"] = cookie
     return headers
 
 
@@ -1274,17 +1342,22 @@ def _hentaichan_open(url: str, headers: dict, timeout: float):
 
 
 def _hentaichan_get(url: str, settings: dict | None = None, *,
-                    rsc: bool = False) -> str:
+                    rsc: bool = False, cookiefile=None) -> str:
     """HTML/RSC с площадки; отказы - FetchError с честным kind.
 
     404 - страница удалена (unavailable); 403/429 - Cloudflare или лимит
     (blocked); 5xx - сеть (network); обрыв/таймаут - blocked. Битый ответ
     разбирается вызывающим и становится empty.
+
+    cookiefile - куки аккаунта на время запроса (Netscape txt); если его
+    нет - берётся настройка cookies_file. Куки чужих доменов не шлются.
     """
     _hentaichan_pause()
+    cookie = _cookie_header(cookiefile or (settings or {}).get("cookies_file"),
+                            "hentaichan.cc")
     try:
-        with _hentaichan_open(url, hentaichan_headers(rsc),
-                             _kemono_timeout(settings)) as got:
+        with _hentaichan_open(url, hentaichan_headers(rsc, cookie),
+                             _http_timeout()) as got:
             payload = got.read()
     except urllib.error.HTTPError as exc:
         code = int(exc.code)
@@ -1743,7 +1816,8 @@ def _chapter_title(chapter: dict) -> str | None:
     return label or title
 
 
-def _hentaichan_video_info(classified: dict, settings: dict | None) -> dict:
+def _hentaichan_video_info(classified: dict, settings: dict | None,
+                           cookiefile=None) -> dict:
     """Медиа-пост /videos|/images/<uuid> -> info-dict конвейера.
 
     /read/<slug> - читалка: robots.txt запрещает /read/*, поэтому сеть
@@ -1757,7 +1831,7 @@ def _hentaichan_video_info(classified: dict, settings: dict | None) -> dict:
     kind, value = parts
     segment = "videos" if kind == "video" else "images"
     url = f"{HENTAICHAN_FRONT}/{segment}/{quote(value, safe='')}"
-    text = _hentaichan_get(url, settings)
+    text = _hentaichan_get(url, settings, cookiefile=cookiefile)
     if kind == "video":
         return _hentaichan_video_entry(parse_hentaichan_video(text), value)
     return _hentaichan_image_entry(parse_hentaichan_image(text), value)
@@ -1889,7 +1963,8 @@ def hentaichan_catalog_url(query: str = "", page: int = 1) -> str:
 
 
 def hentaichan_catalog(query: str = "", *, page: int = 1,
-                       settings: dict | None = None, stop=None) -> dict:
+                       settings: dict | None = None, stop=None,
+                       cookiefile=None) -> dict:
     """Одна страница каталога: карточки манги + «есть ли следующая».
 
     Карточек на странице HENTAICHAN_PAGE; короткая страница - конец.
@@ -1899,7 +1974,7 @@ def hentaichan_catalog(query: str = "", *, page: int = 1,
         raise Aborted()
     page = max(int(page or 1), 1)
     url = hentaichan_catalog_url(query, page)
-    text = _hentaichan_get(url, settings)
+    text = _hentaichan_get(url, settings, cookiefile=cookiefile)
     cards = parse_hentaichan_cards(text)
     return {"query": str(query or ""), "page": page, "items": cards,
             "has_next": len(cards) >= HENTAICHAN_PAGE, "url": url}
@@ -1907,7 +1982,8 @@ def hentaichan_catalog(query: str = "", *, page: int = 1,
 
 def fetch_hentaichan_catalog(query: str = "", *, page: int = 1,
                              pages: int = 1, settings: dict | None = None,
-                             on_progress=None, stop=None) -> dict:
+                             on_progress=None, stop=None,
+                             cookiefile=None) -> dict:
     """Страницы каталога подряд: карточки манги, q и page как у площадки."""
     page = max(int(page or 1), 1)
     pages = max(int(pages or 1), 1)
@@ -1917,7 +1993,8 @@ def fetch_hentaichan_catalog(query: str = "", *, page: int = 1,
     has_next = False
     for offset in range(pages):
         data = hentaichan_catalog(query, page=page + offset,
-                                  settings=settings, stop=stop)
+                                  settings=settings, stop=stop,
+                                  cookiefile=cookiefile)
         fetched.append(data["page"])
         for card in data["items"]:
             if card["slug"] not in seen:
@@ -1994,7 +2071,7 @@ def _hentaichan_manga_snapshot(url: str, text: str) -> dict:
 
 def _hentaichan_listing_snapshot(url: str, kind: str, classified: dict,
                                 settings: dict | None, on_progress,
-                                stop) -> dict:
+                                stop, cookiefile=None) -> dict:
     """Каталог автора/переводчика/тега: все страницы карточек до короткой."""
     cards: list[dict] = []
     seen: set[str] = set()
@@ -2002,7 +2079,8 @@ def _hentaichan_listing_snapshot(url: str, kind: str, classified: dict,
     for page in range(1, HENTAICHAN_MAX_PAGES + 1):
         if stop_requested(stop):
             raise Aborted()
-        text = _hentaichan_get(hentaichan_page_url(url, page), settings)
+        text = _hentaichan_get(hentaichan_page_url(url, page), settings,
+                               cookiefile=cookiefile)
         found = parse_hentaichan_cards(text)
         total_pages = page
         before = len(cards)
@@ -2044,7 +2122,8 @@ def _hentaichan_listing_snapshot(url: str, kind: str, classified: dict,
 
 
 def _snapshot_hentaichan(url: str, kind: str, classified: dict,
-                        settings: dict | None, on_progress, stop) -> dict:
+                        settings: dict | None, on_progress, stop,
+                        cookiefile=None) -> dict:
     """Снапшот hentaichan: серия (playlist) или каталог (channel/tag)."""
     if kind == "playlist":
         # Канонический адрес серии: sort/order в ссылке пользователя
@@ -2052,17 +2131,19 @@ def _snapshot_hentaichan(url: str, kind: str, classified: dict,
         slug = to_text(classified.get("playlist_id"))
         page_url = (f"{HENTAICHAN_FRONT}/manga/{quote(slug, safe='')}"
                     if slug else url)
-        text = _hentaichan_get(page_url, settings)
+        text = _hentaichan_get(page_url, settings, cookiefile=cookiefile)
         return _hentaichan_manga_snapshot(page_url, text)
     if kind in ("channel", "tag"):
         return _hentaichan_listing_snapshot(url, kind, classified, settings,
-                                           on_progress, stop)
+                                           on_progress, stop,
+                                           cookiefile=cookiefile)
     raise FetchError(f"Тип ссылки hentaichan не поддержан: {kind}",
                      kind="unsupported")
 
 
 def fetch_hentaichan_listing(url: str, *, settings: dict | None = None,
-                             on_progress=None, stop=None) -> dict:
+                             on_progress=None, stop=None,
+                             cookiefile=None) -> dict:
     """Каталог тега hentaichan - снапшот в общем формате.
 
     add-flow каталоги пока не принимает (SUPPORTED - playlist/channel/
@@ -2072,7 +2153,7 @@ def fetch_hentaichan_listing(url: str, *, settings: dict | None = None,
     if classified.get("platform") != "hentaichan":
         raise FetchError("Ссылка не hentaichan.cc", kind="unsupported")
     return _snapshot_hentaichan(url, "tag", classified, settings,
-                               on_progress, stop)
+                               on_progress, stop, cookiefile=cookiefile)
 
 
 @contextlib.contextmanager

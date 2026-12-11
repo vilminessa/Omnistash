@@ -45,9 +45,23 @@ PLATFORMS: tuple = (
     {
         "id": "vk",
         "label": "VK Видео",
-        "domains": ("vk.com", "vkvideo.ru", "mail.ru", "my.mail.ru"),
+        "domains": ("vk.com", "vkvideo.ru", "my.mail.ru"),
         "adult": False,
         "account": True,     # часть клипов требует входа (куки аккаунта)
+        "token_capability": None,
+    },
+    {
+        # Pixiv: иллюстрации/манга/угоира и авторы; свой HTTP JSON адаптер
+        # в sources (AJAX API веб-клиента). i.pximg.net - CDN картинок, не
+        # страница площадки: в domains его нет (как у Hitomi).
+        "id": "pixiv",
+        "label": "Pixiv",
+        "domains": ("pixiv.net",),
+        # Смешанный контент: R-18 живёт за возрастной настройкой аккаунта,
+        # которую решает сама площадка; для нас это обычная площадка.
+        "adult": False,
+        # AJAX API требует cookie PHPSESSID (вход или куки браузера).
+        "account": True,
         "token_capability": None,
     },
     {
