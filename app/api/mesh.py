@@ -99,20 +99,18 @@ class MeshMixin:
             if not self._mesh_server.running:
                 try:
                     opened = self._mesh_server.start()
-                    self._log(f"Mesh-сервер поднят: порт {opened} "
-                              "(TLS, отдаёт только проверенные файлы)")
                 except Exception as exc:  # noqa: BLE001 - старта нет = LAN не тронут
                     self._log(f"Mesh-сервер не поднялся (порт {port}): {exc}")
-            if not self._mesh_dht.running:
-                try:
-                    udp = self._mesh_dht.start_sync()
-                    mesh_dht.set_current(self._mesh_dht)
-                    self._log(f"DHT-узел поднят: udp {udp} "
-                              "(вход через публичные роутеры + LAN)")
-                    self._start_announce()
-                    self._start_nick_announce()
-                except RuntimeError as exc:
-                    self._log(f"DHT-узел не поднялся: {exc}")
+                else:
+                    if self._mesh_server.running:
+                        self._log(f"Mesh-сервер поднят: порт {opened} "
+                                  "(TLS, отдаёт только проверенные файлы)")
+                    else:
+                        # start() вернулся, а потока уже нет: молчать нельзя -
+                        # иначе «поднят» было бы ложью.
+                        self._log(f"Mesh-сервер не поднялся (порт {port}): "
+                                  "поток сервера не запустился")
+            self._dht_apply()
             self._mdns_apply(config)
             self._health_apply(config)
         else:
@@ -126,6 +124,31 @@ class MeshMixin:
             self._mdns_stop_all()
             if self._health is not None:
                 self._health.stop()
+
+    def _dht_apply(self) -> None:
+        """Поднять DHT-узел и объявления - только если он действительно живой.
+
+        `start_sync` ждёт открытия UDP-сокета не дольше 15 с, но по истечении
+        срока возвращает номер порта как ни в чём не бывало: вызов считал
+        «поднят» даже без transport. Здесь успех проверяется по `running`, и
+        объявления не стартуют на мёртвом узле.
+        """
+        if self._mesh_dht.running:
+            return
+        try:
+            udp = self._mesh_dht.start_sync()
+        except Exception as exc:  # noqa: BLE001 - узел не поднялся
+            self._log(f"DHT-узел не поднялся: {exc}")
+            return
+        if not self._mesh_dht.running:
+            self._log("DHT-узел не поднялся: UDP-сокет не открылся за 15 с "
+                      f"(порт {udp})")
+            return
+        mesh_dht.set_current(self._mesh_dht)
+        self._log(f"DHT-узел поднят: udp {udp} "
+                  "(вход через публичные роутеры + LAN)")
+        self._start_announce()
+        self._start_nick_announce()
 
     def _nat_stop(self) -> None:
         """Снять UPnP-проброс (снятие делает фон маппера, тут - только воля)."""
@@ -273,7 +296,11 @@ class MeshMixin:
         port = int(config.get("mesh_port") or 38574)
         nick = mesh_dht.clean_nick(config.get("mesh_nick"))
         announcer = self._mdns_announcer
-        if announcer is not None and announcer.port == port:
+        browser = self._mdns_browser
+        # Ранний выход только когда живы ОБА: объявление без поиска -
+        # половина mDNS, и раньше она оставалась такой до перезапуска.
+        if (announcer is not None and announcer.port == port
+                and browser is not None and browser.running):
             announcer.set_nick(nick)
             return
         self._mdns_stop_all()
@@ -313,7 +340,13 @@ class MeshMixin:
                 on_change=self._health_record,
                 log=self._log)
         if not self._health.running:
-            self._health.start()
+            try:
+                self._health.start()
+            except Exception as exc:  # noqa: BLE001 - старт не должен валить Api
+                self._log(f"health-check не поднялся: {exc}")
+                return
+            if not self._health.running:
+                self._log("health-check не поднялся: поток не запустился")
 
     @staticmethod
     def _health_probe(addr: str, expect: str | None = None):
@@ -440,8 +473,8 @@ class MeshMixin:
                     added = self._mesh_dht.add_contacts_sync(entries)
                     self._log(f"DHT: ручные адреса в таблице: "
                               f"{added} из {len(entries)}")
-                except Exception:  # noqa: BLE001 - страховка не должна валить
-                    pass
+                except Exception as exc:  # noqa: BLE001 - страховка не валит
+                    self._log(f"DHT: ручные адреса не добавлены: {exc}")
             conn = self.db.conn
             rows = conn.execute(
                 """SELECT DISTINCT v.remote_id
@@ -450,20 +483,30 @@ class MeshMixin:
                       AND f.hash IS NOT NULL AND v.platform <> 'local'
                     ORDER BY v.remote_id""").fetchall()
             self._dht_prepare_announce()
-            done = 0
+            attempted = ok = failed = 0
+            last_error = None
             for row in rows:
                 if not self._mesh_dht.running:
                     break
+                attempted += 1
                 try:
                     self._mesh_dht.announce_sync(row["remote_id"],
                                                  self._mesh_port)
-                except Exception:  # noqa: BLE001 - объявление не должно валить
-                    pass
-                done += 1
-                if done % 50 == 0:
-                    self._log(f"DHT: объявлено {done}/{len(rows)}")
-            if done:
-                self._log(f"DHT: объявлено файлов {done} из {len(rows)} "
+                except Exception as exc:  # noqa: BLE001 - одно не валит все
+                    failed += 1
+                    last_error = exc
+                else:
+                    ok += 1
+                if attempted % 50 == 0:
+                    self._log(f"DHT: объявлено {ok}/{len(rows)}")
+            if failed:
+                self._log(f"DHT: не объявлено {failed} из {attempted}: "
+                          f"{last_error}")
+            if attempted < len(rows):
+                self._log(f"DHT: объявление прервано на {attempted}/"
+                          f"{len(rows)} - узел остановлен")
+            if ok:
+                self._log(f"DHT: объявлено файлов {ok} из {len(rows)} "
                           f"(порт {self._mesh_port})")
 
         self._announce_thread = threading.Thread(

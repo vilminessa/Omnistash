@@ -6,6 +6,7 @@ Api наследует CoreMixin, поэтому имена и сигнатур�
 
 from __future__ import annotations
 
+import threading
 import time
 
 from .. import __version__
@@ -20,6 +21,11 @@ from .. import storages as storages_mod
 from ..mesh import dht as mesh_dht
 
 HEAVY_TTL = 1.0  # секунд между пересчётом агрегатов
+# Закрытие: общий срок на остановку фонов и закрытие базы. Раньше каждый из
+# десятка потоков ждался до 15 с - закрытие жило десятки секунд, а потом всё
+# равно закрывало базу под живым потоком. Теперь срок общий и отказ назван.
+CLOSE_DEADLINE = 10.0
+CLOSE_THREAD_SLICE = 2.0   # не ждать один поток дольше
 
 def _sources_with_accounts(conn, labels: dict | None = None) -> list[dict]:
     """Источники + подписи их аккаунтов.
@@ -231,32 +237,94 @@ class CoreMixin:
 
         Метод приватный: публичной цели «закрыть приложение» больше нет
         (окно - Flutter, окно сервера не поднимается), имя держится в
-        NATIVE-списке scopes.py как честный отказ для устаревших клиентов."""
-        self._stop_scan.set()
-        self._add_stop.set()
-        self._add_cancel.set()
-        self._sync_stop.set()
-        self._migrate_stop.set()
-        self._repack_stop.set()
-        self._verify_stop.set()
-        self._ffmpeg_stop.set()
-        self._mesh_stop.set()
-        self.dl.stop()
-        self.sched.stop()
-        for thread in (self._scan_thread, self._add_thread, self._sync_thread,
-                       self._migrate_thread, self._repack_thread,
-                       self._verify_thread, self._ffmpeg_thread,
-                       self._mesh_thread,
-                       getattr(self, "_avail_thread", None),
-                       getattr(self, "_check_thread", None)):
-            if thread is not None and thread.is_alive():
-                thread.join(timeout=15)
-        self._mesh_server.stop()
-        self._mesh_dht.stop_sync()
-        mesh_dht.set_current(None)
-        self._nat_stop()
-        # Слушатель клиента снимаем вместе с процессом: порт не должен
-        # остаться живым после выхода окна (и журнал аудита дописывается).
-        self._serve_server.stop()
-        self.dl.wait(timeout=15)
-        self.db.close()
+        NATIVE-списке scopes.py как честный отказ для устаревших клиентов.
+
+        Порядок важен: сначала снимаем слушатель доступа (новые запросы не
+        должны прийти в закрывающийся Api), затем сетевых соседей (mDNS,
+        health-check, mesh-сервер, DHT, UPnP), и только потом закрываем базу.
+        Раньше mDNS/health не останавливались вовсе, а база закрывалась после
+        ожидания потока, которое могло истечь молча.
+
+        Повторный вызов ничего не делает (закрытие - один раз): вызывающие
+        ветки run() зовут его и сами, и через addCleanup тестов.
+        """
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._closing.set()
+            deadline = time.monotonic() + CLOSE_DEADLINE
+
+            def remaining() -> float:
+                return max(0.0, deadline - time.monotonic())
+
+            def attempt(what: str, action, *args, **kwargs):
+                """Остановка не должна мешать остальным: отказ - в журнал."""
+                try:
+                    return action(*args, **kwargs)
+                except Exception as exc:  # noqa: BLE001 - закрываем всё
+                    self._log(f"Закрытие: {what} - ошибка: {exc}")
+                    return None
+
+            # 1. Слушатель доступа - первым: новые HTTP-вызовы не должны
+            #    поднимать фон заново, пока мы его останавливаем.
+            with self._serve_lock:
+                attempt("слушатель доступа", self._serve_server.stop,
+                        timeout=min(10.0, remaining()))
+            # 2. Соседи и сеть: mDNS, health-check, mesh-сервер, DHT, UPnP.
+            self._mesh_stop.set()
+            attempt("mDNS", self._mdns_stop_all)
+            if self._health is not None:
+                # 5 с - один probe с таймаутом 4 с должен успеть завершиться.
+                attempt("health-check", self._health.stop,
+                        timeout=min(5.0, remaining()))
+            attempt("mesh-сервер", self._mesh_server.stop)
+            attempt("DHT-узел", self._mesh_dht.stop_sync,
+                    timeout=min(5.0, remaining()))
+            if self._mesh_dht.running:
+                self._log("Закрытие: DHT-узел не остановился за отведённое "
+                          "время")
+            mesh_dht.set_current(None)
+            attempt("UPnP", self._nat_stop)
+            # 3. Воркеры: сначала сигналы остановки, потом ограниченное
+            #    ожидание (общий срок, а не 15 с на каждый поток).
+            for event in (self._stop_scan, self._add_stop, self._add_cancel,
+                          self._sync_stop, self._migrate_stop, self._repack_stop,
+                          self._verify_stop, self._refresh_stop,
+                          self._ffmpeg_stop, self._cat_stop):
+                event.set()
+            attempt("очередь", self.dl.stop)
+            attempt("расписание", self.sched.stop,
+                    timeout=min(5.0, remaining()))
+            threads = (
+                self._scan_thread, self._add_thread, self._sync_thread,
+                self._migrate_thread, self._repack_thread,
+                self._verify_thread, self._refresh_thread,
+                self._ffmpeg_thread, self._mesh_thread, self._cat_thread,
+                self._announce_thread, self._nick_thread,
+                getattr(self, "_oauth_thread", None),
+                getattr(self, "_avail_thread", None),
+                getattr(self, "_check_thread", None),
+            )
+            current = threading.current_thread()
+            for thread in threads:
+                if (thread is None or thread is current
+                        or not thread.is_alive()):
+                    continue
+                budget = min(CLOSE_THREAD_SLICE, remaining())
+                if budget <= 0:
+                    self._log(f"Закрытие: срок истёк, поток {thread.name} "
+                              "не ждём")
+                    continue
+                thread.join(budget)
+                if thread.is_alive():
+                    self._log(f"Закрытие: поток {thread.name} не "
+                              f"остановился за {budget:.1f} с")
+            if remaining() > 0:
+                if attempt("очередь", self.dl.wait,
+                           timeout=remaining()) is False:
+                    self._log("Закрытие: очередь не остановилась за "
+                              "отведённое время")
+            else:
+                self._log("Закрытие: срок истёк до ожидания очереди")
+            attempt("база", self.db.close)
