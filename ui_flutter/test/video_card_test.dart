@@ -20,6 +20,7 @@ import 'package:omnistash_ui/dialog_trap.dart';
 import 'package:omnistash_ui/first_run.dart' show kWizardLater;
 import 'package:omnistash_ui/library_view.dart';
 import 'package:omnistash_ui/player_screen.dart';
+import 'package:omnistash_ui/thumb_decode.dart';
 import 'package:omnistash_ui/video_card.dart';
 
 import 'fake_facade.dart';
@@ -772,6 +773,47 @@ void main() {
             of: find.byType(AvatarHistoryDialog), matching: find.byType(Image)),
         findsNWidgets(2),
         reason: 'data-URI снимков не нарисованы картинками');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+  });
+
+  testWidgets('история обложек: перестройка не декодирует тот же снимок второй раз',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 1,
+      video: downloadedVideo(),
+      avatarHistory: <String, List<Map<String, Object?>>>{
+        'video:7': <Map<String, Object?>>[
+          historyItem('2026-12-02T10:00:00', 'https://example.invalid/new.jpg'),
+          historyItem('2026-11-01T09:30:00', 'https://example.invalid/old.jpg'),
+        ],
+      },
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(7, status: 'downloaded', label: 'скачано')],
+      ],
+    );
+    thumbDecodeCache.clear();
+    final int before = thumbDecodeCache.decodes;
+    await _openCard(tester, facade, FakeOpener());
+    await _tapCard(tester, _card(find.text('История обложек')));
+    await tester.pump();
+    await tester.pump();
+    final int opened = thumbDecodeCache.decodes;
+    expect(opened, greaterThan(before),
+        reason: 'история не декодировала ни одного снимка - проверка была бы пустой');
+    final Finder images = find.descendant(
+        of: find.byType(AvatarHistoryDialog), matching: find.byType(Image));
+    final Image imageBefore = tester.widget<Image>(images.first);
+
+    // Перестройка диалога: тот же снимок читается из кэша, а не из base64.
+    await tester.pumpWidget(OmnistashApp(facade: facade, opener: FakeOpener()));
+    await tester.pump();
+    expect(find.byType(AvatarHistoryDialog), findsOneWidget,
+        reason: 'перестройка окна потеряла открытую историю');
+    expect(identical(tester.widget<Image>(images.first), imageBefore), isFalse,
+        reason: 'диалог не перестроился - проверка кэша была бы пустой');
+    expect(thumbDecodeCache.decodes, opened,
+        reason: 'перестройка строки истории декодировала data-URI заново');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
   });

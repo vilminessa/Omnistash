@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/add_flow.dart';
 import 'package:omnistash_ui/app.dart';
+import 'package:omnistash_ui/library_tree.dart';
 import 'package:omnistash_ui/library_view.dart';
 import 'package:omnistash_ui/player_screen.dart';
 import 'package:omnistash_ui/theme.dart';
@@ -458,5 +459,139 @@ void main() {
     await pumpFrames(tester);
     expect(find.byType(AddSourceDialog), findsOneWidget,
         reason: 'кнопка «Добавить» не открыла диалог флоу');
+  });
+
+  testWidgets('неизменившийся снимок poll не перестраивает дерево и список',
+      (tester) async {
+    final facade = FakeFacade(
+      total: 2,
+      tree: <String, Object?>{
+        'pool': <String, Object?>{'total': 2},
+        'channels': <Object?>[],
+      },
+      pages: <List<Map<String, Object?>>>[
+        <Map<String, Object?>>[row(0), row(1)],
+      ],
+    );
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    final LibraryTree treeBefore =
+        tester.widget<LibraryTree>(find.byType(LibraryTree));
+    final ListView listBefore =
+        tester.widget<ListView>(find.byType(ListView).first);
+    final Text journalBefore =
+        tester.widget<Text>(find.text('мок: запись журнала'));
+
+    // Следующий тик: фасад отвечает тем же снимком (новые Map того же
+    // содержимого) - ни одна подпись не обязана перестраиваться.
+    await tester.pump(const Duration(milliseconds: kPollIntervalMs));
+    await tester.pump();
+
+    expect(identical(tester.widget<LibraryTree>(find.byType(LibraryTree)),
+            treeBefore), isTrue,
+        reason: 'тик poll перестроил дерево при том же снимке');
+    expect(identical(tester.widget<ListView>(find.byType(ListView).first),
+            listBefore), isTrue,
+        reason: 'тик poll перестроил список при том же снимке');
+    expect(identical(tester.widget<Text>(find.text('мок: запись журнала')),
+            journalBefore), isTrue,
+        reason: 'тик poll перестроил строку журнала без новой записи');
+  });
+
+  testWidgets('новая запись журнала перестраивает только журнал',
+      (tester) async {
+    final logs = <String>['мок: запись журнала'];
+    final facade = FakeFacade(total: 1, logs: logs,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    final LibraryTree treeBefore =
+        tester.widget<LibraryTree>(find.byType(LibraryTree));
+    final ListView listBefore =
+        tester.widget<ListView>(find.byType(ListView).first);
+
+    logs.add('вторая запись');
+    await tester.pump(const Duration(milliseconds: kPollIntervalMs));
+    await tester.pump();
+
+    expect(find.text('вторая запись'), findsOneWidget,
+        reason: 'новая запись журнала не показана - подпись потеряла обновление');
+    expect(identical(tester.widget<LibraryTree>(find.byType(LibraryTree)),
+            treeBefore), isTrue,
+        reason: 'запись журнала перестроила дерево');
+    expect(identical(tester.widget<ListView>(find.byType(ListView).first),
+            listBefore), isTrue,
+        reason: 'запись журнала перестроила список');
+  });
+
+  testWidgets('изменённый снимок дерева перестраивает дерево, не список',
+      (tester) async {
+    final tree = <String, Object?>{
+      'pool': <String, Object?>{'total': 1},
+      'channels': <Object?>[],
+    };
+    final facade = FakeFacade(total: 1, tree: tree,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    final LibraryTree treeBefore =
+        tester.widget<LibraryTree>(find.byType(LibraryTree));
+    final ListView listBefore =
+        tester.widget<ListView>(find.byType(ListView).first);
+
+    tree['pool'] = <String, Object?>{'total': 3};
+    await tester.pump(const Duration(milliseconds: kPollIntervalMs));
+    await tester.pump();
+
+    final LibraryTree treeAfter =
+        tester.widget<LibraryTree>(find.byType(LibraryTree));
+    expect(identical(treeAfter, treeBefore), isFalse,
+        reason: 'изменённый снимок дерева не дошёл до дерева - обновление потеряно');
+    expect(treeAfter.tree?['pool'], <String, Object?>{'total': 3});
+    expect(identical(tester.widget<ListView>(find.byType(ListView).first),
+            listBefore), isTrue,
+        reason: 'изменение дерева перестроило список строк');
+  });
+
+  testWidgets('строки списка: стабильные ключи и высота между тиками poll',
+      (tester) async {
+    final logs = <String>['мок: запись журнала'];
+    final facade = FakeFacade(total: 2, logs: logs,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0), row(1)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    final Finder first = find.byKey(const ValueKey<String>('row-0'));
+    expect(first, findsOneWidget,
+        reason: 'строка списка без стабильного ключа по id');
+    final Element element = tester.element(first);
+    final Size size = tester.getSize(first);
+    expect(size.height, rowHeight(13.0),
+        reason: 'высота строки не itemExtent списка (формула токена)');
+
+    logs.add('вторая запись');
+    await tester.pump(const Duration(milliseconds: kPollIntervalMs));
+    await tester.pump();
+    expect(identical(tester.element(first), element), isTrue,
+        reason: 'тик poll пересоздал элемент строки');
+    expect(tester.getSize(first), size,
+        reason: 'раскладка строки изменилась от poll');
+
+    // Полная перестройка страницы (выбор строки Space) - ключ держит элемент.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await pumpFrames(tester);
+    expect(identical(tester.element(first), element), isTrue,
+        reason: 'перестройка страницы пересоздала строку с тем же id');
+    expect(tester.getSize(first), size,
+        reason: 'выбор строки изменил высоту ряда');
   });
 }

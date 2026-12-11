@@ -59,6 +59,7 @@ import 'dialog_trap.dart';
 import 'i18n.dart';
 import 'player.dart';
 import 'theme.dart';
+import 'thumb_decode.dart';
 
 /// Итог карточки: «Открыть» просит экран встроенного плеера.
 ///
@@ -329,17 +330,10 @@ String meshStateOf(Map<String, Object?> data, Map<String, Object?>? mesh) {
 
 /// Байты data-URI обложки: ответ get_thumb (`_thumb_data_uri`,
 /// app/gui.py) - base64 после `;base64,`; null - не картинка или битый
-/// ответ (заглушка называется, а не молчит).
-Uint8List? thumbBytesOf(Object? dataUri) {
-  if (dataUri is! String || !dataUri.startsWith('data:')) return null;
-  final int comma = dataUri.indexOf(';base64,');
-  if (comma < 0) return null;
-  try {
-    return base64Decode(dataUri.substring(comma + 8));
-  } on FormatException {
-    return null;
-  }
-}
+/// ответ (заглушка называется, а не молчит). Декод идёт через общий LRU окна
+/// (thumb_decode.dart): перестройка строки истории не декодирует снимок
+/// заново.
+Uint8List? thumbBytesOf(Object? dataUri) => decodeDataUriBytes(dataUri);
 
 /// Поля карточки по канону `openDetail`, в том же порядке.
 List<CardField> cardFieldsOf(Map<String, Object?> data,
@@ -634,6 +628,10 @@ class _AvatarHistoryDialogState extends State<AvatarHistoryDialog> {
     final Uint8List? bytes = thumbBytesOf(entry['data']);
     final String source =
         entry['source_url'] is String ? entry['source_url'] as String : '';
+    // Снимок истории не декодирует полный кадр в ячейку 48 px: размер ячейки в
+    // физических пикселях (логический размер × dpr), число не хардкодится.
+    final int px =
+        (kMetrics.s6 * 2 * MediaQuery.devicePixelRatioOf(context)).round();
     return Padding(
       padding: EdgeInsets.only(bottom: kMetrics.s3),
       child: Row(
@@ -649,7 +647,10 @@ class _AvatarHistoryDialogState extends State<AvatarHistoryDialog> {
                         'снимок не разобран'),
                     style: theme.textTheme.bodySmall)
                 : Image.memory(bytes,
-                    fit: BoxFit.cover, gaplessPlayback: true),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    cacheWidth: px,
+                    cacheHeight: px),
           ),
           SizedBox(width: kMetrics.s3),
           Expanded(

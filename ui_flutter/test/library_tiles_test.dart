@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/player_screen.dart';
+import 'package:omnistash_ui/thumb_decode.dart';
 import 'package:omnistash_ui/tiles.dart';
 import 'package:omnistash_ui/video_card.dart';
 
@@ -529,5 +530,61 @@ void main() {
         reason: 'пустышка не удержана: absence в ответе кэшируется (app.js:3034-3036)');
     expect(cache.of(4), isNull, reason: 'пустышка читается как ожидание ответа');
     expect(cache.size, 2, reason: 'кэш превысил capacity канона');
+  });
+
+  test('кэш декодированных обложек: повторный build того же id не декодирует', () {
+    final ThumbDecodeCache cache = ThumbDecodeCache(capacity: 2);
+    final String uri = thumbUri();
+    final Uint8List? first = cache.decode(uri);
+    expect(first, isNotNull, reason: 'data-URI обложки не декодировался');
+    expect(cache.decodes, 1,
+        reason: 'первый декод не посчитан - счётчик не доказательство');
+
+    final Uint8List? second = cache.decode(uri);
+    expect(identical(first, second), isTrue,
+        reason: 'повторный build вернул другие байты того же id');
+    expect(cache.decodes, 1,
+        reason: 'повторный build того же id декодировал data-URI заново');
+  });
+
+  test('кэш декодированных обложек: LRU по записям и пределу памяти', () {
+    String uri(List<int> bytes) =>
+        'data:image/png;base64,${base64Encode(Uint8List.fromList(bytes))}';
+    final String a = uri(<int>[1, 2, 3]);
+    final String b = uri(<int>[4, 5, 6]);
+    final String c = uri(<int>[7, 8, 9]);
+
+    final ThumbDecodeCache entries = ThumbDecodeCache(capacity: 2);
+    entries.decode(a);
+    entries.decode(b);
+    entries.decode(a); // a свежая: следующий снимает b, а не a
+    entries.decode(c);
+    expect(entries.size, 2, reason: 'кэш превысил предел записей');
+    final int decodes = entries.decodes;
+    entries.decode(a);
+    expect(entries.decodes, decodes,
+        reason: 'свежая запись a снята раньше b - LRU не тот');
+
+    // Предел памяти: две картинки по 3 байта в бюджет 4 не влезают - лишняя снята.
+    final ThumbDecodeCache memory =
+        ThumbDecodeCache(capacity: 100, maxBytes: 4);
+    memory.decode(a);
+    memory.decode(b);
+    expect(memory.bytes, lessThanOrEqualTo(4),
+        reason: 'предел памяти не держится: декодированные байты копятся без границы');
+    expect(memory.size, 1, reason: 'старейшая запись не снята по пределу памяти');
+  });
+
+  test('кэш декодированных обложек: битый URI запоминается отказом', () {
+    final ThumbDecodeCache cache = ThumbDecodeCache();
+    expect(cache.decode('not-a-uri'), isNull);
+    expect(cache.decodes, 0,
+        reason: 'строка без data-URI посчитана декодом');
+    const String broken = 'data:image/png;base64,broken!';
+    expect(cache.decode(broken), isNull);
+    expect(cache.decodes, 1);
+    expect(cache.decode(broken), isNull);
+    expect(cache.decodes, 1,
+        reason: 'повторный битый data-URI декодировался заново');
   });
 }

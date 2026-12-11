@@ -220,10 +220,24 @@ class _LibraryHomeState extends State<LibraryHome> {
   final Set<int> _selected = <int>{};
   String? _error;
   String? _persistError;
-  String _journal = 'журнал пуст';
+
+  /// Журнал - отдельный лист: poll тикает каждые kPollIntervalMs, и строка
+  /// журнала не должна перестраивать дерево и список (раньше каждый тик
+  /// делал setState всего экрана).
+  final ValueNotifier<String> _journalLine =
+      ValueNotifier<String>('журнал пуст');
   String? _notice;
   bool _loading = true;
   Timer? _poll;
+
+  /// Курсор журнала из ответа poll (канон `state.since = snap.log_cursor`,
+  /// app.js:1038): следующий тик просит только новые записи, а не весь
+  /// журнал (до 2000 строк) каждые 500 мс. Тот же приём, что в sync_view.
+  int _since = 0;
+
+  /// Тик в полёте (канон `ticking`, app.js:1025-1027): медленный poll не
+  /// наслаивается сам на себя.
+  bool _pollReading = false;
 
   /// Текущая область списка - тот же `state.scope` канона (ui_src/app.js:44):
   /// `{"type": "pool"|"channel"|"playlist"|"collection"|"library", "id": int}`.
@@ -233,7 +247,10 @@ class _LibraryHomeState extends State<LibraryHome> {
 
   /// Снимок дерева из poll (app/api/core.py: poll -> tree). null - ещё не
   /// прочитан: дерево называет это текстом, а не пустыми группами (§8).
-  Map<String, Object?>? _tree;
+  /// Отдельный слушатель: меняется только дерево (и заголовок папки), а не
+  /// вся страница.
+  final ValueNotifier<Map<String, Object?>?> _treeSnapshot =
+      ValueNotifier<Map<String, Object?>?>(null);
 
   /// Снимок скана из poll (app/api/core.py: poll -> scan, app/api/scan.py):
   /// running/done/total/path во время прогона, summary после. null - сервер
@@ -357,6 +374,8 @@ class _LibraryHomeState extends State<LibraryHome> {
   void dispose() {
     _poll?.cancel();
     _thumbTimer?.cancel();
+    _journalLine.dispose();
+    _treeSnapshot.dispose();
     _listScroll.dispose();
     for (final FocusNode node in _rowNodes.values) {
       node.dispose();
@@ -517,7 +536,9 @@ class _LibraryHomeState extends State<LibraryHome> {
         // Дерево и область принадлежат фасаду: снимок прежнего сервера не
         // имеет смысла (id папок другого бэкенда увели бы список в пустоту).
         _scope = <String, Object?>{'type': 'pool'};
-        _tree = null;
+        _treeSnapshot.value = null;
+        // Курсор журнала принадлежит прежнему серверу: с нуля читается его журнал.
+        _since = 0;
         // Скан прежнего сервера не имеет смысла: ход чужого прогона остался бы.
         _scan = null;
         // Полоса медиатек принадлежит фасаду: чужие id открыли бы не ту область.
@@ -794,35 +815,74 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
   }
 
+  /// Тик poll: журнал и дерево - свои слушатели, скан - setState только
+  /// при изменении, mesh - без перестройки (его читает открытая карточка).
   Future<void> _pollJournal() async {
+    if (_pollReading) return;
+    _pollReading = true;
     try {
-      final res = await widget.facade.call('poll', <String, Object?>{'since': 0});
-      final logs = (res['logs'] as List?)?.cast<String>() ?? const <String>[];
+      final Map<String, Object?> res =
+          await widget.facade.call('poll', <String, Object?>{'since': _since});
+      if (!mounted) return;
+      final Object? cursor = res['log_cursor'];
+      if (cursor is num) _since = cursor.toInt();
+      final List<String> logs =
+          (res['logs'] as List?)?.cast<String>() ?? const <String>[];
+      // Курсор отдаёт только новые записи: пустая дельта не значит пустой
+      // журнал - последняя прочитанная строка остаётся.
+      if (logs.isNotEmpty) _journalLine.value = logs.last;
       final Object? tree = res[kTreeKey];
       final Map<String, Object?>? snapshot =
           tree is Map ? Map<String, Object?>.from(tree) : null;
+      // Дерево приходит тем же снимком (app/api/core.py: poll -> tree);
+      // отсутствие поля оставляет прежний снимок: прочитанное не
+      // превращается в пустое (§8). Новый Map того же содержимого не
+      // перестраивает дерево: сравнивается снимок, а не ссылка.
+      if (snapshot != null &&
+          !_sameSnapshot(snapshot, _treeSnapshot.value)) {
+        _treeSnapshot.value = snapshot;
+        _syncLibrariesFromTree(snapshot);
+      }
+      // Скан - тот же снимок poll: null канона (прогона не было) гасит
+      // полосу, а отсутствие поля оставляет прежний ход.
       final bool hasScan = res.containsKey('scan');
-      final Object? scan = res['scan'];
+      if (hasScan) {
+        final Object? scan = res['scan'];
+        final Map<String, Object?>? next =
+            scan is Map ? Map<String, Object?>.from(scan) : null;
+        if (!_sameSnapshot(next, _scan)) setState(() => _scan = next);
+      }
+      // Mesh-запрос строки (канон state.mesh): карточка читает его при
+      // открытии; на экране его нет - перестройка не нужна.
       final Object? mesh = res['mesh'];
-      setState(() {
-        _journal = logs.isEmpty ? 'журнал пуст' : logs.last;
-        // Дерево приходит тем же снимком (app/api/core.py: poll -> tree);
-        // отсутствие поля оставляет прежний снимок: прочитанное не
-        // превращается в пустое (§8).
-        if (snapshot != null) _tree = snapshot;
-        // Скан - тот же снимок poll: null канона (прогона не было) гасит
-        // полосу, а отсутствие поля оставляет прежний ход.
-        if (hasScan) {
-          _scan = scan is Map ? Map<String, Object?>.from(scan) : null;
-        }
-        // Mesh-запрос строки (канон state.mesh): карточка называет его ход,
-        // отсутствие поля оставляет прочитанное.
-        if (mesh is Map) _mesh = Map<String, Object?>.from(mesh);
-      });
-      if (snapshot != null) _syncLibrariesFromTree(snapshot);
+      if (mesh is Map) _mesh = Map<String, Object?>.from(mesh);
     } catch (error) {
-      setState(() => _journal = 'журнал не прочитан: $error');
+      if (mounted) _journalLine.value = 'журнал не прочитан: $error';
+    } finally {
+      _pollReading = false;
     }
+  }
+
+  /// Глубокое равенство снимка poll: сервер собирает новый Map на каждый
+  /// тик, и сравнение по ссылке перестраивало бы экран впустую. Вложенные
+  /// Map/List сравниваются позже по содержимому, прочие значения - `==`.
+  static bool _sameSnapshot(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final Object? key in a.keys) {
+        if (!b.containsKey(key) || !_sameSnapshot(a[key], b[key])) return false;
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (int i = 0; i < a.length; i++) {
+        if (!_sameSnapshot(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
   }
 
   /// Выбор области в дереве - тот же обработчик, что click по `.tree-item`
@@ -962,7 +1022,7 @@ class _LibraryHomeState extends State<LibraryHome> {
 
   /// Узел коллекции из снимка дерева (канон `collectionNode` app.js:1483).
   Map<String, Object?>? _collectionNode() {
-    final Object? raw = _tree?['collections'];
+    final Object? raw = _treeSnapshot.value?['collections'];
     if (raw is! List) return null;
     final Object? id = _scope['id'];
     for (final Object? item in raw) {
@@ -1446,7 +1506,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           access: _dialogAccess,
           selectedIds: _selected.toList(),
           scope: _scope,
-          tree: _tree,
+          tree: _treeSnapshot.value,
         ),
         'repack');
   }
@@ -1710,6 +1770,9 @@ class _LibraryHomeState extends State<LibraryHome> {
             ? roleColor(themeId, 'hover')
             : theme.colorScheme.surfaceContainerLowest;
     return Focus(
+      // Стабильный ключ строки: после перезагрузки страницы/сортировки
+      // элемент находит свою строку по id, а не по номеру в списке.
+      key: ValueKey<String>('row-$id'),
       focusNode: node,
       // Строка доступна с клавиатуры: узел строки, а не internal focus
       // контролов (внутренний узел не дал бы различить Enter и Space).
@@ -1838,15 +1901,25 @@ class _LibraryHomeState extends State<LibraryHome> {
     final int id = row['id'] is num ? (row['id'] as num).toInt() : index;
     final bool picked = _selected.contains(id);
     final ({Uint8List? bytes, bool awaiting}) thumb = _thumbFor(row);
-    return tileCard(
-      context, themeId, row,
-      picked: picked,
-      bytes: thumb.bytes,
-      awaiting: thumb.awaiting,
-      onToggle: () => _toggleSelected(id),
-      onOpen: () => _openCard(row, id, _rowNode(id)),
-      onPlay: () => _play(id),
-      playNode: _playNode(id),
+    // Ширина ячейки в физических пикселях: декодер уменьшает кадр до неё, а не
+    // держит полный 1280×720 на плитку 240×135 (число из TILE × dpr, не литерал).
+    final ({double w, double row, double gap}) cfg =
+        kTileSizes[_tileSize] ?? kTileSizes['medium']!;
+    return KeyedSubtree(
+      // Ключ плитки по id: смена порядка/страницы не пересоздаёт соседнюю
+      // ячейку с чужим состоянием фокуса.
+      key: ValueKey<String>('tile-$id'),
+      child: tileCard(
+        context, themeId, row,
+        picked: picked,
+        bytes: thumb.bytes,
+        awaiting: thumb.awaiting,
+        cacheWidth: (cfg.w * MediaQuery.devicePixelRatioOf(context)).round(),
+        onToggle: () => _toggleSelected(id),
+        onOpen: () => _openCard(row, id, _rowNode(id)),
+        onPlay: () => _play(id),
+        playNode: _playNode(id),
+      ),
     );
   }
 
@@ -1895,13 +1968,21 @@ class _LibraryHomeState extends State<LibraryHome> {
                 ConstrainedBox(
                   constraints:
                       const BoxConstraints(maxHeight: kTreePanelMaxHeight),
-                  child: LibraryTree(
-                    tree: _tree,
-                    scope: _scope,
-                    onScope: _selectScope,
-                    onCreate: _createCollection,
-                    facade: widget.facade,
-                    access: _access,
+                  // Слушатель только дерева: тик poll с тем же снимком не
+                  // перестраивает ни дерево, ни страницу (ниже - свой
+                  // слушатель журнала).
+                  child: ValueListenableBuilder<Map<String, Object?>?>(
+                    valueListenable: _treeSnapshot,
+                    builder: (BuildContext context,
+                            Map<String, Object?>? tree, Widget? _) =>
+                        LibraryTree(
+                      tree: tree,
+                      scope: _scope,
+                      onScope: _selectScope,
+                      onCreate: _createCollection,
+                      facade: widget.facade,
+                      access: _access,
+                    ),
                   ),
                 ),
                 // Полоса медиатек - быстрый переход, синхронный с деревом:
@@ -1988,12 +2069,19 @@ class _LibraryHomeState extends State<LibraryHome> {
                 // видна только в области коллекции (updateCollectionBar
                 // app.js:2889-2905), операции подписаны правом sources.
                 if (_scope['type'] == 'collection')
-                  CollectionBar(
-                    title: _collectionTitle(),
-                    onAddSelected: () => _editCollection(add: true),
-                    onRemoveSelected: () => _editCollection(add: false),
-                    onRename: _renameCollection,
-                    onDelete: _deleteCollection,
+                  // Заголовок читает снимок дерева - тот же слушатель, что
+                  // у дерева: переименование папки в poll обновляет и его.
+                  ValueListenableBuilder<Map<String, Object?>?>(
+                    valueListenable: _treeSnapshot,
+                    builder:
+                        (BuildContext context, Map<String, Object?>? _, Widget? _) =>
+                            CollectionBar(
+                      title: _collectionTitle(),
+                      onAddSelected: () => _editCollection(add: true),
+                      onRemoveSelected: () => _editCollection(add: false),
+                      onRename: _renameCollection,
+                      onDelete: _deleteCollection,
+                    ),
                   ),
                 if (_error != null)
                   Padding(
@@ -2181,13 +2269,21 @@ class _LibraryHomeState extends State<LibraryHome> {
                   child: Row(
                     children: <Widget>[
                       Expanded(
-                        child: Semantics(
-                          liveRegion: true,
-                          container: true,
-                          label: 'состояние: $_journal',
-                          child: Semantics(
-                            excludeSemantics: true,
-                            child: Text(_journal, style: theme.textTheme.bodySmall),
+                        // Журнал - лист: новый тик меняет только эту строку,
+                        // не перестраивая список и дерево.
+                        child: ValueListenableBuilder<String>(
+                          valueListenable: _journalLine,
+                          builder: (BuildContext context, String journal,
+                                  Widget? _) =>
+                              Semantics(
+                            liveRegion: true,
+                            container: true,
+                            label: 'состояние: $journal',
+                            child: Semantics(
+                              excludeSemantics: true,
+                              child: Text(journal,
+                                  style: theme.textTheme.bodySmall),
+                            ),
                           ),
                         ),
                       ),

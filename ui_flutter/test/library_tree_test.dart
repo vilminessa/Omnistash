@@ -12,7 +12,7 @@ import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/bulk_bar.dart' show kAcceptLabel;
 import 'package:omnistash_ui/library_tree.dart';
 import 'package:omnistash_ui/library_view.dart'
-    show kLibraryEmptyText, kLibraryFilterNone, kPageLimit;
+    show kLibraryEmptyText, kLibraryFilterNone, kPageLimit, kPollIntervalMs;
 
 import 'fake_facade.dart';
 import 'harness.dart';
@@ -108,6 +108,32 @@ void main() {
         reason: 'счётчик папки не из collection_list total');
     expect(find.bySemanticsLabel('Медиатека В, 9'), findsOneWidget,
         reason: 'счётчик медиатеки не из libraries_list total');
+    handle.dispose();
+  });
+
+  testWidgets('узлы дерева держат стабильные ключи между тиками poll',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    final tree = treeFixture();
+    final facade = FakeFacade(tree: tree, total: 0);
+    await pumpLibrary(tester, facade);
+
+    final Finder pool = find.byKey(const ValueKey<String>('tree-pool:'));
+    expect(pool, findsOneWidget, reason: 'у узла пула нет стабильного ключа');
+    final Element before = tester.element(pool);
+    final Size size = tester.getSize(pool);
+
+    // Новый снимок того же дерева (счётчик изменился) перестраивает узлы.
+    tree['pool'] = <String, Object?>{'total': 13};
+    await tester.pump(const Duration(milliseconds: kPollIntervalMs));
+    await tester.pump();
+
+    expect(find.bySemanticsLabel('Пул, 13'), findsOneWidget,
+        reason: 'изменённый счётчик пула не дошёл до подписи');
+    expect(identical(tester.element(pool), before), isTrue,
+        reason: 'новый снимок пересоздал элемент узла с тем же id');
+    expect(tester.getSize(pool), size,
+        reason: 'перестройка изменила раскладку узла дерева');
     handle.dispose();
   });
 
