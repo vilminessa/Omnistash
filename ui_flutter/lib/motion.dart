@@ -36,8 +36,9 @@ const double kMotionPressScale = 0.98;
 const double kMotionAppearScale = 0.96;
 
 /// Имена единых длительностей: быстрая (нажатие/переключение), средняя
-/// (затухание/небольшое раскрытие), длинная (вход панели/диалога).
-enum MotionName { fast, medium, long }
+/// (затухание/небольшое раскрытие), длинная (вход панели/диалога), уход
+/// (обратный ход диалога/тоста - канон 120 мс, ближайший токен --dur-fast-02).
+enum MotionName { fast, medium, long, exit }
 
 /// Имена единых кривых: рабочая (standard), появление (emphasized),
 /// замедление к концу (decelerate).
@@ -52,6 +53,8 @@ Duration motionDuration(MotionName name) {
       return durationMove();
     case MotionName.long:
       return durationToast();
+    case MotionName.exit:
+      return durationFade();
   }
 }
 

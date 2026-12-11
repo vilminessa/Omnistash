@@ -16,11 +16,23 @@
 /// строит контролы в том же DOM-порядке, что канон (шапка с крестиком
 /// первой, ряд действий последним), поэтому обход совпадает с
 /// `dialogTargets` без отдельного списка.
+///
+/// Материал и движение §4.9/§3.3: карточка диалога держит обычную внешнюю
+/// тень маршрута, а неоморфизм живёт внутри её плоскости (вдавленная
+/// поверхность кита); заголовок и действия остаются плоскими. Вход - fade +
+/// подъём из скрытого положения, уход - только fade; длительности из
+/// motion.dart, reduced motion - мгновенно. Legal/18+ и разрушительные
+/// подтверждения остаются жёсткой карточкой без хореографии
+/// (docs/DESIGN-MOTION.md §6).
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'motion.dart';
+// neumorphism.dart импортирует этот файл ради NeumorphicDialog: цикл на
+// уровне библиотек Dart допустим, а киту диалога нужен тот же DialogScaffold.
+import 'neumorphism.dart';
 import 'theme.dart';
 
 /// Реестр узлов фокуса диалога: именованные узлы контролов (для входа на
@@ -99,6 +111,18 @@ class DialogTrap {
   }
 }
 
+/// Материал карточки диалога: неоморфная плоскость внутри или жёсткая
+/// карточка §3.8.
+enum DialogMaterial {
+  /// Неоморфизм живёт внутри плоскости диалога; внешняя тень - обычная тень
+  /// маршрута (docs/DESIGN-NEOMORPHISM.md §4.9).
+  neumorphic,
+
+  /// Жёсткая карточка §3.8: legal/18+ и разрушительное подтверждение - без
+  /// неоморфных теней и без хореографии (docs/DESIGN-MOTION.md §6).
+  hard,
+}
+
 /// Карточка диалога §3.8: шапка с выходом (крестик канона `-close`), тело из
 /// колбэка, который регистрирует контролы в trap в DOM-порядке; имя узла -
 /// заголовок (`aria-labelledby`). Вход - выход: `dialogEnter` ставит фокус
@@ -117,6 +141,7 @@ class DialogScaffold extends StatefulWidget {
     this.actions,
     this.showExitIcon = true,
     this.onExit,
+    this.material,
   });
 
   final String title;
@@ -131,6 +156,12 @@ class DialogScaffold extends StatefulWidget {
   final bool showExitIcon;
   final VoidCallback? onExit;
 
+  /// Материал карточки; null - вывод из выхода: диалог с крестиком -
+  /// поверхность, диалог без крестика - решение (legal/18+, отказ,
+  /// разрушительное подтверждение) и остаётся жёстким. Явное значение
+  /// перекрывает вывод.
+  final DialogMaterial? material;
+
   @override
   State<DialogScaffold> createState() => _DialogScaffoldState();
 }
@@ -138,6 +169,13 @@ class DialogScaffold extends StatefulWidget {
 class _DialogScaffoldState extends State<DialogScaffold> {
   final FocusScopeNode _scope = FocusScopeNode();
   late final DialogTrap _trap = DialogTrap(scope: _scope);
+
+  /// Маршрут диалога: обратный ход его animation - сигнал ухода (маршрут
+  /// живёт в дереве, пока идёт обратный переход).
+  ModalRoute<Object?>? _route;
+
+  /// Уход начался: MotionFade ведёт opacity к нулю коротким шагом.
+  bool _leaving = false;
 
   @override
   void initState() {
@@ -153,7 +191,28 @@ class _DialogScaffoldState extends State<DialogScaffold> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ModalRoute<Object?>? route = ModalRoute.of(context);
+    if (identical(route, _route)) return;
+    _route?.animation?.removeListener(_onRouteAnimation);
+    _route = route;
+    _route?.animation?.addListener(_onRouteAnimation);
+  }
+
+  /// Pop маршрута (крестик, отказ, Escape, барьер) - обратный ход animation:
+  /// панель уходит fade'ом, возврат фокуса на инициатора делает caller после
+  /// снятия маршрута (тот же post-frame, что и раньше).
+  void _onRouteAnimation() {
+    final Animation<double>? animation = _route?.animation;
+    if (_leaving || animation == null) return;
+    if (animation.status != AnimationStatus.reverse) return;
+    setState(() => _leaving = true);
+  }
+
+  @override
   void dispose() {
+    _route?.animation?.removeListener(_onRouteAnimation);
     _trap.dispose();
     _scope.dispose();
     super.dispose();
@@ -167,10 +226,22 @@ class _DialogScaffoldState extends State<DialogScaffold> {
     Navigator.of(context).pop();
   }
 
+  /// Материал по умолчанию: диалог без крестика - решение (legal/18+, отказ,
+  /// разрушительное подтверждение), а не поверхность, и остаётся жёстким §3.8.
+  DialogMaterial get _material =>
+      widget.material ??
+      (widget.showExitIcon
+          ? DialogMaterial.neumorphic
+          : DialogMaterial.hard);
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return Dialog(
+    final bool animate = _material == DialogMaterial.neumorphic;
+    // §5.6: высокий контраст выключает неоморфные тени, граница и кольцо
+    // остаются; хореография независима - её снимает reduced motion.
+    final bool soft = animate && !MediaQuery.highContrastOf(context);
+    final Widget panel = Dialog(
       // Ширина канона `.card` - min(720px, 100%): 720px вне токен-шкалы,
       // здесь ширина по содержимому до доступной ширины маршрута (шаг 3).
       backgroundColor: theme.colorScheme.surface,
@@ -199,66 +270,103 @@ class _DialogScaffoldState extends State<DialogScaffold> {
               // читает traversalDescendants этого scope, поэтому цели,
               // которые строит сам контрол (сегменты рейтинга), тоже в круге.
               node: _scope,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Padding(
-                    // .card-head 12px 14px: 12px = s4, 14px вне шкалы - s5.
-                    padding: EdgeInsets.symmetric(
-                        horizontal: kMetrics.s4, vertical: kMetrics.s5),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Semantics(
-                            header: true,
-                            child: Text(widget.title,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w700),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis),
-                          ),
-                        ),
-                        if (widget.showExitIcon)
-                          Semantics(
-                            // Имя выхода: `aria-label="Закрыть"` у крестика
-                            // канона (index.html:537,550) - то же имя здесь.
-                            label: 'Закрыть',
-                            button: true,
-                            child: IconButton(
-                              focusNode: _trap.node(widget.exitName),
-                              onPressed: _exit,
-                              icon: const Icon(Icons.close),
-                              tooltip: 'Закрыть',
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Divider(color: theme.colorScheme.outlineVariant),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.all(kMetrics.s5),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: widget.body(context, _trap),
+              child: soft
+                  // Неоморфизм внутри плоскости диалога: внешняя тень -
+                  // обычная тень маршрута, на самой карточке пары нет
+                  // (§4.9); заголовок и действия внутри остаются плоскими.
+                  ? NeumorphicSurface(
+                      depth: NeumorphicDepth.inset,
+                      radius: BorderRadius.circular(kMetrics.r4),
+                      color: theme.colorScheme.surface,
+                      // ListTile рисует фон и чернила на ближайшем Material:
+                      // прозрачный Material между вдавленной плоскостью и телом
+                      // возвращает им цель, иначе DecoratedBox поверхности
+                      // скрывает нажатие (debug-assert ListTile).
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: _content(context, theme),
                       ),
-                    ),
-                  ),
-                  if (widget.actions != null)
-                    Padding(
-                      // Ряд целей вне прокрутки: тот же `.card-actions`
-                      // канона (index.html), разрушительная цель последней
-                      // (§3.5); подпись панели целей не дублируется - ряд
-                      // внутри имени диалога.
-                      padding: EdgeInsets.fromLTRB(kMetrics.s5, 0, kMetrics.s5, kMetrics.s5),
-                      child: dialogActions(context, widget.actions!(context, _trap)),
-                    ),
-                ],
-              ),
+                    )
+                  : _content(context, theme),
             ),
           ),
         ),
       ),
+    );
+    if (!animate) return panel;
+    // Вход - длинный шаг emphasized (панель), уход - короткий standard
+    // (только opacity, без сдвига: DESIGN-MOTION §3.3).
+    return MotionFade(
+      visible: !_leaving,
+      duration: _leaving ? MotionName.exit : MotionName.long,
+      curve: _leaving ? MotionCurve.standard : MotionCurve.emphasized,
+      child: MotionSlide(
+        // Сдвиг только на входе: на уходе панель не «доезжает» вниз.
+        duration: MotionName.long,
+        curve: MotionCurve.emphasized,
+        child: panel,
+      ),
+    );
+  }
+
+  /// Плоское содержимое карточки: шапка, тело и ряд целей.
+  Widget _content(BuildContext context, ThemeData theme) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Padding(
+          // .card-head 12px 14px: 12px = s4, 14px вне шкалы - s5.
+          padding: EdgeInsets.symmetric(
+              horizontal: kMetrics.s4, vertical: kMetrics.s5),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(widget.title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ),
+              ),
+              if (widget.showExitIcon)
+                Semantics(
+                  // Имя выхода: `aria-label="Закрыть"` у крестика
+                  // канона (index.html:537,550) - то же имя здесь.
+                  label: 'Закрыть',
+                  button: true,
+                  child: IconButton(
+                    focusNode: _trap.node(widget.exitName),
+                    onPressed: _exit,
+                    icon: const Icon(Icons.close),
+                    tooltip: 'Закрыть',
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Divider(color: theme.colorScheme.outlineVariant),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(kMetrics.s5),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: widget.body(context, _trap),
+            ),
+          ),
+        ),
+        if (widget.actions != null)
+          Padding(
+            // Ряд целей вне прокрутки: тот же `.card-actions`
+            // канона (index.html), разрушительная цель последней
+            // (§3.5); подпись панели целей не дублируется - ряд
+            // внутри имени диалога.
+            padding:
+                EdgeInsets.fromLTRB(kMetrics.s5, 0, kMetrics.s5, kMetrics.s5),
+            child: dialogActions(context, widget.actions!(context, _trap)),
+          ),
+      ],
     );
   }
 }
