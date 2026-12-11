@@ -121,9 +121,9 @@
 
 Юридическое:
 - [ ] `libmpv`/MSYS2: часть текстов есть только в Choreia-бандле; нужен полный source offer при поставке DLL.
-- [ ] Обратная сверка TOC: exe не должен нести data-записи вне известного состава (нужен реальный TOC).
-- [ ] SBOM/source manifest: `SOURCE-MANIFEST.json` из карты, `requirements.txt` и `pubspec.lock`; шаг в CI.
-- [ ] Пины: lock Python-зависимостей, Python patch, UPX/libcurl/curl-impersonate.
+- [x] Обратная сверка TOC: `check_exe_contents.py` отказывает записям вне известного состава (на синтетических TOC; реальный TOC ещё не прогонялся).
+- [x] SBOM/source manifest: `tools/build_source_manifest.py` собирает `SOURCE-MANIFEST.json` (64 компонента); шаг в CI ещё не добавлен.
+- [ ] Пины: lock Python-зависимостей, Python patch, UPX/libcurl/curl-impersonate (версии названы, но не зафиксированы).
 - [ ] Choreia: релиз собирать с закоммиченного пина, а не из WIP-дерева.
 - [ ] AUP: юридическая проверка на GPLv3 §10; возрастной гейт и согласия оставить.
 - [ ] CLA/вкладная лицензия: решить до приёма чужих PR в GPL-трек.
