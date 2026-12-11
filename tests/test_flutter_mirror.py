@@ -581,8 +581,8 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_tree_lost_scope_in_list_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        broken = _patch(view, "'scope': _scope,\n        'offset': 0,",
-                        "'offset': 0,")
+        broken = _patch(view, "'scope': _scope,\n        // Взрослое - только на своей вкладке (P2, канон ensureRange",
+                        "// Взрослое - только на своей вкладке (P2, канон ensureRange")
         problems = mirror.tree_problems(view_text=broken)
         self.assertTrue(any("_loadFirst" in line and "scope" in line
                             for line in problems), problems)
@@ -597,8 +597,9 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_tree_reload_scope_lost_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        broken = _patch(view, "{'scope': _scope, 'offset': offset,",
-                        "{'offset': offset,")
+        broken = _patch(view, "{'scope': _scope, 'exclude_adult': true,\n"
+                              "              'offset': offset,",
+                        "{'exclude_adult': true,\n              'offset': offset,")
         problems = mirror.tree_problems(view_text=broken)
         self.assertTrue(any("_reloadLoadedPages" in line and "scope" in line
                             for line in problems), problems)
@@ -1074,17 +1075,18 @@ class FlutterMirrorTest(unittest.TestCase):
                         f"переименованная подпись карточки не названа: {problems}")
 
     def test_card_field_without_wave_and_without_name_is_named(self):
-        """Поле канона, исчезну молча, называется: заглушка обязана назвать волну."""
+        """Поле канона, исчезнув молча, называется: заглушка обязана назвать волну."""
         card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
-        broken = card.replace("'Провенанс mesh':", "'Провенанс mesh удалён':", 1)
+        broken = _patch(card, "  'Провенанс mesh',\n", "")
         problems = mirror.card_problems(broken)
         self.assertTrue(any("не рисует и не называет" in line for line in problems),
                         f"исчезнувшее поле канона не названо: {problems}")
-        # Текст без волны - молчание о том, когда поле появится.
-        broken2 = card.replace("не построена: волна W3", "не построена: когда-нибудь", 1)
+        # Текст без волны - молчание о том, когда блок появится.
+        broken2 = _patch(card, "'raw_json': 'полные метаданные площадки показаны: волна W6",
+                         "'raw_json': 'полные метаданные площадки показаны: когда-нибудь")
         problems2 = mirror.card_problems(broken2)
         self.assertTrue(any("не называет волну" in line for line in problems2),
-                        f"поле без волны не названо: {problems2}")
+                        f"блок без волны не назван: {problems2}")
 
     def test_card_action_scope_and_target_drift_are_named(self):
         """Право и цель действия: расхождение с SCOPE_OF называется текстом.
@@ -1113,16 +1115,18 @@ class FlutterMirrorTest(unittest.TestCase):
     def test_card_action_removed_is_named(self):
         """Действие канона, исчезнувшее из карточки без имени, - названный отказ."""
         card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
-        broken = card.replace("'Запросить у участников':", "'Запрос не построен':", 1)
+        broken = _patch(
+            card,
+            "  (label: 'Запросить у участников', scope: 'mesh', target: 'mesh_fetch_video'),\n",
+            "")
         problems = mirror.card_problems(broken)
         self.assertTrue(any("не построены и не названы" in line for line in problems),
                         f"действие канона исчезло молча: {problems}")
 
     def test_card_block_without_wave_is_named(self):
         card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
-        broken = card.replace("'raw_json': 'полные метаданные площадки (raw_json) "
-                              "не показаны: волна W3",
-                              "'raw_json': 'полные метаданные площадки не показаны")
+        broken = _patch(card, "'raw_json': 'полные метаданные площадки показаны: волна W6",
+                        "'raw_json': 'полные метаданные площадки показаны")
         problems = mirror.card_problems(broken)
         self.assertTrue(any("блок raw_json не называет волну" in line for line in problems),
                         f"блок карточки без волны не назван: {problems}")
@@ -1225,12 +1229,20 @@ class FlutterMirrorTest(unittest.TestCase):
         фрагмент фразы и отказывала на целой карточке - найдено фактом прогона.
         """
         card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
-        not_built = mirror.dart_card_not_built(card)
+        blocks = mirror._dart_map(card, "kCardBlocksNotBuilt")
+        self.assertIn("get_thumb", blocks["detailThumbHtml"],
+                      "второй литерал текста блока не присоединён - сверка читает огрызок")
+        # Карта полей пуста (все поля openDetail построены), поэтому склейка
+        # литералов проверяется на ассете той же формы, что пишет карточка.
+        snippet = ("const Map<String, String> kCardFieldsNotBuilt = "
+                   "<String, String>{\n"
+                   "  'Mesh': 'состояние mesh-запроса не построено: волна W3 '\n"
+                   "      '(панель участников вместе с SAS)',\n"
+                   "};\n")
+        not_built = mirror._dart_map(snippet, "kCardFieldsNotBuilt",
+                                    "snippet.dart")
         self.assertIn("SAS", not_built["Mesh"],
                       "второй литерал текста поля не присоединён - сверка читает огрызок")
-        blocks = mirror._dart_map(card, "kCardBlocksNotBuilt")
-        self.assertIn("W3", blocks["detailMarksHtml"],
-                      "второй литерал текста блока не присоединён")
 
     def test_new_production_files_are_policed(self):
         """production-код шага 3 и 4 под проверкой литералов: ни hex, ни размера числом."""
