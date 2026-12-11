@@ -204,6 +204,54 @@ PolyForm Noncommercial для старых релизов остаётся в
   библиотек под их собственными лицензиями - тексты в
   `vendor/choreia/notices/`.
 
+### Runtime libmpv: MinGW-замыкание (MSYS2 clang64)
+
+`libmpv-2.dll` собран в MSYS2/clang64 и импортирует не только системные DLL
+Windows: libass, libplacebo, zlib и их транзитивные библиотеки. CMake плагина
+Choreia кладёт рядом с окном только сам `libmpv-2.dll`, поэтому на машине без
+MSYS2 в PATH окно падало с `0xC0000135` (STATUS_DLL_NOT_FOUND).
+`debug.bat I` после успешной сборки окна запускает
+`tools/bundle_window_runtime.py`: он читает импорты через pefile рекурсивно,
+отличает системные DLL (System32/API set) от MSYS2 и копирует ровно замыкание
+в папку Release, не перетирая чужие файлы и отказывая на ненайденной DLL.
+`--check` называет недостающее, ничего не копируя. Сами DLL в git не входят.
+
+Системные DLL (KERNEL32, USER32, UCRT `api-ms-win-crt-*` и другие) - часть
+Windows и не поставляются. `vulkan-1.dll` тоже системная (её ставит драйвер
+GPU): в поставку не входит.
+
+| Компонент (DLL, версия пакета MSYS2) | Лицензия | Текст |
+|---|---|---|
+| libmpv-2.dll (mpv/FFmpeg) | LGPL-2.1-or-later | `licenses/libmpv/LICENSE.LGPL`, `Copyright`, `mpv-LGPL-2.1-or-later.txt`, `ffmpeg-LGPL-2.1-or-later.txt` |
+| libass-9.dll (libass 0.17.5) | ISC | `licenses/libmpv/runtime/libass/COPYING` |
+| libplacebo-387.dll (libplacebo 7.387.0) | LGPL-2.1-or-later | `licenses/libmpv/runtime/libplacebo/LICENSE` |
+| libz-1.dll, zlib1.dll (zlib 1.4) | zlib | `licenses/libmpv/runtime/zlib/LICENSE` |
+| libiconv-2.dll (libiconv 1.19.1) | LGPL-2.1-or-later | `licenses/libmpv/runtime/libiconv/COPYING.LIB` |
+| liblcms2-2.dll (lcms2 2.20) | MIT | `licenses/libmpv/runtime/lcms2/LICENSE` |
+| libjpeg-8.dll (libjpeg-turbo 3.2.1) | BSD-3-Clause и IJG | `licenses/libmpv/runtime/libjpeg-turbo/LICENSE.md`, `README.ijg` |
+| libshaderc_shared.dll (shaderc 2026.5) | Apache-2.0 | `licenses/libmpv/runtime/shaderc/LICENSE` |
+| libspirv-cross-c-shared.dll (SPIRV-Cross 1.4.363.0) | Apache-2.0 | `licenses/libmpv/runtime/spirv-cross/LICENSE` |
+| libbz2-1.dll (bzip2 1.0.8) | bzip2 license (BSD-подобная) | `licenses/libmpv/runtime/bzip2/LICENSE` |
+| liblzma-5.dll (xz 5.8.5) | Public Domain | не требуется - карта называет причину (`liblzma`) |
+| libfontconfig-1.dll (fontconfig 2.18.4) | MIT-подобная (fontconfig) | `licenses/libmpv/runtime/fontconfig/COPYING` |
+| libfreetype-6.dll (freetype 2.15.0) | FTL | `licenses/libmpv/runtime/freetype/FTL.TXT` |
+| libharfbuzz-0.dll (harfbuzz 15.2.0) | MIT | `licenses/libmpv/runtime/harfbuzz/COPYING` |
+| libfribidi-0.dll (fribidi 1.0.18) | LGPL-2.1-or-later | `licenses/libmpv/runtime/fribidi/COPYING` |
+| libunibreak-7.dll (libunibreak 7.0) | zlib | `licenses/libmpv/runtime/libunibreak/LICENCE` |
+| libglib-2.0-0.dll (glib2 2.90.2) | LGPL-2.1-or-later | `licenses/libmpv/runtime/glib2/COPYING` |
+| libpcre2-8-0.dll (pcre2 10.49) | BSD-3-Clause WITH PCRE2-exception | `licenses/libmpv/runtime/pcre2/LICENCE.md` |
+| libgraphite2.dll (graphite2 1.3.15) | LGPL-2.1+, MPL-2.0, GPL-2.0+ или MIT (на выбор) | `licenses/libmpv/runtime/graphite2/COPYING`, `LICENSE` |
+| libexpat-1.dll (expat 2.11.0) | MIT | `licenses/libmpv/runtime/expat/COPYING` |
+| libintl-8.dll (gettext-runtime 1.0) | LGPL-2.1-or-later | `licenses/libmpv/runtime/gettext-runtime/COPYING.LIB` |
+| libpng16-16.dll (libpng 1.6.59) | libpng license | `licenses/libmpv/runtime/libpng/LICENSE` |
+| libbrotlidec.dll, libbrotlicommon.dll (brotli 1.2.1) | MIT | `licenses/libmpv/runtime/brotli/LICENSE` |
+| libc++.dll (libc++ 23.1.7) | Apache-2.0 WITH LLVM-exception | `licenses/libmpv/runtime/libc++/LICENSE` |
+| libdovi.dll (libdovi 3.4.0) | MIT | `licenses/libmpv/runtime/libdovi/LICENSE` |
+
+Версии - пакеты MSYS2 clang64 (`pacman -Qo` по файлу). Тексты лежат в
+`licenses/libmpv/runtime/` и закреплены по sha256 в `licenses/manifest.json`
+(запись libmpv); один и тот же текст из MSYS2 закреплён байт-в-байт по LF.
+
 ### Flutter engine и Dart SDK (BSD 3-Clause)
 
 - Стандартная сборка Flutter (flutter_windows.dll, Dart-рантайм): текст

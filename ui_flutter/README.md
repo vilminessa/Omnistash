@@ -1296,6 +1296,17 @@ flutter test
 flutter build windows --release               # артефакт build\windows\x64\runner\Release\omnistash_ui.exe
 ```
 
+`flutter build windows --release` кладёт рядом с exe только `libmpv-2.dll`
+(CMake плагина Choreia), а его MinGW-зависимости остаются в MSYS2 - на машине
+без MSYS2 в PATH окно падает с `0xC0000135` (STATUS_DLL_NOT_FOUND). Поэтому
+`debug.bat I` после успешной сборки запускает
+`python tools/bundle_window_runtime.py`: скрипт обходит импорты libmpv
+рекурсивно и копирует замыкание в папку Release (не перетирая файлы и
+отказывая на ненайденной DLL). Проверка без копирования -
+`python tools/bundle_window_runtime.py --check` (нужна собранная папка или
+`MPV_ROOT` с libmpv). Установщик копирует Release целиком, поэтому DLL уезжают
+в portable ZIP и Setup; в git их нет.
+
 Стенды замера W0-W2 (`build/scratch/spike/mock_api.py` - проводка контракта
 и TLS, `live_serve.py` - настоящий `app.http.server.ServeServer`, права
 решает сервер) лежали в scratch-каталоге и не коммичены: `build/` в

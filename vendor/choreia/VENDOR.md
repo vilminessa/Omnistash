@@ -45,3 +45,25 @@ DLL/libmpv и заголовки **не входят ни в этот катал
 `include/mpv/`) либо используйте легаси-путь на машине разработчика.
 В собранном окне DLL кладётся рядом с бинарём (`choreia_bundled_libraries`);
 текст LGPL - в `notices/`.
+
+## Runtime окна: шаг упаковки (не патч исходников)
+
+`choreia_bundled_libraries` кладёт рядом с `omnistash_ui.exe` только
+`libmpv-2.dll`. Его MinGW-зависимости (libass, libplacebo, zlib и транзитивы)
+остаются в MSYS2, и на машине без MSYS2 в PATH окно падает с `0xC0000135`
+(STATUS_DLL_NOT_FOUND). Поэтому после `flutter build windows --release`
+выполняется `python tools/bundle_window_runtime.py` (в `debug.bat I`):
+
+- скрипт обходит таблицы импорта и отложенного импорта `libmpv-2.dll` через
+  pefile рекурсивно и отличает системные DLL (System32/API set) от
+  поставляемых MSYS2 (по умолчанию `C:\msys64\clang64\bin`, или
+  `MSYS2_CLANG64_BIN`, или `--search-dir`);
+- копирует ровно замыкание в `ui_flutter\build\windows\x64\runner\Release`,
+  не перетирая файлы: совпадающий по sha256 пропускается, отличающийся
+  называется отказом, ненайденная DLL - тоже;
+- `--check` только называет, что положить; `--list` печатает замыкание.
+
+DLL в git не попадают (сборочный каталог gitignored). Установщик копирует
+папку Release целиком (`tools/build_installer.py`), поэтому замыкание уезжает в
+portable ZIP и Setup. Тексты лицензий этих DLL - в `licenses/libmpv/runtime/`
+(карта `licenses/manifest.json`), список - в корневом `THIRD_PARTY_NOTICES.md`.

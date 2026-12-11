@@ -562,7 +562,7 @@
    "license": "LGPL-2.1-or-later (mpv и FFmpeg; плюс лицензии слинкованных библиотек)",
    "source": {
     "kind": "собранная сборка Choreia",
-    "detail": "B:\\projs\\Choreia\\.deps\\libmpv-native: BUILD-INFO.txt (mpv afd386480c27e8556e9fdef503a9ca82ab754d4f, FFmpeg 8.1, -Dgpl=false), LICENSE.LGPL, Copyright"
+    "detail": "B:\\projs\\Choreia\\.deps\\libmpv-native: BUILD-INFO.txt (mpv afd386480c27e8556e9fdef503a9ca82ab754d4f, FFmpeg 8.1, -Dgpl=false), LICENSE.LGPL, Copyright; тексты runtime-замыкания окна (libass, libplacebo, zlib и транзитивы) - из C:\\msys64\\clang64\\share\\licenses и LICENSES той же сборки libmpv, собраны 2026-12-11"
    },
    "files": [
     {
@@ -584,6 +584,131 @@
      "path": "licenses/libmpv/mpv-LGPL-2.1-or-later.txt",
      "bytes": 26410,
      "sha256": "72b672113d642cbb8ef5dcc76938db801983c56e50b1400ab930f1a64d6dc8d9"
+    },
+    {
+     "path": "licenses/libmpv/runtime/brotli/LICENSE",
+     "bytes": 1084,
+     "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+    },
+    {
+     "path": "licenses/libmpv/runtime/bzip2/LICENSE",
+     "bytes": 1896,
+     "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+    },
+    {
+     "path": "licenses/libmpv/runtime/expat/COPYING",
+     "bytes": 1144,
+     "sha256": "31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87"
+    },
+    {
+     "path": "licenses/libmpv/runtime/fontconfig/COPYING",
+     "bytes": 8616,
+     "sha256": "51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067"
+    },
+    {
+     "path": "licenses/libmpv/runtime/freetype/FTL.TXT",
+     "bytes": 6743,
+     "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+    },
+    {
+     "path": "licenses/libmpv/runtime/fribidi/COPYING",
+     "bytes": 26419,
+     "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+    },
+    {
+     "path": "licenses/libmpv/runtime/gettext-runtime/COPYING.LIB",
+     "bytes": 26419,
+     "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+    },
+    {
+     "path": "licenses/libmpv/runtime/glib2/COPYING",
+     "bytes": 25967,
+     "sha256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
+    },
+    {
+     "path": "licenses/libmpv/runtime/graphite2/COPYING",
+     "bytes": 1235,
+     "sha256": "2c272829ff23f182c8bf7ea12fedea69b0ae148663123ed5240c117cb129c9c1"
+    },
+    {
+     "path": "licenses/libmpv/runtime/graphite2/LICENSE",
+     "bytes": 29228,
+     "sha256": "cab46cd45adbfea4b1d0f14b033c70062c73074fa0b56532c2f351576ddf455e"
+    },
+    {
+     "path": "licenses/libmpv/runtime/harfbuzz/COPYING",
+     "bytes": 1971,
+     "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"
+    },
+    {
+     "path": "licenses/libmpv/runtime/lcms2/LICENSE",
+     "bytes": 1080,
+     "sha256": "6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libass/COPYING",
+     "bytes": 755,
+     "sha256": "f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libc++/LICENSE",
+     "bytes": 16703,
+     "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libdovi/LICENSE",
+     "bytes": 1066,
+     "sha256": "e9d76c149b1176de4aa0202cfb6a4a266a0c4cb71959f429d670c3a857f95e52"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libiconv/COPYING.LIB",
+     "bytes": 26419,
+     "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libjpeg-turbo/LICENSE.md",
+     "bytes": 6077,
+     "sha256": "ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libjpeg-turbo/README.ijg",
+     "bytes": 12799,
+     "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libplacebo/LICENSE",
+     "bytes": 24478,
+     "sha256": "b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libpng/LICENSE",
+     "bytes": 5345,
+     "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+    },
+    {
+     "path": "licenses/libmpv/runtime/libunibreak/LICENCE",
+     "bytes": 1045,
+     "sha256": "0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db"
+    },
+    {
+     "path": "licenses/libmpv/runtime/pcre2/LICENCE.md",
+     "bytes": 4011,
+     "sha256": "197d8a73ffee0d6b09adba2f9c677b5f5aede24edf89258a68e48248d010d811"
+    },
+    {
+     "path": "licenses/libmpv/runtime/shaderc/LICENSE",
+     "bytes": 11357,
+     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+     "path": "licenses/libmpv/runtime/spirv-cross/LICENSE",
+     "bytes": 11358,
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "path": "licenses/libmpv/runtime/zlib/LICENSE",
+     "bytes": 1002,
+     "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2"
     }
    ]
   },

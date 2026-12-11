@@ -416,7 +416,16 @@ rem несколько ГБ; 4096 MB - наблюдённый запас на м
 python ..\tools\run_capped.py --cmd "flutter build windows --release" --max-mem-mb 4096
 set "rc=%errorlevel%"
 cd ..
-if "%rc%"=="0" echo Артефакт: ui_flutter\build\windows\x64\runner\Release\omnistash_ui.exe
+if not "%rc%"=="0" goto after
+rem  Окно собрано - доложить рядом с ним DLL-замыкание libmpv из MSYS2: без
+rem  него на машине без MSYS2 в PATH окно падает с 0xC0000135 (DLL not found).
+python tools\bundle_window_runtime.py
+if errorlevel 1 (
+  echo Runtime окна не собран: причины названы выше.
+  set "rc=2"
+  goto after
+)
+echo Артефакт: ui_flutter\build\windows\x64\runner\Release\omnistash_ui.exe
 goto after
 
 :op_assets
