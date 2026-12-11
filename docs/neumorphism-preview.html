@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omnistash - неоморфизм - макет</title>
+<style>
+/* ================================================================
+   Макет, не прод. Один файл: без CDN, шрифтов, картинок и @import.
+   Токены совпадают с app/themes.py и docs/DESIGN-UI.md §2; --nm-*
+   выведены CSS-формулой из существующих ролей (DESIGN-NEOMORPHISM §2).
+   ================================================================ */
+
+:root {
+  /* шкалы: те же числа, что :root в ui_src/app.css */
+  --s-1: 2px;  --s-2: 4px;  --s-3: 8px;  --s-4: 12px;
+  --s-5: 16px; --s-6: 24px; --s-7: 32px; --s-8: 48px;
+  --r-1: 4px;  --r-2: 6px;  --r-3: 8px;  --r-4: 12px; --r-full: 999px;
+  --ctl-h: 32px; --ctl-h-lg: 40px;
+  --target: 44px; --target-min: 24px; --gap-cta: 8px;
+  --fs-cap: 11.5px; --fs-sm: 12.5px; --fs-body: 13px;
+  --fs-lg: 14px;   --fs-title: 15px; --fs-head: 17px;
+  --lh-tight: 1.25; --lh-body: 1.45;
+  --dur-fast-01: 70ms; --dur-fast-02: 110ms;
+  --dur-moderate-01: 150ms; --dur-moderate-02: 240ms;
+  --ease-productive: cubic-bezier(.2, 0, .38, .9);
+  --ease-expressive: cubic-bezier(.4, .14, .3, 1);
+
+  /* глубина: смещения и размытия - единственные числа неоморфизма */
+  --nm-offset-1: 2px;  --nm-blur-1: 4px;
+  --nm-offset-2: 4px;  --nm-blur-2: 8px;
+  --nm-offset-3: 8px;  --nm-blur-3: 16px;
+  --nm-offset-inset: 2px;   --nm-blur-inset: 3px;
+  --nm-offset-pressed: 1px; --nm-blur-pressed: 2px;
+
+  --nm-raised-1:
+    var(--nm-offset-1) var(--nm-offset-1) var(--nm-blur-1) var(--nm-lo),
+    calc(-1 * var(--nm-offset-1)) calc(-1 * var(--nm-offset-1)) var(--nm-blur-1) var(--nm-hi);
+  --nm-raised-2:
+    var(--nm-offset-2) var(--nm-offset-2) var(--nm-blur-2) var(--nm-lo),
+    calc(-1 * var(--nm-offset-2)) calc(-1 * var(--nm-offset-2)) var(--nm-blur-2) var(--nm-hi);
+  --nm-raised-3:
+    var(--nm-offset-3) var(--nm-offset-3) var(--nm-blur-3) var(--nm-lo),
+    calc(-1 * var(--nm-offset-3)) calc(-1 * var(--nm-offset-3)) var(--nm-blur-3) var(--nm-hi);
+  --nm-inset-1:
+    inset var(--nm-offset-inset) var(--nm-offset-inset) var(--nm-blur-inset) var(--nm-lo),
+    inset calc(-1 * var(--nm-offset-inset)) calc(-1 * var(--nm-offset-inset)) var(--nm-blur-inset) var(--nm-hi);
+  --nm-pressed:
+    inset var(--nm-offset-pressed) var(--nm-offset-pressed) var(--nm-blur-pressed) var(--nm-lo),
+    inset calc(-1 * var(--nm-offset-pressed)) calc(-1 * var(--nm-offset-pressed)) var(--nm-blur-pressed) var(--nm-hi);
+}
+
+/* Тёмная тема: значения app/themes.py (dark) */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c1622; --surface: #111d2c; --surface-2: #16263a; --widget: #1b2f47;
+  --hover: #16263a; --selected: #1b2f47;
+  --line: #45617f; --line-strong: #5b799b;
+  --text: #dcdedd; --muted: #96a3b0;
+  --on-accent: #04140d; --on-scrim: #dcdedd; --on-warn: #241500;
+  --accent: #628d7c; --accent-2: #7fb3a0; --accent-dim: #33506c;
+  --focus: #ffc766;
+  --warn: #ffb454; --ok: #46c079; --err: #ea6a63; --info: #6bb6e8;
+  --ok-line: #2f6b4a; --warn-line: #7a5321; --err-line: #7c332e; --info-line: #2b5a7d;
+  --log-bg: #070d15; --log-text: #a8b6c4; --scrim: #040910;
+  --veil: rgba(4, 9, 16, .62);
+  --shadow: 0 18px 50px rgba(0, 0, 0, .45);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35);
+  --shadow-2: 0 2px 8px rgba(0, 0, 0, .35);
+
+  /* неоморфизм: плоскость - surface, полюса text/scrim */
+  --nm-plane: var(--surface);
+  --nm-hi: color-mix(in oklab, var(--nm-plane) 90%, var(--text));
+  --nm-lo: color-mix(in oklab, var(--nm-plane) 50%, var(--scrim));
+}
+
+/* Светлая тема: значения app/themes.py (light) */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef1f5; --surface: #ffffff; --surface-2: #f6f8fa; --widget: #e6ebf1;
+  --hover: #f6f8fa; --selected: #d8e2ea;
+  --line: #899fb5; --line-strong: #6f869d;
+  --text: #1c2430; --muted: #576472;
+  --on-accent: #ffffff; --on-scrim: #ffffff; --on-warn: #ffffff;
+  --accent: #2f7d67; --accent-2: #24634f; --accent-dim: #c7ded6;
+  --focus: #8a5a00;
+  --warn: #8a5a00; --ok: #0f6b3d; --err: #b02e24; --info: #155a94;
+  --ok-line: #9fc7b3; --warn-line: #d3b585; --err-line: #d3a09a; --info-line: #9dc0dd;
+  --log-bg: #141b24; --log-text: #c9d4de; --scrim: #040910;
+  --veil: rgba(28, 36, 48, .45);
+  --shadow: 0 18px 50px rgba(28, 36, 48, .22);
+  --shadow-1: 0 1px 2px rgba(28, 36, 48, .12);
+  --shadow-2: 0 2px 8px rgba(28, 36, 48, .14);
+
+  /* неоморфизм: плоскость - bg (surface почти белый, запаса на свет нет) */
+  --nm-plane: var(--bg);
+  --nm-hi: var(--surface);
+  --nm-lo: color-mix(in oklab, var(--nm-plane) 82%, var(--line));
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--fs-body)/var(--lh-body) "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+svg { display: block; }
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: var(--s-7) var(--s-6) var(--s-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-7);
+}
+
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s-6);
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--s-5);
+}
+
+.brand { display: flex; align-items: center; gap: var(--s-3); font-weight: 600; }
+.brand-mark { width: 28px; height: 28px; color: var(--accent); flex: none; }
+h1 { font-size: 26px; line-height: 1.15; margin: var(--s-3) 0 var(--s-2); font-weight: 600; }
+.lede { margin: 0; color: var(--muted); max-width: 68ch; }
+
+.theme-switch {
+  display: inline-flex; gap: 2px; padding: 3px;
+  background: var(--widget); border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+}
+.theme-switch button {
+  height: 30px; padding: 0 var(--s-3); border: 0; border-radius: var(--r-1);
+  background: transparent; color: var(--muted);
+}
+.theme-switch button[aria-pressed="true"] {
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-1);
+}
+
+.section { display: flex; flex-direction: column; gap: var(--s-3); }
+.section-head { display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: wrap; }
+h2 { font-size: var(--fs-head); margin: 0; font-weight: 600; }
+.section-note { margin: 0; color: var(--muted); max-width: 82ch; }
+.kicker { font-size: var(--fs-sm); color: var(--accent); font-weight: 600; }
+.mono { font-family: Consolas, "Cascadia Mono", "Segoe UI Mono", monospace; }
+
+<!-- PREVIEW-NEXT -->
