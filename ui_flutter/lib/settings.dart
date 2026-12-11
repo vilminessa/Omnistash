@@ -39,12 +39,15 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'about_screen.dart';
 import 'access.dart';
 import 'account_card.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart' show DialogScaffold, DialogTrap, dialogHint;
 import 'ffmpeg_card.dart';
+import 'i18n.dart';
 import 'peers_card.dart';
+import 'player.dart' show UrlOpener;
 import 'refresh_card.dart';
 import 'serve_card.dart';
 import 'storages_card.dart';
@@ -773,11 +776,21 @@ class SettingsHome extends StatefulWidget {
     super.key,
     required this.facade,
     this.settings = const <String, Object?>{},
+    this.version = '',
+    this.opener,
     this.onReload,
   });
 
   final Facade facade;
   final Map<String, Object?> settings;
+
+  /// Версия из `get_initial` для экрана «О программе» (пустая - не
+  /// прочитана).
+  final String version;
+
+  /// Открытие адреса исходника в «О программе» тем же открывателем, что
+  /// адреса карточек; null - ссылка остаётся текстом.
+  final UrlOpener? opener;
 
   /// После успешной записи: родитель перечитывает get_initial (тема,
   /// размер текста и остальные значения снимка обновляются).
@@ -1146,6 +1159,17 @@ class _SettingsHomeState extends State<SettingsHome> {
     );
   }
 
+  /// «О программе» - отдельный экран (about_screen.dart): версия, лицензия,
+  /// исходник и полные тексты, которые окно несёт само.
+  void _openAbout() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (BuildContext context) => AboutScreen(
+        version: widget.version,
+        opener: widget.opener,
+      ),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final rows = <Widget>[
@@ -1235,6 +1259,17 @@ class _SettingsHomeState extends State<SettingsHome> {
               'карточкой: ${entry['type']} - названо, не промолчано')));
       }
     }
+    rows.add(_sectionHeader(
+        t(context, (AppLocalizations l10n) => l10n.aboutTitle, 'О программе')));
+    rows.add(ListTile(
+      key: const ValueKey<String>('open-about'),
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.info_outline),
+      title: Text(t(context,
+          (AppLocalizations l10n) => l10n.aboutOpen, 'О программе и лицензии')),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: _openAbout,
+    ));
     return SingleChildScrollView(
       child: Padding(
         padding: EdgeInsets.all(kMetrics.s5),

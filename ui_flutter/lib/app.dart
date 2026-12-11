@@ -94,6 +94,11 @@ class OmnistashApp extends StatefulWidget {
 class _OmnistashAppState extends State<OmnistashApp> {
   String _themeId = kDefaultThemeId;
   double? _fontSizePx;
+
+  /// Версия из get_initial (app/api/core.py: version = app.__version__) -
+  /// один источник, второго места нет; пустая - экран «О программе» честно
+  /// скажет «не прочитана», а не выдумает номер.
+  String _appVersion = '';
   String? _error;
   Map<String, Object?> _settings = const <String, Object?>{};
   Access? _access;
@@ -195,12 +200,14 @@ class _OmnistashAppState extends State<OmnistashApp> {
         return;
       }
       final settings = res['settings'];
+      final version = res['version'];
       final theme = settings is Map ? settings['theme'] : null;
       final size = settings is Map ? settings['font_size'] : null;
       final next = settings is Map<String, Object?>
           ? settings
           : const <String, Object?>{};
       setState(() {
+        if (version is String) _appVersion = version;
         _themeId = normalizeThemeId(theme is String ? theme : null);
         _fontSizePx = size is num ? size.toDouble() : null;
         // Смена флага снимком сервера отменяет прошлый ответ show/hide.
@@ -581,6 +588,7 @@ class _OmnistashAppState extends State<OmnistashApp> {
             ? _NoServerHome(themeId: _themeId, error: _error)
             : OmnistashTabs(
               facade: facade,
+              version: _appVersion,
               media: media,
               engineFactory: widget.engineFactory,
               settings: _settings,

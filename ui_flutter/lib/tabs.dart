@@ -135,6 +135,7 @@ class OmnistashTabs extends StatefulWidget {
     super.key,
     required this.facade,
     this.settings = const <String, Object?>{},
+    this.version = '',
     this.opener,
     this.media,
     this.engineFactory,
@@ -155,6 +156,11 @@ class OmnistashTabs extends StatefulWidget {
   /// порядок сортировки (`sort_col`, `sort_dir`) читаются из него; карточка
   /// настроек рисует значения из этого же снимка.
   final Map<String, Object?> settings;
+
+  /// Версия окна из `get_initial` (поле `version`): её показывает «О
+  /// программе» в настройках. Пустая - версия не прочитана, и экран скажет
+  /// это, а не выдумает номер.
+  final String version;
 
   /// Открытие адресов (страница плеера, площадка) - системный браузер по
   /// умолчанию; тест подменяет его и сверяет URL.
@@ -404,6 +410,8 @@ class _OmnistashTabsState extends State<OmnistashTabs>
           'Настройки' => SettingsHome(
             facade: widget.facade,
             settings: widget.settings,
+            version: widget.version,
+            opener: widget.opener,
             onReload: widget.onReload,
           ),
           _ => StubPanel(label: label, text: kTabStubs[label]!),

@@ -84,10 +84,15 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # To add assets to your application, add an assets section, like this:
-  # assets:
-  #   - images/a_dot_burr.jpeg
-  #   - images/a_dot_ham.jpeg
+  # Юридические тексты окна: копии корневых LICENSE/NOTICE/SOURCE-OFFER.md и
+  # текстов Choreia/libmpv. Копии обязаны быть байт-в-байт равны источникам -
+  # это сверяет tests/test_flutter_licenses.py по sha256. Регистрируются в
+  # LicenseRegistry (lib/licenses.dart), поэтому попадают и в экран лицензий
+  # Flutter, и в «О программе».
+  assets:
+    - assets/licenses/
+    - assets/licenses/choreia/
+    - assets/licenses/libmpv/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

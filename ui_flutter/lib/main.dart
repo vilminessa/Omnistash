@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'api_client.dart';
 import 'app.dart';
+import 'licenses.dart';
 import 'theme.dart';
 
 /// W0 spike: окно на Flutter (Impeller) поверх HTTP-фасада Omnistash.
@@ -16,6 +17,10 @@ import 'theme.dart';
 /// объём журнала. Stats печатаются одной JSON-строкой в stdout - их собирает
 /// build/scratch/spike/measure.py.
 void main() {
+  // Юридические тексты окна - в LicenseRegistry до первого кадра: экран
+  // лицензий и «О программе» читают один и тот же список (licenses.dart).
+  WidgetsFlutterBinding.ensureInitialized();
+  registerBundledLicenses();
   final started = Stopwatch()..start();
   final env = Platform.environment;
   if (env['OMNISTASH_SPIKE'] == '1') {

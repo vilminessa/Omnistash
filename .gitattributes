@@ -8,6 +8,10 @@
 # Закреплено по sha256: карта licenses/manifest.json, пин вендора hls.js
 # (ui_src/vendor/hls.js.meta.json) и канонический текст лицензии.
 licenses/** text eol=lf
+# Копии юр-текстов в окне Flutter сверяются по sha256 с корневыми
+# источниками (tests/test_flutter_licenses.py): CRLF при checkout сломал бы
+# байты.
+ui_flutter/assets/licenses/** text eol=lf
 docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt text eol=lf
 docs/GPL-3.0.txt text eol=lf
 ui_src/vendor/** text eol=lf

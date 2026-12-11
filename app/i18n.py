@@ -664,6 +664,63 @@ _TEXTS: dict = {
               "этого клиента отсутствует",
         "en": "storages are owned by the server: it reads the path and "
               "availability, this client has no explorer"},
+
+    # ---- экран «О программе» (окно Flutter) -------------------------------
+    # Версия приходит из get_initial (app/api/core.py: version) - второго
+    # места нет. Тексты лицензий лежат ассетами окна
+    # (ui_flutter/assets/licenses) и сверяются с корневыми копиями по sha256
+    # (tests/test_flutter_licenses.py).
+    "about.title": {"ru": "О программе", "en": "About"},
+    "about.open": {"ru": "О программе и лицензии",
+                   "en": "About and licenses"},
+    "about.version": {"ru": "Версия", "en": "Version"},
+    "about.version.unknown": {"ru": "не прочитана", "en": "not read"},
+    "about.license.name": {"ru": "GPL-3.0-or-later",
+                           "en": "GPL-3.0-or-later"},
+    "about.license.text": {
+        "ru": "Свободная программа под GNU GPL v3 или новее: её можно "
+              "использовать, изучать, распространять и изменять. Исходный "
+              "код открыт, текст лицензии - в списке ниже.",
+        "en": "Free software under the GNU GPL v3 or later: you may use, "
+              "study, share and modify it. The source is open; the license "
+              "text is in the list below."},
+    "about.source": {"ru": "Исходный код", "en": "Source code"},
+    "about.licenses": {"ru": "Лицензии и уведомления",
+                       "en": "Licenses and notices"},
+    "about.license.gpl": {"ru": "Omnistash - GNU GPL-3.0-or-later",
+                          "en": "Omnistash - GNU GPL-3.0-or-later"},
+    "about.license.notice": {"ru": "NOTICE - авторство и товарные знаки",
+                             "en": "NOTICE - authorship and trademarks"},
+    "about.license.source_offer": {
+        "ru": "SOURCE-OFFER.md - предложение исходного кода",
+        "en": "SOURCE-OFFER.md - Corresponding Source offer"},
+    "about.license.choreia": {"ru": "Choreia - MIT (медиаплеер окна)",
+                              "en": "Choreia - MIT (the window's media "
+                                    "player)"},
+    "about.license.libmpv": {"ru": "libmpv - LGPL-2.1-or-later",
+                             "en": "libmpv - LGPL-2.1-or-later"},
+    "about.license.mpv": {"ru": "mpv - LGPL-2.1-or-later",
+                          "en": "mpv - LGPL-2.1-or-later"},
+    "about.license.ffmpeg": {"ru": "FFmpeg - LGPL-2.1-or-later",
+                             "en": "FFmpeg - LGPL-2.1-or-later"},
+    "about.license.libmpv_copyright": {
+        "ru": "libmpv - Copyright (mpv и FFmpeg)",
+        "en": "libmpv - Copyright (mpv and FFmpeg)"},
+    "about.license.unreadable": {"ru": "текст лицензии не прочитан: ",
+                                  "en": "license text not read: "},
+    "about.all_licenses": {"ru": "Все лицензии пакетов и Flutter",
+                           "en": "All package and Flutter licenses"},
+    "about.third_party": {
+        "ru": "Окно собрано на Flutter и Dart (BSD-3-Clause и другие "
+              "permissive-лицензии). В его состав входит Choreia (MIT), а с "
+              "плеером - libmpv (LGPL-2.1-or-later) с частями mpv и FFmpeg. "
+              "Полные тексты компонентов - в списке выше и в "
+              "THIRD_PARTY_NOTICES.md репозитория.",
+        "en": "The window is built on Flutter and Dart (BSD-3-Clause and "
+              "other permissive licenses). It includes Choreia (MIT) and, "
+              "with the player, libmpv (LGPL-2.1-or-later) with parts of mpv "
+              "and FFmpeg. Full component texts are in the list above and in "
+              "the repository's THIRD_PARTY_NOTICES.md."},
 }
 
 _BY_KEY = dict(_TEXTS)
