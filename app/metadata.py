@@ -343,6 +343,70 @@ def hentaichan_channel_url(role, slug) -> str | None:
             f"{_HENTAICHAN_CHANNEL_ROLES[role]}/{quote(slug, safe='')}")
 
 
+# Pixiv (pixiv.net): работа = иллюстрация/манга/угоира, у автора - профиль.
+# Ссылка /artworks/<id> не говорит тип, а id-пространства работ могут
+# пересекаться - поэтому локатор ссылки "artwork:<id>", а составной
+# remote_id "<illust|manga|ugoira>:<id>" появляется после ответа API.
+# Канал - автор: "user:<id>".
+_PIXIV_WORK_KINDS = ("illust", "manga", "ugoira")
+_PIXIV_ID_RE = re.compile(r"^\d+$")
+
+
+def pixiv_artwork_id(value) -> str | None:
+    """Локатор работы из ссылки: "artwork:<id>" (None - не число)."""
+    text = to_text(value)
+    return f"artwork:{text}" if text and _PIXIV_ID_RE.match(text) else None
+
+
+def split_pixiv_artwork_id(remote_id) -> str | None:
+    """Обратный разбор "artwork:<id>" -> id (None - не локатор работы)."""
+    prefix, sep, value = str(remote_id or "").partition(":")
+    if not sep or prefix != "artwork" or not _PIXIV_ID_RE.match(value):
+        return None
+    return value
+
+
+def pixiv_work_id(kind, value) -> str | None:
+    """Составной remote_id работы: "<illust|manga|ugoira>:<id>"."""
+    kind = to_text(kind)
+    value = to_text(value)
+    if kind not in _PIXIV_WORK_KINDS or not value \
+            or not _PIXIV_ID_RE.match(value):
+        return None
+    return f"{kind}:{value}"
+
+
+def split_pixiv_work_id(remote_id) -> tuple[str, str] | None:
+    """Обратный разбор "<kind>:<id>" -> (kind, id) или None."""
+    kind, sep, value = str(remote_id or "").partition(":")
+    if not sep or kind not in _PIXIV_WORK_KINDS \
+            or not _PIXIV_ID_RE.match(value):
+        return None
+    return kind, value
+
+
+def pixiv_channel_id(user_id) -> str | None:
+    """Составной id автора: "user:<id>" (None - не число)."""
+    text = to_text(user_id)
+    return f"user:{text}" if text and _PIXIV_ID_RE.match(text) else None
+
+
+def split_pixiv_channel_id(remote_id) -> str | None:
+    """Обратный разбор "user:<id>" -> id (None - не автор)."""
+    prefix, sep, value = str(remote_id or "").partition(":")
+    if not sep or prefix != "user" or not _PIXIV_ID_RE.match(value):
+        return None
+    return value
+
+
+def pixiv_channel_url(user_id) -> str | None:
+    """Канонический URL автора: https://www.pixiv.net/users/<id>."""
+    value = split_pixiv_channel_id(pixiv_channel_id(user_id))
+    if not value:
+        return None
+    return f"https://www.pixiv.net/users/{quote(value, safe='')}"
+
+
 def video_key(platform: str, remote_id: str) -> str:
     """Стабильный ключ записи: «youtube:dQw4w9WgXcQ»."""
     return f"{platform}:{remote_id}"
@@ -431,6 +495,17 @@ def channel_ref(info: dict, platform: str = PLATFORM) -> dict | None:
                 "title": to_text(info.get("channel")) or slug,
                 "handle": slug,
                 "url": hentaichan_channel_url(role, slug),
+                "fallback": False}
+    if platform == "pixiv":
+        # Pixiv: канал - автор, id составной "user:<id>"; без него
+        # title-фолбэк плодил бы канал-призрак - честно None.
+        user_id = split_pixiv_channel_id(info.get("channel_id"))
+        if not user_id:
+            return None
+        return {"platform": platform,
+                "remote_id": pixiv_channel_id(user_id),
+                "title": to_text(info.get("channel")) or user_id,
+                "handle": user_id, "url": pixiv_channel_url(user_id),
                 "fallback": False}
     channel_id = to_text(info.get("channel_id"))
     if channel_id and _CHANNEL_ID_RE.match(channel_id):
@@ -573,7 +648,19 @@ def video_url(platform: str, remote_id: str) -> str | None:
         kind, value = parts
         segment = "videos" if kind == "video" else "images"
         return f"https://hentaichan.cc/{segment}/{quote(value, safe='')}"
-    return f"https://www.youtube.com/watch?v={remote_id}"
+    if platform == "pixiv":
+        # remote_id работы несёт тип: illust|manga|ugoira:<id>. Страница у
+        # всех типов одна (/artworks/<id>).
+        parts = split_pixiv_work_id(remote_id)
+        if not parts:
+            return None
+        _kind, value = parts
+        return f"https://www.pixiv.net/artworks/{quote(value, safe='')}"
+    # Чужая площадка без своего шаблона - честно None, а не youtube-адрес:
+    # подставлять его VK/составным id было бы ложной ссылкой.
+    if platform == PLATFORM:
+        return f"https://www.youtube.com/watch?v={remote_id}"
+    return None
 
 
 def normalize_playlist(info: dict, kind: str = "remote", platform: str = PLATFORM) -> dict:
@@ -637,8 +724,7 @@ def flat_entry(entry, position: int, platform: str = PLATFORM) -> dict:
         # webpage_url обычно нет, поведение не меняется).
         "webpage_url": (to_text(entry.get("webpage_url"))
                         or to_text(entry.get("url"))
-                        or (f"https://www.youtube.com/watch?v={remote_id}"
-                            if remote_id else None)),
+                        or video_url(platform, remote_id)),
         "channel": channel_ref(entry, platform),
         # Теги площадки (PH2): строки площадки; None = в источнике их не
         # было (не трогаем связи), [] = площадка явно вернула пусто.
@@ -685,8 +771,9 @@ _PH_VIEWKEY_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 def classify_url(url: str) -> dict:
     """Что перед нами: playlist / channel / video / tag / unknown.
 
-    Платформа определяется доменом (PH1): youtube - дефолт и классика
-    (youtu.be/shorts/@handle), pornhub.com - свои правила (_classify_ph).
+    Платформа определяется доменом (PH1): youtube - дефолт для текста БЕЗ
+    хоста и классика (youtu.be/shorts/@handle), pornhub.com - свои правила
+    (_classify_ph); чужой хост без записи в реестре - platform None.
 
     Для youtube порядок важен: `watch?v=ID&list=PL...` - это плейлист
     (именно так пользователь и вставляет ссылки), одиночное видео -
@@ -696,10 +783,15 @@ def classify_url(url: str) -> dict:
     parsed = urlparse(text)
     host = (parsed.netloc or "").lower().split(":")[0]
     query = parse_qs(parsed.query)
-    # Площадка по реестру (P1); без совпадения - youtube как раньше
-    # (исторический дефолт: весь мир был youtube).
-    matched = platforms_mod.by_host(host)
-    platform = str(matched["id"]) if matched else PLATFORM
+    # Хост без схемы ("youtube.com/watch?...") urlparse не видит - берём его
+    # у url_host. Площадка по реестру (P1).
+    registry_host = host or url_host(text)
+    matched = platforms_mod.by_host(registry_host) if registry_host else None
+    # Исторический youtube-дефолт остаётся только для текста БЕЗ хоста
+    # ("просто текст"); чужой хост не должен становиться youtube: иначе
+    # аудио/HTTP-адаптеры получали бы youtube-правила и youtube-шаблон адреса.
+    platform = (str(matched["id"]) if matched
+                else (None if registry_host else PLATFORM))
     result = {"kind": "unknown", "url": text, "platform": platform,
               "video_id": None, "playlist_id": None, "channel_id": None,
               "handle": None, "tag": None,
@@ -719,6 +811,10 @@ def classify_url(url: str) -> dict:
         if audio == "bandcamp":
             return _classify_bandcamp(parsed, query, result)
 
+    if platform is None:
+        # Чужой хост без адаптера: unknown, без youtube-правил.
+        return result
+
     if platform == "pornhub":
         return _classify_ph(parsed, query, result)
     if platform == "vk":
@@ -729,6 +825,8 @@ def classify_url(url: str) -> dict:
         return _classify_hitomi(parsed, query, result)
     if platform == "hentaichan":
         return _classify_hentaichan(parsed, query, result)
+    if platform == "pixiv":
+        return _classify_pixiv(parsed, query, result)
 
     playlist_id = (query.get("list") or [None])[0]
     if playlist_id and _PLAYLIST_ID_RE.match(str(playlist_id)):
@@ -934,4 +1032,27 @@ def _classify_hentaichan(parsed, query: dict, result: dict) -> dict:
             result["channel_id"] = hentaichan_channel_id(role, slug)
             result["kind"] = "channel"
         return result
+    return result
+
+
+def _classify_pixiv(parsed, query: dict, result: dict) -> dict:
+    """Pixiv: /artworks/<id> - работа, /users/<id> - автор.
+
+    Языковой префикс (/en/artworks/...) допускается: это тот же путь.
+    Тип работы ссылка не несёт (иллюстрация/манга/угоира) - локатор
+    "artwork:<id>" честен, а составной id появляется в info после ответа
+    API. Серия, романы, поиск и рейтинги - честный unknown: их формы
+    без живого API не проверены.
+    """
+    path = parsed.path or ""
+    match = re.match(r"^/(?:[a-z]{2}/)?artworks/(\d+)", path)
+    if match:
+        result["video_id"] = pixiv_artwork_id(match.group(1))
+        result["kind"] = "video"
+        return result
+    match = re.match(r"^/(?:[a-z]{2}/)?users/(\d+)", path)
+    if match:
+        result["channel_id"] = pixiv_channel_id(match.group(1))
+        result["handle"] = match.group(1)
+        result["kind"] = "channel"
     return result

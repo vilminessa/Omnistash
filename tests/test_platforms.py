@@ -106,5 +106,42 @@ class TestHitomiRegistry(unittest.TestCase):
         self.assertIn("hitomi", platforms.adult_ids())
 
 
+class TestPixivRegistry(unittest.TestCase):
+    def test_entry(self):
+        item = platforms.by_id("pixiv")
+        self.assertIsNotNone(item)
+        self.assertEqual(item["label"], "Pixiv")
+        self.assertEqual(tuple(item["domains"]), ("pixiv.net",))
+        # Смешанный контент: R-18 решает возрастная настройка самой площадки.
+        self.assertFalse(item["adult"])
+        # AJAX API требует PHPSESSID.
+        self.assertTrue(item["account"])
+        self.assertIsNone(item["token_capability"])
+
+    def test_host_matching(self):
+        for host in ("pixiv.net", "www.pixiv.net", "en.pixiv.net"):
+            self.assertEqual(platforms.by_host(host)["id"], "pixiv", host)
+        # CDN картинок - не страница площадки.
+        self.assertIsNone(platforms.by_host("i.pximg.net"))
+        self.assertIsNone(platforms.by_host("example.org"))
+
+
+class TestVkRegistry(unittest.TestCase):
+    def test_mail_ru_is_not_every_subdomain(self):
+        # my.mail.ru - видео-портал VK; прочие поддомены mail.ru - не VK.
+        self.assertEqual(platforms.by_host("my.mail.ru")["id"], "vk")
+        self.assertEqual(platforms.by_host("video.my.mail.ru")["id"], "vk")
+        self.assertIsNone(platforms.by_host("cloud.mail.ru"))
+        self.assertIsNone(platforms.by_host("mail.ru"))
+
+
+class TestPawchiveRegistry(unittest.TestCase):
+    def test_mirror_page_but_canonical_api_host(self):
+        from app import metadata
+        self.assertEqual(platforms.by_host("pawchive.st")["id"], "pawchive")
+        # Страница-зеркало .st, а API/медиа всегда на .pw.
+        self.assertEqual(metadata.kemono_host("pawchive"), "pawchive.pw")
+
+
 if __name__ == "__main__":
     unittest.main()

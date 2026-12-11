@@ -72,11 +72,7 @@
   не нужен.
 - `KEMONO_INTERVAL = 1.0` - не чаще 1 запроса в секунду (`_kemono_pause`,
   глобальная для процесса).
-- `KEMONO_MEDIA_PARALLEL = 5` - заявленный предел одновременных
-  скачиваний медиа; в текущем коде константа нигде не используется.
-- Timeout: `_kemono_timeout` берёт `socket_timeout` из настроек и зажимает
-  в 10-30 с. В пользовательской схеме такой настройки нет, поэтому
-  фактически 10 с.
+- Timeout - общая константа адаптеров `HTTP_TIMEOUT = 25` с (`_http_timeout`).
 
 ## Заголовки
 
@@ -90,7 +86,8 @@ Pawchive - `application/json`. `kemono_media_headers` - только UA.
 - `kemono_media_url(platform, path, server=..., thumb=...)`:
   `server + path` (Pawchive), иначе `https://<host>/data<path>` (редирект
   на `nN`-хосты) или `/thumbnail/data<path>` для миниатюры.
-- `kemono_files`: файлы из `file` и `attachments`; тип по расширению
+- `kemono_files`: файлы из `file`, `attachments` и `videos` (массив
+  конверта поста); тип по расширению
   (`_KEMONO_VIDEO_EXT`, `_KEMONO_AUDIO_EXT`, `_KEMONO_IMAGE_EXT`, иначе
   `text`).
 - `_kemono_primary`: первый `video`, иначе `audio`, `image`, иначе первый
@@ -150,10 +147,9 @@ Pawchive - `application/json`. `kemono_media_headers` - только UA.
 ## Что не поддержано / открытые места
 
 - Тег и поиск через add-flow (адаптер умеет, очередь добавления - нет).
-- `videos` из конверта поста сливается в `post` в `kemono_post`, но
-  `kemono_files` читает только `file` и `attachments`: видео из массива
-  `videos` не становится файлом записи.
 - Отдельного UI для ленты тега/поиска нет.
+- Предел 5 одновременных скачиваний медиа площадки не enforced в коде:
+  отдельной константы нет, параллельные скачивания не ведутся.
 
 ## Тесты
 

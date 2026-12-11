@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import html
+import http.cookiejar
 import json
 import re
 import struct
@@ -41,6 +42,10 @@ DEEP_CHUNK = 25    # записей на запрос в полном режим
                    # должен дышать чаще
 MAX_CHUNKS = 500   # защита от зацикливания (50 000 записей)
 SUPPORTED = ("playlist", "channel", "video")
+# Таймаут одного HTTP-запроса адаптеров (секунды). Тот же, что у yt-dlp-пути
+# (opts socket_timeout = 25): отдельной настройки в схеме нет, а читать
+# несуществующий ключ - ложь.
+HTTP_TIMEOUT = 25.0
 
 
 class FetchError(Exception):
@@ -60,7 +65,10 @@ class FetchError(Exception):
       empty       - площадка ответила, но описания нет;
       quota       - квота API исчерпана или отказ по лимиту (G2:
         YouTube Data API): лечится скрейпом либо ожиданием суточного лимита
-        (app/data_api.py).
+        (app/data_api.py);
+      unsupported - ссылка/страница не поддержана адаптером: это не сетевой
+        отказ, повтор не поможет; нужна другая ссылка или обновление
+        адаптера.
     """
 
     def __init__(self, message: str, kind: str = "network") -> None:
@@ -190,6 +198,35 @@ def _download_error(exc) -> bool:
     return isinstance(exc, yt_dlp.utils.DownloadError)
 
 
+def _http_timeout() -> float:
+    """Таймаут HTTP-адаптеров: одна константа на все площадки."""
+    return float(HTTP_TIMEOUT)
+
+
+def _cookie_header(cookiefile, host: str) -> str | None:
+    """Cookie-заголовок из Netscape-файла для хоста (None - кук нет).
+
+    Куки аккаунта и файла - обычный Netscape txt; домен сверяется
+    конечным сравнением, как у реестра площадок. Битый или чужой файл -
+    честно без кук: чтение не должно падать из-за формата.
+    """
+    path = to_text(cookiefile)
+    host = to_text(host) or ""
+    if not path or not host:
+        return None
+    try:
+        jar = http.cookiejar.MozillaCookieJar(path)
+        jar.load(ignore_discard=True, ignore_expires=True)
+    except (OSError, http.cookiejar.LoadError):
+        return None
+    pairs = []
+    for cookie in jar:
+        domain = (cookie.domain or "").lstrip(".").lower()
+        if domain and (host == domain or host.endswith("." + domain)):
+            pairs.append(f"{cookie.name}={cookie.value}")
+    return "; ".join(pairs) if pairs else None
+
+
 def _impersonate_probe():
     """Проба цели имитации: реализация лежит в downloader.
 
@@ -300,7 +337,12 @@ def fetch_video(url: str, *, settings: dict | None = None, stop=None,
     if (classified.get("platform") == "hentaichan"
             and classified.get("kind") == "video"):
         # HentaiChan: свой HTTP-парсер HTML/RSC; /read/* не запрашивается.
-        return _hentaichan_video_info(classified, settings)
+        return _hentaichan_video_info(classified, settings,
+                                      cookiefile=cookiefile)
+    if (classified.get("platform") == "pixiv"
+            and classified.get("kind") == "video"):
+        # Pixiv: свой HTTP JSON адаптер AJAX API вместо yt-dlp.
+        return _pixiv_video_info(classified, settings, cookiefile)
     opts = {
         "noplaylist": True,           # одиночное видео, даже если в ссылке list
         "skip_download": True,
@@ -358,11 +400,7 @@ def classify(url: str) -> dict:
     здесь сохраняется как есть - add-flow ветит диалог по типу дорожки,
     а качалка для аудио идёт по кнопке человека (enqueue include_audio).
     """
-    info = metadata.classify_url(url)
-    if info["kind"] == "channel":
-        # Канал - это тот же плейлист загрузок: yt-dlp сам развернёт @handle.
-        info["kind"] = "channel"
-    return info
+    return metadata.classify_url(url)
 
 
 # ---------------------------------------------------------------------- #
@@ -382,7 +420,6 @@ KEMONO_MAX_PAGES = 1000     # защита от зацикливания (50 000
 KEMONO_USER_AGENT = (f"Omnistash/{__version__} "
                      "(+https://github.com/vilminessa/Omnistash)")
 KEMONO_INTERVAL = 1.0      # секунд между запросами: не чаще 1 rps
-KEMONO_MEDIA_PARALLEL = 5  # одновременных скачиваний медиа - предел площадки
 
 _KEMONO_VIDEO_EXT = {"mp4", "webm", "mkv", "mov", "m4v", "avi", "wmv", "ts"}
 _KEMONO_AUDIO_EXT = {"mp3", "m4a", "ogg", "opus", "wav", "flac", "aac"}
@@ -428,20 +465,12 @@ def _kemono_open(url: str, headers: dict, timeout: float):
     return urllib.request.urlopen(request, timeout=timeout)
 
 
-def _kemono_timeout(settings: dict | None) -> float:
-    try:
-        value = int((settings or {}).get("socket_timeout") or 0)
-    except (TypeError, ValueError):
-        value = 0
-    return float(min(max(value, 10), 30))
-
-
 def _kemono_get(url: str, platform: str, settings: dict | None = None):
     """JSON с площадки; отказы - FetchError с честным kind."""
     _kemono_pause()
     try:
         with _kemono_open(url, kemono_headers(platform),
-                          _kemono_timeout(settings)) as got:
+                          _http_timeout()) as got:
             payload = got.read()
     except urllib.error.HTTPError as exc:
         code = int(exc.code)
@@ -630,6 +659,12 @@ def kemono_files(post: dict, platform: str) -> list[dict]:
     attachments = post.get("attachments")
     if isinstance(attachments, list):
         raw.extend(item for item in attachments
+                   if isinstance(item, dict) and to_text(item.get("path")))
+    # videos - отдельный массив конверта поста (kemono_post его сливает в
+    # post): без этого видео-файл не попадал в files записи.
+    videos = post.get("videos")
+    if isinstance(videos, list):
+        raw.extend(item for item in videos
                    if isinstance(item, dict) and to_text(item.get("path")))
     out = []
     for item in raw:
@@ -832,6 +867,20 @@ HITOMI_CDN_DOMAIN = "gold-usergeneratedcontent.net"
 # CDN и galleryblock отдают 404 без Referer'а (именно 404, не 403).
 HITOMI_REFERER = HITOMI_FRONT + "/"
 HITOMI_USER_AGENT = KEMONO_USER_AGENT
+HITOMI_INTERVAL = 1.0      # секунд между запросами: не чаще 1 rps
+HITOMI_NOZOMI_CHUNK = 1000  # id за один Range-запрос nozomi (4 байта на id)
+
+_hitomi_last_request = 0.0
+
+
+def _hitomi_pause() -> None:
+    """Не чаще HITOMI_INTERVAL: вежливость к площадке и её CDN."""
+    global _hitomi_last_request
+    if HITOMI_INTERVAL > 0:
+        wait = HITOMI_INTERVAL - (time.monotonic() - _hitomi_last_request)
+        if wait > 0:
+            time.sleep(wait)
+    _hitomi_last_request = time.monotonic()
 
 
 def hitomi_headers(range_header: str | None = None) -> dict:
@@ -840,10 +889,6 @@ def hitomi_headers(range_header: str | None = None) -> dict:
     if range_header:
         headers["Range"] = range_header
     return headers
-
-
-def _hitomi_timeout(settings: dict | None) -> float:
-    return _kemono_timeout(settings)     # тот же разбор socket_timeout
 
 
 def _hitomi_open(url: str, headers: dict, timeout: float):
@@ -855,9 +900,10 @@ def _hitomi_open(url: str, headers: dict, timeout: float):
 def _hitomi_get(url: str, settings: dict | None = None,
                 range_header: str | None = None) -> bytes:
     """Байты с Hitomi; 404 - галерея удалена, 403/429 - блокировка."""
+    _hitomi_pause()
     try:
         with _hitomi_open(url, hitomi_headers(range_header),
-                          _hitomi_timeout(settings)) as got:
+                          _http_timeout()) as got:
             return got.read()
     except urllib.error.HTTPError as exc:
         code = int(exc.code)
@@ -1072,6 +1118,28 @@ def fetch_hitomi_nozomi(area, name, language="all",
     return parse_nozomi(_hitomi_get(url, settings, range_header))
 
 
+def fetch_hitomi_nozomi_all(area, name, language="all",
+                            settings: dict | None = None, *,
+                            stop=None) -> list[str]:
+    """Весь nozomi Range-кусками: большой каталог не тянется одним ответом.
+
+    Сервер может игнорировать Range и отдать всё сразу - тогда кусок будет
+    длиннее HITOMI_NOZOMI_CHUNK, и цикл честно заканчивается после него.
+    """
+    ids: list[str] = []
+    start = 0
+    while True:
+        if stop_requested(stop):
+            raise Aborted()
+        chunk = fetch_hitomi_nozomi(area, name, language, settings,
+                                    start=start, count=HITOMI_NOZOMI_CHUNK)
+        ids.extend(chunk)
+        if len(chunk) != HITOMI_NOZOMI_CHUNK:
+            break
+        start += len(chunk)
+    return ids
+
+
 def fetch_hitomi_galleryinfo(gallery_id, settings: dict | None = None) -> dict:
     """Метаданные галереи: GET galleries/<id>.js (404 - удалена)."""
     gallery_id = metadata.hitomi_gallery_id(gallery_id)
@@ -1171,7 +1239,7 @@ def _snapshot_hitomi(url: str, kind: str, settings: dict | None,
         raise FetchError("Ссылка не оказалась каталогом Hitomi",
                          kind="unsupported")
     area, name, language = target
-    ids = fetch_hitomi_nozomi(area, name, language, settings, stop=stop)
+    ids = fetch_hitomi_nozomi_all(area, name, language, settings, stop=stop)
     if not ids:
         raise FetchError("Каталог Hitomi пуст", kind="empty")
     gg = fetch_hitomi_gg(settings)
@@ -1257,13 +1325,18 @@ def _hentaichan_pause() -> None:
     _hentaichan_last_request = time.monotonic()
 
 
-def hentaichan_headers(rsc: bool = False) -> dict:
-    """Заголовки запроса: честный UA; для RSC-payload - ещё RSC: 1."""
+def hentaichan_headers(rsc: bool = False, cookie: str | None = None) -> dict:
+    """Заголовки запроса: честный UA; для RSC-payload - ещё RSC: 1.
+
+    cookie - готовый Cookie-заголовок из кук аккаунта/файла (если есть).
+    """
     headers = {"User-Agent": HENTAICHAN_USER_AGENT,
                "Accept": ("text/x-component" if rsc
                           else "text/html,application/xhtml+xml")}
     if rsc:
         headers["RSC"] = "1"
+    if cookie:
+        headers["Cookie"] = cookie
     return headers
 
 
@@ -1274,17 +1347,22 @@ def _hentaichan_open(url: str, headers: dict, timeout: float):
 
 
 def _hentaichan_get(url: str, settings: dict | None = None, *,
-                    rsc: bool = False) -> str:
+                    rsc: bool = False, cookiefile=None) -> str:
     """HTML/RSC с площадки; отказы - FetchError с честным kind.
 
     404 - страница удалена (unavailable); 403/429 - Cloudflare или лимит
     (blocked); 5xx - сеть (network); обрыв/таймаут - blocked. Битый ответ
     разбирается вызывающим и становится empty.
+
+    cookiefile - куки аккаунта на время запроса (Netscape txt); если его
+    нет - берётся настройка cookies_file. Куки чужих доменов не шлются.
     """
     _hentaichan_pause()
+    cookie = _cookie_header(cookiefile or (settings or {}).get("cookies_file"),
+                            "hentaichan.cc")
     try:
-        with _hentaichan_open(url, hentaichan_headers(rsc),
-                             _kemono_timeout(settings)) as got:
+        with _hentaichan_open(url, hentaichan_headers(rsc, cookie),
+                             _http_timeout()) as got:
             payload = got.read()
     except urllib.error.HTTPError as exc:
         code = int(exc.code)
@@ -1743,7 +1821,8 @@ def _chapter_title(chapter: dict) -> str | None:
     return label or title
 
 
-def _hentaichan_video_info(classified: dict, settings: dict | None) -> dict:
+def _hentaichan_video_info(classified: dict, settings: dict | None,
+                           cookiefile=None) -> dict:
     """Медиа-пост /videos|/images/<uuid> -> info-dict конвейера.
 
     /read/<slug> - читалка: robots.txt запрещает /read/*, поэтому сеть
@@ -1757,7 +1836,7 @@ def _hentaichan_video_info(classified: dict, settings: dict | None) -> dict:
     kind, value = parts
     segment = "videos" if kind == "video" else "images"
     url = f"{HENTAICHAN_FRONT}/{segment}/{quote(value, safe='')}"
-    text = _hentaichan_get(url, settings)
+    text = _hentaichan_get(url, settings, cookiefile=cookiefile)
     if kind == "video":
         return _hentaichan_video_entry(parse_hentaichan_video(text), value)
     return _hentaichan_image_entry(parse_hentaichan_image(text), value)
@@ -1889,7 +1968,8 @@ def hentaichan_catalog_url(query: str = "", page: int = 1) -> str:
 
 
 def hentaichan_catalog(query: str = "", *, page: int = 1,
-                       settings: dict | None = None, stop=None) -> dict:
+                       settings: dict | None = None, stop=None,
+                       cookiefile=None) -> dict:
     """Одна страница каталога: карточки манги + «есть ли следующая».
 
     Карточек на странице HENTAICHAN_PAGE; короткая страница - конец.
@@ -1899,7 +1979,7 @@ def hentaichan_catalog(query: str = "", *, page: int = 1,
         raise Aborted()
     page = max(int(page or 1), 1)
     url = hentaichan_catalog_url(query, page)
-    text = _hentaichan_get(url, settings)
+    text = _hentaichan_get(url, settings, cookiefile=cookiefile)
     cards = parse_hentaichan_cards(text)
     return {"query": str(query or ""), "page": page, "items": cards,
             "has_next": len(cards) >= HENTAICHAN_PAGE, "url": url}
@@ -1907,7 +1987,8 @@ def hentaichan_catalog(query: str = "", *, page: int = 1,
 
 def fetch_hentaichan_catalog(query: str = "", *, page: int = 1,
                              pages: int = 1, settings: dict | None = None,
-                             on_progress=None, stop=None) -> dict:
+                             on_progress=None, stop=None,
+                             cookiefile=None) -> dict:
     """Страницы каталога подряд: карточки манги, q и page как у площадки."""
     page = max(int(page or 1), 1)
     pages = max(int(pages or 1), 1)
@@ -1917,7 +1998,8 @@ def fetch_hentaichan_catalog(query: str = "", *, page: int = 1,
     has_next = False
     for offset in range(pages):
         data = hentaichan_catalog(query, page=page + offset,
-                                  settings=settings, stop=stop)
+                                  settings=settings, stop=stop,
+                                  cookiefile=cookiefile)
         fetched.append(data["page"])
         for card in data["items"]:
             if card["slug"] not in seen:
@@ -1994,7 +2076,7 @@ def _hentaichan_manga_snapshot(url: str, text: str) -> dict:
 
 def _hentaichan_listing_snapshot(url: str, kind: str, classified: dict,
                                 settings: dict | None, on_progress,
-                                stop) -> dict:
+                                stop, cookiefile=None) -> dict:
     """Каталог автора/переводчика/тега: все страницы карточек до короткой."""
     cards: list[dict] = []
     seen: set[str] = set()
@@ -2002,7 +2084,8 @@ def _hentaichan_listing_snapshot(url: str, kind: str, classified: dict,
     for page in range(1, HENTAICHAN_MAX_PAGES + 1):
         if stop_requested(stop):
             raise Aborted()
-        text = _hentaichan_get(hentaichan_page_url(url, page), settings)
+        text = _hentaichan_get(hentaichan_page_url(url, page), settings,
+                               cookiefile=cookiefile)
         found = parse_hentaichan_cards(text)
         total_pages = page
         before = len(cards)
@@ -2044,7 +2127,8 @@ def _hentaichan_listing_snapshot(url: str, kind: str, classified: dict,
 
 
 def _snapshot_hentaichan(url: str, kind: str, classified: dict,
-                        settings: dict | None, on_progress, stop) -> dict:
+                        settings: dict | None, on_progress, stop,
+                        cookiefile=None) -> dict:
     """Снапшот hentaichan: серия (playlist) или каталог (channel/tag)."""
     if kind == "playlist":
         # Канонический адрес серии: sort/order в ссылке пользователя
@@ -2052,17 +2136,19 @@ def _snapshot_hentaichan(url: str, kind: str, classified: dict,
         slug = to_text(classified.get("playlist_id"))
         page_url = (f"{HENTAICHAN_FRONT}/manga/{quote(slug, safe='')}"
                     if slug else url)
-        text = _hentaichan_get(page_url, settings)
+        text = _hentaichan_get(page_url, settings, cookiefile=cookiefile)
         return _hentaichan_manga_snapshot(page_url, text)
     if kind in ("channel", "tag"):
         return _hentaichan_listing_snapshot(url, kind, classified, settings,
-                                           on_progress, stop)
+                                           on_progress, stop,
+                                           cookiefile=cookiefile)
     raise FetchError(f"Тип ссылки hentaichan не поддержан: {kind}",
                      kind="unsupported")
 
 
 def fetch_hentaichan_listing(url: str, *, settings: dict | None = None,
-                             on_progress=None, stop=None) -> dict:
+                             on_progress=None, stop=None,
+                             cookiefile=None) -> dict:
     """Каталог тега hentaichan - снапшот в общем формате.
 
     add-flow каталоги пока не принимает (SUPPORTED - playlist/channel/
@@ -2072,7 +2158,333 @@ def fetch_hentaichan_listing(url: str, *, settings: dict | None = None,
     if classified.get("platform") != "hentaichan":
         raise FetchError("Ссылка не hentaichan.cc", kind="unsupported")
     return _snapshot_hentaichan(url, "tag", classified, settings,
-                               on_progress, stop)
+                               on_progress, stop, cookiefile=cookiefile)
+
+
+# ---------------------------------------------------------------------- #
+#  Pixiv (pixiv.net): HTTP JSON адаптер AJAX API веб-клиента
+# ---------------------------------------------------------------------- #
+# Официального открытого API у площадки нет: веб-клиент ходит в
+# недокументированный /ajax/...; cookie PHPSESSID обязательна (значение может
+# быть и фиктивным), User-Agent должен содержать Mozilla/5.0. Картинки
+# отдаются с i.pximg.net и требуют Referer. Мобильный app API на OAuth не
+# используем. Живого прогона адаптера нет: формы разобраны по публичной
+# документации (docs/adapters/pixiv.md), отсутствующие поля - None, а не
+# выдумка.
+
+PIXIV_FRONT = "https://www.pixiv.net"
+PIXIV_API = PIXIV_FRONT + "/ajax"
+PIXIV_REFERER = PIXIV_FRONT + "/"
+# UA обязан выглядеть браузерным (Mozilla/5.0), но не притворяется чужим
+# браузером: после маркера честно назван Omnistash.
+PIXIV_USER_AGENT = (f"Mozilla/5.0 (compatible; Omnistash/{__version__}; "
+                    "+https://github.com/vilminessa/Omnistash)")
+PIXIV_INTERVAL = 1.0        # секунд между запросами: не чаще 1 rps
+
+# illustType AJAX-ответа -> тип работы (id-пространства могут пересекаться).
+_PIXIV_TYPES = {0: "illust", 1: "manga", 2: "ugoira"}
+
+_pixiv_last_request = 0.0
+
+
+def _pixiv_pause() -> None:
+    """Не чаще PIXIV_INTERVAL: вежливость к площадке."""
+    global _pixiv_last_request
+    if PIXIV_INTERVAL > 0:
+        wait = PIXIV_INTERVAL - (time.monotonic() - _pixiv_last_request)
+        if wait > 0:
+            time.sleep(wait)
+    _pixiv_last_request = time.monotonic()
+
+
+def pixiv_headers(cookie: str | None = None) -> dict:
+    """Заголовки AJAX-запроса: браузерный UA, Referer, JSON и куки."""
+    headers = {"User-Agent": PIXIV_USER_AGENT, "Referer": PIXIV_REFERER,
+               "Accept": "application/json"}
+    if cookie:
+        headers["Cookie"] = cookie
+    return headers
+
+
+def _pixiv_open(url: str, headers: dict, timeout: float):
+    """Один HTTP-запрос (тесты подменяют сеть здесь, не трогая urllib)."""
+    request = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _pixiv_get_json(url: str, settings: dict | None = None, *,
+                    cookiefile=None):
+    """JSON из AJAX API; отказы - FetchError с честным kind.
+
+    403 у Pixiv - это Cloudflare/вход: без PHPSESSID API не отвечает,
+    поэтому kind=bot с подсказкой про куки, а не «сеть».
+    """
+    _pixiv_pause()
+    cookie = _cookie_header(
+        cookiefile or (settings or {}).get("cookies_file"), "pixiv.net")
+    try:
+        with _pixiv_open(url, pixiv_headers(cookie),
+                         _http_timeout()) as got:
+            payload = got.read()
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        exc.close()       # тело ошибки не читаем: не держим ответ открытым
+        if code == 404:
+            raise FetchError(
+                "Pixiv не нашёл работу или автора (404): удалено или ссылка "
+                "неверна", kind="unavailable") from exc
+        if code in (401, 403):
+            raise FetchError(
+                "Pixiv требует вход/подтверждение (403): нужна cookie "
+                "PHPSESSID аккаунта или браузера", kind="bot") from exc
+        if code == 429:
+            raise FetchError(
+                "Pixiv ограничил запросы (429): подождите или смените сеть",
+                kind="blocked") from exc
+        raise FetchError(f"Pixiv ответил ошибкой {code}: {exc.reason}",
+                         kind="network" if code >= 500 else "blocked") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        detail = clean_text(getattr(exc, "reason", exc))
+        raise FetchError(f"Pixiv не ответил: {detail}",
+                         kind="blocked") from exc
+    try:
+        data = json.loads(payload.decode("utf-8", "replace"))
+    except json.JSONDecodeError as exc:
+        raise FetchError("Pixiv вернул не JSON - изменился формат API?",
+                         kind="empty") from exc
+    if isinstance(data, dict) and data.get("error"):
+        message = to_text(data.get("message")) or "Pixiv вернул ошибку"
+        raise FetchError(message, kind="unavailable")
+    return data
+
+
+def _pixiv_body(data):
+    """Тело AJAX-ответа: конверт {error, message, body} или сам body."""
+    if (isinstance(data, dict) and "body" in data
+            and ("error" in data or "message" in data)):
+        return data["body"]
+    return data
+
+
+def parse_pixiv_illust(data) -> dict:
+    """Ответ /ajax/illust/<id> -> поля работы (неизвестное - None)."""
+    body = _pixiv_body(data)
+    if not isinstance(body, dict):
+        return {}
+    work_id = to_text(body.get("id"))
+    if not work_id or not work_id.isdigit():
+        return {}
+    urls = body.get("urls") if isinstance(body.get("urls"), dict) else {}
+    raw_tags = body.get("tags")
+    tag_items = raw_tags.get("tags") if isinstance(raw_tags, dict) else raw_tags
+    tags = [to_text(item.get("tag")) if isinstance(item, dict)
+            else to_text(item) for item in tag_items or []]
+    return {
+        "id": work_id,
+        "kind": _PIXIV_TYPES.get(to_int(body.get("illustType"))),
+        "title": to_text(body.get("title")),
+        "description": to_text(body.get("description")),
+        "user_id": to_text(body.get("userId")),
+        "user_name": to_text(body.get("userName")),
+        "upload_date": (to_text(body.get("uploadDate"))
+                        or to_text(body.get("createDate"))),
+        "page_count": to_int(body.get("pageCount")) or 0,
+        "thumbnail": (to_text(urls.get("thumb"))
+                      or to_text(urls.get("small"))
+                      or to_text(urls.get("regular"))),
+        "original": to_text(urls.get("original")),
+        "tags": [tag for tag in tags if tag],
+    }
+
+
+def parse_pixiv_pages(data) -> list[dict]:
+    """Ответ /ajax/illust/<id>/pages -> страницы (original, иначе regular)."""
+    body = _pixiv_body(data)
+    if not isinstance(body, list):
+        return []
+    pages = []
+    for item in body:
+        if not isinstance(item, dict):
+            continue
+        urls = item.get("urls") if isinstance(item.get("urls"), dict) else {}
+        url = to_text(urls.get("original")) or to_text(urls.get("regular"))
+        if not url:
+            continue
+        pages.append({"url": url, "width": to_int(item.get("width")),
+                      "height": to_int(item.get("height"))})
+    return pages
+
+
+def parse_pixiv_profile(data) -> dict:
+    """Ответ /ajax/user/<id> -> имя автора и id (неизвестное - None)."""
+    body = _pixiv_body(data)
+    if not isinstance(body, dict):
+        return {}
+    return {"user_id": to_text(body.get("userId")) or to_text(body.get("id")),
+            "name": to_text(body.get("name")) or to_text(body.get("userName")),
+            "comment": to_text(body.get("comment"))}
+
+
+def parse_pixiv_user_all(data) -> list[tuple[str, str]]:
+    """Ответ /ajax/user/<id>/profile/all -> [(тип, id)] иллюстраций и манги.
+
+    Романы (novels) не берём: это текст, а не медиа-запись.
+    """
+    body = _pixiv_body(data)
+    if not isinstance(body, dict):
+        return []
+    works: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for kind, key in (("illust", "illusts"), ("manga", "manga")):
+        items = body.get(key)
+        if isinstance(items, dict):
+            values = list(items.keys())
+        elif isinstance(items, list):
+            values = [item.get("id") if isinstance(item, dict) else item
+                      for item in items]
+        else:
+            continue
+        for value in values:
+            work_id = to_text(value)
+            pair = (kind, work_id)
+            if work_id and work_id.isdigit() and pair not in seen:
+                seen.add(pair)
+                works.append(pair)
+    return works
+
+
+def _pixiv_files(illust: dict, pages: list[dict]) -> list[dict]:
+    """Страницы работы -> файлы записи (без списка - основная картинка)."""
+    source = pages or ([{"url": illust["original"]}]
+                       if illust.get("original") else [])
+    files = []
+    for index, page in enumerate(source, start=1):
+        url = to_text(page.get("url"))
+        if not url:
+            continue
+        ext = url.split("?", 1)[0].rsplit(".", 1)[-1].lower() or "jpg"
+        files.append({"name": f"{index:03d}.{ext}", "url": url,
+                      "ext": ext, "kind": "image",
+                      "width": page.get("width"),
+                      "height": page.get("height")})
+    return files
+
+
+def _pixiv_info(illust: dict, pages: list[dict],
+                profile: dict | None = None) -> dict:
+    """Разобранная работа -> info-dict конвейера (media_kind image)."""
+    remote_id = metadata.pixiv_work_id(illust.get("kind"), illust.get("id"))
+    if not remote_id:
+        return {}
+    files = _pixiv_files(illust, pages)
+    user_id = illust.get("user_id") or (profile or {}).get("user_id")
+    author = illust.get("user_name") or (profile or {}).get("name")
+    info = {
+        "id": remote_id,
+        "extractor": "pixiv",
+        "title": illust.get("title") or f"Работа {illust['id']}",
+        "description": illust.get("description"),
+        "upload_date": iso_date(illust.get("upload_date")),
+        "thumbnail": illust.get("thumbnail"),
+        "webpage_url": metadata.video_url("pixiv", remote_id),
+        "channel_id": metadata.pixiv_channel_id(user_id),
+        "channel": author,
+        "uploader": author,
+        "tags": illust.get("tags") or None,
+        "files": files,
+        "file_count": len(files),
+        "playlist_count": illust.get("page_count") or len(files),
+        "media_kind": "image",
+    }
+    if files:
+        info["url"] = files[0]["url"]
+        info["ext"] = files[0]["ext"]
+    return info
+
+
+def _pixiv_work(work_id: str, settings: dict | None,
+                cookiefile=None) -> tuple[dict, list[dict]]:
+    """Работа и её страницы: страницы необязательны для одно-страничной."""
+    base = f"{PIXIV_API}/illust/{quote(str(work_id), safe='')}"
+    illust = parse_pixiv_illust(
+        _pixiv_get_json(base, settings, cookiefile=cookiefile))
+    if not illust:
+        raise FetchError("Pixiv не вернул описание работы", kind="empty")
+    pages: list[dict] = []
+    try:
+        pages = parse_pixiv_pages(
+            _pixiv_get_json(base + "/pages", settings, cookiefile=cookiefile))
+    except FetchError as exc:
+        if exc.kind != "unavailable" or (illust.get("page_count") or 0) > 1:
+            raise
+    return illust, pages
+
+
+def _pixiv_video_info(classified: dict, settings: dict | None,
+                      cookiefile=None) -> dict:
+    """Одна работа - info-dict для _snapshot_video и refresh метаданных."""
+    work_id = metadata.split_pixiv_artwork_id(classified.get("video_id"))
+    if not work_id:
+        raise FetchError("Ссылка не оказалась работой Pixiv",
+                         kind="unsupported")
+    illust, pages = _pixiv_work(work_id, settings, cookiefile)
+    info = _pixiv_info(illust, pages)
+    if not info:
+        raise FetchError("Pixiv не вернул описание работы", kind="empty")
+    return info
+
+
+def _snapshot_pixiv(url: str, kind: str, classified: dict,
+                    settings: dict | None, on_progress, stop,
+                    cookiefile=None) -> dict:
+    """Страница автора: профиль + все иллюстрации/манга по id."""
+    if kind != "channel":
+        raise FetchError("Pixiv: поддерживаются работа и страница автора",
+                         kind="unsupported")
+    user_id = metadata.split_pixiv_channel_id(classified.get("channel_id"))
+    if not user_id:
+        raise FetchError("Ссылка не оказалась автором Pixiv",
+                         kind="unsupported")
+    quoted = quote(user_id, safe="")
+    profile = parse_pixiv_profile(
+        _pixiv_get_json(f"{PIXIV_API}/user/{quoted}", settings,
+                        cookiefile=cookiefile))
+    works = parse_pixiv_user_all(
+        _pixiv_get_json(f"{PIXIV_API}/user/{quoted}/profile/all", settings,
+                        cookiefile=cookiefile))
+    if not works:
+        raise FetchError("У автора нет работ или профиль недоступен",
+                         kind="empty")
+    entries: list[dict] = []
+    seen: set[str] = set()
+    total = len(works)
+    for index, (_hint, work_id) in enumerate(works, start=1):
+        if stop_requested(stop):
+            raise Aborted()
+        try:
+            illust, pages = _pixiv_work(work_id, settings, cookiefile)
+        except FetchError as exc:
+            if exc.kind != "unavailable":
+                raise
+            illust, pages = {}, []      # удалённую работу каталог помнит
+        info = _pixiv_info(illust, pages, profile) if illust else {}
+        if info and info["id"] not in seen:
+            seen.add(info["id"])
+            entries.append(flat_entry(info, len(entries) + 1,
+                                      platform="pixiv"))
+        if on_progress:
+            on_progress(index, total)
+    if not entries:
+        raise FetchError("Автор пуст или все работы недоступны", kind="empty")
+    channel_id = metadata.pixiv_channel_id(user_id)
+    name = profile.get("name") or user_id
+    playlist = normalize_playlist(
+        {"id": channel_id, "title": name, "webpage_url": url,
+         "playlist_count": total, "channel_id": channel_id,
+         "channel": name, "uploader": name},
+        kind="uploads", platform="pixiv")
+    return {"playlist": playlist, "entries": entries,
+            "total": total, "url": url}
 
 
 @contextlib.contextmanager
@@ -2131,9 +2543,16 @@ def fetch_snapshot(url: str, *, settings: dict | None = None,
         return _snapshot_hitomi(url, kind, settings, on_progress, stop)
     if platform == "hentaichan":
         # HentaiChan: серия - страница /manga, канал - каталог автора/
-        # переводчика; куки аккаунта не нужны (анонимное чтение работает).
-        return _snapshot_hentaichan(url, kind, info, settings,
-                                   on_progress, stop)
+        # переводчика; куки аккаунта подключаются, если они есть.
+        with _account_cookiefile(account_id) as cookiefile:
+            return _snapshot_hentaichan(url, kind, info, settings,
+                                       on_progress, stop,
+                                       cookiefile=cookiefile)
+    if platform == "pixiv":
+        # Pixiv: работа - один запрос, автор - профиль + все работы.
+        with _account_cookiefile(account_id) as cookiefile:
+            return _snapshot_pixiv(url, kind, info, settings,
+                                   on_progress, stop, cookiefile=cookiefile)
 
     with _account_cookiefile(account_id) as cookiefile:
         return _snapshot(url, kind, platform=platform, settings=settings,

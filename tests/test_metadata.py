@@ -66,6 +66,20 @@ class TestClassifyUrl(unittest.TestCase):
     def test_garbage(self):
         self.assertEqual(classify_url("просто текст")["kind"], "unknown")
 
+    def test_foreign_host_is_not_youtube(self):
+        # Чужой хост не получает youtube-платформу и youtube-правила: именно
+        # на это опираются прямые вызовы sources.classify, а не только add_start.
+        info = classify_url("https://example.org/watch?v=dQw4w9WgXcQ")
+        self.assertIsNone(info["platform"])
+        self.assertEqual(info["kind"], "unknown")
+        self.assertIsNone(info["video_id"])
+        # Без схемы хост всё равно узнаётся - youtube-правила работают.
+        info = classify_url("youtube.com/watch?v=dQw4w9WgXcQ")
+        self.assertEqual(info["platform"], "youtube")
+        self.assertEqual(info["kind"], "video")
+        # Текст без хоста - исторический youtube-дефолт (поведение не меняется).
+        self.assertEqual(classify_url("просто текст")["platform"], "youtube")
+
     def test_mix_detection(self):
         self.assertEqual(playlist_kind("RDMMdQw4w9WgXcQ"), "mix")
         self.assertEqual(playlist_kind("PLrAXtmRdnEQy6nuLMOV8u4"), "remote")
@@ -446,6 +460,77 @@ class TestClassifyHentaiChan(unittest.TestCase):
         self.assertIsNone(channel_ref({"channel": "Автор"}, "hentaichan"))
 
 
+class TestClassifyPixiv(unittest.TestCase):
+    """Pixiv: работы, авторы, id-схемы и канонические URL."""
+
+    def test_artwork_forms_are_video(self):
+        for url in ("https://www.pixiv.net/artworks/123456",
+                    "https://www.pixiv.net/en/artworks/123456",
+                    "https://pixiv.net/artworks/123456"):
+            info = classify_url(url)
+            self.assertEqual(info["platform"], "pixiv", url)
+            self.assertEqual(info["kind"], "video", url)
+            # Тип работы ссылка не знает: честный локатор, composite - в info.
+            self.assertEqual(info["video_id"], "artwork:123456", url)
+
+    def test_user_is_channel(self):
+        for url in ("https://www.pixiv.net/users/42",
+                    "https://www.pixiv.net/en/users/42/artworks"):
+            info = classify_url(url)
+            self.assertEqual(info["platform"], "pixiv", url)
+            self.assertEqual(info["kind"], "channel", url)
+            self.assertEqual(info["channel_id"], "user:42", url)
+            self.assertEqual(info["handle"], "42", url)
+
+    def test_other_forms_are_unknown(self):
+        for url in ("https://www.pixiv.net/novel/show.php?id=7",
+                    "https://www.pixiv.net/tags/x",
+                    "https://www.pixiv.net/artworks/not-a-number"):
+            self.assertEqual(classify_url(url)["kind"], "unknown", url)
+
+    def test_id_schemes(self):
+        from app.metadata import (pixiv_artwork_id, pixiv_channel_id,
+                                  pixiv_channel_url, pixiv_work_id,
+                                  split_pixiv_artwork_id,
+                                  split_pixiv_channel_id,
+                                  split_pixiv_work_id)
+        self.assertEqual(pixiv_artwork_id("100"), "artwork:100")
+        self.assertIsNone(pixiv_artwork_id("x"))
+        self.assertEqual(split_pixiv_artwork_id("artwork:100"), "100")
+        self.assertIsNone(split_pixiv_artwork_id("artwork:x"))
+        self.assertEqual(pixiv_work_id("manga", "200"), "manga:200")
+        self.assertIsNone(pixiv_work_id("novel", "200"))
+        self.assertEqual(split_pixiv_work_id("ugoira:9"), ("ugoira", "9"))
+        self.assertIsNone(split_pixiv_work_id("novel:9"))
+        self.assertEqual(pixiv_channel_id(42), "user:42")
+        self.assertIsNone(pixiv_channel_id("автор"))
+        self.assertEqual(split_pixiv_channel_id("user:42"), "42")
+        self.assertIsNone(split_pixiv_channel_id("artist:42"))
+        self.assertEqual(pixiv_channel_url(42),
+                         "https://www.pixiv.net/users/42")
+        self.assertIsNone(pixiv_channel_url("автор"))
+
+    def test_video_url_roundtrip(self):
+        from app.metadata import video_url
+        self.assertEqual(video_url("pixiv", "illust:100"),
+                         "https://www.pixiv.net/artworks/100")
+        self.assertEqual(video_url("pixiv", "manga:200"),
+                         "https://www.pixiv.net/artworks/200")
+        # Локатор ссылки - не remote_id записи: шаблон не выдумывается.
+        self.assertIsNone(video_url("pixiv", "artwork:100"))
+        # Чужая площадка без шаблона - None, а не youtube-адрес.
+        self.assertIsNone(video_url("unknown-site", "x"))
+
+    def test_channel_ref_keeps_pixiv_user(self):
+        from app.metadata import channel_ref
+        ref = channel_ref({"channel_id": "user:42", "channel": "Автор"},
+                          "pixiv")
+        self.assertEqual(ref["remote_id"], "user:42")
+        self.assertEqual(ref["url"], "https://www.pixiv.net/users/42")
+        self.assertFalse(ref["fallback"])
+        self.assertIsNone(channel_ref({"channel": "Автор"}, "pixiv"))
+
+
 class TestNormalizeVideo(unittest.TestCase):
     def test_columns(self):
         data = normalize_video({
@@ -534,6 +619,21 @@ class TestFlatEntry(unittest.TestCase):
         item = flat_entry(None, position=3)
         self.assertTrue(item["unavailable"])
         self.assertIsNone(item["remote_id"])
+
+    def test_webpage_fallback_follows_platform(self):
+        # Чужой площадке - её адрес, а не всегда youtube-шаблон.
+        item = flat_entry({"id": "-1015_44"}, position=1, platform="vk")
+        self.assertEqual(item["webpage_url"], "https://vk.com/video-1015_44")
+        item = flat_entry({"id": "illust:100"}, position=1, platform="pixiv")
+        self.assertEqual(item["webpage_url"],
+                         "https://www.pixiv.net/artworks/100")
+        # Площадка без шаблона - честно None, а не youtube-адрес.
+        item = flat_entry({"id": "abc"}, position=1, platform="unknown-site")
+        self.assertIsNone(item["webpage_url"])
+        # YouTube остаётся как был.
+        item = flat_entry({"id": "dQw4w9WgXcQ"}, position=1)
+        self.assertEqual(item["webpage_url"],
+                         "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
 
 
 class TestFormats(unittest.TestCase):

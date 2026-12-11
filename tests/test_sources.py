@@ -6,9 +6,12 @@
 
 import json
 import struct
+import tempfile
 import threading
+import time
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest import mock
 
 from app import sources
@@ -547,6 +550,10 @@ class HitomiCase(unittest.TestCase):
         self._gg = sources._hitomi_gg
         sources._hitomi_gg = None
         self.addCleanup(setattr, sources, "_hitomi_gg", self._gg)
+        # Вежливая пауза 1 rps в тестах не нужна: проверяем логику, не время.
+        self._interval = sources.HITOMI_INTERVAL
+        sources.HITOMI_INTERVAL = 0
+        self.addCleanup(setattr, sources, "HITOMI_INTERVAL", self._interval)
 
     def serve(self, routes) -> FakeHitomi:
         fake = FakeHitomi(routes)
@@ -663,6 +670,30 @@ class TestHitomiSnapshots(HitomiCase):
         sources.fetch_hitomi_galleryinfo(123456)
         _, headers = fake.calls[0]
         self.assertEqual(headers["Referer"], "https://hitomi.la/")
+
+    def test_catalog_nozomi_is_read_with_range(self):
+        # Снапшот каталога читает nozomi кусками, а не одним ответом.
+        fake = self.serve({
+            f"{DATA}/artist/Range%20Artist-all.nozomi":
+                struct.pack(">II", 111, 222),
+            _gallery_url(111): _gallery_js(dict(GALLERY, id=111)),
+            _gallery_url(222): _gallery_js(dict(GALLERY, id=222)),
+            f"{DATA}/gg.js": GG_JS.encode("utf-8"),
+        })
+        sources.fetch_snapshot(
+            "https://hitomi.la/artist/Range%20Artist-all.html")
+        nozomi = [(url, headers) for url, headers in fake.calls
+                  if url.endswith(".nozomi")]
+        self.assertEqual(len(nozomi), 1)
+        self.assertEqual(nozomi[0][1]["Range"],
+                         f"bytes=0-{sources.HITOMI_NOZOMI_CHUNK * 4 - 1}")
+
+    def test_pause_is_one_rps(self):
+        sources.HITOMI_INTERVAL = 1.0
+        sources._hitomi_last_request = time.monotonic()
+        with mock.patch.object(sources.time, "sleep") as sleep:
+            sources._hitomi_pause()
+        sleep.assert_called_once()
 
 
 class TestHitomiErrors(HitomiCase):
@@ -1000,6 +1031,28 @@ class TestHentaiChanFetch(HentaiChanCase):
         self.assertEqual(ctx.exception.kind, "unsupported")
         self.assertIn("robots", str(ctx.exception).lower())
 
+    def test_cookies_file_is_sent_only_for_own_host(self):
+        path = _write_cookies(
+            self, [".hentaichan.cc", "TRUE", "/", "TRUE", "0",
+                   "session", "yes"],
+            [".example.org", "TRUE", "/", "FALSE", "0", "other", "no"])
+        fake = self.serve({self.VIDEO_URL: video_page()})
+        sources.fetch_video(self.VIDEO_URL, settings={"cookies_file": path})
+        _, headers = fake.calls[0]
+        self.assertEqual(headers["Cookie"], "session=yes")
+
+    def test_account_cookiefile_reaches_the_adapter(self):
+        path = _write_cookies(
+            self, [".hentaichan.cc", "TRUE", "/", "TRUE", "0",
+                   "account", "yes"])
+        fake = self.serve({self.VIDEO_URL: video_page()})
+        with mock.patch.object(sources.google_auth, "temporary_cookiefile",
+                               return_value=path), \
+                mock.patch.object(sources.google_auth, "release_temp"):
+            sources.fetch_snapshot(self.VIDEO_URL, account_id="acc")
+        _, headers = fake.calls[0]
+        self.assertEqual(headers["Cookie"], "account=yes")
+
 
 class TestHentaiChanErrors(HentaiChanCase):
     URL = f"{FRONT}/videos/{VIDEO_UUID}"
@@ -1124,6 +1177,262 @@ class TestHentaiChanSnapshots(HentaiChanCase):
                          f"{FRONT}/tag/x?page=1")
         self.assertEqual(sources.hentaichan_catalog_url("a b", 2),
                          f"{FRONT}/catalog?q=a%20b&page=2")
+
+
+# ---------------------------------------------------------------------- #
+#  Общие пределы HTTP-адаптеров, куки и kemono videos
+# ---------------------------------------------------------------------- #
+
+
+def _write_cookies(case, *rows) -> Path:
+    """Netscape-файл кук для тестов; удаляется после теста."""
+    handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
+                                        encoding="utf-8")
+    handle.write("# Netscape HTTP Cookie File\n")
+    for row in rows:
+        handle.write("\t".join(row) + "\n")
+    handle.close()
+    path = Path(handle.name)
+    case.addCleanup(path.unlink, missing_ok=True)
+    return path
+
+
+class TestHttpLimits(unittest.TestCase):
+    def test_timeout_is_one_constant(self):
+        # Отдельной настройки таймаута в схеме нет - читать несуществующий
+        # ключ socket_timeout нельзя, адаптеры берут общую константу.
+        self.assertEqual(sources.HTTP_TIMEOUT, 25.0)
+        self.assertEqual(sources._http_timeout(), 25.0)
+
+    def test_kemono_videos_become_files(self):
+        # videos - отдельный массив конверта поста, не только attachments.
+        files = sources.kemono_files(
+            {"videos": [{"name": "clip.mp4", "path": "/ab/clip.mp4"}]},
+            "kemono")
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0]["kind"], "video")
+        self.assertEqual(files[0]["ext"], "mp4")
+        self.assertEqual(files[0]["url"],
+                         "https://kemono.cr/data/ab/clip.mp4")
+
+    def test_cookie_header_filters_domain(self):
+        path = _write_cookies(
+            self, [".pixiv.net", "TRUE", "/", "TRUE", "0", "PHPSESSID", "x"],
+            [".example.org", "TRUE", "/", "FALSE", "0", "OTHER", "y"])
+        self.assertEqual(sources._cookie_header(path, "www.pixiv.net"),
+                         "PHPSESSID=x")
+        self.assertIsNone(sources._cookie_header(path, "example.com"))
+        self.assertIsNone(sources._cookie_header(None, "pixiv.net"))
+
+
+# ---------------------------------------------------------------------- #
+#  Pixiv: разбор AJAX-ответов, id-схемы, отказы, снапшоты
+# ---------------------------------------------------------------------- #
+
+PIX = "https://www.pixiv.net"
+PIX_API = PIX + "/ajax"
+
+ILLUSTR_100 = {
+    "error": False, "message": "",
+    "body": {
+        "id": "100", "illustType": 0, "title": "Работа 100",
+        "description": "Описание", "userId": "42", "userName": "Автор",
+        "uploadDate": "2024-02-03T04:05:06+09:00", "pageCount": 2,
+        "urls": {"thumb": "https://i.pximg.net/thumb.jpg",
+                  "original": "https://i.pximg.net/img/100_p0.png"},
+        "tags": {"tags": [{"tag": "tag1"}, {"tag": "tag2"}]},
+    },
+}
+ILLUSTR_101 = {
+    "error": False, "message": "",
+    "body": dict(ILLUSTR_100["body"], id="101", title="Работа 101",
+                illustType=1),
+}
+PAGES_100 = {
+    "error": False, "message": "",
+    "body": [
+        {"urls": {"original": "https://i.pximg.net/img/100_p0.png"},
+         "width": 800, "height": 1200},
+        {"urls": {"original": "https://i.pximg.net/img/100_p1.jpg"},
+         "width": 800, "height": 1200},
+    ],
+}
+PROFILE_42 = {"error": False, "message": "",
+              "body": {"userId": "42", "name": "Автор"}}
+USER_ALL_42 = {"error": False, "message": "",
+               "body": {"illusts": {"100": None, "101": None},
+                        "manga": {"200": None},
+                        "novels": {"300": None}}}
+
+
+class FakePixiv:
+    """Подмена сети: точный URL -> JSON/bytes/исключение."""
+
+    def __init__(self, routes):
+        self.routes = dict(routes)
+        self.calls = []
+
+    def __call__(self, url, headers, timeout):
+        self.calls.append((url, dict(headers)))
+        if url not in self.routes:
+            raise AssertionError(f"неожиданный запрос {url}")
+        reply = self.routes[url]
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, bytes):
+            return _Reply(reply)
+        return _Reply(json.dumps(reply, ensure_ascii=False).encode("utf-8"))
+
+
+class PixivCase(unittest.TestCase):
+    def setUp(self):
+        self._interval = sources.PIXIV_INTERVAL
+        sources.PIXIV_INTERVAL = 0
+        self.addCleanup(setattr, sources, "PIXIV_INTERVAL", self._interval)
+
+    def serve(self, routes) -> FakePixiv:
+        fake = FakePixiv(routes)
+        patcher = mock.patch.object(sources, "_pixiv_open", new=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+
+class TestPixivFormats(unittest.TestCase):
+    """Чистые разборы: info-dict, страницы, профиль, список работ."""
+
+    def test_illust(self):
+        data = sources.parse_pixiv_illust(ILLUSTR_100)
+        self.assertEqual(data["id"], "100")
+        self.assertEqual(data["kind"], "illust")
+        self.assertEqual(data["title"], "Работа 100")
+        self.assertEqual(data["user_id"], "42")
+        self.assertEqual(data["page_count"], 2)
+        self.assertEqual(data["tags"], ["tag1", "tag2"])
+        self.assertEqual(data["thumbnail"], "https://i.pximg.net/thumb.jpg")
+        # Голое тело без конверта разбирается так же.
+        self.assertEqual(sources.parse_pixiv_illust(ILLUSTR_100["body"])["id"],
+                         "100")
+        # Без illustType тип не выдумывается - работа не собирается.
+        self.assertIsNone(sources.parse_pixiv_illust(
+            {"error": False, "body": {"id": "1"}})["kind"])
+        self.assertEqual(sources.parse_pixiv_illust({"body": []}), {})
+
+    def test_pages(self):
+        pages = sources.parse_pixiv_pages(PAGES_100)
+        self.assertEqual([page["url"] for page in pages],
+                         ["https://i.pximg.net/img/100_p0.png",
+                          "https://i.pximg.net/img/100_p1.jpg"])
+        self.assertEqual(pages[1]["width"], 800)
+        self.assertEqual(sources.parse_pixiv_pages({"body": None}), [])
+
+    def test_profile_and_user_all(self):
+        self.assertEqual(sources.parse_pixiv_profile(PROFILE_42),
+                         {"user_id": "42", "name": "Автор",
+                          "comment": None})
+        self.assertEqual(sources.parse_pixiv_user_all(USER_ALL_42),
+                         [("illust", "100"), ("illust", "101"),
+                          ("manga", "200")])
+        self.assertEqual(sources.parse_pixiv_user_all({"body": {}}), [])
+
+
+class TestPixivFetch(PixivCase):
+    ARTWORK = f"{PIX}/artworks/100"
+    ROUTES = {f"{PIX_API}/illust/100": ILLUSTR_100,
+              f"{PIX_API}/illust/100/pages": PAGES_100}
+
+    def test_artwork_snapshot(self):
+        fake = self.serve(self.ROUTES)
+        snapshot = sources.fetch_snapshot(self.ARTWORK)
+        playlist = snapshot["playlist"]
+        self.assertEqual(playlist["platform"], "pixiv")
+        self.assertEqual(playlist["kind"], "video")
+        entry = snapshot["entries"][0]
+        self.assertEqual(entry["remote_id"], "illust:100")
+        self.assertEqual(entry["webpage_url"], self.ARTWORK)
+        self.assertEqual(entry["channel"]["remote_id"], "user:42")
+        self.assertEqual(entry["media_kind"], "image")
+        self.assertEqual(len(json.loads(entry["raw"])["files"]), 2)
+        self.assertEqual(snapshot["total"], 1)
+        _, headers = fake.calls[0]
+        self.assertEqual(headers["Referer"], "https://www.pixiv.net/")
+        self.assertTrue(headers["User-Agent"].startswith("Mozilla/5.0"))
+        self.assertNotIn("Cookie", headers)
+
+    def test_manga_type_is_in_remote_id(self):
+        self.serve({f"{PIX_API}/illust/101": ILLUSTR_101,
+                    f"{PIX_API}/illust/101/pages": PAGES_100})
+        snapshot = sources.fetch_snapshot(f"{PIX}/artworks/101")
+        self.assertEqual(snapshot["entries"][0]["remote_id"], "manga:101")
+
+    def test_cookie_file_adds_phpsessid(self):
+        path = _write_cookies(
+            self, [".pixiv.net", "TRUE", "/", "TRUE", "0", "PHPSESSID", "s"],
+            [".example.org", "TRUE", "/", "FALSE", "0", "OTHER", "o"])
+        fake = self.serve(self.ROUTES)
+        sources.fetch_snapshot(self.ARTWORK, settings={"cookies_file": path})
+        _, headers = fake.calls[0]
+        self.assertEqual(headers["Cookie"], "PHPSESSID=s")
+
+    def test_403_is_bot_with_cookie_hint(self):
+        url = f"{PIX_API}/illust/100"
+        self.serve({url: urllib.error.HTTPError(url, 403, "Forbidden", {}, None)})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_snapshot(self.ARTWORK)
+        self.assertEqual(ctx.exception.kind, "bot")
+        self.assertIn("PHPSESSID", str(ctx.exception))
+
+    def test_404_is_unavailable(self):
+        url = f"{PIX_API}/illust/100"
+        self.serve({url: urllib.error.HTTPError(url, 404, "Not Found", {}, None)})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_snapshot(self.ARTWORK)
+        self.assertEqual(ctx.exception.kind, "unavailable")
+
+    def test_non_json_is_empty(self):
+        self.serve({f"{PIX_API}/illust/100": b"<html>cloudflare</html>"})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_snapshot(self.ARTWORK)
+        self.assertEqual(ctx.exception.kind, "empty")
+
+    def test_error_envelope_is_unavailable(self):
+        self.serve({f"{PIX_API}/illust/100":
+                    {"error": True, "message": "見つかりません", "body": None}})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_snapshot(self.ARTWORK)
+        self.assertEqual(ctx.exception.kind, "unavailable")
+
+    def test_user_snapshot(self):
+        self.serve({
+            f"{PIX_API}/user/42": PROFILE_42,
+            f"{PIX_API}/user/42/profile/all": USER_ALL_42,
+            f"{PIX_API}/illust/100": ILLUSTR_100,
+            f"{PIX_API}/illust/100/pages": PAGES_100,
+            f"{PIX_API}/illust/101": ILLUSTR_101,
+            f"{PIX_API}/illust/101/pages": PAGES_100,
+            # Удалённую работу каталог всё ещё помнит - не валим автора.
+            f"{PIX_API}/illust/200": urllib.error.HTTPError(
+                f"{PIX_API}/illust/200", 404, "Not Found", {}, None),
+        })
+        progress = []
+        snapshot = sources.fetch_snapshot(
+            f"{PIX}/users/42",
+            on_progress=lambda got, total: progress.append((got, total)))
+        self.assertEqual(snapshot["playlist"]["kind"], "uploads")
+        self.assertEqual(snapshot["playlist"]["remote_id"], "user:42")
+        self.assertEqual(snapshot["playlist"]["channel"]["remote_id"],
+                         "user:42")
+        self.assertEqual([entry["remote_id"] for entry in snapshot["entries"]],
+                         ["illust:100", "manga:101"])
+        self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
+
+    def test_user_snapshot_empty(self):
+        self.serve({f"{PIX_API}/user/42": PROFILE_42,
+                    f"{PIX_API}/user/42/profile/all":
+                        {"error": False, "body": {}}})
+        with self.assertRaises(sources.FetchError) as ctx:
+            sources.fetch_snapshot(f"{PIX}/users/42")
+        self.assertEqual(ctx.exception.kind, "empty")
 
 
 if __name__ == "__main__":

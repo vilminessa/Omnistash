@@ -100,7 +100,5 @@ timeout/connection/403/410/429 - `blocked`; прочее - `network`.
 
 ## Открытые места
 
-- `socket_timeout` у yt-dlp-пути захардкожен 25 с, у HTTP-адаптеров берётся
-  из настроек (см. `README.md`).
-- `classify_url` для чужого хоста подставляет `platform = "youtube"`;
-  add-flow это компенсирует проверкой хоста до сети.
+- `socket_timeout` у yt-dlp-пути захардкожен 25 с; у HTTP-адаптеров -
+  общая константа `HTTP_TIMEOUT = 25` (`app/sources.py`).
