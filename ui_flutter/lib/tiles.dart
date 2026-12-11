@@ -70,9 +70,49 @@ const Set<String> kThumbMimes = <String>{
   'image/jpeg', 'image/png', 'image/webp', 'image/avif',
 };
 
+/// Кэш декодированных обложек поверх [decodeThumbDataUri]: один и тот же
+/// data-URI (плитка -> карточка -> повторный build) не декодируется заново.
+/// Пределы по числу и по сумме байт, чтобы окно не росло бесконечно.
+class DecodedThumbCache {
+  DecodedThumbCache({this.capacity = 32, this.maxBytes = 16 << 20});
+
+  final int capacity;
+  final int maxBytes;
+  final Map<String, Uint8List> _items = <String, Uint8List>{};
+  int _bytes = 0;
+
+  int get size => _items.length;
+  int get bytes => _bytes;
+
+  Uint8List? operator [](String key) {
+    final Uint8List? hit = _items.remove(key);
+    if (hit != null) _items[key] = hit;   // LRU: свежий в конец
+    return hit;
+  }
+
+  void put(String key, Uint8List value) {
+    final Uint8List? old = _items.remove(key);
+    if (old != null) _bytes -= old.length;
+    _items[key] = value;
+    _bytes += value.length;
+    while (_items.length > capacity || _bytes > maxBytes) {
+      final String first = _items.keys.first;
+      _bytes -= _items.remove(first)!.length;
+    }
+  }
+
+  void clear() {
+    _items.clear();
+    _bytes = 0;
+  }
+}
+
+final DecodedThumbCache _decodedThumbs = DecodedThumbCache();
+
 /// Декод data-URI обложки (`app/gui.py:76-92 _thumb_data_uri`): байты из
 /// base64 после `;base64,`. Возвращает null, когда URI не картинка или
-/// основание битое - заглушка называется, а не молчит.
+/// основание битое - заглушка называется, а не молчит. Успешный декод
+/// кэшируется: один и тот же URI отдаётся тем же экземпляром байтов.
 Uint8List? decodeThumbDataUri(Object? dataUri) {
   if (dataUri is! String) return null;
   if (!dataUri.startsWith('data:')) return null;
@@ -80,8 +120,12 @@ Uint8List? decodeThumbDataUri(Object? dataUri) {
   if (comma < 0) return null;
   final String mime = dataUri.substring(5, comma);
   if (!kThumbMimes.contains(mime)) return null;
+  final Uint8List? cached = _decodedThumbs[dataUri];
+  if (cached != null) return cached;
   try {
-    return base64Decode(dataUri.substring(comma + 8));
+    final Uint8List bytes = base64Decode(dataUri.substring(comma + 8));
+    _decodedThumbs.put(dataUri, bytes);
+    return bytes;
   } on FormatException {
     return null;
   }
