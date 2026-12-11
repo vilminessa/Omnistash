@@ -12,6 +12,9 @@ app.css (block body[data-theme="<id>") - иначе список тем в ок�
 Цвета палитры - hex-переменные (PALETTE_VARS), кольцо фокуса и тени -
 строки для box-shadow (COMPOSITE_VARS): их hex-проверка бессмысленна, и
 цвет внутри тени прячется от сверки палитры, поэтому проверка отдельная.
+Неоморфный материал (--nm-*) - тоже hex-роли, но выведенные из ролей темы
+смешением в OKLab (soft_mix), а не вбитые литералами: правка поверхности
+двигает и тень (docs/DESIGN-NEOMORPHISM.md §2).
 
 Проверка читаемости - по относительной яркости (WCAG relative luminance):
 тема считается годной, если контраст текста с подложкой, подложек и
@@ -39,6 +42,8 @@ PALETTE_VARS: tuple = (
     "--warn", "--ok", "--err", "--info",
     "--ok-line", "--warn-line", "--err-line", "--info-line",
     "--log-bg", "--log-text", "--scrim",
+    # неоморфный материал: плоскость и полюса пары теней (§2.2)
+    "--nm-plane", "--nm-hi", "--nm-lo",
 )
 
 # Токены, которые НЕ являются цветом: кольцо фокуса и тени (elevation).
@@ -97,9 +102,104 @@ CONTRAST_PAIRS: tuple = (
     ("--info", "--surface", 3.0),
     # журнал: своя подложка и своя подпись (не --bg/--text окна)
     ("--log-text", "--log-bg", 4.5),
+    # неоморфный материал: подпись и компоненты на плоскости (§7.2). Пара
+    # --nm-hi/--nm-lo сюда не входит - это декорация, её держит soft range.
+    ("--text", "--nm-plane", 4.5),
+    ("--muted", "--nm-plane", 3.0),
+    ("--focus", "--nm-plane", 3.0),
+    ("--line-strong", "--nm-plane", 3.0),
 )
 
-THEMES: tuple = (
+# Неоморфный материал (docs/DESIGN-NEOMORPHISM.md §2): тень - декорация, а не
+# второй акцент, поэтому пара теней обязана лежать в soft range к плоскости.
+# contrast выключен правилом: его цель - максимальная разница подписей и
+# подложки, а материал по определению мягкий (§2.4). coolors пока плоская:
+# генератор бренда выводит роли, но глубину из своей палитры ещё не выводит -
+# включение там отдельный шаг (§2.4, §7.8).
+SOFT_MIN = 1.05
+SOFT_MAX = 1.45
+NEUMORPHIC_DISABLED = ("contrast",)
+NEUMORPHIC_PENDING = ("coolors",)
+
+
+def _rgb(value: str) -> tuple:
+    """Каналы hex-цвета (#rgb или #rrggbb) - 0..255."""
+    body = value[1:]
+    if len(body) == 3:
+        body = "".join(char * 2 for char in body)
+    return (int(body[0:2], 16), int(body[2:4], 16), int(body[4:6], 16))
+
+
+def _linear(channel: int) -> float:
+    """Канал sRGB в линейный свет - та же кривая, что в luminance."""
+    unit = channel / 255.0
+    return unit / 12.92 if unit <= 0.04045 else math.pow((unit + 0.055) / 1.055, 2.4)
+
+
+def _srgb(unit: float) -> int:
+    """Линейный канал обратно в sRGB 0..255 с границами (OKLab выходит за них)."""
+    unit = max(0.0, min(1.0, unit))
+    value = unit * 12.92 if unit <= 0.0031308 else 1.055 * math.pow(unit, 1 / 2.4) - 0.055
+    return round(max(0.0, min(1.0, value)) * 255)
+
+
+def _oklab(value: str) -> tuple:
+    """Hex-цвет в OKLab (L, a, b) - формулы Björn Ottosson, как в CSS color-mix."""
+    red, green, blue = (_linear(part) for part in _rgb(value))
+    lms = (0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue,
+           0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue,
+           0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue)
+    light, medium, short = (math.copysign(abs(part) ** (1 / 3), part) for part in lms)
+    return (0.2104542553 * light + 0.7936177850 * medium - 0.0040720468 * short,
+            1.9779984951 * light - 2.4285922050 * medium + 0.4505937099 * short,
+            0.0259040371 * light + 0.7827717662 * medium - 0.8086757660 * short)
+
+
+def _oklab_hex(triple: tuple) -> str:
+    """OKLab обратно в hex: тот же путь, что браузер делает для color-mix."""
+    lightness, a, b = triple
+    l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
+    m_ = lightness - 0.1055613458 * a - 0.0638541728 * b
+    s_ = lightness - 0.0894841775 * a - 1.2914855480 * b
+    long_, medium, short = l_ ** 3, m_ ** 3, s_ ** 3
+    red = 4.0767416621 * long_ - 3.3077115913 * medium + 0.2309699292 * short
+    green = -1.2684380046 * long_ + 2.6097574011 * medium - 0.3413193965 * short
+    blue = -0.0041960863 * long_ - 0.7034186147 * medium + 1.7076147010 * short
+    return "#" + "".join(f"{_srgb(part):02x}" for part in (red, green, blue))
+
+
+def soft_mix(base: str, toward: str, share: float) -> str:
+    """Смешать base с toward в OKLab: share=0 -> base, share=1 -> toward.
+
+    Та же формула, что CSS color-mix(in oklab, ...): смешение в OKLab не уводит
+    тень в грязь при смешении синего и тёплого.
+    """
+    first, second = _oklab(base), _oklab(toward)
+    return _oklab_hex(tuple(a + (b - a) * share for a, b in zip(first, second)))
+
+
+def nm_roles(vars_: dict, dark: bool, theme_id: str) -> dict:
+    """Три роли материала из ролей темы (§2.1-2.2): плоскость и полюса теней.
+
+    Плоскость - алиас существующей поверхности, а не новый оттенок: в тёмной
+    теме --surface, в светлой --bg. Полюса тоже не выдуманы: тёмная тема
+    светлеет к --text и темнеет к --scrim, светлая - к --surface и --line.
+    """
+    plane = vars_["--surface"] if dark else vars_["--bg"]
+    if theme_id in NEUMORPHIC_DISABLED or theme_id in NEUMORPHIC_PENDING:
+        # Плоский вид: обе тени равны плоскости - материал не рисуется, окно
+        # остаётся читаемым (тот же принцип, что normalize() для битой темы).
+        return {"--nm-plane": plane, "--nm-hi": plane, "--nm-lo": plane}
+    if dark:
+        hi = soft_mix(plane, vars_["--text"], 0.10)
+        lo = soft_mix(plane, vars_["--scrim"], 0.50)
+    else:
+        hi = vars_["--surface"]
+        lo = soft_mix(plane, vars_["--line"], 0.18)
+    return {"--nm-plane": plane, "--nm-hi": hi, "--nm-lo": lo}
+
+
+_THEMES: tuple = (
     {
         "id": "dark",
         "label": "Тёмная",
@@ -322,6 +422,14 @@ THEMES: tuple = (
     },
 )
 
+# Материал добавляется к каждой теме из её же ролей: реестр остаётся одним
+# источником, а неоморфные hex не вбиты руками (§2.2).
+THEMES: tuple = tuple(
+    {**item, "vars": {**item["vars"],
+                      **nm_roles(item["vars"], item["dark"], item["id"])}}
+    for item in _THEMES
+)
+
 _BY_ID = {item["id"]: item for item in THEMES}
 
 # Шрифт интерфейса: только системные стек-семейства (скачивания нет).
@@ -473,13 +581,6 @@ def _composite_ok(value) -> bool:
     return "px" in value or "rgba(" in value
 
 
-def _rgb(value: str) -> tuple:
-    body = value[1:]
-    if len(body) == 3:
-        body = "".join(char * 2 for char in body)
-    return (int(body[0:2], 16), int(body[2:4], 16), int(body[4:6], 16))
-
-
 def luminance(value: str) -> float:
     """Относительная яркость цвета (WCAG), 0..1."""
     red, green, blue = _rgb(value)
@@ -547,3 +648,31 @@ def readable(theme_id) -> bool:
     """Годна ли тема из реестра (значения + контраст)."""
     item = by_id(theme_id)
     return bool(item) and not check(item)
+
+
+def soft_range(theme_id) -> bool:
+    """Обе тени лежат в soft range 1.05..1.45 к плоскости (§2.3).
+
+    Плоская тема (hi = lo = plane) даёт 1.00 и сюда не проходит: это и есть
+    «материала нет», а не «тень чуть слабее».
+    """
+    item = by_id(theme_id)
+    if not item:
+        return False
+    vars_ = item["vars"]
+    for pole in ("--nm-hi", "--nm-lo"):
+        ratio = contrast_ratio(vars_[pole], vars_["--nm-plane"])
+        if not SOFT_MIN <= ratio <= SOFT_MAX:
+            return False
+    return True
+
+
+def neumorphic(theme_id) -> bool:
+    """Получает ли тема материал: не выключена и тени в soft range.
+
+    contrast выключен правилом, coolors (и любая тема, у которой тень вышла за
+    range - например «Свою» поправили руками) остаются плоскими и читаемыми:
+    окно не «красивое, но неразборчивое».
+    """
+    item = by_id(theme_id)
+    return bool(item) and item["id"] not in NEUMORPHIC_DISABLED and soft_range(item["id"])

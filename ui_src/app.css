@@ -62,6 +62,13 @@
   --log-text: #a8b6c4;     /* 9.42:1 к --log-bg */
   --scrim: #040910;        /* solid подложка значков на обложке (14.77 к --text) */
 
+  /* неоморфный материал (DESIGN-NEOMORPHISM §2): плоскость и пара теней.
+     Значения выведены из ролей темы в app/themes.py (soft_mix, OKLab), а не
+     подобраны: правка поверхности двигает и тень. */
+  --nm-plane: #111d2c;     /* алиас --surface: панель несёт контент */
+  --nm-hi: #222d3c;        /* 1.22 к плоскости */
+  --nm-lo: #09131e;        /* 1.10 к плоскости */
+
   /* elevation и кольцо фокуса: строки box-shadow (COMPOSITE_VARS в
       app/themes.py). Здесь нет алиасов вроде --elev-1: var(--shadow-1) -
       var() подставляется там, где переменная объявлена (:root), поэтому
@@ -72,6 +79,31 @@
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .35);   /* всплывающий блок */
   --shadow-2: 0 2px 8px rgba(0, 0, 0, .35);   /* toast */
   --veil: rgba(4, 9, 16, .62);                /* фон под диалогом */
+
+  /* глубина неоморфного материала (§3.3): числа шкалы - единственное место,
+     где заданы смещения и размытия; строки собираются из --nm-hi/--nm-lo,
+     поэтому тень читает роли текущей темы, а не замораживает палитру :root
+     (та же ловушка, что у алиасов --shadow-*). */
+  --nm-offset-1: 2px;  --nm-blur-1: 4px;
+  --nm-offset-2: 4px;  --nm-blur-2: 8px;
+  --nm-offset-3: 8px;  --nm-blur-3: 16px;
+  --nm-offset-inset: 2px;   --nm-blur-inset: 3px;
+  --nm-offset-pressed: 1px; --nm-blur-pressed: 2px;
+  --nm-raised-1:
+    var(--nm-offset-1) var(--nm-offset-1) var(--nm-blur-1) var(--nm-lo),
+    calc(-1 * var(--nm-offset-1)) calc(-1 * var(--nm-offset-1)) var(--nm-blur-1) var(--nm-hi);
+  --nm-raised-2:
+    var(--nm-offset-2) var(--nm-offset-2) var(--nm-blur-2) var(--nm-lo),
+    calc(-1 * var(--nm-offset-2)) calc(-1 * var(--nm-offset-2)) var(--nm-blur-2) var(--nm-hi);
+  --nm-raised-3:
+    var(--nm-offset-3) var(--nm-offset-3) var(--nm-blur-3) var(--nm-lo),
+    calc(-1 * var(--nm-offset-3)) calc(-1 * var(--nm-offset-3)) var(--nm-blur-3) var(--nm-hi);
+  --nm-inset-1:
+    inset var(--nm-offset-inset) var(--nm-offset-inset) var(--nm-blur-inset) var(--nm-lo),
+    inset calc(-1 * var(--nm-offset-inset)) calc(-1 * var(--nm-offset-inset)) var(--nm-blur-inset) var(--nm-hi);
+  --nm-pressed:
+    inset var(--nm-offset-pressed) var(--nm-offset-pressed) var(--nm-blur-pressed) var(--nm-lo),
+    inset calc(-1 * var(--nm-offset-pressed)) calc(-1 * var(--nm-offset-pressed)) var(--nm-blur-pressed) var(--nm-hi);
 
   /* шаг отступов 2/4/8/12/16/24/32/48 (Carbon spacing scale). Значения,
      которых правила пока держат вне шкалы (6, 10, 14, 18px), переезжают на
@@ -179,6 +211,9 @@ body[data-theme="light"] {
   --log-bg: #141b24;       /* журнал остаётся тёмным терминалом и в светлой теме */
   --log-text: #c9d4de;
   --scrim: #040910;
+  --nm-plane: #eef1f5;     /* алиас --bg: у --surface нет запаса на светлую тень */
+  --nm-hi: #ffffff;        /* --surface и есть свет */
+  --nm-lo: #dbe2e9;        /* 1.15 к плоскости */
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus);
   --shadow: 0 18px 50px rgba(28, 36, 48, .22);
   --shadow-1: 0 1px 2px rgba(28, 36, 48, .12);
@@ -218,6 +253,11 @@ body[data-theme="coolors"] {
   --log-bg: #2a1f2f;
   --log-text: #fdf0d5;
   --scrim: #003049;
+  /* Плоская тема: генератор бренда выводит роли, но глубину из палитры ещё
+     не выводит - обе тени равны плоскости, материал не рисуется (§2.4). */
+  --nm-plane: #fdf0d5;
+  --nm-hi: #fdf0d5;
+  --nm-lo: #fdf0d5;
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus);
   --shadow: 0 18px 50px rgba(0, 48, 73, .35);
   --shadow-1: 0 1px 2px rgba(0, 48, 73, .25);
@@ -257,6 +297,11 @@ body[data-theme="contrast"] {
   --log-bg: #010305;
   --log-text: #c8d6e2;
   --scrim: #000000;
+  /* Неоморфизм выключен правилом (NEUMORPHIC_DISABLED): цель темы -
+     максимальная разница, а материал держит тень в soft range. */
+  --nm-plane: #0b1017;
+  --nm-hi: #0b1017;
+  --nm-lo: #0b1017;
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus);
   --shadow: 0 18px 50px rgba(0, 0, 0, .6);
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .45);
@@ -297,11 +342,26 @@ body[data-theme="custom"] {
   --log-bg: #0b0806;
   --log-text: #c8bda9;
   --scrim: #0a0705;
+  --nm-plane: #1c1712;     /* алиас --surface: панель несёт контент */
+  --nm-hi: #2d2822;        /* 1.22 к плоскости */
+  --nm-lo: #130f0b;        /* 1.07 к плоскости */
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus);
   --shadow: 0 18px 50px rgba(0, 0, 0, .5);
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-2: 0 2px 8px rgba(0, 0, 0, .4);
   --veil: rgba(12, 9, 6, .62);
+}
+
+/* contrast: материал выключен правилом app/themes.py (NEUMORPHIC_DISABLED).
+   Отдельное правило, а не строки в блоке палитры: блок темы сверяется с
+   реестром переменная-в-переменную (tests/test_themes.py), и подмешать в него
+   строки без роли в реестре значило бы ослабить сверку. */
+body[data-theme="contrast"] {
+  --nm-raised-1: none;
+  --nm-raised-2: none;
+  --nm-raised-3: none;
+  --nm-inset-1: none;
+  --nm-pressed: none;
 }
 
 * { box-sizing: border-box; }

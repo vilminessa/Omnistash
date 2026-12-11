@@ -66,6 +66,12 @@ METRIC_VARS = (
     "--ease-productive", "--ease-expressive", "--ease-exit",
     # Кольцо фокуса: из строки shadow берются две ширины px (см. Ring).
     "--focus-ring",
+    # Глубина неоморфного материала (DESIGN-NEOMORPHISM §3.3): смещения и
+    # размытия шкалы. Строки --nm-raised-* сюда не входят: box-shadow в Dart
+    # не переносится строкой, форма тени собирается из этих чисел и ролей.
+    "--nm-offset-1", "--nm-blur-1", "--nm-offset-2", "--nm-blur-2",
+    "--nm-offset-3", "--nm-blur-3", "--nm-offset-inset", "--nm-blur-inset",
+    "--nm-offset-pressed", "--nm-blur-pressed",
 )
 
 HEX = re.compile(r"^#([0-9A-Fa-f]{6})$")
@@ -310,6 +316,16 @@ class Metrics {
     required this.easeExit,
     required this.focusRingGap,
     required this.focusRingFocus,
+    required this.nmOffset1,
+    required this.nmBlur1,
+    required this.nmOffset2,
+    required this.nmBlur2,
+    required this.nmOffset3,
+    required this.nmBlur3,
+    required this.nmOffsetInset,
+    required this.nmBlurInset,
+    required this.nmOffsetPressed,
+    required this.nmBlurPressed,
   });
 """
 
@@ -355,6 +371,18 @@ METRIC_FIELDS_TAIL = r"""  final double s1;
   /// из --focus-ring. Форма - border вместо box-shadow (названное расхождение).
   final double focusRingGap;
   final double focusRingFocus;
+  /// Глубина неоморфного материала (DESIGN-NEOMORPHISM §3.3): смещения и
+  /// размытия шкалы; цвета тени - роли nm-hi/nm-lo темы.
+  final double nmOffset1;
+  final double nmBlur1;
+  final double nmOffset2;
+  final double nmBlur2;
+  final double nmOffset3;
+  final double nmBlur3;
+  final double nmOffsetInset;
+  final double nmBlurInset;
+  final double nmOffsetPressed;
+  final double nmBlurPressed;
 }
 
 /// Метрики окна: те же числа, что :root в ui_src/app.css.

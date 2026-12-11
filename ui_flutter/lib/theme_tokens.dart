@@ -100,6 +100,16 @@ class Metrics {
     required this.easeExit,
     required this.focusRingGap,
     required this.focusRingFocus,
+    required this.nmOffset1,
+    required this.nmBlur1,
+    required this.nmOffset2,
+    required this.nmBlur2,
+    required this.nmOffset3,
+    required this.nmBlur3,
+    required this.nmOffsetInset,
+    required this.nmBlurInset,
+    required this.nmOffsetPressed,
+    required this.nmBlurPressed,
   });
 
   final double s1;
@@ -144,6 +154,18 @@ class Metrics {
   /// из --focus-ring. Форма - border вместо box-shadow (названное расхождение).
   final double focusRingGap;
   final double focusRingFocus;
+  /// Глубина неоморфного материала (DESIGN-NEOMORPHISM §3.3): смещения и
+  /// размытия шкалы; цвета тени - роли nm-hi/nm-lo темы.
+  final double nmOffset1;
+  final double nmBlur1;
+  final double nmOffset2;
+  final double nmBlur2;
+  final double nmOffset3;
+  final double nmBlur3;
+  final double nmOffsetInset;
+  final double nmBlurInset;
+  final double nmOffsetPressed;
+  final double nmBlurPressed;
 }
 
 /// Метрики окна: те же числа, что :root в ui_src/app.css.
@@ -189,6 +211,16 @@ const Metrics kMetrics = Metrics(
   easeExit: Cubic(0.4, 0.14, 1.0, 1.0),
   focusRingGap: 2.0,
   focusRingFocus: 4.0,
+  nmOffset1: 2.0,
+  nmBlur1: 4.0,
+  nmOffset2: 4.0,
+  nmBlur2: 8.0,
+  nmOffset3: 8.0,
+  nmBlur3: 16.0,
+  nmOffsetInset: 2.0,
+  nmBlurInset: 3.0,
+  nmOffsetPressed: 1.0,
+  nmBlurPressed: 2.0,
 );
 
 const List<String> kThemeIds = <String>['dark', 'light', 'coolors', 'contrast', 'custom'];
@@ -228,7 +260,11 @@ const List<ContrastPair> kContrastPairs = <ContrastPair>[
     ContrastPair('err', 'surface', 3),
     ContrastPair('info', 'bg', 3),
     ContrastPair('info', 'surface', 3),
-    ContrastPair('log-text', 'log-bg', 4.5)
+    ContrastPair('log-text', 'log-bg', 4.5),
+    ContrastPair('text', 'nm-plane', 4.5),
+    ContrastPair('muted', 'nm-plane', 3),
+    ContrastPair('focus', 'nm-plane', 3),
+    ContrastPair('line-strong', 'nm-plane', 3)
 ];
 const FontBounds kFontBounds = FontBounds(
     sizeMin: 10,
@@ -271,7 +307,10 @@ const Map<String, Map<String, int>> kThemeColors =
       'info-line': 0xff2b5a7d,
       'log-bg': 0xff070d15,
       'log-text': 0xffa8b6c4,
-      'scrim': 0xff040910
+      'scrim': 0xff040910,
+      'nm-plane': 0xff111d2c,
+      'nm-hi': 0xff222d3c,
+      'nm-lo': 0xff09131e
   },
   'light': <String, int>{
       'bg': 0xffeef1f5,
@@ -301,7 +340,10 @@ const Map<String, Map<String, int>> kThemeColors =
       'info-line': 0xff9dc0dd,
       'log-bg': 0xff141b24,
       'log-text': 0xffc9d4de,
-      'scrim': 0xff040910
+      'scrim': 0xff040910,
+      'nm-plane': 0xffeef1f5,
+      'nm-hi': 0xffffffff,
+      'nm-lo': 0xffdbe2e9
   },
   'coolors': <String, int>{
       'bg': 0xfffdf0d5,
@@ -331,7 +373,10 @@ const Map<String, Map<String, int>> kThemeColors =
       'info-line': 0xff87a4af,
       'log-bg': 0xff2a1f2f,
       'log-text': 0xfffdf0d5,
-      'scrim': 0xff003049
+      'scrim': 0xff003049,
+      'nm-plane': 0xfffdf0d5,
+      'nm-hi': 0xfffdf0d5,
+      'nm-lo': 0xfffdf0d5
   },
   'contrast': <String, int>{
       'bg': 0xff05070a,
@@ -361,7 +406,10 @@ const Map<String, Map<String, int>> kThemeColors =
       'info-line': 0xff5f9fd6,
       'log-bg': 0xff010305,
       'log-text': 0xffc8d6e2,
-      'scrim': 0xff000000
+      'scrim': 0xff000000,
+      'nm-plane': 0xff0b1017,
+      'nm-hi': 0xff0b1017,
+      'nm-lo': 0xff0b1017
   },
   'custom': <String, int>{
       'bg': 0xff14100c,
@@ -391,7 +439,10 @@ const Map<String, Map<String, int>> kThemeColors =
       'info-line': 0xff2b5a7d,
       'log-bg': 0xff0b0806,
       'log-text': 0xffc8bda9,
-      'scrim': 0xff0a0705
+      'scrim': 0xff0a0705,
+      'nm-plane': 0xff1c1712,
+      'nm-hi': 0xff2d2822,
+      'nm-lo': 0xff130f0b
   },
 };
 

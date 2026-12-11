@@ -119,6 +119,19 @@ class BrandThemeTest(unittest.TestCase):
         self.assertIn("--accent", problems[0])
         self.assertIn("#ff0000", problems[0])
 
+    def test_neumorphic_roles_are_flat_until_depth_is_derived(self):
+        """--nm-* объявлены, но глубина не выведена: тема плоская, материал выключен.
+
+        Пока build_brand_theme.py не выводит глубину из палитры, обе тени равны
+        плоскости (§2.4): включение - отдельный шаг, а не «красиво на глаз».
+        """
+        self.assertEqual(self.vars["--nm-plane"], self.vars["--bg"])
+        self.assertEqual(self.vars["--nm-hi"], self.vars["--nm-plane"])
+        self.assertEqual(self.vars["--nm-lo"], self.vars["--nm-plane"])
+        self.assertFalse(themes.neumorphic(brand.THEME_ID),
+                         "coolors получила материал без выведенной глубины")
+        self.assertEqual(themes.vars_problems(self.theme), [])
+
     def test_roles_are_distinguishable(self):
         """Два состояния одним цветом - отказ; коллизия называется парой."""
         self.assertEqual(brand.role_problems(self.vars), [],
