@@ -5,8 +5,8 @@
 артефакта. Здесь она проверяется на синтетических TOC во временной папке:
 отказ обязан называть причиной именно то, что против ожидания - битый или
 отсутствующий TOC, чужой бинарь, потерянный файл раздачи, потерянный текст
-лицензии, обрезанный exe. Молчания нет: ни один из этих случаев не должен
-давать «OK».
+лицензии, запись сверх известного состава, обрезанный exe. Молчания нет: ни
+один из этих случаев не должен давать «OK».
 
 Замечания - факты, а не отказ: curl_cffi нет в среде сборки (в CI он
 ставится из requirements.txt), UPX не найден (стаб ставится отдельно, и exe
@@ -200,6 +200,79 @@ class TestCheckRefusals(unittest.TestCase):
         Python-код, а не чужой пакет и не бинарь ffmpeg."""
         tmp, root, build, exe = make_env()
         self.addCleanup(tmp.cleanup)
+        errors, _notes = CHECK.check(root, build, exe)
+        self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_unknown_native_file_is_refused(self):
+        """Обратная сверка: нативный файл вне allow-list - отказ с именем."""
+        tmp, root, build, exe = env(with_extra(
+            ("mystery.dll", foreign_path("mystery.dll"), "BINARY"),
+            ("_mystery.cp314-win_amd64.pyd", foreign_path("_mystery.pyd"), "EXTENSION"),
+        ))
+        self.addCleanup(tmp.cleanup)
+        errors, _notes = CHECK.check(root, build, exe)
+        joined = "\n".join(errors)
+        self.assertIn("mystery.dll", joined,
+                      "неизвестный DLL не назван отказом - состав exe вырос молча")
+        self.assertIn("_mystery", joined,
+                      "неизвестное нативное расширение не названо отказом")
+        self.assertIn("allow-list", joined,
+                      "отказ не говорит, где закреплён известный состав")
+
+    def test_known_native_files_pass(self):
+        """Известное не отказывается: рантайм, нативные расширения, libcurl."""
+        tmp, root, build, exe = env(with_extra(
+            ("_decimal.pyd", f"C:{SEP}Python314{SEP}DLLs{SEP}_decimal.pyd", "EXTENSION"),
+            ("libffi-8.dll", f"C:{SEP}Python314{SEP}DLLs{SEP}libffi-8.dll", "BINARY"),
+            ("libcurl-impersonate-abc.dll",
+             foreign_path("curl_cffi.libs/libcurl-impersonate-abc.dll"), "BINARY"),
+        ))
+        self.addCleanup(tmp.cleanup)
+        errors, _notes = CHECK.check(root, build, exe)
+        self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_unknown_license_text_in_exe_is_refused(self):
+        tmp, root, build, exe = env()
+        self.addCleanup(tmp.cleanup)
+        write_tocs(build, good_entries(root) + [
+            ("licenses/mystery/LICENSE", repo_path(root, "licenses/mystery/LICENSE"),
+             "DATA")])
+        errors, _notes = CHECK.check(root, build, exe)
+        joined = "\n".join(errors)
+        self.assertIn("licenses/mystery/LICENSE", joined,
+                      "текст вне карты не назван отказом")
+        self.assertIn("карте", joined, "отказ не называет карту - список состава")
+
+    def test_unknown_client_file_in_exe_is_refused(self):
+        tmp, root, build, exe = env()
+        self.addCleanup(tmp.cleanup)
+        write_tocs(build, good_entries(root) + [
+            ("ui_src/secret.js", repo_path(root, "ui_src/secret.js"), "DATA")])
+        errors, _notes = CHECK.check(root, build, exe)
+        joined = "\n".join(errors)
+        self.assertIn("ui_src/secret.js", joined,
+                      "клиентский файл вне списка раздачи не назван отказом")
+        self.assertIn("CLIENT_DATA", joined,
+                      "отказ не говорит, какой список описывает состав раздачи")
+
+    def test_unknown_root_data_is_refused(self):
+        tmp, root, build, exe = env()
+        self.addCleanup(tmp.cleanup)
+        write_tocs(build, good_entries(root) + [
+            ("secret.json", repo_path(root, "secret.json"), "DATA")])
+        errors, _notes = CHECK.check(root, build, exe)
+        joined = "\n".join(errors)
+        self.assertIn("secret.json", joined,
+                      "неизвестный файл данных в корне не назван отказом")
+        self.assertIn("LEGAL_DATA", joined,
+                      "отказ не говорит, какой список описывает корень exe")
+
+    def test_stdlib_archive_in_root_is_known(self):
+        tmp, root, build, exe = env()
+        self.addCleanup(tmp.cleanup)
+        write_tocs(build, good_entries(root) + [
+            ("base_library.zip", repo_path(root, "base_library.zip"), "BINARY"),
+            ("PYZ-00.pyz", repo_path(root, "PYZ-00.pyz"), "DATA")])
         errors, _notes = CHECK.check(root, build, exe)
         self.assertEqual(errors, [], "\n".join(errors))
 

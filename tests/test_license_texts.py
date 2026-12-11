@@ -165,6 +165,21 @@ class TestLicenseCard(unittest.TestCase):
         for component, reason in reasons.items():
             self.assertTrue(reason.strip(), f"{component}: без текста без причины")
 
+    def test_native_components_are_named_with_text_or_reason(self):
+        """Нативные библиотеки: текст или причина, молчания нет."""
+        covered = {entry["component"] for entry in card()["entries"]}
+        reasons = {item["component"]: item["reason"] for item in card()["notRequired"]}
+        for component in ("brotli", "bzip2", "expat", "libffi", "mpdecimal",
+                           "MSVC runtime", "pyinstaller-hooks-contrib", "Unicode",
+                           "zstd"):
+            self.assertIn(component, covered,
+                          f"{component}: текст лицензии не собран и не назван причиной")
+        for component in ("BoringSSL", "nghttp2", "ngtcp2", "nghttp3",
+                           "liblzma", "libuuid"):
+            self.assertIn(component, reasons,
+                          f"{component}: нет ни текста, ни причины в карте")
+            self.assertTrue(reasons[component].strip(), f"{component}: пустая причина")
+
     def test_check_reports_clean_and_covers_every_bundled_component(self):
         code, errors = BUILD.build(check_only=True, want_zip=False)
         self.assertEqual((code, errors), (0, []), errors)

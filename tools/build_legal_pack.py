@@ -93,6 +93,21 @@ LICENSES_OF = {
     "PyInstaller": ("GPL-2.0-or-later", "exception"),
     "UPX": ("GPL-2.0-or-later", "exception", "неизменённого"),
     "hls.js": ("Apache-2.0", "sha256"),
+    "pyinstaller-hooks-contrib": ("Apache-2.0",),
+    "brotli": ("MIT",),
+    "zstd": ("BSD", "GPL"),
+    "nghttp2": ("MIT",),
+    "ngtcp2": ("MIT",),
+    "nghttp3": ("MIT",),
+    "BoringSSL": ("ISC", "OpenSSL"),
+    "libffi": ("MIT",),
+    "bzip2": ("BSD",),
+    "liblzma": ("Public Domain",),
+    "expat": ("MIT",),
+    "mpdecimal": ("BSD",),
+    "Unicode": ("Unicode-3.0",),
+    "libuuid": ("BSD",),
+    "MSVC runtime": ("Microsoft",),
 }
 
 # Прямые зависимости из requirements.txt обязаны быть в перечне: перечень по
@@ -257,6 +272,15 @@ TEXT_TOKENS = {
     "UPX": ("GNU GENERAL PUBLIC LICENSE", "special exception"),
     "libmpv": ("GNU LESSER GENERAL PUBLIC LICENSE",),
     "Choreia": ("Permission is hereby granted",),
+    "brotli": MIT_MARKER,
+    "zstd": BSD_MARKER,
+    "libffi": MIT_MARKER,
+    "bzip2": BSD_MARKER,
+    "expat": MIT_MARKER,
+    "mpdecimal": BSD_MARKER,
+    "Unicode": ("UNICODE LICENSE",),
+    "MSVC runtime": ("Microsoft Distributable Code",),
+    "pyinstaller-hooks-contrib": APACHE_MARKER + ("Runtime hooks",),
 }
 
 # Компоненты, у которых текста лицензии нет или он лежит не в licenses/: причина
