@@ -13,6 +13,8 @@ import 'package:omnistash_ui/bulk_bar.dart' show kAcceptLabel;
 import 'package:omnistash_ui/library_tree.dart';
 import 'package:omnistash_ui/library_view.dart'
     show kLibraryEmptyText, kLibraryFilterNone, kPageLimit, kPollIntervalMs;
+import 'package:omnistash_ui/motion.dart';
+import 'package:omnistash_ui/neumorphism.dart';
 
 import 'fake_facade.dart';
 import 'harness.dart';
@@ -242,6 +244,180 @@ void main() {
         reason: 'отсутствующее поле выдано за пустой список (§8)');
   });
 
+  testWidgets('группа дерева сворачивается и раскрывается', (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+    expect(find.text('Канал А'), findsOneWidget,
+        reason: 'группа по умолчанию не раскрыта');
+
+    await tester.tap(find.text(kTreeChannelsLabel));
+    await tester.pump();
+    await tester.pump(motionDuration(MotionName.medium));
+    expect(find.text('Канал А'), findsNothing,
+        reason: 'строка осталась видимой после сворачивания группы');
+    expect(find.text('Канал А', skipOffstage: false), findsOneWidget,
+        reason: 'свёрнутая группа потеряла строки - кэш аватара пропал бы');
+
+    await tester.tap(find.text(kTreeChannelsLabel));
+    await tester.pump();
+    await tester.pump(motionDuration(MotionName.medium));
+    expect(find.text('Канал А'), findsOneWidget,
+        reason: 'строка не вернулась после раскрытия группы');
+  });
+
+  testWidgets('reduced motion сворачивает группу в одном кадре',
+      (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+
+    await tester.tap(find.text(kTreeChannelsLabel));
+    await tester.pump();
+
+    expect(find.text('Канал А'), findsNothing,
+        reason: 'при reduced motion группа не свернулась сразу');
+    expect(tester.binding.transientCallbackCount, 0,
+        reason: 'при reduced motion осталась анимация высоты');
+  });
+
+  testWidgets('заголовок группы называет раскрытие семантикой',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+
+    expect(
+        tester
+            .getSemantics(find.bySemanticsLabel(kTreeChannelsLabel))
+            .flagsCollection
+            .isExpanded
+            .toBoolOrNull(),
+        true,
+        reason: 'раскрытая группа не названа expanded для AT');
+
+    await tester.tap(find.text(kTreeChannelsLabel));
+    await tester.pump();
+    await tester.pump(motionDuration(MotionName.medium));
+
+    expect(
+        tester
+            .getSemantics(find.bySemanticsLabel(kTreeChannelsLabel))
+            .flagsCollection
+            .isExpanded
+            .toBoolOrNull(),
+        false,
+        reason: 'свёрнутая группа не названа collapsed для AT');
+    handle.dispose();
+  });
+
+  testWidgets('дерево - одна неоморфная плоскость, строки плоские',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+
+    // Панель, по секции на группу и «+» коллекций: тень держат они, а не
+    // строки.
+    expect(find.byType(NeumorphicSurface), findsNWidgets(6));
+    for (final String key in <String>[
+      'tree-pool:', 'tree-channel:2', 'tree-playlist:3',
+    ]) {
+      expect(
+          find.descendant(
+              of: find.byKey(ValueKey<String>(key)),
+              matching: find.byType(NeumorphicSurface)),
+          findsNothing,
+          reason: 'строка $key получила тень - строки остаются плоскими');
+    }
+
+    NeumorphicSurface groupSurface(String group) =>
+        tester.widget<NeumorphicSurface>(find
+            .descendant(
+                of: find.byKey(ValueKey<String>('tree-group-$group')),
+                matching: find.byType(NeumorphicSurface))
+            .first);
+    expect(groupSurface('channels').depth, NeumorphicDepth.inset,
+        reason: 'раскрытая группа не вдавлена');
+
+    await tester.tap(find.text(kTreeChannelsLabel));
+    await tester.pump();
+    await tester.pump(motionDuration(MotionName.medium));
+    expect(groupSurface('channels').depth, NeumorphicDepth.raised,
+        reason: 'свёрнутая группа осталась вдавленной');
+  });
+
+  testWidgets('фокус строки виден кольцом, Enter открывает область',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+
+    final Finder row = find.byKey(const ValueKey<String>('tree-channel:2'));
+    final InkWell ink = tester.widget<InkWell>(
+        find.descendant(of: row, matching: find.byType(InkWell)));
+    ink.focusNode!.requestFocus();
+    await tester.pump();
+
+    final Container ring = tester.widget<Container>(
+        find.byKey(const ValueKey<String>('tree-focus-channel:2')));
+    expect(ring.decoration, isNotNull,
+        reason: 'фокус строки не нарисован кольцом');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await pumpFrames(tester);
+    expect(facade.scopeRequests.last,
+        <String, Object?>{'type': 'channel', 'id': 2},
+        reason: 'Enter на строке не открыл область');
+  });
+
+  testWidgets('Space на заголовке группы сворачивает её', (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+
+    // Первый InkWell группы - сам заголовок: содержимое идёт после него.
+    final InkWell header = tester.widget<InkWell>(find
+        .descendant(
+            of: find.byKey(const ValueKey<String>('tree-group-channels')),
+            matching: find.byType(InkWell))
+        .first);
+    header.focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    await tester.pump(motionDuration(MotionName.medium));
+
+    expect(find.text('Канал А'), findsNothing,
+        reason: 'Space на заголовке не свернул группу');
+  });
+
+  testWidgets('длинная группа раскрывается без анимации высоты',
+      (tester) async {
+    final Map<String, Object?> tree = treeFixture();
+    tree['channels'] = List<Map<String, Object?>>.generate(
+        21,
+        (int i) => <String, Object?>{
+              'id': i,
+              'title': 'Канал $i',
+              'total': 1,
+              'downloaded': 0,
+            });
+    final facade = FakeFacade(tree: tree, total: 0);
+    await pumpLibrary(tester, facade);
+
+    AnimatedSize sizeOf(String group) => tester.widget<AnimatedSize>(
+        find.descendant(
+            of: find.byKey(ValueKey<String>('tree-group-$group')),
+            matching: find.byType(AnimatedSize)));
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey<String>('tree-group-channels')),
+            matching: find.byType(AnimatedSize)),
+        findsNothing,
+        reason: '21 строка анимируется высотой - кадр на layout всего списка');
+    expect(sizeOf('playlists').duration, motionDuration(MotionName.medium),
+        reason: 'короткая группа потеряла короткую анимацию');
+  });
+
   testWidgets('выбор узла отдаёт область в list_videos', (tester) async {
     final facade = FakeFacade(tree: treeFixture(), total: 0);
     await pumpLibrary(tester, facade);
@@ -272,6 +448,12 @@ void main() {
 
     expect(find.text('Папка «Папка А» · 7 строк'), findsOneWidget,
         reason: 'заголовок панели не повторяет updateCollectionBar канона');
+    expect(
+        find.descendant(
+            of: find.byType(CollectionBar),
+            matching: find.byType(NeumorphicSurface)),
+        findsOneWidget,
+        reason: 'панель папки осталась плоской Material-полосой');
     expect(facade.scopeRequests.last,
         <String, Object?>{'type': 'collection', 'id': 4},
         reason: 'выбор папки не изменил scope list_videos');

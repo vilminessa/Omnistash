@@ -35,6 +35,8 @@ import 'access.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart' show pluralRows, kAcceptLabel, kDeclineLabel;
 import 'dialog_trap.dart';
+import 'motion.dart';
+import 'neumorphism.dart';
 import 'theme.dart';
 import 'tiles.dart' show decodeThumbDataUri;
 
@@ -217,45 +219,6 @@ class LibraryTree extends StatelessWidget {
   /// прочитаны, и аватар ждёт, оставаясь глифом.
   final Access? access;
 
-  Widget _group(BuildContext context, String label) {
-    final ThemeData theme = Theme.of(context);
-    return Padding(
-      padding: EdgeInsets.only(
-          top: kMetrics.s3, bottom: kMetrics.s1, left: kMetrics.s2),
-      child: Text(label,
-          style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant)),
-    );
-  }
-
-  Widget _collectionGroup(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return Padding(
-      padding: EdgeInsets.only(
-          top: kMetrics.s3, bottom: kMetrics.s1, right: kMetrics.s2),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(left: kMetrics.s2),
-              child: Text(kTreeCollectionsLabel,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant)),
-            ),
-          ),
-          Tooltip(
-            message: kCollectionCreateTip,
-            child: IconButton(
-              onPressed: onCreate,
-              icon: const Icon(Icons.add),
-              visualDensity: VisualDensity.compact,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _muted(BuildContext context, String text) {
     final ThemeData theme = Theme.of(context);
     return Padding(
@@ -287,8 +250,7 @@ class LibraryTree extends StatelessWidget {
     ];
   }
 
-  Widget _item(
-    BuildContext context, {
+  Widget _item({
     required Map<String, Object?> entry,
     required String icon,
     required String label,
@@ -298,9 +260,6 @@ class LibraryTree extends StatelessWidget {
     int? channelId,
     bool hasAvatar = false,
   }) {
-    final ThemeData theme = Theme.of(context);
-    final String themeId = themeIdOf(context);
-    final bool active = scopeKey(entry) == scopeKey(scope);
     final String count = (error != null && error.isNotEmpty)
         ? '!'
         : total == null
@@ -308,65 +267,22 @@ class LibraryTree extends StatelessWidget {
             : done != null && done != total
                 ? '$done/$total'
                 : '$total';
-    Widget node = Semantics(
+    return _TreeRow(
       // Стабильный ключ узла: снимок poll приходит новым Map, но элемент
       // узла остаётся тем же - состояние аватара не теряется.
       key: ValueKey<String>('tree-${scopeKey(entry)}'),
-      button: true,
-      // Эквивалент aria-current канона: отдельного флага в семантике Flutter
-      // нет - AT читает «выбрано» (расхождение названо в шапке файла).
-      selected: active,
-      label: count.isEmpty ? label : '$label, $count',
-      // Узел назван целиком, как строка списка (§3.1): подписи детей не
-      // дописываются к имени кнопки.
-      excludeSemantics: true,
-      child: InkWell(
-        onTap: () => onScope(Map<String, Object?>.from(entry)),
-        child: Container(
-          padding: EdgeInsets.symmetric(
-              horizontal: kMetrics.s2, vertical: kMetrics.s1),
-          decoration: BoxDecoration(
-            color: active ? roleColor(themeId, 'selected') : null,
-            border: active
-                ? Border(
-                    left: BorderSide(
-                        color: roleColor(themeId, 'accent'),
-                        width: kMetrics.focusRingGap))
-                : null,
-            borderRadius: BorderRadius.circular(kMetrics.r2),
-          ),
-          child: Row(
-            children: <Widget>[
-              if (channelId != null && hasAvatar)
-                ChannelAvatar(
-                  key: ValueKey<String>('channel-avatar-$channelId'),
-                  facade: facade,
-                  channelId: channelId,
-                  access: access,
-                )
-              else
-                Text(icon, style: theme.textTheme.bodySmall),
-              SizedBox(width: kMetrics.s2),
-              Expanded(
-                child: Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall),
-              ),
-              if (count.isNotEmpty)
-                Text(count,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
-      ),
+      entry: entry,
+      icon: icon,
+      label: label,
+      count: count,
+      active: scopeKey(entry) == scopeKey(scope),
+      error: error,
+      channelId: channelId,
+      hasAvatar: hasAvatar,
+      facade: facade,
+      access: access,
+      onScope: onScope,
     );
-    if (error != null && error.isNotEmpty) {
-      // Ошибка медиатеки (битый фильтр) - подсказка узла, а не молчание.
-      node = Tooltip(message: error, child: node);
-    }
-    return node;
   }
 
   @override
@@ -381,53 +297,396 @@ class LibraryTree extends StatelessWidget {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _item(context,
+          _item(
               entry: scopeOf('pool'),
               icon: kTreePoolIcon,
               label: kTreePoolLabel,
               total: _int(pool['total'])),
-          _group(context, kTreeChannelsLabel),
-          ..._section(context, snapshot, 'channels', kTreeNoChannels,
-              (Map<String, Object?> ch) => _item(context,
-                  entry: scopeOf('channel', ch['id']),
-                  icon: kTreeChannelIcon,
-                  label: _name(ch['title']),
-                  total: _int(ch['total']),
-                  done: _int(ch['downloaded']),
-                  channelId: _int(ch['id']),
-                  hasAvatar: _hasAvatar(ch))),
-          _group(context, kTreePlaylistsLabel),
-          ..._section(context, snapshot, 'playlists', kTreeNoPlaylists,
-              (Map<String, Object?> pl) => _item(context,
-                  entry: scopeOf('playlist', pl['id']),
-                  icon: kTreePlaylistIcon,
-                  label: _name(pl['title']),
-                  total: _int(pl['total']),
-                  done: _int(pl['downloaded']))),
-          _collectionGroup(context),
-          ..._section(context, snapshot, 'collections', kTreeNoCollections,
-              (Map<String, Object?> c) => _item(context,
-                  entry: scopeOf('collection', c['id']),
-                  icon: kTreeCollectionIcon,
-                  label: _name(c['name']),
-                  total: _int(c['total']))),
-          _group(context, kTreeLibrariesLabel),
-          ..._section(context, snapshot, 'libraries', kTreeNoLibraries,
-              (Map<String, Object?> lib) => _item(context,
-                  entry: scopeOf('library', lib['id']),
-                  icon: kTreeLibraryIcon,
-                  label: _name(lib['name']),
-                  total: _int(lib['count']),
-                  error: lib['error'] is String ? lib['error'] as String : null)),
+          _TreeGroup(
+            key: const ValueKey<String>('tree-group-channels'),
+            label: kTreeChannelsLabel,
+            children: _section(context, snapshot, 'channels', kTreeNoChannels,
+                (Map<String, Object?> ch) => _item(
+                    entry: scopeOf('channel', ch['id']),
+                    icon: kTreeChannelIcon,
+                    label: _name(ch['title']),
+                    total: _int(ch['total']),
+                    done: _int(ch['downloaded']),
+                    channelId: _int(ch['id']),
+                    hasAvatar: _hasAvatar(ch))),
+          ),
+          _TreeGroup(
+            key: const ValueKey<String>('tree-group-playlists'),
+            label: kTreePlaylistsLabel,
+            children: _section(context, snapshot, 'playlists', kTreeNoPlaylists,
+                (Map<String, Object?> pl) => _item(
+                    entry: scopeOf('playlist', pl['id']),
+                    icon: kTreePlaylistIcon,
+                    label: _name(pl['title']),
+                    total: _int(pl['total']),
+                    done: _int(pl['downloaded']))),
+          ),
+          _TreeGroup(
+            key: const ValueKey<String>('tree-group-collections'),
+            label: kTreeCollectionsLabel,
+            // «+» живёт в заголовке группы и остаётся доступным свёрнутой:
+            // создание папки не зависит от раскрытия списка. Это контрол кита
+            // (своя выпуклая поверхность и состояния), а не Material-иконка:
+            // чернила Material под непрозрачной плоскостью не видны.
+            trailing: NeumorphicIconButton(
+              icon: Icons.add,
+              label: kCollectionCreateTip,
+              onTap: onCreate,
+            ),
+            children: _section(
+                context, snapshot, 'collections', kTreeNoCollections,
+                (Map<String, Object?> c) => _item(
+                    entry: scopeOf('collection', c['id']),
+                    icon: kTreeCollectionIcon,
+                    label: _name(c['name']),
+                    total: _int(c['total']))),
+          ),
+          _TreeGroup(
+            key: const ValueKey<String>('tree-group-libraries'),
+            label: kTreeLibrariesLabel,
+            children: _section(context, snapshot, 'libraries', kTreeNoLibraries,
+                (Map<String, Object?> lib) => _item(
+                    entry: scopeOf('library', lib['id']),
+                    icon: kTreeLibraryIcon,
+                    label: _name(lib['name']),
+                    total: _int(lib['count']),
+                    error:
+                        lib['error'] is String ? lib['error'] as String : null)),
+          ),
         ],
       );
     }
     return Semantics(
       container: true,
       label: kTreeAria,
-      child: SingleChildScrollView(
-        padding: EdgeInsets.all(kMetrics.s2),
-        child: body,
+      // Одна плоскость на всю панель: тень держит сама панель, а не каждая
+      // строка (docs/DESIGN-NEOMORPHISM.md §5.7 - тень на 120 строках дорога).
+      child: NeumorphicSurface(
+        depth: NeumorphicDepth.raised,
+        radius: BorderRadius.circular(kMetrics.r3),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(kMetrics.s2),
+          child: body,
+        ),
+      ),
+    );
+  }
+}
+
+/// Кольцо фокуса строки/заголовка: зазор --bg и кольцо --focus снаружи, как
+/// у контролов кита (`_withFocusRing` в neumorphism.dart). Место под кольцо
+/// занято всегда - фокус не двигает раскладку и не «прыгает» по строкам.
+Widget _focusRing(BuildContext context, Widget child,
+    {required bool focused, required double radius, Key? ringKey}) {
+  final ({Color gap, Color ring, double gapWidth, double ringWidth}) focus =
+      focusRing(themeIdOf(context));
+  return Container(
+    key: ringKey,
+    padding: EdgeInsets.all(focus.gapWidth),
+    decoration: focused
+        ? BoxDecoration(
+            color: focus.gap,
+            borderRadius: BorderRadius.circular(radius + focus.gapWidth),
+            border: Border.all(color: focus.ring, width: focus.ringWidth),
+          )
+        : null,
+    child: child,
+  );
+}
+
+/// Строка дерева: плоская (без тени), как строка таблицы
+/// (docs/DESIGN-NEOMORPHISM.md §1.3) - состояния несут фон, граница и кольцо,
+/// а не глубина. hover и selected меняют заливку, фокус рисует двухцветное
+/// кольцо снаружи (§5.2); тень на сотнях строк не появляется вообще.
+///
+/// Аватар канала живёт в [ChannelAvatar] со своим ключом: состояния строки
+/// не трогают его кэш, а стабильный ключ `tree-<область>` держит элемент
+/// между тиками poll.
+class _TreeRow extends StatefulWidget {
+  const _TreeRow({
+    super.key,
+    required this.entry,
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.active,
+    required this.facade,
+    required this.access,
+    required this.onScope,
+    this.error,
+    this.channelId,
+    this.hasAvatar = false,
+  });
+
+  final Map<String, Object?> entry;
+  final String icon;
+  final String label;
+  final String count;
+  final bool active;
+  final Facade facade;
+  final Access? access;
+  final ValueChanged<Map<String, Object?>> onScope;
+  final String? error;
+  final int? channelId;
+  final bool hasAvatar;
+
+  @override
+  State<_TreeRow> createState() => _TreeRowState();
+}
+
+class _TreeRowState extends State<_TreeRow> {
+  final FocusNode _focus = FocusNode();
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _open() => widget.onScope(Map<String, Object?>.from(widget.entry));
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final String themeId = themeIdOf(context);
+    final BorderRadius radius = BorderRadius.circular(kMetrics.r1);
+    final Color? fill = widget.active
+        ? roleColor(themeId, 'selected')
+        : _hovered
+            ? roleColor(themeId, 'hover')
+            : null;
+    Widget row = Semantics(
+      button: true,
+      // Эквивалент aria-current канона: отдельного флага в семантике Flutter
+      // нет - AT читает «выбрано» (расхождение названо в шапке файла).
+      selected: widget.active,
+      label:
+          widget.count.isEmpty ? widget.label : '${widget.label}, ${widget.count}',
+      // Узел назван целиком, как строка списка (§3.1): подписи детей не
+      // дописываются к имени кнопки.
+      excludeSemantics: true,
+      onTap: _open,
+      child: InkWell(
+        focusNode: _focus,
+        onTap: _open,
+        onHover: (bool hovered) {
+          if (_hovered == hovered) return;
+          setState(() => _hovered = hovered);
+        },
+        onFocusChange: (bool focused) {
+          if (_focused == focused) return;
+          setState(() => _focused = focused);
+        },
+        hoverColor: Colors.transparent,
+        focusColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        borderRadius: radius,
+        child: Container(
+          padding: EdgeInsets.symmetric(
+              horizontal: kMetrics.s2, vertical: kMetrics.s1),
+          decoration: BoxDecoration(
+            color: fill,
+            border: widget.active
+                ? Border(
+                    left: BorderSide(
+                        color: roleColor(themeId, 'accent'),
+                        width: kMetrics.focusRingGap))
+                : null,
+            borderRadius: radius,
+          ),
+          child: Row(
+            children: <Widget>[
+              if (widget.channelId != null && widget.hasAvatar)
+                ChannelAvatar(
+                  key: ValueKey<String>(
+                      'channel-avatar-${widget.channelId}'),
+                  facade: widget.facade,
+                  channelId: widget.channelId!,
+                  access: widget.access,
+                )
+              else
+                Text(widget.icon, style: theme.textTheme.bodySmall),
+              SizedBox(width: kMetrics.s2),
+              Expanded(
+                child: Text(widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall),
+              ),
+              if (widget.count.isNotEmpty)
+                Text(widget.count,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant)),
+            ],
+          ),
+        ),
+      ),
+    );
+    row = _focusRing(context, row,
+        focused: _focused,
+        radius: kMetrics.r1,
+        ringKey: ValueKey<String>('tree-focus-${scopeKey(widget.entry)}'));
+    final String? error = widget.error;
+    if (error != null && error.isNotEmpty) {
+      // Ошибка медиатеки (битый фильтр) - подсказка узла, а не молчание.
+      row = Tooltip(message: error, child: row);
+    }
+    return row;
+  }
+}
+
+/// Порог анимации раскрытия: короткие группы - анимированно, длинные -
+/// мгновенно (docs/DESIGN-MOTION.md §3.2: «длиннее ~20 строк»).
+const int _kTreeAnimateRows = 20;
+
+/// Группа дерева: заголовок - неоморфная секция, содержимое - AnimatedSize.
+///
+/// Заголовок вдавлен, когда группа раскрыта (это открытая секция с
+/// содержимым), и выпуклый, когда свёрнута (снова цель, а не секция).
+/// Смена глубины мгновенна: пара теней подменяется, а не интерполируется
+/// (docs/DESIGN-MOTION.md §3.8). Анимируются только высота содержимого и
+/// поворот шеврона; при reduced motion длительность - ноль, конечное
+/// состояние наступает в одном кадре.
+///
+/// Содержимое свёрнутой группы остаётся в дереве (Offstage): State строк и
+/// кэш аватара не теряются при сворачивании, но скрытое не рисуется, не
+/// принимает ввод и не читается AT. ExcludeFocus убирает его из обхода Tab.
+class _TreeGroup extends StatefulWidget {
+  const _TreeGroup({
+    super.key,
+    required this.label,
+    required this.children,
+    this.trailing,
+  });
+
+  final String label;
+  final List<Widget> children;
+  final Widget? trailing;
+
+  @override
+  State<_TreeGroup> createState() => _TreeGroupState();
+}
+
+class _TreeGroupState extends State<_TreeGroup> {
+  bool _expanded = true;
+  bool _hovered = false;
+  bool _focused = false;
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _toggle() => setState(() => _expanded = !_expanded);
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final String themeId = themeIdOf(context);
+    final BorderRadius radius = BorderRadius.circular(kMetrics.r2);
+    final Widget toggle = Semantics(
+      button: true,
+      expanded: _expanded,
+      label: widget.label,
+      excludeSemantics: true,
+      onTap: _toggle,
+      child: InkWell(
+        focusNode: _focus,
+        onTap: _toggle,
+        onHover: (bool hovered) {
+          if (_hovered == hovered) return;
+          setState(() => _hovered = hovered);
+        },
+        onFocusChange: (bool focused) {
+          if (_focused == focused) return;
+          setState(() => _focused = focused);
+        },
+        hoverColor: Colors.transparent,
+        focusColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        borderRadius: radius,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+              horizontal: kMetrics.s2, vertical: kMetrics.s1),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: kMetrics.targetMin),
+            child: Row(
+              children: <Widget>[
+                AnimatedRotation(
+                  turns: _expanded ? 0 : -0.25,
+                  duration: motionOf(context, MotionName.fast),
+                  curve: motionCurve(MotionCurve.standard),
+                  child: Icon(Icons.expand_more,
+                      size: kMetrics.s4,
+                      color: theme.colorScheme.onSurfaceVariant),
+                ),
+                SizedBox(width: kMetrics.s1),
+                Expanded(
+                  child: Text(widget.label,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    Widget header = NeumorphicSurface(
+      depth: _expanded ? NeumorphicDepth.inset : NeumorphicDepth.raised,
+      radius: radius,
+      color: _hovered ? roleColor(themeId, 'hover') : null,
+      child: Row(
+        children: <Widget>[
+          Expanded(child: toggle),
+          if (widget.trailing != null) widget.trailing!,
+        ],
+      ),
+    );
+    header = _focusRing(context, header,
+        focused: _focused, radius: kMetrics.r2);
+    // Длинная группа раскрывается без анимации высоты: кадр не тратится на
+    // layout всего списка (docs/DESIGN-MOTION.md §3.2). Нулевая длительность
+    // (reduced motion) тоже обходится без AnimatedSize: его контроллер не
+    // должен перезапускаться из performLayout.
+    final Duration reveal = widget.children.length > _kTreeAnimateRows
+        ? Duration.zero
+        : motionOf(context, MotionName.medium);
+    Widget content = ExcludeFocus(
+      excluding: !_expanded,
+      child: Offstage(
+        offstage: !_expanded,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: widget.children,
+        ),
+      ),
+    );
+    if (reveal > Duration.zero) {
+      content = AnimatedSize(
+        duration: reveal,
+        curve: motionCurve(MotionCurve.emphasized),
+        alignment: Alignment.topCenter,
+        child: content,
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: kMetrics.s2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          header,
+          content,
+        ],
       ),
     );
   }
@@ -696,14 +955,11 @@ class CollectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return Container(
+    return NeumorphicSurface(
+      depth: NeumorphicDepth.raised,
+      radius: BorderRadius.circular(kMetrics.r3),
       padding: EdgeInsets.symmetric(
           horizontal: kMetrics.s4, vertical: kMetrics.s2),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHigh,
-        border: Border(
-            bottom: BorderSide(color: theme.colorScheme.outlineVariant)),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -712,30 +968,36 @@ class CollectionBar extends StatelessWidget {
             child: Text(title, style: theme.textTheme.titleSmall),
           ),
           SizedBox(height: kMetrics.s2),
-          Wrap(
-            spacing: kMetrics.s2,
-            runSpacing: kMetrics.s2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              TextButton(
-                onPressed: onAddSelected,
-                child: const Text(kCollectionAddSelected),
-              ),
-              TextButton(
-                onPressed: onRemoveSelected,
-                child: const Text(kCollectionRemoveLabel),
-              ),
-              TextButton(
-                onPressed: onRename,
-                child: const Text(kCollectionRenameLabel),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                    foregroundColor: theme.colorScheme.error),
-                onPressed: onDelete,
-                child: const Text(kCollectionDeleteLabel),
-              ),
-            ],
+          // Кнопки лежат на непрозрачной плоскости кита: прозрачный Material
+          // возвращает им видимый hover/pressed - чернила рисуются выше
+          // заливки поверхности, а не под ней.
+          Material(
+            type: MaterialType.transparency,
+            child: Wrap(
+              spacing: kMetrics.s2,
+              runSpacing: kMetrics.s2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                TextButton(
+                  onPressed: onAddSelected,
+                  child: const Text(kCollectionAddSelected),
+                ),
+                TextButton(
+                  onPressed: onRemoveSelected,
+                  child: const Text(kCollectionRemoveLabel),
+                ),
+                TextButton(
+                  onPressed: onRename,
+                  child: const Text(kCollectionRenameLabel),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                      foregroundColor: theme.colorScheme.error),
+                  onPressed: onDelete,
+                  child: const Text(kCollectionDeleteLabel),
+                ),
+              ],
+            ),
           ),
           Text(kCollectionBarNote,
               style: theme.textTheme.bodySmall?.copyWith(
