@@ -389,7 +389,6 @@ class DHTNode:
         self._pending = {}
         self._peers = {}      # info_hash -> [(ip, port, ts)] - наши пиры
         self._mine = {}       # key -> (tcp-порт, срок переобъявления)
-        self._seq = 0
         self._tasks = []
         self._loop = None
         self._thread = None
@@ -499,7 +498,7 @@ class DHTNode:
         self._mc_transport = None
         if mc_transport is not None:
             mc_transport.close()
-        for future in list(self._pending.values()):
+        for future, _expected in list(self._pending.values()):
             if not future.done():
                 future.cancel()
         self._pending.clear()
@@ -685,8 +684,9 @@ class DHTNode:
             pass
 
     def _txid(self) -> bytes:
-        self._seq = (self._seq + 1) % 65536
-        return self._seq.to_bytes(2, "big") + os.urandom(1)
+        """Случайный транзакционный id: предсказуемый (счётчик) позволял бы
+        подделать ответ, зная лишь один прошлый пакет."""
+        return os.urandom(16)
 
     def _receive(self, data: bytes, addr) -> None:
         try:
@@ -698,12 +698,19 @@ class DHTNode:
         kind = message.get(b"y")
         txid = message.get(b"t")
         if kind in (b"r", b"e"):
-            future = self._pending.get(txid) if isinstance(txid, bytes) else None
-            if future is not None and not future.done():
-                # Ответ на НАШ запрос: поле ip (BEP42) = наш адрес, как его
-                # видит сеть. Учим только здесь - спуф-пакет без совпадения
-                # txid id не подменит, а сам адрес принимается по голосам
-                # (learn_external_ip), не первым же ответом.
+            entry = self._pending.get(txid) if isinstance(txid, bytes) else None
+            if entry is None:
+                return
+            future, expected = entry
+            if (str(addr[0]), int(addr[1])) != expected:
+                # Ответ не от того узла, которому мы писали: txid мог быть
+                # подсмотрен, а ip-поле - подделано. Такой пакет не трогает
+                # ни future, ни внешний адрес.
+                return
+            if not future.done():
+                # Ответ на НАШ запрос от ОЖИДАЕМОГО узла: поле ip (BEP42) =
+                # наш адрес, как его видит сеть. Учим только здесь, а сам
+                # адрес принимается по голосам (learn_external_ip).
                 ip_field = message.get(b"ip")
                 if isinstance(ip_field, bytes) and len(ip_field) >= 4:
                     self.learn_external_ip(
@@ -843,7 +850,7 @@ class DHTNode:
         for attempt in range(MAX_QUERY_RETRIES):
             txid = self._txid()
             future = self._loop.create_future()
-            self._pending[txid] = future
+            self._pending[txid] = (future, (str(host), int(port)))
             payload = {b"t": txid, b"y": b"q", b"q": method.encode(),
                        b"a": {b"id": self.own, **args}}
             self._send(payload, (host, port))

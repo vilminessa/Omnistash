@@ -40,6 +40,24 @@ from .sas_words import SAS_WORDS
 
 SAS_VERSION = b"omnistash-sas-v1"
 METHODS = ("words", "emoji", "icons", "digits")
+
+
+class SasError(ValueError):
+    """Эфемерный ключ собеседника непригоден для сверки (отказ назван)."""
+
+
+# Точки малого порядка X25519 (u-координаты): ECDH с ними даёт нулевой
+# или предсказуемый секрет, и SAS перестаёт что-либо доказывать. Это
+# классический blacklist curve25519: 0, 1, две точки порядка 8, p-1, p, p+1.
+LOW_ORDER_POINTS = frozenset(bytes.fromhex(value) for value in (
+    "00" * 32,
+    "01" + "00" * 31,
+    "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+    "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+    "ec" + "ff" * 30 + "7f",
+    "ed" + "ff" * 30 + "7f",
+    "ee" + "ff" * 30 + "7f",
+))
 METHOD_LABELS = {
     "words": "12 слов",
     "emoji": "эмодзи",
@@ -81,11 +99,26 @@ def make_eph() -> tuple:
 
 
 def shared_with(priv, their_pub_hex: str) -> bytes:
-    """Общий секрет ECDH; чужая публичная часть - 32 байта hex."""
+    """Общий секрет ECDH; чужая публичная часть - 32 байта hex.
+
+    Точка малого порядка (и нулевой результат обмена) отвергается с
+    названной причиной: иначе SAS с таким ключом был бы предсказуем для
+    любого, кто подставил точку.
+    """
     raw = bytes.fromhex(str(their_pub_hex).strip())
     if len(raw) != 32:
-        raise ValueError("эфемерный ключ должен быть 32 байта")
-    return priv.exchange(X25519PublicKey.from_public_bytes(raw))
+        raise SasError("эфемерный ключ должен быть 32 байта")
+    if raw in LOW_ORDER_POINTS:
+        raise SasError("эфемерный ключ собеседника малого порядка - "
+                       "сверка отменена")
+    try:
+        shared = priv.exchange(X25519PublicKey.from_public_bytes(raw))
+    except ValueError as exc:
+        raise SasError(f"общий секрет не вычисляется ({exc}) - "
+                       "сверка отменена") from exc
+    if not shared or shared == b"\x00" * 32:
+        raise SasError("общий секрет нулевой - сверка отменена")
+    return shared
 
 
 def _chunks6(digest: bytes) -> list:

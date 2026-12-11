@@ -23,6 +23,18 @@ from app.mesh import pacing
 from app.mesh import verify as mesh_verify
 
 
+def signed_manifest(private_key, remote_id: str, digest: str,
+                    size: int = 10) -> dict:
+    """Манифест, подписанный ЗАДАННЫМ ключом (не глобальной идентичностью)."""
+    from cryptography.hazmat.primitives import serialization
+    pub = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    payload = {"remote_id": remote_id, "sha256": digest, "size": size,
+               "synced_at": "", "ts": 1}
+    sig = private_key.sign(manifest._canonical(payload))
+    return {**payload, "pubkey": pub.hex(), "sig": sig.hex()}
+
+
 class MeshNetCase(unittest.TestCase):
     """Два узла: А (владеет файлом) и Б (восстанавливает)."""
 
@@ -254,6 +266,102 @@ class TestServerAccept(MeshNetCase):
             finally:
                 tls.close()
 
+    def _tls(self):
+        import socket
+        import ssl
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        return context.wrap_socket(sock)
+
+    def test_slow_body_hits_overall_deadline(self):
+        """Тело по байту: дедлайн ОБЩИЙ, а не таймаут каждого recv."""
+        import time
+        self.seed_holder()
+        with mock.patch.object(server, "REQUEST_TIMEOUT", 0.5):
+            tls = self._tls()
+            try:
+                tls.settimeout(5)
+                tls.sendall(b"POST /request HTTP/1.1\r\nHost: x\r\n"
+                            b"Content-Length: 1000\r\n\r\n")
+                for _ in range(3):      # медленно, но в пределах окна
+                    tls.sendall(b"x")
+                    time.sleep(0.1)
+                # Дальше молчим: сервер обязан ответить по дедлайну.
+                data = b""
+                try:
+                    while b"\r\n\r\n" not in data:
+                        piece = tls.recv(4096)
+                        if not piece:
+                            break
+                        data += piece
+                except OSError:
+                    pass
+                self.assertIn(b"408", data.split(b"\r\n", 1)[0], data[:200])
+            finally:
+                tls.close()
+
+    def test_nonreading_client_send_times_out(self):
+        """Клиент не читает файл - отдача не висит вечно в wfile.write."""
+        import socket
+        import ssl
+        import time
+        holder = self.seed_holder()
+        # Больше, чем окна TCP: отдача реально упрётся в нечитающего.
+        holder["path"].write_bytes(b"x" * (4 * 1024 * 1024))
+        logs: list = []
+        self.server.stop()
+        self.server = server.PeerServer(self.db_a, port=0, log=logs.append)
+        self.port = self.server.start()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        with mock.patch.object(server, "FILE_SEND_TIMEOUT", 0.2):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+            sock.settimeout(5)
+            sock.connect(("127.0.0.1", self.port))
+            tls = context.wrap_socket(sock)
+            try:
+                tls.sendall(b"GET /file/vid000000001 HTTP/1.1\r\n"
+                            b"Host: x\r\n\r\n")
+                deadline = time.time() + 5
+                while time.time() < deadline and not any(
+                        "отдача" in line for line in logs):
+                    time.sleep(0.05)
+            finally:
+                tls.close()
+        self.assertTrue(any("отдача" in line for line in logs),
+                        f"отдача должна прерваться по таймауту: {logs}")
+
+    def test_slow_reader_is_not_cut(self):
+        """Медленный, но ЧИТАЮЩИЙ клиент не режется idle-таймаутом."""
+        import time
+        holder = self.seed_holder()
+        whole = b"x" * (1024 * 1024)
+        holder["path"].write_bytes(whole)
+        with mock.patch.object(server, "FILE_SEND_TIMEOUT", 1.0):
+            tls = self._tls()
+            try:
+                tls.settimeout(10)
+                tls.sendall(b"GET /file/vid000000001 HTTP/1.1\r\n"
+                            b"Host: x\r\n\r\n")
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    data += tls.recv(4096)
+                _head, _sep, body = data.partition(b"\r\n\r\n")
+                while len(body) < len(whole):
+                    piece = tls.recv(65536)
+                    if not piece:
+                        break
+                    body += piece
+                    time.sleep(0.02)      # читаем медленно, но регулярно
+                self.assertEqual(len(body), len(whole),
+                                 "честная медленная отдача оборвалась")
+            finally:
+                tls.close()
+
     def test_connection_limit_refuses_extra_and_recovers(self):
         """Семафор: сверх предела соединение отклоняется, после обрыва - снова."""
         import socket
@@ -339,9 +447,12 @@ class TestClient(MeshNetCase):
         self.assertEqual(pairs, [], "несовпадение ключа канала и подписи")
 
     def test_pick_digest_majority_and_filters(self):
-        good = manifest.build("vid000000001", "sha256:" + "aa" * 32, 10)
-        also = manifest.build("vid000000001", "sha256:" + "aa" * 32, 10)
-        other = manifest.build("vid000000001", "sha256:" + "bb" * 32, 10)
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+            Ed25519PrivateKey
+        keys = [Ed25519PrivateKey.generate() for _ in range(3)]
+        good = signed_manifest(keys[0], "vid000000001", "sha256:" + "aa" * 32)
+        also = signed_manifest(keys[1], "vid000000001", "sha256:" + "aa" * 32)
+        other = signed_manifest(keys[2], "vid000000001", "sha256:" + "bb" * 32)
         forged = {**good, "sha256": "sha256:" + "cc" * 32}  # подпись не сойдётся
         picked = client.pick_digest(
             [("a", good), ("b", also), ("c", other), ("d", forged)])
@@ -350,6 +461,49 @@ class TestClient(MeshNetCase):
         picked = client.pick_digest([("a", good), ("b", also)],
                                     banned={"sha256:" + "aa" * 32})
         self.assertIsNone(picked)
+
+    def test_pick_digest_counts_keys_not_addresses(self):
+        """Один узел с трёх адресов - один голос; ничья не зависит от
+        порядка ответов."""
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import \
+            Ed25519PrivateKey
+        key_a, key_b = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        a = signed_manifest(key_a, "vid000000001", "sha256:" + "aa" * 32)
+        b = signed_manifest(key_b, "vid000000001", "sha256:" + "bb" * 32)
+        pairs = [("addr1", a), ("addr2", a), ("addr3", b)]
+        first = client.pick_digest(pairs)
+        self.assertEqual(first, client.pick_digest(list(reversed(pairs))),
+                         "порядок адресов не должен решать ничью")
+        self.assertEqual(first, "sha256:" + "aa" * 32,
+                         "ничья - детерминированно меньший хеш")
+        # Два РАЗНЫХ ключа за bb перевешивают один голос aa.
+        extra = signed_manifest(Ed25519PrivateKey.generate(),
+                                "vid000000001", "sha256:" + "bb" * 32)
+        self.assertEqual(client.pick_digest([("a", a), ("b", b), ("c", extra)]),
+                         "sha256:" + "bb" * 32)
+
+    def test_manifest_for_other_file_rejected(self):
+        """Чужой подписанный манифест под нашим id не принимается."""
+        foreign = manifest.build("vid000000002", "sha256:" + "aa" * 32, 5)
+
+        class FakeConn:
+            mesh_identity = foreign["pubkey"]
+
+            def close(self):
+                pass
+
+        class FakeResponse:
+            status = 200
+
+            def read(self, size=-1):
+                return json.dumps(foreign).encode("utf-8")
+
+        with mock.patch.object(client, "_request",
+                               return_value=(FakeConn(), FakeResponse())):
+            pairs = client.collect_manifests("vid000000001", ["127.0.0.1:1"])
+        self.assertEqual(pairs, [],
+                         "манифест о vid000000002 не должен пройти как ответ "
+                         "на запрос vid000000001")
 
     def test_fetch_resumes_from_part(self):
         holder = self.seed_holder()
@@ -876,6 +1030,22 @@ class TestRestore(MeshNetCase):
         self.assertFalse(ok, "без своих метаданных сверять нечего")
         self.assertTrue(any("нет своих метаданных" in line for line in logs))
 
+    def test_unsafe_remote_id_refused_before_part_path(self):
+        """remote_id проверяется ДО склейки .part-пути (иначе '..' уводит)."""
+        vid, _ = repo.upsert_video(self.db_b.conn, {
+            "platform": "youtube", "remote_id": "vid000000001",
+            "key": "youtube:vid000000001", "title": "Клип",
+            "origin": "yt-dlp"})
+        row = {"id": vid, "remote_id": "../evil", "title": "x"}
+        dest = self.root / "out-unsafe"
+        logs: list = []
+        ok = mesh_fetch.restore(self.db_b.conn, row, {"mesh_enabled": True},
+                                str(dest), log=logs.append)
+        self.assertFalse(ok)
+        self.assertTrue(any("небезопасный" in line for line in logs), logs)
+        self.assertFalse((self.root / "evil.mesh.part").exists(),
+                         "part-файл не должен выйти из папки назначения")
+
     def test_peer_reputation_is_informational(self):
         """Носитель с историей: приём проходит, пометка - обязательна.
 
@@ -1160,6 +1330,26 @@ class TestCatalogAuth(MeshNetCase):
 
         with self.assertRaises(ValueError):
             client.fetch("../../x", "127.0.0.1:1", str(self.root / "p.part"))
+
+    def test_catalog_does_not_save_ephemeral_source_port(self):
+        """Порт источника эфемерный - без известного адреса не пишем ничего."""
+        self.seed_holder()
+        key = self.trust_self()
+        status, _headers, _body = self.signed_get("/catalog")
+        self.assertEqual(status, 200)
+        self.assertEqual(repo.peer_addr_list(self.db_a.conn, key), [],
+                         "эфемерный порт стал бы мёртвым адресом редиала")
+
+    def test_catalog_refreshes_known_address(self):
+        """Известный рабочий адрес устройства обновляется источником catalog."""
+        self.seed_holder()
+        key = self.trust_self()
+        repo.truststore_add(self.db_a.conn, key, addr="192.0.2.10:4444")
+        status, _headers, _body = self.signed_get("/catalog")
+        self.assertEqual(status, 200)
+        rows = repo.peer_addr_list(self.db_a.conn, key)
+        self.assertEqual(rows[0]["addr"], "192.0.2.10:4444")
+        self.assertEqual(rows[0]["source"], "catalog")
 
     def test_shared_rate_limiter_per_server(self):
         """Один лимитер на сервер, а не на каждое из 32 соединений."""

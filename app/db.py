@@ -1074,12 +1074,31 @@ def _backfill_avatar(conn: sqlite3.Connection, kind: str, subject_id: int,
         (kind, subject_id, path, source_url, digest, captured_at))
 
 
+def _migrate_v21(conn: sqlite3.Connection) -> None:
+    """Адрес источника в журнале relay: квота не обходится новым ключом.
+
+    Ключ Ed25519 бесплатен - запросчик мог генерировать новый на каждый
+    запрос, и квота «на запросчика» никогда бы не исчерпалась. Адрес
+    источника - то, что менять дорого, поэтому счётчики считаются и по
+    нему тоже (relay.usage), а журнал хранит его рядом с ключом.
+
+    Идемпотентность: _add_column проверяет наличие колонки; индексы -
+    IF NOT EXISTS (обрыв на середине лечится повтором).
+    """
+    _add_column(conn, "relay_journal", "source TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS relay_journal_src_idx "
+                 "ON relay_journal(source, ts)")
+    conn.execute("CREATE INDEX IF NOT EXISTS relay_journal_dec_idx "
+                 "ON relay_journal(decision, id)")
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
               _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
               _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16,
-              _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20)
+              _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20,
+              _migrate_v21)
 
 
 class Database:

@@ -24,6 +24,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urljoin, urlsplit
 from xml.sax.saxutils import escape
 
 SSDP_ADDR = "239.255.255.250"
@@ -50,13 +51,44 @@ class NatError(Exception):
     """IGD не найден или отказал - вызывающий честно сообщает про LAN."""
 
 
+def _origin(url: str) -> tuple | None:
+    """(схема, хост, порт) для http(s)-адреса; None - адрес недопустим.
+
+    Только http/https: urlopen понимает и file://, и ftp://, а адрес
+    приходит из чужого UDP-ответа (SSDP) - читать локальные файлы по
+    такой подсказке нельзя.
+    """
+    try:
+        parts = urlsplit(str(url))
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.hostname:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return scheme, parts.hostname.lower(), port
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Редирект запрещён: адрес проверен один раз, а 302 увёл бы в другой."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code,
+                                    "редирект запрещён", headers, fp)
+
+
 def _http(url: str, data: bytes | None = None, headers: dict | None = None,
           timeout: float = SOAP_TIMEOUT) -> bytes:
+    if _origin(url) is None:
+        raise ValueError(f"разрешены только http(s)-адреса: {url!r}")
     request = urllib.request.Request(
         url, data=data,
         headers={"User-Agent": USER_AGENT, **(headers or {})})
+    opener = urllib.request.build_opener(_NoRedirect)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             return response.read()
     except urllib.error.HTTPError as exc:
         exc.close()      # тело отказа не нужно, а дескриптор закрыть надо
@@ -94,12 +126,18 @@ def _discover_locations(timeout: float = DISCOVER_TIMEOUT) -> list[str]:
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
-                data, _addr = sock.recvfrom(4096)
+                data, addr = sock.recvfrom(4096)
             except socket.timeout:
                 continue
             text = data.decode("utf-8", "replace")
             location = _location_of(text)
             if not location:
+                continue
+            # LOCATION - чужие слова из UDP: только http(s) и только адрес
+            # ТОГО устройства, которое ответило. Иначе SSDP-ответ соседа по
+            # LAN уводил бы urlopen на file:// или на чужой хост (SSRF).
+            origin = _origin(location)
+            if origin is None or origin[1] != str(addr[0]):
                 continue
             bucket = igd_first if _is_igd_reply(text) else others
             if location not in bucket:
@@ -142,15 +180,12 @@ class IGD:
                 continue
             if ("WANIPConnection" in kind.group(1)
                     or "WANPPPConnection" in kind.group(1)):
-                base = description_url.rsplit("/", 1)[0]
-                control = url.group(1).strip()
-                if control.startswith("/"):
-                    # абсолютный путь: схема + хост + порт (split("/", 3)[0]
-                    # дал бы лишь "http:" - кошка об этом молчит)
-                    origin = "/".join(description_url.split("/", 3)[:3])
-                    full = f"{origin}{control}"
-                else:
-                    full = f"{base}/{control}"
+                # controlURL - тоже чужие слова (из XML): SOAP уходит только
+                # на ТОТ ЖЕ origin, что и description.xml. Иначе роутер (или
+                # подменивший его ответ) слал бы наши вызовы куда угодно.
+                full = urljoin(description_url, url.group(1).strip())
+                if _origin(full) != _origin(description_url):
+                    continue
                 return cls(description_url, full, kind.group(1).strip())
         return None
 

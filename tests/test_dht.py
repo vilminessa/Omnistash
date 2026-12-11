@@ -245,6 +245,32 @@ class TestPeerStore(IdentityCase):
         self.assertEqual(node._peers_for(key), [],
                          "мусорный порт не должен записаться")
 
+    def test_txid_is_random_and_long(self):
+        """txid не счётчик: поддельный ответ нельзя предугадать заранее."""
+        node = self._node()
+        ids = [node._txid() for _ in range(64)]
+        self.assertEqual(len(set(ids)), 64, "txid обязан быть случайным")
+        self.assertTrue(all(len(t) >= 16 for t in ids),
+                        "короткий txid перебираем")
+
+    def test_reply_accepted_only_from_expected_node(self):
+        """Ответ с верным txid, но с чужого адреса не трогает future и IP."""
+        node = self._node()
+        loop = asyncio.new_event_loop()
+        self.addCleanup(loop.close)
+        txid = node._txid()
+        future = loop.create_future()
+        node._pending[txid] = (future, ("10.0.0.1", 5000))
+        reply = bencode.encode({b"t": txid, b"y": b"r",
+                                b"r": {b"ip": bytes([8, 8, 8, 8])}})
+        node._receive(reply, ("6.6.6.6", 6666))
+        self.assertFalse(future.done(),
+                         "ответ с чужого адреса не должен приниматься")
+        self.assertIsNone(node.external_ip,
+                          "поддельное ip-поле не должно учиться")
+        node._receive(reply, ("10.0.0.1", 5000))
+        self.assertTrue(future.done(), "ответ ожидаемого узла принимается")
+
     def test_call_survives_closed_loop(self):
         """Остановленный узел: закрытый loop - None, а не RuntimeError."""
         node = self._node()

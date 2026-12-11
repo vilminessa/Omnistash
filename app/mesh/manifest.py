@@ -72,6 +72,23 @@ def verify(manifest: dict) -> str | None:
     return None
 
 
+def check_id(item: dict, remote_id: str) -> str | None:
+    """None - манифест говорит о запрошенном файле; иначе - причина.
+
+    remote_id входит в ПОДПИСАННЫЙ payload, но подпись сама по себе не
+    привязывает манифест к тому, что мы спросили: чужой валидный манифест,
+    подсунутый в ответ на наш запрос, прошёл бы verify. Поэтому сверка
+    живёт здесь одной функцией, а вызывается на границе сети
+    (client.collect_manifests) - до счётчиков и выбора хеша.
+    """
+    if not isinstance(item, dict):
+        return "манифест не объект"
+    got = str(item.get("remote_id") or "")
+    if got != str(remote_id):
+        return f"манифест о другом файле ({got[:40]!r})"
+    return None
+
+
 def claims(manifests: list) -> dict:
     """Сводка предложений: {sha256: [synced_at узлов]} - что и сколько
     узлов подтверждают (информация для решения, не барьер)."""
