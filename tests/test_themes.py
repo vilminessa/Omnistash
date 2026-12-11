@@ -205,6 +205,88 @@ class TestFontRegistry(unittest.TestCase):
         self.assertEqual(themes.row_px(10, 100), float(themes.ROW_MIN))
 
 
+class TestNeumorphism(unittest.TestCase):
+    """Неоморфный материал: роли выведены, тени в soft range, выключение правилом."""
+
+    def test_roles_declared_in_every_theme(self):
+        """Все 5 тем объявляют --nm-plane/hi/lo, и значения годны."""
+        for item in themes.themes():
+            for var in ("--nm-plane", "--nm-hi", "--nm-lo"):
+                self.assertIn(var, item["vars"], f"{item['id']}: нет {var}")
+            self.assertEqual(themes.vars_problems(item), [],
+                             f"{item['id']}: битые роли материала")
+
+    def test_plane_is_an_alias_not_a_new_shade(self):
+        """Плоскость - существующая поверхность (§2.1), а не новый оттенок."""
+        for item in themes.themes():
+            vars_ = item["vars"]
+            expected = vars_["--surface"] if item["dark"] else vars_["--bg"]
+            self.assertEqual(vars_["--nm-plane"], expected,
+                             f"{item['id']}: плоскость не по §2.1")
+            self.assertIn(vars_["--nm-plane"],
+                          (vars_["--surface"], vars_["--bg"]),
+                          f"{item['id']}: плоскость - не алиас поверхности")
+
+    def test_soft_range_for_enabled_themes(self):
+        """У включённых тем обе тени в 1.05..1.45 к плоскости: тень - декорация."""
+        for item in themes.themes():
+            if not themes.neumorphic(item["id"]):
+                continue
+            vars_ = item["vars"]
+            for pole in ("--nm-hi", "--nm-lo"):
+                ratio = themes.contrast_ratio(vars_[pole], vars_["--nm-plane"])
+                self.assertGreaterEqual(
+                    ratio, themes.SOFT_MIN,
+                    f"{item['id']} {pole}: {ratio:.2f} < {themes.SOFT_MIN}")
+                self.assertLessEqual(
+                    ratio, themes.SOFT_MAX,
+                    f"{item['id']} {pole}: {ratio:.2f} > {themes.SOFT_MAX} - "
+                    "тень стала вторым акцентом")
+
+    def test_contrast_and_coolors_are_flat(self):
+        """contrast выключен правилом, coolors плоская до вывода глубины (§2.4)."""
+        self.assertIn("contrast", themes.NEUMORPHIC_DISABLED)
+        for theme_id in ("contrast", "coolors"):
+            self.assertFalse(themes.neumorphic(theme_id),
+                             f"{theme_id}: материал не должен включаться")
+            vars_ = themes.css_vars(theme_id)
+            self.assertEqual(vars_["--nm-hi"], vars_["--nm-plane"],
+                             f"{theme_id}: светлая тень не равна плоскости")
+            self.assertEqual(vars_["--nm-lo"], vars_["--nm-plane"],
+                             f"{theme_id}: тёмная тень не равна плоскости")
+        for theme_id in ("dark", "light", "custom"):
+            self.assertTrue(themes.neumorphic(theme_id),
+                            f"{theme_id}: материал не включён")
+
+    def test_flat_or_broken_theme_reports_no_material(self):
+        """Вне soft range или неизвестная тема - плоский вид.
+
+        Принцип тот же, что normalize() для битой темы: лучше плоско и
+        читаемо, чем «красиво, но нечитаемо».
+        """
+        self.assertFalse(themes.soft_range("contrast"),
+                         "плоская тема (1.00) не может быть в soft range")
+        self.assertFalse(themes.neumorphic("nope"),
+                         "неизвестная тема не получает материал")
+
+    def test_soft_mix_matches_the_measured_values(self):
+        """§2.3: формула воспроизводит измеренные значения спецификации."""
+        self.assertEqual(themes.soft_mix("#111d2c", "#dcdedd", 0.10), "#222d3c")
+        self.assertEqual(themes.soft_mix("#111d2c", "#040910", 0.50), "#09131e")
+        self.assertEqual(themes.soft_mix("#eef1f5", "#899fb5", 0.18), "#dbe2e9")
+        self.assertEqual(themes.soft_mix("#111d2c", "#dcdedd", 0), "#111d2c")
+        self.assertEqual(themes.soft_mix("#111d2c", "#dcdedd", 1), "#dcdedd")
+
+    def test_plane_carries_text_and_controls(self):
+        """Подпись, метаданные, фокус и граница контрола проверены на плоскости."""
+        pairs = set(themes.CONTRAST_PAIRS)
+        for pair in (("--text", "--nm-plane", 4.5),
+                     ("--muted", "--nm-plane", 3.0),
+                     ("--focus", "--nm-plane", 3.0),
+                     ("--line-strong", "--nm-plane", 3.0)):
+            self.assertIn(pair, pairs, f"пара {pair} не проверяется")
+
+
 class TestCssPaletteMatchesRegistry(unittest.TestCase):
     """app.css обязан держать те же значения палитры, что app/themes.py."""
 
@@ -278,6 +360,34 @@ class TestCssPaletteMatchesRegistry(unittest.TestCase):
                     "--dur-moderate-02", "--dur-slow-01", "--dur-slow-02",
                     "--ease-productive", "--ease-expressive", "--ease-exit"):
             self.assertIn(var, root, f":root не объявляет токен {var}")
+
+    def test_depth_scale_and_strings_in_root(self):
+        """Шкала глубины и композитные строки объявлены в :root (§3.3)."""
+        root = _css_block(self.css, ":root")
+        for var in ("--nm-offset-1", "--nm-blur-1", "--nm-offset-2", "--nm-blur-2",
+                    "--nm-offset-3", "--nm-blur-3", "--nm-offset-inset",
+                    "--nm-blur-inset", "--nm-offset-pressed", "--nm-blur-pressed",
+                    "--nm-raised-1", "--nm-raised-2", "--nm-raised-3",
+                    "--nm-inset-1", "--nm-pressed"):
+            self.assertIn(var, root, f":root не объявляет {var}")
+        for var in ("--nm-raised-1", "--nm-raised-2", "--nm-raised-3",
+                    "--nm-inset-1", "--nm-pressed"):
+            self.assertIn("var(--nm-lo)", root[var],
+                          f"{var}: тёмная тень не из роли nm-lo")
+            self.assertIn("var(--nm-hi)", root[var],
+                          f"{var}: светлая тень не из роли nm-hi")
+
+    def test_contrast_disables_depth_shadows(self):
+        """Второй блок contrast гасит материал: none у всех строк глубины (§7.3)."""
+        blocks = re.findall(r'body\[data-theme="contrast"\]\s*\{([^}]*)\}',
+                            _clean(self.css))
+        self.assertEqual(len(blocks), 2,
+                         "ожидается блок палитры и отдельный блок выключения")
+        override = dict(re.findall(r"(--[a-z0-9-]+)\s*:\s*([^;]+);", blocks[1]))
+        for var in ("--nm-raised-1", "--nm-raised-2", "--nm-raised-3",
+                    "--nm-inset-1", "--nm-pressed"):
+            self.assertEqual(override.get(var, "").strip(), "none",
+                             f"contrast: {var} не выключена")
 
     def test_no_colour_literals_outside_palette(self):
         """Вне блоков палитры не остаётся hex и rgba: правила читают токены.

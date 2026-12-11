@@ -101,4 +101,55 @@ void main() {
     expect(themeLabel('coolors'), kThemeLabels['coolors'],
         reason: 'подпись темы не совпадает с реестром');
   });
+
+  test('неоморфные роли объявлены во всех темах, плоскость - алиас', () {
+    for (final id in themeIds()) {
+      final plane = role(id, 'nm-plane');
+      expect(plane == role(id, 'surface') || plane == role(id, 'bg'), isTrue,
+          reason: 'тема $id: nm-plane - не алиас поверхности');
+      expect(kThemeColors[id]!.containsKey('nm-hi'), isTrue,
+          reason: 'тема $id: роль nm-hi не выведена');
+      expect(kThemeColors[id]!.containsKey('nm-lo'), isTrue,
+          reason: 'тема $id: роль nm-lo не выведена');
+    }
+  });
+
+  test('тени в soft range, а contrast и coolors плоские', () {
+    for (final id in themeIds()) {
+      final plane = role(id, 'nm-plane');
+      final hi = contrastRatio(role(id, 'nm-hi'), plane);
+      final lo = contrastRatio(role(id, 'nm-lo'), plane);
+      if (id == 'contrast' || id == 'coolors') {
+        expect(hi, 1.0, reason: 'тема $id: светлая тень не равна плоскости');
+        expect(lo, 1.0, reason: 'тема $id: тёмная тень не равна плоскости');
+      } else {
+        expect(hi, inInclusiveRange(1.05, 1.45),
+            reason: 'тема $id: nm-hi $hi вне soft range');
+        expect(lo, inInclusiveRange(1.05, 1.45),
+            reason: 'тема $id: nm-lo $lo вне soft range');
+      }
+    }
+  });
+
+  test('глубина материала: шкала растёт, blur больше смещения', () {
+    expect(kMetrics.nmBlur1, greaterThan(kMetrics.nmOffset1));
+    expect(kMetrics.nmBlur2, greaterThan(kMetrics.nmOffset2));
+    expect(kMetrics.nmBlur3, greaterThan(kMetrics.nmOffset3));
+    expect(kMetrics.nmOffset2, greaterThan(kMetrics.nmOffset1));
+    expect(kMetrics.nmOffset3, greaterThan(kMetrics.nmOffset2));
+    expect(kMetrics.nmOffsetPressed, lessThan(kMetrics.nmOffsetInset));
+    expect(kMetrics.nmBlurPressed, lessThan(kMetrics.nmBlurInset));
+  });
+
+  test('пары материала на плоскости объявлены', () {
+    final pairs = kContrastPairs.map((pair) => '${pair.fg}/${pair.bg}').toSet();
+    for (final pair in <String>[
+      'text/nm-plane',
+      'muted/nm-plane',
+      'focus/nm-plane',
+      'line-strong/nm-plane',
+    ]) {
+      expect(pairs, contains(pair), reason: 'пара $pair не проверяется');
+    }
+  });
 }
