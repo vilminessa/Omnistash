@@ -16,6 +16,12 @@ rem  (всё в одном: база, воркеры, HTTPS-фасад), окн�
 rem  omnistash_ui.exe (пункт [I]), Stashroom - клиентский exe (волна W3,
 rem  не построен: пункты [3]-[6] называют причину и код возврата). Старое
 rem  pywebview-окно больше не запускается.
+rem
+rem  Для [1]/[2]/[I] нужны: Flutter SDK в PATH, MPV_ROOT (или
+rem  vendor\choreia\mpv), Developer Mode (symlink для плагинов) и свободный
+rem  serve_port. Порт 1001 на этой машине держит служба Canon EOS Webcam
+rem  Utility: при [WinError 10013] смените serve_port в профиле или
+rem  остановите службу. После неудачного [1] - пункт [B].
 rem ============================================================
 
 set "scripted="
@@ -25,7 +31,9 @@ if not "%~1"=="" (set "scripted=1" & set "sel=%~1")
 set "branch=?"
 for /f "delims=" %%b in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set "branch=%%b"
 set "dirty=0"
-for /f %%c in ('git status --porcelain 2^>nul ^| find /c /v ""') do set "dirty=%%c"
+rem find вызывается полным путём: в PATH из Git Bash первым стоит GNU find,
+rem и тот висит, обходя весь диск C:.
+for /f %%c in ('git status --porcelain 2^>nul ^| "%SystemRoot%\System32\find.exe" /c /v ""') do set "dirty=%%c"
 
 if defined scripted goto dispatch
 
@@ -117,12 +125,27 @@ rem  Запуск (модель: сервер + Flutter-окно; Stashroom - в
 rem ---------------------------------------------------------------
 
 :op_run
+if not exist "ui_flutter\build\windows\x64\runner\Release\omnistash_ui.exe" (
+  echo Окно не построено: сначала пункт [I] - flutter build windows --release.
+  set "rc=2"
+  goto after
+)
 echo Omnistash: сервер в фоне + Flutter-окно (окно получает адрес, ключ и пин из dev_client.env)...
 start "" cmd /c "python omnistash.py --dev-window > %LOCALAPPDATA%\Omnistash\server_console.log 2>&1"
 echo Сервер запущен в фоне; журнал консоли: %LOCALAPPDATA%\Omnistash\server_console.log
-echo Если окно не открылось, бинарь не построен: собери пункт [I] (flutter build windows --release)
+rem Не притворяемся успехом: слушатель мог не подняться (порт занят) и окно
+rem не стартовать. Ждём коротко и читаем журнал консоли.
+set "LOG=%LOCALAPPDATA%\Omnistash\server_console.log"
+ping -n 6 127.0.0.1 >nul
+findstr /c:"Flutter-окно не запущено" /c:"Сервер не поднялся" /c:"Traceback" "%LOG%" >nul 2>nul
+if not errorlevel 1 (
+  echo Сервер или окно не поднялись - журнал:
+  type "%LOG%"
+  set "rc=1"
+) else (
+  set "rc=0"
+)
 echo Остановить процессы: пункт [B]
-set "rc=0"
 goto after
 
 :op_run_logs
@@ -234,6 +257,12 @@ goto after
 
 :op_flutter_check
 echo Flutter: анализ и widget-тесты экрана (analyze; test по сьютам)...
+where flutter >nul 2>nul
+if errorlevel 1 (
+  echo Flutter SDK не найден в PATH - добавьте ...\flutter\bin и повторите.
+  set "rc=2"
+  goto after
+)
 cd ui_flutter
 call flutter analyze
 set "rc=%errorlevel%"
@@ -363,13 +392,24 @@ goto after
 
 :op_flutter_build
 echo Flutter: сборка release exe окна (движок Skia по решению человека)...
+where flutter >nul 2>nul
+if errorlevel 1 (
+  echo Flutter SDK не найден в PATH - добавьте ...\flutter\bin и повторите.
+  set "rc=2"
+  goto after
+)
+if not defined MPV_ROOT if not exist vendor\choreia\mpv (
+  echo MPV_ROOT не задан и vendor\choreia\mpv нет: libmpv не найдётся, CMake остановится.
+  set "rc=2"
+  goto after
+)
 cd ui_flutter
 rem Сборка тоже под потолком commit: dart compile + clang на linking пикают
 rem несколько ГБ; 4096 MB - наблюдённый запас на машине человека.
 python ..\tools\run_capped.py --cmd "flutter build windows --release" --max-mem-mb 4096
 set "rc=%errorlevel%"
 cd ..
-echo Артефакт: ui_flutter\build\windows\x64\runner\Release\omnistash_ui.exe
+if "%rc%"=="0" echo Артефакт: ui_flutter\build\windows\x64\runner\Release\omnistash_ui.exe
 goto after
 
 :op_assets
