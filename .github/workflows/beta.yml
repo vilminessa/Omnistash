@@ -175,9 +175,9 @@ jobs:
           path: client_dist/omnistash-client.zip
           if-no-files-found: error
           retention-days: 5
-      # Юр-пак: LICENSE с Required Notice, уведомления о сторонах, правила
-      # использования, FAQ и текст лицензии вендора. Отдельный ассет рядом с
-      # exe - условие «Notices» из PolyForm; SLSA-подпись считается по exe и
+      # Юр-пак: LICENSE (GPL-3.0), NOTICE, SOURCE-OFFER, уведомления о сторонах,
+      # правила использования, FAQ и текст лицензии вендора. Отдельный ассет
+      # рядом с exe - условия лицензии и путь к исходнику; SLSA-подпись по exe и
       # на этот пакет не распространяется.
       - name: Сборка юр-пакета
         run: python tools/build_legal_pack.py --zip
@@ -247,7 +247,7 @@ jobs:
         # публикация строго как Pre-release: бета не должна выглядеть
         # стабильным релизом (как в Synfronia)
         run: |
-          notes="Бета-сборка ($GITHUB_REF_NAME). Автоматическая сборка (CI). Установщик (Inno Setup) и portable ZIP собираются из одного манифеста (tools/build_installer.py); провенанс SLSA прикладывается отдельным джобом по Omnistash.exe, omnistash_ui.exe (из portable ZIP) и Omnistash-Setup.exe. Клиентский бандл - тот же состав, что раздаёт --serve; на бандл провенанс не распространяется. Юр-пак (LICENSE с Required Notice, THIRD_PARTY_NOTICES.md, ACCEPTABLE_USE.md, LEGAL_FAQ.md и текст лицензии hls.js) уезжает рядом с exe: так выполняется условие «Notices» PolyForm Noncommercial; на него провенанс тоже не распространяется."
+          notes="Бета-сборка ($GITHUB_REF_NAME). Автоматическая сборка (CI). Установщик (Inno Setup) и portable ZIP собираются из одного манифеста (tools/build_installer.py); провенанс SLSA прикладывается отдельным джобом по Omnistash.exe, omnistash_ui.exe (из portable ZIP) и Omnistash-Setup.exe. Клиентский бандл - тот же состав, что раздаёт --serve; на бандл провенанс не распространяется. Юр-пак (LICENSE GPL-3.0, NOTICE, SOURCE-OFFER.md, THIRD_PARTY_NOTICES.md, ACCEPTABLE_USE.md, LEGAL_FAQ.md и текст лицензии hls.js) уезжает рядом с exe: так получатель exe получает условия GPL и путь к Corresponding Source; на него провенанс тоже не распространяется."
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" Omnistash.exe Omnistash-Setup.exe portable/*-portable.zip client/omnistash-client.zip notices/omnistash-notices.zip --repo "$GITHUB_REPOSITORY" --clobber
           else

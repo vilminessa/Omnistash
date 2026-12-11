@@ -53,7 +53,7 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 | cryptography | Apache-2.0 OR BSD-3-Clause | Ed25519/X25519, ChaCha20-Poly1305, TLS, DPAPI-обвязка |
 | requests | Apache-2.0 | HTTP-клиент |
 | urllib3 | MIT | транспорт для requests |
-| certifi | MPL-2.0 | CA-бандл (файл `certifi/cacert.pem` в сборке) |
+| certifi | MPL-2.0 | CA-бандл (файл `certifi/cacert.pem` в сборке); исходники MPL-части: https://github.com/certifi/python-certifi |
 | charset-normalizer | MIT | определение кодировок |
 | idna | BSD 3-Clause | IDN-имена |
 | PySocks | BSD (Copyright © 2006 Dan-Haim) | SOCKS-прокси (работа через прокси, если задан) |
@@ -69,10 +69,28 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 
 | Компонент | Лицензия | Что это |
 |---|---|---|
-| PyInstaller (бутлоадер и рантайм) | GPL-2.0-or-later **WITH Bootloader-exception** | сам упаковщик; исключение прямо разрешает встраивать бутлоадер и рантайм в любые программы и распространять их без ограничений GPL — поэтому exe не становится GPL. PyInstaller проект не изменяет |
+| PyInstaller (бутлоадер и рантайм) | GPL-2.0-or-later **WITH Bootloader-exception**; часть файлов бутлоадера и рантайм-модули (`pyi_splash`, `_pyi_rth_utils`) — Apache-2.0 | сам упаковщик; исключение прямо разрешает встраивать бутлоадер и рантайм в любые программы и распространять их без ограничений GPL — поэтому exe не становится GPL. Текст `licenses/PyInstaller/COPYING.txt` называет и Apache-2.0 для этих файлов: их copyright и условия уезжают вместе с ним. PyInstaller проект не изменяет |
 | UPX (стаб сжатия) | GPL-2.0-or-later + special exception for compressed executables | сжатие exe; исключение разрешает распространять сжатые программы на условии **неизменённого** официального UPX (стаб байт-в-байт). Сборка использует стандартный UPX и не изменяет стаб |
 | hls.js v1.7.4 (`ui_src/vendor/hls.js`) | Apache-2.0 | воспроизведение HLS на странице клиента `/watch/<video_id>`; единственный сторонний код в исходниках проекта. Файл закреплён в репозитории по sha256 (`ui_src/vendor/hls.js.meta.json`), npm-провенанс — публикация через GitHub Actions; рантайм грузит только свой адрес (`/vendor/hls.js`), из сети ничего не скачивается |
 | hls.js NOTICE и текст лицензии (`ui_src/vendor/hls.js.LICENSE.txt`) | Apache-2.0 | текст лицензии, который распространяется вместе с файлом (§4 Apache-2.0): copyright Dailymotion (2017) и части, производные от videojs-contrib-hls (copyright 2013-2015 Brightcove), тоже под Apache-2.0. Пин текста — sha256 в той же метадате; файл уезжает в бандл клиента (`tools/build_client.py`) |
+
+### Окно на Flutter (`omnistash_ui.exe`)
+
+Установщик кладёт окно рядом с сервером (`installer/omnistash.iss` →
+`ui_flutter/build/windows/x64/runner/Release/*`), поэтому состав окна - часть
+поставки.
+
+| Компонент | Лицензия | Что это |
+|---|---|---|
+| Flutter SDK (framework, engine, Dart) | не проверено (Flutter SDK в этом worktree не установлен) | окно и движок; версия закреплена в `tools/flutter_pin.json` (3.47.9) |
+| Пакеты Dart из `ui_flutter/pubspec.lock` | BSD-3-Clause (большинство), Apache-2.0 (`clock`, `fake_async`, `material_color_utilities`), MIT (`cupertino_icons`) | зависимости окна из pub.dev; тексты сверены по pub cache |
+| Choreia (`../../Choreia`) | MIT | локальный пакет плеера; текст - `LICENSE` в репозитории Choreia |
+
+Тексты лицензий Dart-пакетов Flutter собирает в `NOTICES` внутри бандла окна.
+Если в окно попадает `libmpv-2.dll` (LGPL-2.1+, его приносит Choreia), вместе
+с окном обязаны уехать текст LGPL-2.1 и возможность заменить DLL: сейчас в
+`licenses/` такого текста нет - это открытый вопрос аудита лицензий в
+репозитории.
 
 ### Что выведено из состава exe
 
@@ -88,16 +106,18 @@ clr_loader) выведены с переложением запуска (09.11.2
 ### Проект и его файлы
 
 Собственный код Omnistash (`app/`, `ui_src/`, `gateway/`, `tools/`) и
-интерфейсные файлы — под [PolyForm Noncommercial 1.0.0](LICENSE),
-Copyright © 2026 vilminessa. Сторонний код в исходниках один и он назван:
+интерфейсные файлы — под [GPL-3.0-or-later](LICENSE),
+Copyright (C) 2026 vilminessa (см. [NOTICE](NOTICE)). Сторонний код в исходниках один и он назван:
 `ui_src/vendor/hls.js` (Apache-2.0, см. таблицу выше) с текстом лицензии рядом;
 прочие файлы репозитория написаны для Omnistash.
 
 Тексты условий, которые передаются вместе с копией, лежат в репозитории и
-кладутся в релизный пакет: `LICENSE`, `README.md`, этот файл,
-`docs/ACCEPTABLE_USE.md` и `docs/LEGAL_FAQ.md`. Канонический текст лицензии
-сохранён как якорь сверки — `docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt` (получен с
-polyformproject.org и закреплён по sha256 в `tools/build_legal_pack.py`). Это
+кладутся в релизный пакет: `LICENSE`, `NOTICE`, `SOURCE-OFFER.md`, `README.md`,
+этот файл, `docs/ACCEPTABLE_USE.md` и `docs/LEGAL_FAQ.md`. Канонический текст
+лицензии сохранён как якорь сверки — `docs/GPL-3.0.txt` (получен с
+gnu.org и закреплён по sha256 в `tools/build_legal_pack.py`). Исторический текст
+PolyForm Noncommercial для старых релизов остаётся в
+`docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt`. Это
 текст лицензии, а не код: он не меняет состава программы и сверяется офлайн, а
 правка в тексте LICENSE отказывается CI по несовпадению абзацев — лицензию
 нельзя «улучшать», её сверяют по SPDX.
@@ -113,8 +133,9 @@ polyformproject.org и закреплён по sha256 в `tools/build_legal_pack
 
 - **Что это**: ffmpeg (https://ffmpeg.org) — консольный инструмент для
   склейки, метаданных, субтитров и перекодировки. Лицензия сборки —
-  GPL v2+ (несовместима с PolyForm Noncommercial при встраивании,
-  поэтому ffmpeg не входит ни в исходники, ни в exe, ни в один релиз).
+  GPL v2+; проект под GPL-3.0-or-later её не вшивает: ffmpeg не входит
+  ни в исходники, ни в exe, ни в один релиз (чужая сборка, её размер и
+  варианты конфигурации).
 - **Как попадает к пользователю**: только по его инициативе — кнопка
   «Скачать ffmpeg» в настройках (раздел «Загрузка»), после явного
   согласия в диалоге. Скачивание идёт напрямую с серверов билдера, мимо
@@ -135,9 +156,9 @@ polyformproject.org и закреплён по sha256 в `tools/build_legal_pack
 
 - **Что это**: python-zeroconf (https://github.com/python-zeroconf/
   python-zeroconf) — реализация mDNS/DNS-SD для обнаружения участников
-  в локальной сети (этап B4). Лицензия — LGPL-2.1+, она несовместима с
-  PolyForm Noncommercial при встраивании в exe, поэтому библиотека **не
-  входит ни в исходники-зависимости, ни в сборку**.
+  в локальной сети (этап B4). Лицензия — LGPL-2.1+. Библиотека
+  опциональна и **не входит ни в зависимости проекта, ни в сборку**:
+  без неё mDNS просто выключен, а остальное обнаружение работает.
 - **Как попадает к пользователю**: только по его инициативе —
   `pip install zeroconf`. Без неё программа работает полностью:
   обнаружение идёт старыми способами (LAN-приветствие, DHT, ручные
@@ -185,18 +206,17 @@ polyformproject.org и закреплён по sha256 в `tools/build_legal_pack
 
 ## Условия для тех, кто распространяет Omnistash
 
-PolyForm Noncommercial 1.0.0 требует, чтобы каждый, кто передаёт
-копию программы (exe, исходники или свою модификацию), передавал
-вместе с ней:
+GPL-3.0 требует, чтобы каждый, кто передаёт копию программы (exe,
+исходники или свою модификацию), передавал вместе с ней:
 
-- копию [LICENSE](LICENSE) (с текстом PolyForm Noncommercial 1.0.0 и
-  строкой `Required Notice: Copyright © 2026 vilminessa`) —
+- копию [LICENSE](LICENSE) и [NOTICE](NOTICE) (copyright и контакты) —
   это условие самой лицензии;
+- доступ к Corresponding Source: [SOURCE-OFFER.md](SOURCE-OFFER.md);
 - этот файл (THIRD_PARTY_NOTICES.md) — уведомления о сторонах;
 - рядом с exe в релизе этот набор уезжает автоматическим пакетом:
   `tools/build_legal_pack.py` → `release_pack/omnistash-notices.zip`
-  (`LICENSE`, `README.md`, этот файл, `docs/ACCEPTABLE_USE.md`,
-  `docs/LEGAL_FAQ.md` и текст лицензии вендора). Пакет не заменяет условие
+  (`LICENSE`, `NOTICE`, `SOURCE-OFFER.md`, `README.md`, этот файл,
+  `docs/ACCEPTABLE_USE.md`, `docs/LEGAL_FAQ.md` и текст лицензии вендора). Пакет не заменяет условие
   лицензии — он исполняет его в CI; тот, кто распространяет свою сборку сам,
   передаёт те же файлы рядом с ней;
 - тексты лицензий бандла (`licenses/` с картой `licenses/manifest.json`) —
@@ -209,5 +229,7 @@ PolyForm Noncommercial 1.0.0 требует, чтобы каждый, кто п�
   `vendor/hls.js` и `vendor/hls.js.LICENSE.txt` — текст лицензии Apache-2.0
   входит в бандл, а не лежит отдельно от файла.
 
-Коммерческое распространение (в т.ч. в составе своего продукта) — только
-по отдельной лицензии от автора: vilminessa@gmail.com.
+Коммерческое распространение разрешено GPL-3.0-or-later при соблюдении её
+условий. Если нужны условия, отличные от GPL (закрытый продукт, гарантия,
+поддержка), есть отдельная коммерческая лицензия от автора:
+vilminessa@gmail.com.

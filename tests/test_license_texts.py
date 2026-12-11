@@ -418,7 +418,10 @@ class TestPinnedFilesStayLF(unittest.TestCase):
     # Пути, чьи байты закреплены вне карты лицензий.
     EXTRA = [
         "docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt",
+        "docs/GPL-3.0.txt",
         "LICENSE",
+        "NOTICE",
+        "SOURCE-OFFER.md",
         "ui_src/vendor/hls.js",
         "ui_src/vendor/hls.js.meta.json",
         "ui_src/vendor/hls.js.LICENSE.txt",

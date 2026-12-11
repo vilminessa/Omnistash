@@ -9,11 +9,13 @@
 # (ui_src/vendor/hls.js.meta.json) и канонический текст лицензии.
 licenses/** text eol=lf
 docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt text eol=lf
+docs/GPL-3.0.txt text eol=lf
 ui_src/vendor/** text eol=lf
 
 # Исходники, документы, воркфлоу и файлы раздачи UI: их читают тесты,
 # --serve и tools/build_legal_pack.py - байты должны совпадать локально и в CI.
 LICENSE text eol=lf
+NOTICE text eol=lf
 *.py text eol=lf
 *.md text eol=lf
 *.txt text eol=lf

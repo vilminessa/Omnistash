@@ -86,7 +86,10 @@ datas += [("ui_src", "ui_src")]
 # licenses/manifest.json внутри exe, а tools/build_legal_pack.py --check
 # сверяет тексты и их sha256 в пакете. Карта - единственный список того,
 # что уезжает; в рантайме и в CI ничего не скачивается.
+# Условия GPL-3.0 и путь к Corresponding Source - рядом с exe: получатель
+# копии, переданной мимо релиза, всё равно должен их получить.
 datas += [("licenses", "licenses")]
+datas += [("LICENSE", "."), ("NOTICE", "."), ("SOURCE-OFFER.md", ".")]
 
 a = Analysis(
     ['omnistash.py'],

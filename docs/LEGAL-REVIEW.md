@@ -1,5 +1,10 @@
 # Юридический review Omnistash (wave 2)
 
+> **Historical:** этот review написан для эпохи PolyForm Noncommercial 1.0.0.
+> Текущая лицензия проекта — GPL-3.0-or-later (см. `LICENSE`, `NOTICE`,
+> `SOURCE-OFFER.md`, `docs/GPL3-TRANSITION.md`). Тексты ниже сохранены как
+> история; актуальные условия — в README и `docs/LEGAL_FAQ.md`.
+
 > Документ для человека, не для программы. Это не юридическая рекомендация.
 > Все цитаты — из первоисточников (2025–2026); ссылки в конце каждого раздела.
 > Ничего в этом файле не означает, что LICENSE / README / AUP / app/legal.py уже изменены.
@@ -336,7 +341,7 @@
 
 *(Запретные слова в этом фрагменте сознательно отсутствуют — см. раздел 4.)*
 
-### 3.9 Формулировка LICENSE и README, совместимая с PolyForm Noncommercial
+### 3.9 Формулировка LICENSE и README, совместимая с PolyForm Noncommercial (historical — текущая лицензия GPL-3.0-or-later)
 
 > **Лицензия программы.** Omnistash распространяется по
 > **PolyForm Noncommercial License 1.0.0**

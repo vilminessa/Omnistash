@@ -242,7 +242,8 @@ class TestPortableZip(unittest.TestCase):
         (ui / "omnistash_ui.exe").write_text("ui")
         (ui / "flutter_windows.dll").write_text("dll")
         (ui / "data" / "app.so").write_text("app")
-        for name in ("README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+        for name in ("README.md", "LICENSE", "NOTICE", "SOURCE-OFFER.md",
+                     "THIRD_PARTY_NOTICES.md"):
             (self.root / name).write_text(name)
         (self.root / "release_pack").mkdir()
         (self.root / "release_pack" / "omnistash-notices.zip").write_text("notices")
@@ -260,6 +261,8 @@ class TestPortableZip(unittest.TestCase):
             "data/app.so",
             "README.md",
             "LICENSE",
+            "NOTICE",
+            "SOURCE-OFFER.md",
             "THIRD_PARTY_NOTICES.md",
             "omnistash-notices.zip",
         ]), "portable ZIP разошёлся с манифестом")

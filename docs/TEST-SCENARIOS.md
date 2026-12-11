@@ -109,7 +109,7 @@ H — разработчик/CI.
 |---|---|---|---|
 | S-G1 | Включение mesh без AUP | отказ, переключатель возвращается выключенным | покрыто: `test_legal_gates.py` (JS и Dart: гейт mesh сверяется структурой — `legal_state` → AUP → `legal_accept(aup, first_send)` → возврат переключателя), `settings_test.dart` (3 widget-теста: отказ, принятие, уже принятый AUP), `test_user_journeys.py` |
 | S-G2 | Первая отправка файла | одноразовое предупреждение, флаг в настройках | покрыто: `test_legal_gates.py`, `test_user_journeys.py` |
-| S-G3 | Редистрибуция exe | LICENSE + Required Notice + THIRD_PARTY_NOTICES + юр-пак | покрыто: `test_release_pack.py`, `test_license_texts.py` |
+| S-G3 | Редистрибуция exe | LICENSE + NOTICE + THIRD_PARTY_NOTICES + юр-пак | покрыто: `test_release_pack.py`, `test_license_texts.py` |
 | S-G4 | Релиз | лицензии вшиты в exe и рядом; состав сверен по TOC | покрыто: `test_exe_contents.py`, `test_release_pack.py` |
 | S-G5 | Обращение правообладателя | адрес и процедура названы | вручную: vilminessa@gmail.com |
 | S-G6 | Юридические гейты в Flutter-оболочке | сканируются и Dart-исходники, не только JS | покрыто: `test_legal_gates.py::TestDartLegalGates` (9 проверок: legal_accept без флагов, adult без aup, adult-вкладка без adult_ok, wormhole без first_send, legal.json мимо app/legal.py, гейт mesh назван волной или сверен структурой) |
@@ -121,7 +121,7 @@ H — разработчик/CI.
 | S-H1 | Сборка exe из тега | версия из тега, состав сверен | покрыто: `test_build_client.py`, `test_release_pack.py`, CI |
 | S-H2 | Юр-пак и бандл клиента в релизе | ассеты рядом с exe, sha256 совпадают | покрыто: `test_release_pack.py` |
 | S-H3 | Проверки workflow | SHA-пины, permissions | покрыто: `tools/check_workflows.py` |
-| S-H4 | Форк и PR | вклад под PolyForm + право автора на релицензирование | вручную: `CONTRIBUTING.md` (текст); автотеста нет |
+| S-H4 | Форк и PR | вклад под GPL-3.0-or-later + право автора на релицензирование (CLA-подобный грант) | вручную: `CONTRIBUTING.md` (текст); автотеста нет |
 | S-H5 | Миграции всех версий | база версии 0..N с данными → последняя: строка цела, FTS видит, повтор идемпотентен | покрыто: `test_migrations_all.py` |
 
 ## Известные плавающие отказы

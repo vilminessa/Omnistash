@@ -268,8 +268,10 @@ def check(root: pathlib.Path, build: pathlib.Path, exe: pathlib.Path) -> tuple[l
     notes.append(f"записей в TOC: {len(entries)} (EXE, PKG и PYZ)")
     notes.append(f"текстов лицензий бандла внутри exe: {len(wanted) - len(packed)} "
                  f"из {len(wanted)} (карта licenses/manifest.json)")
-    notes.append("LICENSE и THIRD_PARTY_NOTICES.md в exe не кладутся: их несёт "
-                 "ассет релиза omnistash-notices.zip (tools/build_legal_pack.py)")
+    notes.append("LICENSE, NOTICE и SOURCE-OFFER.md вшиты в exe "
+                 "(Omnistash.spec); THIRD_PARTY_NOTICES.md и полный юр-пак "
+                 "несёт ассет релиза omnistash-notices.zip "
+                 "(tools/build_legal_pack.py)")
     notes.append("секретов по байтам exe сверка не проверяет: PYZ сжат zlib, "
                  "строк внутри не видно; проверка делается по исходникам и "
                  "тестам (tests/test_oauth.py - PKCE без client_secret, "

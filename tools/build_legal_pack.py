@@ -1,14 +1,16 @@
 """Сборка юридического пакета для релиза (docs/LEGAL-REVIEW.md §5.1 и §5.2).
 
-Условие «Notices» в PolyForm Noncommercial требует, чтобы каждый, кто получил
-копию программы, получил вместе с ней текст условий, строку `Required Notice:`
-и уведомления о третьих сторонах. Релизный конвейер до этого шага отдавал
+GPL-3.0 требует, чтобы каждый, кто получил копию программы, получил вместе
+с ней текст условий, уведомления о третьих сторонах и путь к Corresponding
+Source. Релизный конвейер до этого шага отдавал
 только `Omnistash.exe` и бандл клиента: получатель exe не получал ни LICENSE, ни
 THIRD_PARTY_NOTICES.md — условие выглядело выполненным в репозитории и не
 выполненным для человека, который скачал бинарник. Этот инструмент кладёт
 рядом с exe то, что требует лицензия:
 
-    LICENSE                     — текст PolyForm Noncommercial 1.0.0 + Required Notice
+    LICENSE                     — точный текст GNU GPL v3
+    NOTICE                      — copyright, контакт и source offer
+    SOURCE-OFFER.md             — где взять Corresponding Source
     README.md                   — раздел о лицензии, Disclaimer и условиях распространения
     THIRD_PARTY_NOTICES.md      — уведомления о сторонах по фактическому составу exe
     docs/ACCEPTABLE_USE.md      — правила использования (AUP)
@@ -21,7 +23,7 @@ THIRD_PARTY_NOTICES.md — условие выглядело выполненн�
     python tools/build_legal_pack.py --zip     # дополнительно release_pack/omnistash-notices.zip
 
 Из сети ничего не скачивается: файлы читаются из репозитория. Канонический текст
-лицензии закреплён по sha256 в `docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt` (получен
+лицензии закреплён по sha256 в `docs/GPL-3.0.txt` (получен
 один раз вручную), поэтому «совпадает с каноническим» проверяется офлайн и без
 правка текста лицензии: лицензии «не улучшают» — редистрибьюторы сверяют их
 по SPDX. Отсутствие файла, несовпадение пина, непокрытый компонент или имя
@@ -46,6 +48,8 @@ REQUIREMENTS = "requirements.txt"
 # копии должен увидеть те же имена файлов, которые называет README и notices.
 PACK_FILES = (
     "LICENSE",
+    "NOTICE",
+    "SOURCE-OFFER.md",
     "README.md",
     "THIRD_PARTY_NOTICES.md",
     "docs/ACCEPTABLE_USE.md",
@@ -54,15 +58,14 @@ PACK_FILES = (
 )
 
 # Канонический текст лицензии (офлайн-якорь сверки). Получен вручную с
-# polyformproject.org 2026-11-04; рантайм и CI его не скачивают.
-CANONICAL_FILE = "docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt"
-CANONICAL_SHA256 = "80cd822a66644c9059138217143c5a6f98d9e53db8db0a67ea5ab0e79e260c8e"
-CANONICAL_SOURCE = "https://polyformproject.org/licenses/noncommercial/1.0.0.txt"
-CANONICAL_SPDX = "PolyForm-Noncommercial-1.0.0"
-CANONICAL_FETCHED = "2026-11-04"
-# URL самих условий, который обязан стоять в LICENSE (раздел «Notices»
-# лицензии допускает текст условий или их URL).
-LICENSE_URL = "https://polyformproject.org/licenses/noncommercial/1.0.0"
+# gnu.org 2026-12-11; рантайм и CI его не скачивают.
+CANONICAL_FILE = "docs/GPL-3.0.txt"
+CANONICAL_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+CANONICAL_SOURCE = "https://www.gnu.org/licenses/gpl-3.0.txt"
+CANONICAL_SPDX = "GPL-3.0-or-later"
+CANONICAL_FETCHED = "2026-12-11"
+# URL самих условий: читаемая страница лицензии для README, FAQ и UI.
+LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 
 # Компоненты, которые обязаны быть в уведомлениях, и лицензии, которыми они
 # названы. Проверка по строке таблицы: компонент обязан присутствовать, и его
@@ -108,7 +111,8 @@ NOTICES_ASSERTIONS = (
     "Условия для тех, кто распространяет Omnistash",
     "Dailymotion",
     "Brightcove",
-    "POLYFORM-NONCOMMERCIAL-1.0.0.txt",  # канонический якорь сверки лицензии
+    "GPL-3.0.txt",                       # канонический якорь сверки лицензии
+    "GPL-3.0-or-later",                  # текущая лицензия проекта
     "tools/build_legal_pack.py",         # пакет, который уезжает рядом с exe
     "omnistash-notices.zip",
     "licenses/manifest.json",            # тексты лицензий бандла уезжают в пакете
@@ -123,11 +127,21 @@ NOTICES_ASSERTIONS = (
 # Обязательные утверждения в каждом файле пакета: отсутствие называется файлом.
 STATEMENTS = {
     "LICENSE": (
-        "PolyForm Noncommercial License 1.0.0",
-        LICENSE_URL,
-        "Required Notice: Copyright © 2026 vilminessa",
-        "## Notices",
-        "Any noncommercial purpose is a permitted purpose",
+        "GNU GENERAL PUBLIC LICENSE",
+        "Version 3, 29 June 2007",
+        "TERMS AND CONDITIONS",
+        "https://www.gnu.org/licenses/",
+        "END OF TERMS AND CONDITIONS",
+    ),
+    "NOTICE": (
+        "Copyright (C) 2026 vilminessa",
+        "GNU General Public License",
+        "https://github.com/vilminessa/Omnistash",
+    ),
+    "SOURCE-OFFER.md": (
+        "GPL-3.0-or-later",
+        "Corresponding Source",
+        "https://github.com/vilminessa/Omnistash",
     ),
     "README.md": (
         "не аффилирован, не одобрен и не спонсируется",
@@ -135,7 +149,8 @@ STATEMENTS = {
         "THIRD_PARTY_NOTICES.md",
         "docs/ACCEPTABLE_USE.md",
         "docs/LEGAL_FAQ.md",
-        "PolyForm Noncommercial",
+        "GPL-3.0-or-later",
+        "SOURCE-OFFER.md",
         "взрослая площадка",
         "omnistash-notices.zip",
         "tools/build_legal_pack.py",
@@ -157,7 +172,7 @@ STATEMENTS = {
     ),
     "docs/LEGAL_FAQ.md": (
         "не юридическая консультация",
-        "Required Notice",
+        "GPL-3.0-or-later",
         "THIRD_PARTY_NOTICES.md",
         "ACCEPTABLE_USE.md",
         "18 лет",
@@ -290,7 +305,7 @@ def normalize_license(text: str) -> list[str]:
 
 
 def license_checks(license_text: str) -> list[str]:
-    """Сверка LICENSE с каноническим текстом и с Required Notice."""
+    """Сверка LICENSE с каноническим текстом и с обязательными маркерами."""
     errors: list[str] = []
     try:
         canonical = read(CANONICAL_FILE).decode("utf-8")
@@ -316,18 +331,10 @@ def license_checks(license_text: str) -> list[str]:
                       "разделов - правки в тексте лицензии не «улучшают» его, "
                       "они расходятся со сверкой по SPDX")
     extras = [para for para in ours_paras if para not in canon_paras]
-    stray = [para for para in extras if not para.startswith("Required Notice:")]
-    if stray:
+    if extras:
         errors.append(f"в LICENSE появились лишние абзацы, которых нет в "
                       f"каноническом тексте лицензии ({CANONICAL_SOURCE}): "
-                      f"{[para[:60] for para in stray]} - текст лицензии править нельзя")
-    notices = [para for para in extras if para.startswith("Required Notice:")]
-    if not notices:
-        errors.append("в LICENSE нет строки `Required Notice:` - условие "
-                      "«Notices» самой лицензии требует её рядом с текстом")
-    elif not any("vilminessa" in para for para in notices):
-        errors.append("строка `Required Notice:` не называет правообладателя "
-                      "(vilminessa) - notice неполный")
+                      f"{[para[:60] for para in extras]} - текст лицензии править нельзя")
     return errors
 
 
@@ -545,7 +552,7 @@ def manifest(bodies: dict[str, bytes], license_texts_summary: dict) -> dict:
     return {
         "tool": "tools/build_legal_pack.py",
         "note": ("пак читается из репозитория, из сети ничего не скачивается; "
-                 "рядом с exe уезжают текст условий лицензии, Required Notice, "
+                 "рядом с exe уезжают текст условий лицензии, NOTICE, source offer, "
                  "уведомления о третьих сторонах, правила использования, FAQ и "
                  "тексты лицензий бандла"),
         "license": {
@@ -554,7 +561,8 @@ def manifest(bodies: dict[str, bytes], license_texts_summary: dict) -> dict:
             "canonicalSha256": CANONICAL_SHA256,
             "source": CANONICAL_SOURCE,
             "fetched": CANONICAL_FETCHED,
-            "requiredNotice": "Required Notice: Copyright © 2026 vilminessa",
+            "copyright": "Copyright (C) 2026 vilminessa",
+            "notice": "NOTICE",
         },
         "licenseTexts": license_texts_summary,
         "files": {name: {"bytes": len(body), "sha256": sha256_bytes(body)}

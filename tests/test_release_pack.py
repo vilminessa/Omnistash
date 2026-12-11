@@ -1,8 +1,8 @@
 """Страж LC1: юридический пакет рядом с exe, его состав и конвейер CI.
 
-Условие «Notices» в PolyForm Noncommercial требует, чтобы получатель копии
-программы получил текст условий, `Required Notice:` и уведомления о третьих
-сторонах. До этого шага релиз отдавал только `Omnistash.exe` и бандл клиента:
+GPL-3.0 требует, чтобы получатель копии программы получил текст условий,
+NOTICE и уведомления о третьих сторонах. До этого шага релиз отдавал только
+`Omnistash.exe` и бандл клиента:
 для человека, скачавшего бинарник, условие не выполнялось. Проверяем, что
 пакет действительно кладётся и что его тексты сверяются, а не декларируются:
 
@@ -11,7 +11,7 @@
     в репозитории;
   * `LICENSE` сверяется с каноническим текстом по закреплённому sha256: правки
     в тексте лицензии (изменённый абзац, новый абзац, другой порядок) - отказ с
-    причиной, а не «тихо прошло»; строка `Required Notice:` обязана быть;
+    причиной, а не «тихо прошло»; NOTICE обязан называть правообладателя;
   * `THIRD_PARTY_NOTICES.md` покрывает распространяемый состав exe и прямые
     зависимости из `requirements.txt`; выдуманное имя лицензии («MIT-0») и
     потерянный правообладатель BSD-3 - отказ;
@@ -57,7 +57,7 @@ RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 README = ROOT / "README.md"
 NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
 LICENSE = ROOT / "LICENSE"
-LICENSE_CANON = ROOT / "docs" / "POLYFORM-NONCOMMERCIAL-1.0.0.txt"
+LICENSE_CANON = ROOT / "docs" / "GPL-3.0.txt"
 AUP = ROOT / "docs" / "ACCEPTABLE_USE.md"
 FAQ = ROOT / "docs" / "LEGAL_FAQ.md"
 LEGAL = ROOT / "docs" / "LEGAL-REVIEW.md"
@@ -88,10 +88,11 @@ class TestPackComposition(unittest.TestCase):
 
     def test_pack_files_are_the_notice_texts(self):
         self.assertEqual(sorted(BUILD.PACK_FILES), sorted([
-            "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md",
+            "LICENSE", "NOTICE", "SOURCE-OFFER.md", "README.md",
+            "THIRD_PARTY_NOTICES.md",
             "docs/ACCEPTABLE_USE.md", "docs/LEGAL_FAQ.md",
             "ui_src/vendor/hls.js.LICENSE.txt",
-        ]), "пакет не покрывает тексты условия «Notices»")
+        ]), "пакет не покрывает тексты условия лицензии")
         for name in BUILD.PACK_FILES:
             self.assertTrue((ROOT / name).is_file(), f"нет файла пакета: {name}")
 
@@ -102,11 +103,12 @@ class TestPackComposition(unittest.TestCase):
                          "канонический текст лицензии изменён - пин называется")
         self.assertEqual(BUILD.license_checks(LICENSE.read_text(encoding="utf-8")), [],
                          "LICENSE расходится с каноническим текстом лицензии")
-        self.assertTrue(BUILD.CANONICAL_SOURCE.startswith("https://polyformproject.org/"),
-                        "якорь сверки назван не на источнике PolyForm")
-        self.assertIn("PolyForm Noncommercial License 1.0.0",
-                      LICENSE_CANON.read_text(encoding="utf-8"),
+        self.assertTrue(BUILD.CANONICAL_SOURCE.startswith("https://www.gnu.org/"),
+                        "якорь сверки назван не на источнике GPL")
+        canon = LICENSE_CANON.read_text(encoding="utf-8")
+        self.assertIn("GNU GENERAL PUBLIC LICENSE", canon,
                       "канонический якорь назван не той лицензией")
+        self.assertIn("Version 3, 29 June 2007", canon, "якорь - не GPL v3")
         self.assertTrue(BUILD.CANONICAL_FETCHED,
                         "не названа дата, когда канонический текст получен")
 
@@ -131,8 +133,8 @@ class TestLicenseGuard(unittest.TestCase):
 
     def test_reworded_paragraph_is_named(self):
         def transform(text):
-            return text.replace("Any noncommercial purpose is a permitted purpose.",
-                                "Any purpose is a permitted purpose.")
+            return text.replace("take away your freedom",
+                                "protect your freedom")
 
         with tamper(BUILD.PACK_FILES[0], transform):
             code, errors = BUILD.build(check_only=True, want_zip=False)
@@ -142,8 +144,9 @@ class TestLicenseGuard(unittest.TestCase):
 
     def test_added_clause_is_named(self):
         def transform(text):
-            return text.replace("## Fair Use",
-                                "Commercial use is allowed for any purpose.\n\n## Fair Use")
+            return text.replace("  0. Definitions.",
+                                "Commercial use is allowed for any purpose.\n\n"
+                                "  0. Definitions.")
 
         with tamper(BUILD.PACK_FILES[0], transform):
             code, errors = BUILD.build(check_only=True, want_zip=False)
@@ -151,28 +154,16 @@ class TestLicenseGuard(unittest.TestCase):
         self.assertTrue(any("лишние абзацы" in line for line in errors),
                         "новое условие в тексте лицензии молча прошло бы")
 
-    def test_missing_required_notice_is_named(self):
-        def transform(text):
-            return text.replace(
-                "Required Notice: Copyright © 2026 vilminessa (https://github.com/vilminessa)",
-                "Copyright 2026")
-
-        with tamper(BUILD.PACK_FILES[0], transform):
-            code, errors = BUILD.build(check_only=True, want_zip=False)
-        self.assertEqual(code, 1)
-        self.assertTrue(any("Required Notice" in line for line in errors),
-                        "условие «Notices» самой лицензии потерян молча")
-
     def test_notice_without_holder_is_named(self):
         def transform(text):
-            return text.replace(
-                "Required Notice: Copyright © 2026 vilminessa (https://github.com/vilminessa)",
-                "Required Notice: Copyright 2026")
+            return text.replace("Copyright (C) 2026 vilminessa", "Copyright 2026")
 
-        with tamper(BUILD.PACK_FILES[0], transform):
+        with tamper("NOTICE", transform):
             code, errors = BUILD.build(check_only=True, want_zip=False)
         self.assertEqual(code, 1)
-        self.assertTrue(any("не называет правообладателя" in line for line in errors))
+        self.assertTrue(any("NOTICE" in line and "обязательных формулировок" in line
+                            for line in errors),
+                        "NOTICE без правообладателя прошёл молча")
 
     def test_canonical_pin_mismatch_is_named(self):
         def transform(text):
@@ -378,8 +369,9 @@ class TestPackWrites(unittest.TestCase):
         self.assertEqual(manifest["license"]["canonicalSha256"],
                          BUILD.sha256_bytes(LICENSE_CANON.read_bytes()))
         self.assertEqual(manifest["license"]["spdx"], BUILD.CANONICAL_SPDX)
-        self.assertEqual(manifest["license"]["requiredNotice"],
-                         "Required Notice: Copyright © 2026 vilminessa")
+        self.assertEqual(manifest["license"]["copyright"],
+                         "Copyright (C) 2026 vilminessa")
+        self.assertEqual(manifest["license"]["notice"], "NOTICE")
         self.assertEqual(manifest["archive"], BUILD.ZIP_NAME)
         self.assertIn("из сети ничего не скачивается", manifest["note"])
 
@@ -432,7 +424,7 @@ class TestPipelineAndDocs(unittest.TestCase):
                           f"{path.name}: артефакт пакета без имени")
             self.assertIn("notices/omnistash-notices.zip", text,
                           f"{path.name}: пакет не публикуется в релизе")
-            self.assertIn("условие «Notices»", text,
+            self.assertIn("GPL", text,
                           f"{path.name}: не сказано, зачем пакет кладётся рядом с exe")
             self.assertIn("провенанс не распространяется", text,
                           f"{path.name}: не сказано, что на пакет провенанс не "
@@ -459,7 +451,7 @@ class TestPipelineAndDocs(unittest.TestCase):
                       "README не описывает инструмент юр-пакета")
         self.assertIn("omnistash-notices.zip", readme,
                       "README не говорит, что уезжает рядом с exe")
-        self.assertIn("POLYFORM-NONCOMMERCIAL-1.0.0.txt", readme,
+        self.assertIn("GPL-3.0.txt", readme,
                       "канонический якорь сверки лицензии не назван в README")
         self.assertIn("licenses/manifest.json", readme,
                       "тексты лицензий бандла в README не названы")
@@ -471,7 +463,7 @@ class TestPipelineAndDocs(unittest.TestCase):
 
         notices = NOTICES.read_text(encoding="utf-8")
         self.assertIn("tools/build_legal_pack.py", notices)
-        self.assertIn("POLYFORM-NONCOMMERCIAL-1.0.0.txt", notices)
+        self.assertIn("GPL-3.0.txt", notices)
         self.assertIn("MIT-0", notices,
                       "cffi распространяется под MIT-0 (MIT No Attribution) - "
                       "имя обязано стоять по тексту файла")

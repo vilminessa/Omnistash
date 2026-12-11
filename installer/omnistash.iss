@@ -37,6 +37,8 @@ Source: "..\Omnistash.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\ui_flutter\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\SOURCE-OFFER.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\release_pack\omnistash-notices.zip"; DestDir: "{app}"; Flags: ignoreversion
 

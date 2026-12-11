@@ -80,6 +80,8 @@ PROGRAM_DIRS = (
 DOC_FILES = (
     ("README.md", "README.md"),
     ("LICENSE", "LICENSE"),
+    ("NOTICE", "NOTICE"),
+    ("SOURCE-OFFER.md", "SOURCE-OFFER.md"),
     ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
 )
 # Юр-пак уезжает сам архив (release_pack/omnistash-notices.zip): это ровно тот

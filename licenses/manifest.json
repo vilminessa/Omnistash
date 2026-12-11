@@ -6,11 +6,11 @@
   {
    "component": "OpenSSL",
    "package": "OpenSSL",
-   "version": "",
+   "version": "3.0.18",
    "license": "Apache-2.0",
    "source": {
     "kind": "upstream по URL",
-    "detail": "https://raw.githubusercontent.com/openssl/openssl/master/LICENSE.txt",
+    "detail": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.0.18/LICENSE.txt (совпадает с master-пином байт-в-байт; версия рантайма: ssl.OPENSSL_VERSION)",
     "fetched": "2026-11-05"
    },
    "files": [
@@ -24,17 +24,17 @@
   {
    "component": "PyInstaller",
    "package": "pyinstaller",
-   "version": "6.22.2",
+   "version": "6.22.3",
    "license": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones) (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "pyinstaller-6.22.2.dist-info"
+    "detail": "pyinstaller-6.22.3.dist-info"
    },
    "files": [
     {
      "path": "licenses/PyInstaller/COPYING.txt",
-     "bytes": 32138,
-     "sha256": "dcf75fdb959db1e3b41c0f8505069d2ece781b5ec6b3d0a4d30975cfc6580245"
+     "bytes": 32604,
+     "sha256": "0598064c7d2718e38d7914a7d08343b2fa008e3bea9ebba2aa7a6ffa5900dd64"
     }
    ]
   },
@@ -58,11 +58,11 @@
   {
    "component": "Python",
    "package": "CPython",
-   "version": "3.14.2",
+   "version": "3.14.x",
    "license": "PSF License Agreement",
    "source": {
     "kind": "интерпретатор, из которого собирается exe",
-    "detail": "C:\\Python314\\LICENSE.txt",
+    "detail": "C:\\Python314\\LICENSE.txt (локально 3.14.0; CI ставит python-version 3.14 - patch-версия не пинится)",
     "fetched": "2026-11-05"
    },
    "files": [
@@ -116,11 +116,11 @@
   {
    "component": "certifi",
    "package": "certifi",
-   "version": "2026.7.22",
+   "version": "2026.5.20",
    "license": "MPL-2.0 (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "certifi-2026.7.22.dist-info"
+    "detail": "certifi-2026.5.20.dist-info"
    },
    "files": [
     {
@@ -150,11 +150,11 @@
   {
    "component": "charset-normalizer",
    "package": "charset-normalizer",
-   "version": "3.5.2",
+   "version": "3.4.7",
    "license": "MIT (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "charset_normalizer-3.5.2.dist-info"
+    "detail": "charset_normalizer-3.4.7.dist-info"
    },
    "files": [
     {
@@ -212,11 +212,11 @@
   {
    "component": "curl_cffi",
    "package": "curl_cffi",
-   "version": "",
+   "version": "0.16.3",
    "license": "MIT",
    "source": {
     "kind": "upstream по URL",
-    "detail": "https://raw.githubusercontent.com/lexiforest/curl_cffi/master/LICENSE",
+    "detail": "https://raw.githubusercontent.com/lexiforest/curl_cffi/master/LICENSE (совпадает с curl_cffi-0.16.3.dist-info)",
     "fetched": "2026-11-05"
    },
    "files": [
@@ -230,11 +230,11 @@
   {
    "component": "idna",
    "package": "idna",
-   "version": "3.19",
+   "version": "3.18",
    "license": "BSD-3-Clause (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "idna-3.19.dist-info"
+    "detail": "idna-3.18.dist-info"
    },
    "files": [
     {
@@ -265,11 +265,11 @@
   {
    "component": "packaging",
    "package": "packaging",
-   "version": "26.3",
+   "version": "26.2",
    "license": "Apache-2.0 OR BSD-2-Clause (из метадаты пакета)",
    "source": {
     "kind": "установленный дистрибутив",
-    "detail": "packaging-26.3.dist-info"
+    "detail": "packaging-26.2.dist-info"
    },
    "files": [
     {

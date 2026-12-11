@@ -10,7 +10,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.12+-blue?logo=python&logoColor=white)
 ![GUI](https://img.shields.io/badge/UI-Flutter%20%2B%20web%20client-8A2BE2)
-![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-important)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows&logoColor=white)
 [![ci](https://github.com/vilminessa/Omnistash/actions/workflows/ci.yml/badge.svg)](https://github.com/vilminessa/Omnistash/actions/workflows/ci.yml)
 [![release](https://github.com/vilminessa/Omnistash/actions/workflows/release.yml/badge.svg)](https://github.com/vilminessa/Omnistash/actions/workflows/release.yml)
@@ -174,13 +174,13 @@ python -m PyInstaller Omnistash.spec --distpath . --workpath build --noconfirm
 `client_dist/omnistash-client.zip`.
 
 Юридический пакет — `python tools/build_legal_pack.py`: рядом с exe уезжают
-`LICENSE` (Required Notice), `README.md`, `THIRD_PARTY_NOTICES.md`,
-`docs/ACCEPTABLE_USE.md`, `docs/LEGAL_FAQ.md`, лицензия `hls.js` и
-тексты лицензий бандла (`licenses/` + карта `licenses/manifest.json`:
-файлы байт-в-байт, источник и sha256). Те же тексты вшиты в exe
-(`Omnistash.spec`), состав сверяется по TOC
+`LICENSE` (GPL-3.0), `NOTICE`, `SOURCE-OFFER.md`, `README.md`,
+`THIRD_PARTY_NOTICES.md`, `docs/ACCEPTABLE_USE.md`, `docs/LEGAL_FAQ.md`,
+лицензия `hls.js` и тексты лицензий бандла (`licenses/` + карта
+`licenses/manifest.json`: файлы байт-в-байт, источник и sha256). Те же
+тексты вшиты в exe (`Omnistash.spec`), состав сверяется по TOC
 (`python tools/check_exe_contents.py`). `LICENSE` сверяется с каноном
-PolyForm по sha256 (`docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt`); уведомления
+GPL-3.0 по sha256 (`docs/GPL-3.0.txt`); уведомления
 должны называть все компоненты exe и прямые зависимости `requirements.txt`;
 отказ, если публичный текст называет взрослую площадку или домен, обещает
 доступ туда, куда площадка не пускает, снятие DRM, одобрение YouTube/Google
@@ -392,23 +392,29 @@ python tools/run_tests.py --jobs 1   # последовательно
 
 ### Лицензия
 
-Проект распространяется по **[PolyForm Noncommercial License 1.0.0](LICENSE)**:
-можно использовать, изучать, менять и распространять в **некоммерческих
-целях**. Это **source-available**, а не «Open Source» по OSI: исходники
-открыты с первого коммита, клонировать, форкать и присылать pull request'ы
-приветствуется (условия вклада — [CONTRIBUTING.md](CONTRIBUTING.md)).
+Проект распространяется по **[GNU General Public License v3.0 или более
+поздней версии](LICENSE)** (GPL-3.0-or-later): программу можно использовать,
+изучать, менять и распространять, в том числе коммерчески, при условии, что
+производные работы распространяются под той же лицензии, а получатель
+получает исходный код. Это свободная лицензия и OSI open source; клонировать,
+форкать и присылать pull request'ы приветствуется (условия вклада —
+[CONTRIBUTING.md](CONTRIBUTING.md)).
 
-**Коммерческое использование запрещено** — включая использование компанией
-внутри себя и встроенные в продукт копии. Коммерческая лицензия (на
-использование, модификацию и распространение, в том числе в составе своих
-продуктов) — по отдельному договору с автором: **vilminessa@gmail.com**.
+Коммерческая лицензия (поддержка, гарантия, распространение в составе
+закрытого продукта, иные условия) — **опция** по отдельному договору с
+автором: **vilminessa@gmail.com**. Она дополняет GPL, а не заменяет её:
+GPL-версия остаётся свободной, включая коммерческое использование по GPL.
 
 **Кто распространяет программу** (exe, форк, модифицированную копию) —
-передаёт получателю копию [LICENSE](LICENSE) с Required Notice, этот раздел
-README и [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Релизный конвейер
+передаёт получателю копию [LICENSE](LICENSE), [NOTICE](NOTICE), этот раздел
+README и [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), а также доступ к
+Corresponding Source по [SOURCE-OFFER.md](SOURCE-OFFER.md). Релизный конвейер
 кладёт эти тексты рядом с бинарником пакетом `tools/build_legal_pack.py`
 (ассет `omnistash-notices.zip`), чтобы получатель exe получил условия и
 уведомления без скачивания репозитория.
+
+Старые релизы (до перехода) распространялись по PolyForm Noncommercial 1.0.0;
+их получатели сохраняют права по той лицензии.
 
 ### Контент и ваша ответственность
 
@@ -480,8 +486,8 @@ venv).
 
 Программа предоставляется **«как есть», без гарантий**; автор не несёт
 ответственности за ваше использование и за содержимое, которое вы качаете
-и передаёте. Используя Omnistash, вы принимаете PolyForm Noncommercial
-License 1.0.0 и [docs/ACCEPTABLE_USE.md](docs/ACCEPTABLE_USE.md).
+и передаёте. Используя Omnistash, вы принимаете GPL-3.0-or-later
+и [docs/ACCEPTABLE_USE.md](docs/ACCEPTABLE_USE.md).
 
 **О коде**: это вайбкод-проект — его пишет и эволюционирует ИИ-модель
 (LLM-assisted разработка), и это честный, осознанный стиль проекта. «Как
@@ -491,4 +497,4 @@ request ценят больше всего. Условия вкладов (и ч
 
 ---
 
-© 2026 [vilminessa](https://github.com/vilminessa) · PolyForm Noncommercial 1.0.0 · обращения: vilminessa@gmail.com
+© 2026 [vilminessa](https://github.com/vilminessa) · GPL-3.0-or-later · обращения: vilminessa@gmail.com
