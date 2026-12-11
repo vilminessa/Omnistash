@@ -92,6 +92,31 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 путь к исходнику и рецепту сборки - в [SOURCE-OFFER.md](SOURCE-OFFER.md), а
 заменить DLL можно файлом рядом с окном.
 
+### Нативные библиотеки и хуки внутри сборки
+
+Вместе с Python и пакетами в exe попадают нативные библиотеки. Их лицензии
+совместимы с GPL-3.0-or-later, но их тексты лежат в upstream-пакетах и
+системных каталогах, а не в `licenses/` (в карте - только то, что собрано):
+
+| Компонент | Лицензия | Где |
+|---|---|---|
+| BoringSSL (в `libcurl-impersonate`) | OpenSSL/ISC-подобная | статически в DLL curl-impersonate |
+| brotli | MIT | там же |
+| zstd | BSD-3-Clause OR GPL-2.0 | там же и в `_zstd` CPython |
+| nghttp2, ngtcp2, nghttp3 | MIT | там же |
+| libffi | MIT | `_ctypes` CPython |
+| bzip2 | BSD-подобная (bzip2) | `_bz2` CPython |
+| liblzma | Public Domain | `_lzma` CPython |
+| expat | MIT | `pyexpat` CPython |
+| mpdecimal | BSD-2-Clause | `_decimal` CPython |
+| Unicode data | Unicode-3.0 | `unicodedata` CPython |
+| libuuid | BSD-3-Clause | системная библиотека Windows |
+| MSVC runtime (`vcruntime140*.dll`) | условия Microsoft | рантайм Visual C++ |
+| `pyinstaller-hooks-contrib` (runtime hooks) | Apache-2.0 | вшиваются PyInstaller |
+
+Точные версии этих компонентов не пинятся в карте: они приходят из сборки
+Python/PyInstaller (открытый пункт аудита, см. `docs/LICENSE-AUDIT.md`).
+
 ### Что выведено из состава exe
 
 pywebview и его транзитивные пакеты (bottle, proxy_tools, pythonnet,
