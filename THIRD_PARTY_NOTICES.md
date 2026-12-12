@@ -252,6 +252,11 @@ GPU): в поставку не входит.
 `licenses/libmpv/runtime/` и закреплены по sha256 в `licenses/manifest.json`
 (запись libmpv); один и тот же текст из MSYS2 закреплён байт-в-байт по LF.
 
+Source offer для этого замыкания: upstream-исходники поставляемых DLL и
+письменное предложение для LGPL-компонентов (действует не менее трёх лет)
+названы в `SOURCE-OFFER.md`, раздел «Window native runtime»; таблица выше не
+дублируется.
+
 ### Flutter engine и Dart SDK (BSD 3-Clause)
 
 - Стандартная сборка Flutter (flutter_windows.dll, Dart-рантайм): текст
