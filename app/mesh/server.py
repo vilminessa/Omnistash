@@ -394,8 +394,29 @@ class _Handler(BaseHTTPRequestHandler):
                 count -= len(piece)
             return b"".join(chunks)
 
+        def discard(count: int) -> bool:
+            """Дочитать и ВЫБРОСИТЬ тело сверх лимита; False - не успели.
+
+            Не `read_exact`: тот копит куски в список и склеивает, то есть
+            тело в 8 МиБ при лимите 64 КиБ заняло бы вдвое больше (замер
+            ревью 12.12). Здесь память - один кусок CHUNK.
+            """
+            while count > 0:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                self.connection.settimeout(left)
+                try:
+                    piece = self.rfile.read(min(CHUNK, count))
+                except (TimeoutError, OSError):
+                    return False
+                if not piece:
+                    return False
+                count -= len(piece)
+            return True
+
         if length > limit:
-            if read_exact(length) is None:
+            if not discard(length):
                 # Остаток не дочитан: следующий запрос в этом соединении
                 # разбирать уже нельзя - закрываем.
                 self.close_connection = True
