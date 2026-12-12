@@ -8,11 +8,15 @@
 /// «по ощущению».
 library;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/library_view.dart' show kPollIntervalMs;
+import 'package:omnistash_ui/motion.dart';
+import 'package:omnistash_ui/neumorphism.dart';
 import 'package:omnistash_ui/queue_view.dart';
+import 'package:omnistash_ui/theme.dart';
 
 import 'fake_facade.dart';
 
@@ -248,7 +252,9 @@ void main() {
     expect(find.text('файл'), findsOneWidget);
     expect(find.text('42% · 1.0 МиБ/с · осталось 0:07'), findsOneWidget);
     expect(find.text('скачано 2 · ошибок 1 · в этой сессии 3'), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byType(NeumorphicProgress), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing,
+        reason: 'Material-полоса осталась рядом с неоморфной');
   });
 
   testWidgets('непрочитанная очередь названа источником, а не пустой',
@@ -297,5 +303,144 @@ void main() {
     expect(polls(), greaterThan(before),
         reason: 'в простое poll не повторяется: смена очереди сервером или '
             'другой вкладкой не появилась бы (канон app.js:7786)');
+  });
+
+  // -- неоморфный материал и короткие движения -------------------------------
+
+  testWidgets('сводка и действия - raised-плоскость с коротким входом',
+      (tester) async {
+    final facade = FakeFacade(scopes: kQueueScopes, dlState: kIdleDl);
+    await pumpQueue(tester, facade);
+
+    final Finder panel =
+        find.byKey(const ValueKey<String>('queue-summary-surface'));
+    expect(panel, findsOneWidget, reason: 'сводка не отмечена плоскостью');
+    final NeumorphicSurface surface = tester.widget<NeumorphicSurface>(panel);
+    expect(surface.depth, NeumorphicDepth.raised,
+        reason: 'сводка и действия не выпуклая поверхность');
+    final MotionSlide slide = tester.widget<MotionSlide>(
+        find.ancestor(of: panel, matching: find.byType(MotionSlide)).first);
+    expect(slide.duration, MotionName.fast,
+        reason: 'вход панели не короткий из шкалы motion.dart');
+  });
+
+  testWidgets('строки очереди плоские: hover/selected заливки без тени',
+      (tester) async {
+    final facade = FakeFacade(
+        scopes: kQueueScopes, queueRows: kRows, dlState: kRunningDl);
+    await pumpQueue(tester, facade);
+    final BuildContext context = tester.element(
+        find.byKey(const ValueKey<String>('queue-row-surface-51')));
+    final String themeId = themeIdOf(context);
+    BoxDecoration surfaceOf(int id) => tester
+        .widget<AnimatedContainer>(
+            find.byKey(ValueKey<String>('queue-row-surface-$id')))
+        .decoration as BoxDecoration;
+
+    expect(surfaceOf(51).color, roleColor(themeId, 'selected'),
+        reason: 'строка текущей загрузки не взяла selected-заливку');
+    expect(surfaceOf(51).boxShadow, anyOf(isNull, isEmpty),
+        reason: 'строка несёт пару теней вместо плоской заливки');
+    expect(surfaceOf(52).color, Colors.transparent,
+        reason: 'строка в покое закрашена своим тоном вместо плоскости');
+
+    final TestGesture mouse =
+        await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester
+        .getCenter(find.byKey(const ValueKey<String>('queue-row-surface-52'))));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(surfaceOf(52).color, roleColor(themeId, 'hover'),
+        reason: 'hover не взял роль --hover');
+    expect(surfaceOf(52).boxShadow, anyOf(isNull, isEmpty),
+        reason: 'hover вырастил тень на строке');
+    final Border border = surfaceOf(52).border! as Border;
+    expect(border.bottom.color, Theme.of(context).colorScheme.outlineVariant,
+        reason: 'разделитель строки не --line канона');
+
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(surfaceOf(52).color, Colors.transparent,
+        reason: 'hover не снялся при уходе курсора');
+  });
+
+  testWidgets('прогресс загрузки - NeumorphicProgress с коротким затуханием',
+      (tester) async {
+    final facade = FakeFacade(
+        scopes: kQueueScopes, queueRows: kRows, dlState: kRunningDl);
+    await pumpQueue(tester, facade);
+    final Finder progress = find.byType(NeumorphicProgress);
+    expect(progress, findsOneWidget,
+        reason: 'ход загрузки не построен материалом кита');
+    final MotionFade fade = tester.widget<MotionFade>(
+        find.ancestor(of: progress, matching: find.byType(MotionFade)).first);
+    expect(fade.duration, MotionName.fast,
+        reason: 'появление прогресса не короткое из шкалы motion.dart');
+  });
+
+  testWidgets('кнопки панели - из кита, повтор строки остаётся ссылкой',
+      (tester) async {
+    final facade = FakeFacade(
+        scopes: kQueueScopes, queueRows: kRows, dlState: kIdleDl);
+    await pumpQueue(tester, facade);
+
+    expect(
+        find.ancestor(
+            of: find.text(kQueueStart),
+            matching: find.byType(NeumorphicButton)),
+        findsOneWidget,
+        reason: '«Запустить» не кнопка кита');
+    expect(
+        find.ancestor(
+            of: find.text(queueRetryLabel(1)),
+            matching: find.byType(NeumorphicButton)),
+        findsOneWidget,
+        reason: '«Повторить упавшие» не кнопка кита');
+    expect(find.byType(FilledButton), findsNothing,
+        reason: 'Material-кнопка осталась рядом с кнопкой кита');
+    expect(find.byType(OutlinedButton), findsNothing,
+        reason: 'Material-кнопка осталась рядом с кнопкой кита');
+    expect(
+        find.ancestor(
+            of: find.text(kQueueRowRetry),
+            matching: find.byType(TextButton)),
+        findsOneWidget,
+        reason: 'плотная строка получила тень кнопки кита');
+  });
+
+  testWidgets('reduced motion: вход панели, прогресса и строки без кадров',
+      (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final facade = FakeFacade(
+        scopes: kQueueScopes, queueRows: kRows, dlState: kRunningDl);
+    await pumpQueue(tester, facade);
+
+    Duration tweenDuration<T>(Finder root) => tester
+        .widget<TweenAnimationBuilder<T>>(find
+            .descendant(
+                of: root, matching: find.byType(TweenAnimationBuilder<T>))
+            .first)
+        .duration;
+
+    final Finder panel =
+        find.byKey(const ValueKey<String>('queue-summary-surface'));
+    expect(
+        tweenDuration<Offset>(
+            find.ancestor(of: panel, matching: find.byType(MotionSlide)).first),
+        Duration.zero,
+        reason: 'reduced motion не выключил вход сводки');
+    final Finder progress = find.byType(NeumorphicProgress);
+    expect(
+        tweenDuration<double>(
+            find.ancestor(of: progress, matching: find.byType(MotionFade)).first),
+        Duration.zero,
+        reason: 'reduced motion не выключил появление прогресса');
+    final AnimatedContainer row = tester.widget<AnimatedContainer>(
+        find.byKey(const ValueKey<String>('queue-row-surface-51')));
+    expect(row.duration, Duration.zero,
+        reason: 'reduced motion не выключил отклик строки');
   });
 }
