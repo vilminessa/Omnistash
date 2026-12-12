@@ -1003,7 +1003,8 @@ Inno Setup 6 (версия пинится по sha256 в репозитории)
 установленных программ; деинсталятор показывает раздельные чекбоксы очистки из
 раздела 2. Flutter SDK пинится версией и sha256 архива, `pubspec.lock` лежит в
 репозитории (supply-chain закрепляется, как с вендорным `hls.js`). Windows-раннер
-CI: `flutter build windows` для двух flavor-сборок (`OmnistashUI` и `Stashroom`);
+CI: `flutter build windows` для окна Omnistash (`omnistash_ui.exe`); вторая
+flavor-сборка Stashroom появится вместе с W3d;
 артефакты релиза: `Omnistash-Setup.exe`, `Stashroom.exe`, зипы ассетов, юр-пак,
 бандл клиента; SLSA-провенанс на каждый бинарь. Stashroom входит только после
 W3d - сейчас его exe не построен и в установщик не входит (см. ниже). Версия впишывается из того же
@@ -1073,7 +1074,7 @@ Python-набор не ослабляется: число проверок то�
 | Шрифты Raven из его инструментов: Instrument Sans, Bricolage Grotesque, JetBrains Mono | SIL OFL 1.1 | несём текст OFL; имя «Roboto» в наших сабсетах не дублируем |
 | Flutter engine и Material-компоненты | BSD-3-Clause | несём лицензию |
 | Dart SDK | BSD-3-Clause | несём лицензию |
-| media_kit (Dart-слой плеера) | MIT | используется только поверх нашей сборки libmpv (см. ниже), его стандартные нативные пакеты скачивают GPL-сборки mpv и не используются |
+| Choreia (вендоренный Flutter-плеер) | MIT | `vendor/choreia`; коммит-источник и патчи - `VENDOR.md`, текст - `licenses/choreia/LICENSE` |
 | mpv / libmpv | GPLv2+ по умолчанию, LGPLv2.1+ при сборке `-Dgpl=false` | проект не вшивает GPL-сборку mpv (размер/конфигурация); используется наша LGPL-сборка `-Dgpl=false` с динамической DLL, текстами LGPL/FFmpeg в `licenses/libmpv/`, source offer и возможностью замены DLL |
 | FFmpeg-библиотеки в составе плеера | LGPLv2.1+ при сборке без GPL-компонентов | сборка без GPL-компонентов, notices |
 | libass | ISC | несём лицензию |
