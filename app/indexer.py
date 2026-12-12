@@ -52,6 +52,54 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{11,}")
 _TITLE_SUFFIXES = (" - youtube", " (official)", " - официальный видео")
 
 HASH_CHUNK = 1024 * 1024
+# Файлов на одну транзакцию записи. 200 - это сотни строк индекса на один
+# COMMIT (fsync), но ещё короткая пауза для чужого писателя: транзакция
+# коммитится перед каждым чтением содержимого файла (см. _WriteBatch).
+SCAN_BATCH = 200
+
+
+class _WriteBatch:
+    """Соединение скана: записи - одной транзакцией на пачку файлов.
+
+    В autocommit каждая строка индекса - отдельный COMMIT: на пачке файлов
+    это сотни fsync (замер: 3000 record_file - 544 мс). Здесь записи идут
+    в общей транзакции, но она НЕ держится, пока скан читает содержимое
+    файла (сайдкар, хеш, аудио-метки): flush() коммитит накопленное, а
+    первая следующая запись снова открывает BEGIN IMMEDIATE. Так
+    транзакция охватывает только записи, а не чтения.
+
+    Обёртка, а не явные BEGIN/COMMIT в код-местах: _index_one и repo.*
+    продолжают звать conn.execute и не знают о пачке. Читать через
+    обёртку можно (она просто проходит в соединение): свои
+    незакоммиченные записи видны тому же соединению.
+    """
+
+    _WRITE_HEADS = ("INSERT", "UPDATE", "DELETE", "REPLACE",
+                    "CREATE", "DROP", "ALTER")
+
+    def __init__(self, conn):
+        self._conn = conn
+        self._open = False
+
+    def flush(self) -> None:
+        """Закоммитить пачку (перед чтением файла или в конце)."""
+        if self._open:
+            self._conn.execute("COMMIT")
+            self._open = False
+
+    def execute(self, sql, parameters=()):
+        head = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ""
+        if head in self._WRITE_HEADS and not self._open:
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._open = True
+        return self._conn.execute(sql, parameters)
+
+
+def _flush(conn) -> None:
+    """COMMIT пачки перед чтением файла (у обычного соединения - no-op)."""
+    flush = getattr(conn, "flush", None)
+    if flush is not None:
+        flush()
 
 
 def file_hash(path: str | Path) -> str:
@@ -182,6 +230,8 @@ class _Lookups:
         # Кэш агрегатов папок (.omnistash.json): файл читается один раз
         # на папку, а не на каждый найденный в ней файл.
         self.aggregates: dict[str, dict] = {}
+        # Папки, чей агрегат уже прочитан (первое чтение - файл, см. _index_one).
+        self.aggregate_dirs: set[str] = set()
 
         for row in conn.execute(
                 """SELECT f.path, f.video_id, f.hash, f.size, f.mtime, f.missing,
@@ -348,49 +398,60 @@ def scan(roots, db, *, progress=None, stop=None, compute_hash: bool = True,
 
     done = 0
     seen_paths: set[str] = set()
+    # Записи скана - пачкой: одна транзакция на SCAN_BATCH файлов вместо
+    # COMMIT на строку. Чтения файлов коммитят пачку до себя (_flush).
+    batch = _WriteBatch(conn)
 
-    for root_path, recursive, storage_id in active:
-        if stop is not None and stop.is_set():
-            report["stopped"] = True
-            break
-        root_state = {"path": str(root_path), "state": "ok", "files": 0,
-                      "missing": 0}
-        report["roots"].append(root_state)
-        for file_path, size, mtime in _walk(root_path, recursive):
+    try:
+        for root_path, recursive, storage_id in active:
             if stop is not None and stop.is_set():
                 report["stopped"] = True
                 break
-            done += 1
-            report["scanned"] += 1
-            root_state["files"] += 1
-            if progress and (done % 20 == 0 or done == total):
-                progress(done, total, file_path)
-            seen_paths.add(file_path)
+            root_state = {"path": str(root_path), "state": "ok", "files": 0,
+                          "missing": 0}
+            report["roots"].append(root_state)
+            for file_path, size, mtime in _walk(root_path, recursive):
+                if stop is not None and stop.is_set():
+                    report["stopped"] = True
+                    break
+                done += 1
+                report["scanned"] += 1
+                root_state["files"] += 1
+                if progress and (done % 20 == 0 or done == total):
+                    progress(done, total, file_path)
+                seen_paths.add(file_path)
 
-            ext = Path(file_path).suffix.lower()
-            kind = audio_mod.media_kind_of(file_path)   # 'audio'/'image' or None
-            if ext not in MEDIA_EXT and kind is None:
-                report["skipped"] += 1
-                continue
+                ext = Path(file_path).suffix.lower()
+                kind = audio_mod.media_kind_of(file_path)   # 'audio'/'image' or None
+                if ext not in MEDIA_EXT and kind is None:
+                    report["skipped"] += 1
+                    continue
 
-            try:
-                _index_one(conn, lookups, file_path, size, mtime,
-                           compute_hash, multi_title, report, keep_sidecar,
-                           sidecar_mode, media_kind=kind or "video")
-            except OSError as exc:
-                report["errors"].append(f"{file_path}: {exc}")
-                continue
-        if report["stopped"]:
-            break
-        # Корень пройден: файлы этого корня, которых не было в прогоне,
-        # отсутствуют на диске. «Недоступный диск» сюда не попадает -
-        # недоступность не должна помечать всю библиотеку потерянной.
-        # Записи уже на диске: соединения в autocommit, отдельный коммит
-        # прогону не нужен - прогресс виден сразу.
-        missing = _mark_missing(conn, root_path, seen_paths,
-                                storage_id=storage_id)
-        report["missing"] += missing
-        root_state["missing"] = missing
+                try:
+                    _index_one(batch, lookups, file_path, size, mtime,
+                               compute_hash, multi_title, report, keep_sidecar,
+                               sidecar_mode, media_kind=kind or "video")
+                except OSError as exc:
+                    report["errors"].append(f"{file_path}: {exc}")
+                    continue
+                if done % SCAN_BATCH == 0:
+                    batch.flush()
+            if report["stopped"]:
+                break
+            # Корень пройден: файлы этого корня, которых не было в прогоне,
+            # отсутствуют на диске. «Недоступный диск» сюда не попадает -
+            # недоступность не должна помечать всю библиотеку потерянной.
+            # Пачку коммитим: дальше _mark_missing читает files и пишет свои
+            # UPDATE - на границе корня это дёшево и честно (прогресс виден).
+            batch.flush()
+            missing = _mark_missing(batch, root_path, seen_paths,
+                                    storage_id=storage_id)
+            report["missing"] += missing
+            root_state["missing"] = missing
+    finally:
+        # В том числе на исключении: незакоммиченная транзакция не должна
+        # остаться на соединении, которое переживёт этот вызов.
+        batch.flush()
 
     report["duration_s"] = round(time.time() - started, 2)
     return report
@@ -426,6 +487,9 @@ def _selfheal_sidecar(conn, lookups, video_id: int, file_path: str,
     if not row or row["platform"] == "local":
         return False
 
+    # Дальше - файловые операции (чтение/запись сайдкара, агрегат): пачку
+    # записей коммитим до них.
+    _flush(conn)
     media = Path(file_path)
     folder = media.parent
     sidecar = media.with_suffix(SIDECAR_SUFFIX)   # "x.mp4" -> "x.post.json"
@@ -514,6 +578,7 @@ def _ensure_hash(conn, lookups, file_path: str, video_id: int,
                        (file_path,)).fetchone()
     if row and row["hash"]:
         return row["hash"]
+    _flush(conn)                      # хеш читает файл - вне транзакции пачки
     try:
         digest = file_hash(file_path)
     except OSError:
@@ -577,6 +642,7 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
     meta_json = None
     cover_path = None
     if audio:
+        _flush(conn)                  # метки читаются из файла
         meta = audio_mod.audio_meta(file_path)
         meta_json = audio_mod.dumps(meta)
         cover_path = meta.get("cover_path")
@@ -598,9 +664,18 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
 
     # 2. sidecar - полная правда о файле: post.json рядом или запись
     #    из агрегата папки (.omnistash.json, режим «всё в видео»).
-    sidecar = read_sidecar(media_path.parent / (stem + SIDECAR_SUFFIX))
+    sidecar_path = media_path.parent / (stem + SIDECAR_SUFFIX)
+    sidecar = None
+    if sidecar_path.is_file():        # проверка - stat, чтение - файл
+        _flush(conn)
+        sidecar = read_sidecar(sidecar_path)
     origin = "sidecar"
     if sidecar is None:
+        folder = str(media_path.parent)
+        if folder not in lookups.aggregate_dirs:
+            # Первое чтение агрегата папки - тоже файл; дальше он в кэше.
+            _flush(conn)
+            lookups.aggregate_dirs.add(folder)
         sidecar = _aggregate_sidecar(media_path.parent, stem, lookups)
         origin = "aggregate"
     if sidecar:
@@ -687,6 +762,7 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
     #    недоступно и решать может только человек (вероятный переезд).
     digest = None
     if compute_hash:
+        _flush(conn)                  # хеш читает содержимое файла
         try:
             digest = file_hash(file_path)
         except OSError as exc:
@@ -776,6 +852,9 @@ def _record_cover(conn, video_id: int, cover_path: str,
     файлом пользователя: библиотека человека не обрастает файлами, которых
     он не просил. Без обложки вызывающий ничего не пишет.
     """
+    # record_file для обложки архивирует картинку (копия в профиль) -
+    # это файловые операции, не только INSERT: коммитим пачку до них.
+    _flush(conn)
     try:
         stat = os.stat(cover_path)
     except OSError:
