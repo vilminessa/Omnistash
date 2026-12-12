@@ -24,6 +24,8 @@ import 'access.dart';
 import 'api_client.dart';
 import 'grid_cells.dart' show humanSizeOf, roleOfStatus, statusLabelOf;
 import 'library_view.dart' show kPollIntervalMs;
+import 'motion.dart';
+import 'neumorphism.dart';
 import 'theme.dart';
 import 'video_card.dart' show humanDurationOf;
 
@@ -381,8 +383,8 @@ class _QueueHomeState extends State<QueueHome> {
           children: <Widget>[
             Text(text, style: theme.textTheme.bodySmall),
             if (actionLabel != null && onAction != null)
-              TextButton(onPressed: onAction, child: Text(actionLabel)),
-            TextButton(onPressed: onHide, child: const Text(kQueueHide)),
+              NeumorphicButton(onPressed: onAction, label: actionLabel),
+            NeumorphicButton(onPressed: onHide, label: kQueueHide),
           ],
         ),
       ),
@@ -417,8 +419,16 @@ class _QueueHomeState extends State<QueueHome> {
           ),
           SizedBox(height: kMetrics.s2),
           // Полоса только показывает долю: число читается текстом ниже (§8).
-          LinearProgressIndicator(
-              value: (percent / 100).clamp(0.0, 1.0).toDouble()),
+          // Материал кита - вдавленный жёлоб и заполнение accent; появление
+          // короткое, reduced motion даёт Duration.zero (motion.dart).
+          MotionFade(
+            duration: MotionName.fast,
+            curve: MotionCurve.decelerate,
+            child: NeumorphicProgress(
+              value: (percent / 100).clamp(0.0, 1.0).toDouble(),
+              height: kMetrics.s2,
+            ),
+          ),
           SizedBox(height: kMetrics.s2),
           Wrap(
             spacing: kMetrics.gapCta,
@@ -436,80 +446,28 @@ class _QueueHomeState extends State<QueueHome> {
 
   Widget _tableHead(ThemeData theme) {
     final TextStyle? style = theme.textTheme.labelSmall;
-    return Row(
-      children: <Widget>[
-        Expanded(flex: 2, child: Text(kQueueColStatus, style: style)),
-        Expanded(flex: 5, child: Text(kQueueColTitle, style: style)),
-        Expanded(flex: 3, child: Text(kQueueColKey, style: style)),
-      ],
-    );
-  }
-
-  Widget _queueRow(ThemeData theme, String themeId,
-      Map<String, Object?> row) {
-    final Object? status = row['status'];
-    final String statusText = status is String ? status : '';
-    final Object? title = row['title'];
-    final Object? reason = row['last_error'];
-    final Object? key = row['key'];
-    final Object? id = row['id'];
-    final int? rowId = id is num ? id.toInt() : null;
-    final bool canRetry = statusText == 'failed' && rowId != null;
-    return Container(
-      padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
+    // Шапка таблицы - плоскость: только разделитель канона, без пары теней.
+    return DecoratedBox(
+      key: const ValueKey<String>('queue-head-plane'),
       decoration: BoxDecoration(
-        border: Border(
-            bottom: BorderSide(color: theme.colorScheme.outlineVariant)),
+        border:
+            Border(bottom: BorderSide(color: theme.colorScheme.outlineVariant)),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Expanded(
-            flex: 2,
-            child: Text(
-              statusLabelOf(row),
-              style: theme.textTheme.bodySmall?.copyWith(
-                  color: roleColor(themeId, roleOfStatus(statusText))),
-            ),
-          ),
-          Expanded(
-            flex: 5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(title is String && title.isNotEmpty
-                    ? title
-                    : kQueueRowFallback),
-                if (reason is String && reason.isNotEmpty)
-                  // Причина падения живёт в строке, а не только в журнале
-                  // (канон row-reason, app.js:4022-4027).
-                  Text(reason, style: theme.textTheme.bodySmall),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(key is String ? key : '',
-                    style: theme.textTheme.bodySmall),
-                if (canRetry)
-                  TextButton(
-                    // canRetry уже сузил rowId до int (status failed и id
-                    // есть) - повторный `!` ничего не доказывает.
-                    onPressed: () => _retryRow(rowId),
-                    child: const Text(kQueueRowRetry),
-                  ),
-              ],
-            ),
-          ),
-        ],
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+            horizontal: kMetrics.s3, vertical: kMetrics.s2),
+        child: Row(
+          children: <Widget>[
+            Expanded(flex: 2, child: Text(kQueueColStatus, style: style)),
+            Expanded(flex: 5, child: Text(kQueueColTitle, style: style)),
+            Expanded(flex: 3, child: Text(kQueueColKey, style: style)),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _table(ThemeData theme, String themeId) {
+  Widget _table(ThemeData theme, int? activeId) {
     final List<Map<String, Object?>>? rows = _queue;
     // Семантика таблицы канона (role=table/row/cell, index.html:349-356):
     // здесь Row/Column без Table-роли - эквивалент для AT не назван без
@@ -525,7 +483,17 @@ class _QueueHomeState extends State<QueueHome> {
           Text(kQueueEmpty, style: theme.textTheme.bodyMedium)
         else
           for (final Map<String, Object?> row in rows)
-            _queueRow(theme, themeId, row),
+            _QueueRow(
+              key: ValueKey<String>('queue-row-${row['id']}'),
+              row: row,
+              // Выбора строк в очереди нет: selected - строка текущей
+              // загрузки, единственное устойчивое «выбранное» состояние
+              // региона. Статус и подпись остаются носителями смысла.
+              selected: activeId != null &&
+                  row['id'] is num &&
+                  (row['id'] as num).toInt() == activeId,
+              onRetry: _retryRow,
+            ),
       ],
     );
   }
@@ -533,11 +501,15 @@ class _QueueHomeState extends State<QueueHome> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final String themeId = themeIdOf(context);
     final Map<String, Object?> dl = _dl ?? const <String, Object?>{};
     final Object? running = dl['running'];
     final bool active = running == true || running == 1;
     final Object? current = dl['current'];
+    final Map<String, Object?> currentMap = current is Map
+        ? Map<String, Object?>.from(current)
+        : const <String, Object?>{};
+    final Object? currentId = currentMap['id'];
+    final int? activeId = currentId is num ? currentId.toInt() : null;
     final Object? rawFailed = dl['failed'];
     final int failed = rawFailed is num ? rawFailed.toInt() : 0;
     final Map<String, Object?> ff = _ffmpeg;
@@ -554,72 +526,221 @@ class _QueueHomeState extends State<QueueHome> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Wrap(
-              spacing: kMetrics.gapCta,
-              runSpacing: kMetrics.s2,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                Text(kQueueTitle, style: theme.textTheme.headlineSmall),
-                // Кнопки отражают состояние воркера: пока идёт - только стоп
-                // (канон hidden по running, app.js:4138-4139).
-                if (!active)
-                  FilledButton(
-                      onPressed: _start, child: const Text(kQueueStart)),
-                if (active)
-                  OutlinedButton(
-                      onPressed: _stop, child: const Text(kQueueStop)),
-                if (failed > 0)
-                  OutlinedButton(
-                      onPressed: _retryFailed,
-                      child: Text(queueRetryLabel(failed))),
-                // Флаг живёт вместе с кнопкой повтора: упавших нет - решения
-                // не о чём спрашивать (канон queue-chain-wrap, app.js:4147-4148).
-                if (failed > 0)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Checkbox(
-                        value: _chain,
-                        onChanged: (bool? value) =>
-                            setState(() => _chain = value ?? false),
+            // Сводка и действия - одна выпуклая плоскость региона. Внутри -
+            // плоские заметки и вдавленная полоса хода, а не ещё одна тень.
+            MotionSlide(
+              duration: MotionName.fast,
+              child: NeumorphicSurface(
+                key: const ValueKey<String>('queue-summary-surface'),
+                depth: NeumorphicDepth.raised,
+                radius: BorderRadius.circular(kMetrics.r3),
+                padding: EdgeInsets.all(kMetrics.s4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: kMetrics.gapCta,
+                      runSpacing: kMetrics.s2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(kQueueTitle,
+                            style: theme.textTheme.headlineSmall),
+                        // Кнопки отражают состояние воркера: пока идёт - только
+                        // стоп (канон hidden по running, app.js:4138-4139).
+                        if (!active)
+                          NeumorphicButton(
+                              onPressed: _start, label: kQueueStart),
+                        if (active)
+                          NeumorphicButton(
+                              onPressed: _stop, label: kQueueStop),
+                        if (failed > 0)
+                          NeumorphicButton(
+                              onPressed: _retryFailed,
+                              label: queueRetryLabel(failed)),
+                        // Флаг живёт вместе с кнопкой повтора: упавших нет -
+                        // решения не о чём спрашивать (канон queue-chain-wrap,
+                        // app.js:4147-4148).
+                        if (failed > 0)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Checkbox(
+                                value: _chain,
+                                onChanged: (bool? value) =>
+                                    setState(() => _chain = value ?? false),
+                              ),
+                              Tooltip(
+                                message: kQueueChainTip,
+                                child: Text(kQueueChain),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                    if (showFfmpegNote)
+                      MotionFade(
+                        duration: MotionName.fast,
+                        curve: MotionCurve.decelerate,
+                        child: _noteBox(
+                          context,
+                          text: kQueueFfmpegNote,
+                          actionLabel: widget.onOpenFfmpeg == null
+                              ? null
+                              : kQueueFfmpegInstall,
+                          onAction: widget.onOpenFfmpeg,
+                          onHide: () =>
+                              setState(() => _ffmpegDismissed = true),
+                        ),
                       ),
-                      Tooltip(
-                        message: kQueueChainTip,
-                        child: Text(kQueueChain),
+                    if (showBotNote)
+                      MotionFade(
+                        duration: MotionName.fast,
+                        curve: MotionCurve.decelerate,
+                        child: _noteBox(
+                          context,
+                          text: kQueueBotNote,
+                          actionLabel: widget.onOpenAccounts == null
+                              ? null
+                              : kQueueAccountSetup,
+                          onAction: widget.onOpenAccounts,
+                          onHide: () => setState(() => _botDismissed = true),
+                        ),
                       ),
-                    ],
-                  ),
-              ],
+                    if (active || current != null)
+                      MotionSlide(
+                        duration: MotionName.fast,
+                        child: _progress(theme, dl, currentMap),
+                      ),
+                    if (_notice.isNotEmpty)
+                      MotionFade(
+                        duration: MotionName.fast,
+                        curve: MotionCurve.decelerate,
+                        child: _noticeLine(context, _notice),
+                      ),
+                  ],
+                ),
+              ),
             ),
-            if (showFfmpegNote)
-              _noteBox(
-                context,
-                text: kQueueFfmpegNote,
-                actionLabel:
-                    widget.onOpenFfmpeg == null ? null : kQueueFfmpegInstall,
-                onAction: widget.onOpenFfmpeg,
-                onHide: () => setState(() => _ffmpegDismissed = true),
-              ),
-            if (showBotNote)
-              _noteBox(
-                context,
-                text: kQueueBotNote,
-                actionLabel:
-                    widget.onOpenAccounts == null ? null : kQueueAccountSetup,
-                onAction: widget.onOpenAccounts,
-                onHide: () => setState(() => _botDismissed = true),
-              ),
-            if (active || current != null)
-              _progress(
-                theme,
-                dl,
-                current is Map
-                    ? Map<String, Object?>.from(current)
-                    : const <String, Object?>{},
-              ),
-            if (_notice.isNotEmpty) _noticeLine(context, _notice),
             SizedBox(height: kMetrics.s4),
-            _table(theme, themeId),
+            _table(theme, activeId),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Строка очереди - плоская, как `.row` канона: разделитель, hover/selected
+/// заливки теми же ролями, что у таблицы библиотеки, и ни одной пары теней.
+/// Тень на каждой строке - paint-цена и визуальный шум (DESIGN-NEOMORPHISM
+/// §1.3, §5.7); глубину региона несёт выпуклая сводка выше.
+class _QueueRow extends StatefulWidget {
+  const _QueueRow({
+    super.key,
+    required this.row,
+    required this.selected,
+    required this.onRetry,
+  });
+
+  final Map<String, Object?> row;
+  final bool selected;
+  final void Function(int id) onRetry;
+
+  @override
+  State<_QueueRow> createState() => _QueueRowState();
+}
+
+class _QueueRowState extends State<_QueueRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final String themeId = themeIdOf(context);
+    final Object? status = widget.row['status'];
+    final String statusText = status is String ? status : '';
+    final Object? title = widget.row['title'];
+    final Object? reason = widget.row['last_error'];
+    final Object? key = widget.row['key'];
+    final Object? id = widget.row['id'];
+    final int? rowId = id is num ? id.toInt() : null;
+    final bool canRetry = statusText == 'failed' && rowId != null;
+    final String rowKey = rowId?.toString() ?? widget.row.hashCode.toString();
+    // Покой прозрачен: строка лежит на плоскости панели. Выбор приоритетнее
+    // наведения - тот же порядок, что `.row.selected` перед `.row:hover`.
+    final Color fill = widget.selected
+        ? roleColor(themeId, 'selected')
+        : _hovered
+            ? roleColor(themeId, 'hover')
+            : Colors.transparent;
+    return MouseRegion(
+      onEnter: (_) {
+        if (_hovered) return;
+        setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (!_hovered) return;
+        setState(() => _hovered = false);
+      },
+      child: AnimatedContainer(
+        key: ValueKey<String>('queue-row-surface-$rowKey'),
+        // Отклик строки - только заливка, короткая длительность шкалы; при
+        // reduced motion motionOf отдаёт Duration.zero.
+        duration: motionOf(context, MotionName.fast),
+        curve: motionCurve(MotionCurve.standard),
+        padding: EdgeInsets.symmetric(
+            horizontal: kMetrics.s3, vertical: kMetrics.s2),
+        decoration: BoxDecoration(
+          color: fill,
+          border: Border(
+            bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              flex: 2,
+              child: Text(
+                statusLabelOf(widget.row),
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: roleColor(themeId, roleOfStatus(statusText))),
+              ),
+            ),
+            Expanded(
+              flex: 5,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(title is String && title.isNotEmpty
+                      ? title
+                      : kQueueRowFallback),
+                  if (reason is String && reason.isNotEmpty)
+                    // Причина падения живёт в строке, а не только в журнале
+                    // (канон row-reason, app.js:4022-4027).
+                    Text(reason, style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(key is String ? key : '',
+                      style: theme.textTheme.bodySmall),
+                  if (canRetry)
+                    // Плотная строка: ссылка остаётся плоской, без тени
+                    // кнопки на каждой строке (DESIGN-NEOMORPHISM §4.2).
+                    TextButton(
+                      // canRetry уже сузил rowId до int (status failed и id
+                      // есть) - повторный `!` ничего не доказывает.
+                      onPressed: () => widget.onRetry(rowId),
+                      child: const Text(kQueueRowRetry),
+                    ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
