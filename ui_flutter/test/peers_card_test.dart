@@ -14,6 +14,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omnistash_ui/motion.dart';
 import 'package:omnistash_ui/neumorphism.dart';
 import 'package:omnistash_ui/peers_card.dart';
 import 'package:omnistash_ui/sas_panel.dart';
@@ -109,10 +110,10 @@ Future<void> tapInDialog(WidgetTester tester, String text) async {
         };
         return child is Text && child.data == text;
       }));
-  await tester.ensureVisible(button);
-  // ensureVisible запускает прокрутку: без кадра она ещё в пути, и tap
-  // попадает в скроллер, а не в кнопку (карточка стала выше).
-  await tester.pumpAndSettle();
+  await Scrollable.ensureVisible(tester.element(button), alignment: 0.5);
+  // Прокрутка применяется кадром: без него tap считает старую геометрию и
+  // промахивается мимо цели в длинном теле.
+  await tester.pump();
   await tester.tap(button);
   await tester.pumpAndSettle();
 }
@@ -164,16 +165,121 @@ void main() {
       'peer-nick',
       'peer-query',
       'catalog-query',
+      'peer-label-ab12cd34e567890a',
     ]) {
       final Finder field = find.byKey(ValueKey<String>(key));
       expect(field, findsOneWidget);
       expect(tester.widget(field), isA<NeumorphicTextField>(),
           reason: 'поле $key не на неоморфном материале кита');
     }
-    await enterField(tester,
-        find.byKey(const ValueKey<String>('peer-query')), 'Мок Ник');
+    final Finder query = find.byKey(const ValueKey<String>('peer-query'));
+    await enterField(tester, query, 'Мок Ник');
     expect(find.text('Мок Ник'), findsWidgets,
         reason: 'ввод в поле кита не дошёл до контроллера');
+    await enterField(tester, query, 'а' * 40);
+    final EditableText queryText = tester.widget(
+        find.descendant(of: query, matching: find.byType(EditableText)));
+    expect(queryText.controller.text.length, 32,
+        reason: 'предел длины канона потерян при переводе на поле кита');
+  });
+
+  testWidgets('секции - неоморфные группы, строки плоские с разделителями',
+      (tester) async {
+    final facade = FakeFacade(
+      scopes: kMeshOnlyScopes,
+      peerProfile: peerFixture(devices: <Map<String, Object?>>[
+        peerDevice('ab12cd34e567890a', lastAddr: '192.168.1.5:38574'),
+        peerDevice('cd34e567890aab12', lastAddr: '192.168.1.6:38574'),
+      ]),
+      catalogRows: kCatalogRows,
+    );
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    Finder groupOf(String label) => find.ancestor(
+        of: find.text(label), matching: find.byType(NeumorphicSurface));
+    for (final String label in <String>[
+      kPeerNickLabel,
+      kPeerTrustLabel,
+      kPeerFindLabel,
+      kPeerCatalogLabel,
+    ]) {
+      final Finder group = groupOf(label);
+      expect(group, findsWidgets,
+          reason: 'секция «$label» не лежит на неоморфной поверхности');
+      expect(tester.widget<NeumorphicSurface>(group.first).depth,
+          NeumorphicDepth.raised,
+          reason: 'секция «$label» не выпуклая группа');
+    }
+    expect(
+        find.descendant(
+            of: groupOf(kPeerTrustLabel).first, matching: find.byType(Divider)),
+        findsOneWidget,
+        reason: 'две строки устройств слиплись без разделителя');
+    await tapInDialog(tester, kPeerCatalogSearchButton);
+    final Finder catalog = groupOf(kPeerCatalogLabel).first;
+    expect(
+        find.descendant(of: catalog, matching: find.byType(Divider)),
+        findsOneWidget,
+        reason: 'строки зеркала не разделены плоской линией');
+  });
+
+  testWidgets('SAS и разрушительное подтверждение остаются жёсткими',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    const String pubkey = 'ab12cd34e567890a';
+    final Finder begin = find.byKey(const ValueKey<String>('sas-begin-$pubkey'));
+    await tester.ensureVisible(begin);
+    await tester.tap(begin);
+    await _pump(tester);
+    final Finder words = find.byKey(const ValueKey<String>('sas-words'));
+    expect(words, findsOneWidget);
+    final Finder nearest = find
+        .ancestor(of: words, matching: find.byType(NeumorphicSurface))
+        .first;
+    expect(tester.widget<NeumorphicSurface>(nearest).depth,
+        NeumorphicDepth.inset,
+        reason: 'SAS перенесена в выпуклую группу мягкого материала');
+    await tapInDialog(tester, kPeerVerifyButton);
+    final Finder confirm = find.ancestor(
+        of: find.text(kPeerVerifyQuestion), matching: find.byType(Dialog));
+    expect(confirm, findsOneWidget);
+    expect(find.descendant(of: confirm, matching: find.byType(NeumorphicSurface)),
+        findsNothing,
+        reason: 'разрушительное подтверждение получило мягкий материал');
+    expect(find.descendant(of: confirm, matching: find.byType(MotionFade)),
+        findsNothing,
+        reason: 'разрушительное подтверждение анимируется (DESIGN-MOTION §6)');
+  });
+
+  testWidgets('reduced motion: появление результатов без длительности',
+      (tester) async {
+    final facade = FakeFacade(
+        scopes: kMeshOnlyScopes,
+        peerProfile: kProfileTofu,
+        nickResults: kSearchResults,
+        nickFound: 1);
+    tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(
+        tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    await enterField(tester,
+        find.byKey(const ValueKey<String>('peer-query')), 'Мок Ник');
+    await tapInDialog(tester, kPeerFindButton);
+    final Finder fade = find
+        .ancestor(
+            of: find.text('203.0.113.7:38574'),
+            matching: find.byType(MotionFade))
+        .first;
+    final TweenAnimationBuilder<double> tween = tester.widget(find
+        .descendant(
+            of: fade, matching: find.byType(TweenAnimationBuilder<double>))
+        .first);
+    expect(tween.duration, Duration.zero,
+        reason: 'reduced motion не сократил появление результатов');
   });
 
   testWidgets('право mesh подписано до запроса (§4)', (tester) async {
