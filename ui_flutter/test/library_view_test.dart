@@ -9,8 +9,11 @@ import 'package:flutter/material.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/add_flow.dart';
 import 'package:omnistash_ui/app.dart';
+import 'package:omnistash_ui/bulk_bar.dart';
 import 'package:omnistash_ui/library_tree.dart';
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/motion.dart';
+import 'package:omnistash_ui/neumorphism.dart';
 import 'package:omnistash_ui/player_screen.dart';
 import 'package:omnistash_ui/theme.dart';
 import 'package:omnistash_ui/video_card.dart';
@@ -593,5 +596,177 @@ void main() {
         reason: 'перестройка страницы пересоздала строку с тем же id');
     expect(tester.getSize(first), size,
         reason: 'выбор строки изменил высоту ряда');
+  });
+
+  // -- неоморфный материал и веяния панели ------------------------------------
+
+  testWidgets('шапка колонок - плоскость: тон surface-2, без пары теней',
+      (tester) async {
+    final facade = FakeFacade(total: 1, pages: <List<Map<String, Object?>>>[
+      <Map<String, Object?>>[row(0)],
+    ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    final Finder plane =
+        find.byKey(const ValueKey<String>('library-head-plane'));
+    expect(plane, findsOneWidget, reason: 'шапка колонок не отмечена плоскостью');
+    final BoxDecoration decoration =
+        tester.widget<DecoratedBox>(plane).decoration as BoxDecoration;
+    final ThemeData theme = Theme.of(tester.element(plane));
+    expect(decoration.color, theme.colorScheme.surfaceContainerLow,
+        reason: 'шапка не на тоне --surface-2 канона (.grid-head)');
+    expect(decoration.boxShadow, anyOf(isNull, isEmpty),
+        reason: 'шапка получила тень - колонки должны быть плоскостью');
+  });
+
+  testWidgets('строка плоская: hover и selected - подсветка и полоса, без тени',
+      (tester) async {
+    final facade = FakeFacade(total: 2, pages: <List<Map<String, Object?>>>[
+      <Map<String, Object?>>[row(0), row(1)],
+    ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    final BuildContext context = tester.element(find.byType(ListView));
+    final String themeId = themeIdOf(context);
+    final ThemeData theme = Theme.of(context);
+
+    BoxDecoration surfaceOf(int id) => tester
+        .widget<DecoratedBox>(find.byKey(ValueKey<String>('row-surface-$id')))
+        .decoration as BoxDecoration;
+
+    expect(surfaceOf(0).color, Colors.transparent,
+        reason: 'строка в покое закрашена своим тоном вместо плоскости панели');
+    expect(surfaceOf(0).boxShadow, anyOf(isNull, isEmpty),
+        reason: 'строка в покое несёт тень');
+
+    final TestGesture mouse =
+        await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(
+        tester.getCenter(find.byKey(const ValueKey<String>('row-1'))));
+    await tester.pump();
+    expect(surfaceOf(1).color, roleColor(themeId, 'hover'),
+        reason: 'hover не взял роль --hover');
+    expect(surfaceOf(1).boxShadow, anyOf(isNull, isEmpty),
+        reason: 'hover вырастил тень на строке виртуального списка');
+
+    await mouse.moveTo(Offset.zero);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(surfaceOf(0).color, roleColor(themeId, 'selected'),
+        reason: 'выбор не взял роль --selected');
+    expect(surfaceOf(0).boxShadow, anyOf(isNull, isEmpty),
+        reason: 'выбранная строка несёт тень вместо плоской полосы');
+    final Border border = surfaceOf(0).border! as Border;
+    expect(border.left.color, theme.colorScheme.primary,
+        reason: 'левая полоса выбора не accent (канон .row.picked)');
+    expect(border.left.width, kMetrics.s1,
+        reason: 'ширина полосы выбора - литерал, а не шаг kMetrics');
+    expect(border.bottom.color, theme.colorScheme.outlineVariant,
+        reason: 'разделитель строки не --line канона');
+  });
+
+  testWidgets('панель выделения - raised-поверхность и короткий вход сдвигом',
+      (tester) async {
+    final facade = FakeFacade(total: 1, pages: <List<Map<String, Object?>>>[
+      <Map<String, Object?>>[row(0)],
+    ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+
+    final Finder bar = find.byType(SelectionBar);
+    expect(bar, findsOneWidget, reason: 'панель выделения не появилась');
+    final NeumorphicSurface surface = tester.widget<NeumorphicSurface>(
+        find.ancestor(of: bar, matching: find.byType(NeumorphicSurface)).first);
+    expect(surface.depth, NeumorphicDepth.raised,
+        reason: 'панель выделения не выпуклая поверхность');
+    final MotionSlide slide = tester.widget<MotionSlide>(
+        find.ancestor(of: bar, matching: find.byType(MotionSlide)));
+    expect(slide.duration, MotionName.medium,
+        reason: 'вход панели не короткий из шкалы motion.dart');
+  });
+
+  testWidgets('скан: NeumorphicProgress и вход полосы через MotionSlide',
+      (tester) async {
+    final facade = FakeFacade(
+        scopes: kFakeBulkScopes,
+        scanState: scanFixture(
+            running: true, done: 2, total: 10, path: r'D:\Видео'));
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    expect(find.text('Переиндексация 2 / 10 · D:\\Видео'), findsOneWidget);
+    final Finder scan = find.byType(ScanBar);
+    expect(scan, findsOneWidget, reason: 'полоса скана не построена');
+    expect(
+        find.descendant(
+            of: scan, matching: find.byType(NeumorphicProgress)),
+        findsOneWidget,
+        reason: 'ход скана рисуется Material-индикатором, а не китом');
+    expect(
+        find.descendant(
+            of: scan, matching: find.byType(LinearProgressIndicator)),
+        findsNothing,
+        reason: 'Material-полоса осталась рядом с неоморфной');
+    final MotionSlide slide = tester.widget<MotionSlide>(
+        find.ancestor(of: scan, matching: find.byType(MotionSlide)));
+    expect(slide.duration, MotionName.fast,
+        reason: 'появление прогресса не короткое из шкалы motion.dart');
+  });
+
+  testWidgets('сетка плиток - один вдавленный колодец, а не тень на плитке',
+      (tester) async {
+    final facade = FakeFacade(total: 2,
+        settingsExtra: <String, Object?>{'view_mode': 'grid'},
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0), row(1)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    final Finder grid = find.byType(GridView);
+    expect(grid, findsOneWidget);
+    final NeumorphicSurface well = tester.widget<NeumorphicSurface>(
+        find.ancestor(of: grid, matching: find.byType(NeumorphicSurface)).first);
+    expect(well.depth, NeumorphicDepth.inset,
+        reason: 'сетка плиток лежит на плоскости без колодца региона');
+  });
+
+  testWidgets('reduced motion: вход панели и прогресса без кадров анимации',
+      (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final facade = FakeFacade(total: 1,
+        scopes: kFakeBulkScopes,
+        scanState: scanFixture(running: true, done: 1, total: 4),
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+
+    Duration tweenDuration<T>(Finder root) => tester
+        .widget<TweenAnimationBuilder<T>>(find.descendant(
+            of: root, matching: find.byType(TweenAnimationBuilder<T>)))
+        .duration;
+
+    expect(
+        tweenDuration<Offset>(find.ancestor(
+            of: find.byType(SelectionBar), matching: find.byType(MotionSlide))),
+        Duration.zero,
+        reason: 'reduced motion не выключил вход панели выделения');
+    expect(
+        tweenDuration<double>(find.descendant(
+            of: find.byType(ScanBar), matching: find.byType(MotionFade))),
+        Duration.zero,
+        reason: 'reduced motion не выключил появление прогресса');
   });
 }
