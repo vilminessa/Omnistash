@@ -10,7 +10,8 @@ from unittest import mock
 from app import aggregate, repo
 from app import audio as audio_mod
 from app.db import Database
-from app.indexer import _MISSING_CHUNK, _mark_missing, SIDECAR_SUFFIX, file_hash, scan
+from app.indexer import (_MISSING_CHUNK, _mark_missing, SCAN_BATCH,
+                         SIDECAR_SUFFIX, file_hash, scan)
 from app.metadata import normalize_video
 
 
@@ -498,6 +499,58 @@ class TestImageScan(ScanCase):
         self.assertEqual(report["skipped"], 1)    # только readme.txt
         self.assertEqual({row["media_kind"] for row in self.videos()},
                          {"video", "audio", "image"})
+
+
+class TestScanBatch(ScanCase):
+    """Записи скана идут пачкой: транзакция на много файлов, не на строку.
+
+    Считаем COMMIT'ы через trace-колбэк соединения (видит и триггеры, и
+    служебные записи) - без замеров времени, которые плавают на машинах.
+    """
+
+    def commits_during(self, action) -> tuple[int, object]:
+        seen: list[str] = []
+        self.conn.set_trace_callback(seen.append)
+        try:
+            result = action()
+        finally:
+            self.conn.set_trace_callback(None)
+        commits = sum(1 for sql in seen if sql.strip().upper() == "COMMIT")
+        return commits, result
+
+    def test_files_of_one_scan_share_a_transaction(self):
+        files = 30
+        for i in range(files):
+            self.write(f"file{i:02}.mp4", f"payload-{i}".encode())
+        commits, report = self.commits_during(
+            lambda: self.run_scan(compute_hash=False))
+        self.assertEqual(report["added"], files)
+        # Один COMMIT на корень/пачку, а не на каждый файл (было бы >= files).
+        self.assertLessEqual(commits, max(1, files // SCAN_BATCH + 1),
+                             f"{commits} COMMIT на {files} файлов - пачка не работает")
+
+    def test_hashing_happens_outside_the_batch_transaction(self):
+        """Хеш читает содержимое файла - и не должен считаться под транзакцией.
+
+        Два файла: первый успевает записаться (транзакция открыта), хеш
+        второго обязан пройти уже после COMMIT - иначе весь скан держал
+        бы пишущий замок на время чтения больших файлов.
+        """
+        self.write("a.mp4", b"first-payload")
+        self.write("b.mp4", b"second-payload")
+        real = file_hash
+        in_transaction: list[bool] = []
+
+        def probe(path):
+            in_transaction.append(self.conn.in_transaction)
+            return real(path)
+
+        with mock.patch("app.indexer.file_hash", side_effect=probe):
+            report = self.run_scan()
+        self.assertEqual(report["added"], 2)
+        self.assertEqual(len(in_transaction), 2, "хеш считался не на каждый файл")
+        self.assertFalse(any(in_transaction),
+                         "хеш считался внутри транзакции пачки")
 
 
 if __name__ == "__main__":

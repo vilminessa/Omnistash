@@ -875,5 +875,29 @@ class TestPersonFilter(RepoCase):
         self.assertEqual(len(page["rows"]), 1)
 
 
+class TestCatalogList(RepoCase):
+    """catalog_list: «есть у меня» - по нелокальным строкам videos."""
+
+    def test_own_counts_only_non_local_matches(self):
+        # Локальная копия с тем же remote_id не делает чужую запись «своей»:
+        # подзапрос сравнивает ещё и platform.
+        repo.upsert_video(self.conn, {"platform": "local",
+                                      "remote_id": "aaa000000001",
+                                      "title": "Локальное"})
+        repo.upsert_video(self.conn, {"remote_id": "aaa000000001",
+                                      "title": "Моё"})
+        repo.upsert_video(self.conn, {"remote_id": "bbb000000002",
+                                      "title": "Тоже моё"})
+        repo.catalog_apply(self.conn, "a" * 64, [
+            {"remote_id": "aaa000000001", "title": "А", "updated_at": "1"},
+            {"remote_id": "bbb000000002", "title": "Б", "updated_at": "1"},
+            {"remote_id": "ccc000000003", "title": "В", "updated_at": "1"},
+        ])
+        rows = {row["remote_id"]: row for row in repo.catalog_list(self.conn)}
+        self.assertEqual(rows["aaa000000001"]["own"], 1)
+        self.assertEqual(rows["bbb000000002"]["own"], 1)
+        self.assertEqual(rows["ccc000000003"]["own"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

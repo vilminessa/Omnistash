@@ -205,7 +205,11 @@ def _migrate_v1(conn: sqlite3.Connection) -> None:
                     coalesce(old.description,''), coalesce(old.user_tags,''));
         END;
 
-        CREATE TRIGGER IF NOT EXISTS videos_fts_au AFTER UPDATE ON videos BEGIN
+        -- OF title, description, user_tags: FTS хранит только эти колонки.
+        -- На любой другой UPDATE (статус очереди, счётчики, downloaded_at)
+        -- переписывать строку индекса незачем - см. _migrate_v22.
+        CREATE TRIGGER IF NOT EXISTS videos_fts_au
+            AFTER UPDATE OF title, description, user_tags ON videos BEGIN
             INSERT INTO videos_fts(videos_fts, rowid, title, description, user_tags)
             VALUES ('delete', old.id, coalesce(old.title,''),
                     coalesce(old.description,''), coalesce(old.user_tags,''));
@@ -298,7 +302,8 @@ CREATE TRIGGER IF NOT EXISTS videos_fts_ad AFTER DELETE ON videos BEGIN
             coalesce(old.description,''), coalesce(old.user_tags,''));
 END;
 
-CREATE TRIGGER IF NOT EXISTS videos_fts_au AFTER UPDATE ON videos BEGIN
+CREATE TRIGGER IF NOT EXISTS videos_fts_au
+    AFTER UPDATE OF title, description, user_tags ON videos BEGIN
     INSERT INTO videos_fts(videos_fts, rowid, title, description, user_tags)
     VALUES ('delete', old.id, coalesce(old.title,''),
             coalesce(old.description,''), coalesce(old.user_tags,''));
@@ -821,7 +826,8 @@ CREATE TRIGGER IF NOT EXISTS videos_fts_ad AFTER DELETE ON videos BEGIN
             coalesce(old.description,''), coalesce(old.user_tags,''));
 END;
 
-CREATE TRIGGER IF NOT EXISTS videos_fts_au AFTER UPDATE ON videos BEGIN
+CREATE TRIGGER IF NOT EXISTS videos_fts_au
+    AFTER UPDATE OF title, description, user_tags ON videos BEGIN
     INSERT INTO videos_fts(videos_fts, rowid, title, description, user_tags)
     VALUES ('delete', old.id, coalesce(old.title,''),
             coalesce(old.description,''), coalesce(old.user_tags,''));
@@ -1092,13 +1098,46 @@ def _migrate_v21(conn: sqlite3.Connection) -> None:
                  "ON relay_journal(decision, id)")
 
 
+def _migrate_v22(conn: sqlite3.Connection) -> None:
+    """Индекс каталога по remote_id и узкий FTS-триггер (замеры 11.12).
+
+    catalog_list отвечает «есть ли это видео у меня» подзапросом
+    COUNT(*) по videos(remote_id) на КАЖДУЮ строку зеркала каталога. Без
+    индекса это полный скан videos на строку: на 100k строк и 200 строках
+    каталога - 12-67 с; с индексом - точечный поиск, 3-4 мс.
+
+    videos_fts_au переписывал строку FTS на ЛЮБОЙ UPDATE videos, включая
+    смену статуса очередью и сканом (5000 смен статуса - 271 мс). В FTS
+    лежат только title, description, user_tags - триггер сужен до них
+    (45 мс). Старый триггер уже существует в базах пользователей, поэтому
+    его надо пересоздать: IF NOT EXISTS в _migrate_v1 его не заменит.
+
+    Идемпотентность: IF NOT EXISTS у индекса; DROP IF EXISTS + CREATE у
+    триггера - обрыв на середине лечится повтором шага.
+    """
+    conn.execute("CREATE INDEX IF NOT EXISTS videos_remote_idx "
+                 "ON videos(remote_id)")
+    conn.execute("DROP TRIGGER IF EXISTS videos_fts_au")
+    conn.execute(
+        """CREATE TRIGGER videos_fts_au
+               AFTER UPDATE OF title, description, user_tags ON videos BEGIN
+               INSERT INTO videos_fts(videos_fts, rowid, title, description,
+                                      user_tags)
+               VALUES ('delete', old.id, coalesce(old.title,''),
+                       coalesce(old.description,''), coalesce(old.user_tags,''));
+               INSERT INTO videos_fts(rowid, title, description, user_tags)
+               VALUES (new.id, coalesce(new.title,''),
+                       coalesce(new.description,''), coalesce(new.user_tags,''));
+           END""")
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
               _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
               _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16,
               _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20,
-              _migrate_v21)
+              _migrate_v21, _migrate_v22)
 
 
 class Database:

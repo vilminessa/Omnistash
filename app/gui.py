@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
@@ -99,6 +100,12 @@ MAX_LOG_BYTES = 1_000_000   # ротация файла журнала: боль
 KEEP_LOG_BYTES = 512_000    # сколько хвоста храним после ротации
 THUMB_MAX_BYTES = 4 * 1024 * 1024   # обложку больше этой не тащим в data-URI
 THUMB_BATCH_LIMIT = 100       # id за один вызов get_thumbs
+# Предел кэша data-URI обложек. Один батч get_thumbs - до 100 обложек;
+# на замере (100 картинок по 150 КБ) это 20,5 МБ data-URI. 64 МиБ держат
+# три полных батча - несколько экранов плиток, - поэтому прокрутка назад
+# не перечитывает файлы и не кодирует base64 заново. Считаем байты, а не
+# записи: размеры обложек разные.
+THUMB_CACHE_BYTES = 64 * 1024 * 1024
 AVATAR_HISTORY_LIMIT = 20     # версий истории за один вызов get_avatar_history
 THUMB_MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
               ".png": "image/png", ".webp": "image/webp",
@@ -122,6 +129,69 @@ def _thumb_data_uri(path: str) -> str | None:
                           "application/octet-stream")
     return ("data:" + mime + ";base64," +
             base64.b64encode(payload).decode("ascii"))
+
+
+class _ThumbCache:
+    """LRU data-URI обложек с пределом по байтам (потокобезопасный).
+
+    Ключ - (путь, mtime_ns, размер): перезапись файла делает старую
+    запись недостижимой (её вытеснит LRU), а не отдаёт устаревшую
+    картинку. Значение - готовый data-URI: кэшируем и чтение, и base64.
+    """
+
+    def __init__(self, limit_bytes: int = THUMB_CACHE_BYTES):
+        self.limit_bytes = int(limit_bytes)
+        self._lock = threading.Lock()
+        self._items: OrderedDict[tuple, str] = OrderedDict()
+        self._bytes = 0
+
+    def get(self, key: tuple) -> str | None:
+        with self._lock:
+            value = self._items.get(key)
+            if value is not None:
+                self._items.move_to_end(key)
+            return value
+
+    def put(self, key: tuple, value: str) -> None:
+        # data-URI - ASCII: длина строки и есть байты.
+        size = len(value)
+        with self._lock:
+            old = self._items.pop(key, None)
+            if old is not None:
+                self._bytes -= len(old)
+            self._items[key] = value
+            self._bytes += size
+            # Хотя бы одна запись остаётся, даже если она больше предела:
+            # иначе слишком крупная обложка вытесняла бы саму себя.
+            while self._bytes > self.limit_bytes and len(self._items) > 1:
+                _, dropped = self._items.popitem(last=False)
+                self._bytes -= len(dropped)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+
+def _thumb_key(path: str) -> tuple | None:
+    """Ключ кэша: путь и версия файла; None - файла нет."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (path, info.st_mtime_ns, info.st_size)
+
+
+def _thumb_data_uri_cached(cache: _ThumbCache | None, path: str) -> str | None:
+    """_thumb_data_uri через ограниченный LRU (негативные ответы не кэшируем)."""
+    key = _thumb_key(path)
+    if key is not None and cache is not None:
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+    data = _thumb_data_uri(path)
+    if data is not None and key is not None and cache is not None:
+        cache.put(key, data)
+    return data
 
 
 def _log_line(text: str) -> str:
@@ -182,6 +252,9 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
             settings.set_value("default_storage_id", self._boot["default"])
         self._boot_purged = settings.purge_transferred()
         self._lock = threading.RLock()
+        # Обложки, уже прочитанные и закодированные: повторный poll тех же
+        # плиток не трогает диск и не делает base64 заново (см. _ThumbCache).
+        self._thumb_cache = _ThumbCache(THUMB_CACHE_BYTES)
         self._logs: list[str] = []
         self._status = "Готов."
         self._busy = False
@@ -1170,7 +1243,7 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
                 ORDER BY id LIMIT 1""", (video_id,)).fetchone()
         if not row:
             return {"ok": False, "reason": "обложка не скачана"}
-        data = _thumb_data_uri(row["path"])
+        data = _thumb_data_uri_cached(self._thumb_cache, row["path"])
         if data is None:
             return {"ok": False,
                     "reason": "не прочиталась или слишком большая"}
@@ -1297,7 +1370,7 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
                 best.setdefault(row["video_id"], row["path"])
         thumbs = {}
         for video_id, path in best.items():
-            data = _thumb_data_uri(path)
+            data = _thumb_data_uri_cached(self._thumb_cache, path)
             if data:
                 thumbs[str(video_id)] = data
         return {"thumbs": thumbs}
