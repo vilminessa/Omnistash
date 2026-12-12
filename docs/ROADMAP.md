@@ -13,10 +13,10 @@
 
 | # | Пункт | Где | Что нужно |
 |---|---|---|---|
-| 1 | Установленное окно не подключается к серверу: ярлык запускает `omnistash_ui.exe` без адреса, ключа и пина | `installer/omnistash.iss:46-52`, `ui_flutter/lib/main.dart:53-62`, `app/gui.py:1916,1961-2021` | продуктовый путь «сервер + окно» или экран привязки в окне; `[Run]` с `runasoriginaluser` |
+| 1 | Установленное окно не подключается к серверу: ярлык запускает `omnistash_ui.exe` без адреса, ключа и пина | `installer/omnistash.iss:46-52`, `ui_flutter/lib/main.dart:53-62`, `app/gui.py:1916,1961-2021` | продуктовый путь «сервер + окно» или экран привязки в окне; `[Run]` с `runasoriginaluser`. Схема готова ([LAUNCH-PATH.md](LAUNCH-PATH.md)), реализация не начата |
 | 2 | CI не собирает окно: нет `MPV_ROOT`/libmpv | `beta.yml`, `release.yml`, `vendor/choreia/windows/CMakeLists.txt:98-110` | пины и проверка готовы (`tools/window_deps.json`, `provision_window_deps.py --check` до сборки окна); открыто: закреплённый libmpv-бандл (версия, sha256) и `MPV_ROOT` в CI |
 | 3 | **Сделано:** runtime-замыкание `libmpv` не уезжало в окно из CI | `beta.yml`, `release.yml` | `bundle_window_runtime.py` и `--check` после сборки окна; sha256 каждого DLL - в `tools/window_deps.json` |
-| 4 | Source offer для `libmpv`/MSYS2 не закрыт | `PLAN-3D.md:140`, `SOURCE-OFFER.md`, `THIRD_PARTY_NOTICES.md` | исходники или письменное предложение для каждой поставляемой DLL |
+| 4 | **Сделано:** source offer для `libmpv`/MSYS2 | `SOURCE-OFFER.md`, `THIRD_PARTY_NOTICES.md` | раздел «Window native runtime»: mpv/FFmpeg и 26 DLL с upstream-адресами и written offer; страж `tests/test_source_offer.py` |
 
 ## P1 - релизные гейты и риски
 
@@ -54,8 +54,8 @@
 
 ## Что уже зелёное
 
-Python-набор зелёный на последнем прогоне (2782 OK на `c946c8e`), Flutter-набор зелёный
-(494 OK на `0b9f351`), mirror-страж exit 0, юр-пак `--check` проходит, `.iss`
+Python-набор зелёный на последнем прогоне (2792 OK, 12 skip), Flutter-набор
+зелёный (500 OK), mirror-страж exit 0, юр-пак `--check` проходит, `.iss`
 соответствует манифесту, Flutter SDK и Inno Setup закреплены по sha256, SLSA-провенанс
 написан для exe/окна/установщика.
 
