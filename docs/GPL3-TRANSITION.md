@@ -1,11 +1,13 @@
 # Переход Omnistash на GPL-3.0: анализ совместимости и план
 
-> **Статус 11.12.2026:** решение принято человеком, базовая часть перехода
+> **Статус 12.12.2026:** решение принято человеком, базовая часть перехода
 > выполнена: `LICENSE` = точный текст GPL-3.0, `NOTICE`, `SOURCE-OFFER.md`,
-> `docs/GPL-3.0.txt`; юр-пак и тесты переведены на GPL-3.0-or-later. Открытые
-> пункты (CLA/вклады, AUP §10, LGPL-окно, SBOM) остаются в разделах ниже.
+> `docs/GPL-3.0.txt`; юр-пак и тесты переведены на GPL-3.0-or-later. Source
+> offer для окна закрыт: `libmpv`, MSYS2-замыкание и Choreia названы в
+> `SOURCE-OFFER.md` с written offer для LGPL-части. Открытые пункты
+> (CLA/вклады, AUP §10, SBOM) остаются в разделах ниже.
 
-**Статус:** анализ; базовая часть перехода выполнена 11.12.2026 (коммит `3594617`, см. шапку). Остальные пункты разбора ниже остаются открытыми. Это инженерный и лицензионный разбор, **не юридическая консультация**; финальное решение и формулировки подписывает юрист.
+**Статус:** анализ; базовая часть перехода выполнена 11.12.2026 (коммит `3594617`, см. шапку). Остальные пункты разбора ниже остаются открытыми (кроме source offer окна - он закрыт 12.12, см. `SOURCE-OFFER.md`). Это инженерный и лицензионный разбор, **не юридическая консультация**; финальное решение и формулировки подписывает юрист.
 
 **Что прочитано для анализа:** `LICENSE`, `README.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, `licenses/manifest.json`, `licenses/**`, `docs/LEGAL-REVIEW.md`, `docs/LEGAL_FAQ.md`, `docs/ACCEPTABLE_USE.md`, `docs/SERVER-CLIENT.md`, `docs/FLUTTER-TRANSITION.md`, `tools/build_legal_pack.py`, `tools/build_installer.py`, `Omnistash.spec`, `installer/omnistash.iss`, `.github/workflows/release.yml`, `.github/workflows/beta.yml`, `tests/test_release_pack.py`, `ui_flutter/pubspec.yaml` и `ui_flutter/pubspec.lock`; история git и лицензия Choreia (MIT) проверены отдельно.
 
@@ -93,7 +95,7 @@
 | Flutter engine (`flutter_windows.dll`) | `BSD-3-Clause` | да | BSD-текст и NOTICE; исходник Flutter engine — upstream, версия закреплена `tools/flutter_pin.json`. |
 | Dart SDK/runtime | `BSD-3-Clause` | да | BSD-текст; исходник upstream. |
 | Flutter framework / Material | `BSD-3-Clause` | да | BSD-текст; NOTICES Flutter. |
-| Choreia (path-зависимость `../../Choreia`) | `MIT` | да | MIT-текст; версия/коммит закреплены `ui_flutter/choreia_pin.json`. Если Choreia скомпилирована в окно статически, её исходник входит в Corresponding Source. |
+| Choreia (path-зависимость `../vendor/choreia` от `ui_flutter`) | `MIT` | да | MIT-текст; версия/коммит закреплены `ui_flutter/choreia_pin.json`, происхождение и патчи - `vendor/choreia/VENDOR.md`. Choreia скомпилирована в окно, поэтому её исходник входит в Corresponding Source и лежит в репозитории. |
 | crypto (Dart) | `BSD-3-Clause` | да | BSD-текст. |
 | cupertino_icons | `MIT` | да | MIT-текст. |
 | intl | `BSD-3-Clause` | да | BSD-текст. |
@@ -248,7 +250,7 @@ SPDX-заголовки **не требуются GPL**, но полезны и 
   - `STATEMENTS["README.md"]` → `GPL-3.0-or-later` вместо `PolyForm Noncommercial`.
   - `manifest()` → поле `requiredNotice` заменить на `copyright`/`notice`.
 - `tests/test_release_pack.py`: обновить assertions `spdx` и `requiredNotice`; добавить проверку, что `LICENSE` = GPL и что PolyForm не упоминается как текущая лицензия в пакете.
-- `ui_flutter/README.md` и `docs/LEGAL-REVIEW.md` содержат старые цифры «35 файлов, 28 текстов, 22 компонента» — обновить или пометить историческими.
+- `ui_flutter/README.md` содержит старые цифры юр-пака в записях прогонов («35 файлов, 28 текстов, 22 компонента»); текущая сводка - вывод `python tools/build_legal_pack.py --check` (на 12.12: 76 файлов, 67 текстов, 33 компонента), старые записи помечены как мерки своего времени.
 
 ### 5.7. Упаковка exe, окна и установщика
 
@@ -309,7 +311,7 @@ GPLv3 §6 требует передавать Corresponding Source вместе 
 ### 6.2. Что будет с уже полученными вкладами
 
 - Контрибьютор сохраняет copyright на свой вклад; проект получает лицензию, а не собственность.
-- Текущий `CONTRIBUTING.md` даёт автору «бессрочную, всемирную, безвозмездную лицензию на ваш вклад: использовать, изменять, включать в проект и распространять его — на условиях PolyForm Noncommercial 1.0.0 и на любых других условиях, включая коммерческие». Если этот грант покрывает GPL, проект может распространять комбинированную работу под GPL. Это **нужно подтвердить юристу**: «любые другие условия» и «включая коммерческие» не обязательно означают «GPL».
+- На момент анализа `CONTRIBUTING.md` давал автору «бессрочную, всемирную, безвозмездную лицензию на ваш вклад: использовать, изменять, включать в проект и распространять его — на условиях PolyForm Noncommercial 1.0.0 и на любых других условиях, включая коммерческие». Сейчас он переписан: вклад входит в проект под GPL-3.0-or-later, а автор получает CLA-подобный грант (включая коммерческие условия) и DCO/`Signed-off-by`. Если прежний грант покрывает GPL, проект может распространять комбинированную работу под GPL - это **нужно подтвердить юристу**.
 - Если грант не покрывает GPL, нужны письменные разрешения всех контрибьюторов (или удаление их кода, что в истории git невозможно без переписывания).
 - В этом checkout `git shortlog -sne --all` показывает только `vilminessa`; внешних коммитов нет. Это снимает вопрос **для этого клона**, но не доказывает отсутствие PR/форков на GitHub.
 - GPLv3 §5 требует сохранять notices и даты изменений; имена контрибьюторов в copyright-строках остаются.
@@ -430,7 +432,7 @@ GPLv3 §6 требует передавать Corresponding Source вместе 
 2. **Частично:** в этом клоне чужих вкладов нет (один автор); GitHub PR/форки вне клона не проверены - открыто.
 3. **Открыто:** сохраняется ли коммерческая лицензия; для неё нужен CLA.
 4. **Открыто:** кто подписывает CLA и где хранятся подписи.
-5. **Решено для поставки:** `libmpv-2.dll` поставляется; тексты LGPL/FFmpeg/mpv и copyright - в `licenses/libmpv/`, source offer - в `SOURCE-OFFER.md`, замена DLL описана.
+5. **Решено для поставки:** `libmpv-2.dll` поставляется; тексты LGPL/FFmpeg/mpv и copyright - в `licenses/libmpv/`, source offer для него и MSYS2-замыкания - в `SOURCE-OFFER.md` (written offer), замена DLL описана. Закрыто 12.12.
 6. **Частично:** `NOTICES` Flutter плюс собственные ассеты окна (`licenses.dart`) и юр-пак; отдельный legal pack окна не нужен.
 7. **Решено:** §6(d) - исходник по тегу релиза, `SOURCE-OFFER.md`.
 8. **Частично:** `SOURCE-MANIFEST.json` собирается `tools/build_source_manifest.py`; полный SPDX/CycloneDX не делался.

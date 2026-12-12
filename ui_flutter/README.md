@@ -1,19 +1,22 @@
-# ui_flutter - Flutter-оболочка Omnistash (W0: измерительный стенд)
+# ui_flutter - Flutter-окно Omnistash
 
 Здесь живёт Flutter-оболочка поверх того же Python-бэкенда. План волн и
 решения человека - `docs/FLUTTER-TRANSITION.md`; система иконок и палитра
 бренда - `docs/ICONS.md`.
 
-**Что сейчас в этом каталоге (W0, spike):**
+**Состояние на 12.12.2026 (`500f559`):** окно собрано целиком - волны W0-W5
+закрыты, W6 продолжается. Разделы ниже - летопись по волнам: числа
+`flutter test`/`run_tests` относятся к своему прогону, а не к HEAD.
 
-- `lib/main.dart` - окно с виртуализированным списком (2000 строк),
-  автопрокруткой и замером: время до первого кадра, частота кадров, латентность
-  каждой цели фасада, отказ называется текстом сервера; статистика печатается
-  одной строкой `SPIKE_STATS` в stdout; на W0-W2 её собирали стенды из
-  scratch-каталога (`build/scratch/spike/measure.py` и `live_serve.py` -
-  не коммичены, `build/` в репозиторий не входит).
-  Это измерительный стенд, не экран программы; производственные экраны
-  пишутся на волне W2.
+**Измерительный стенд (W0) остаётся:**
+
+- `lib/main.dart` - точка входа: `OMNISTASH_SPIKE=1` запускает измерительный
+  стенд (виртуализованный список 2000 строк, автопрокрутка и замер: время до
+  первого кадра, частота кадров, латентность каждой цели фасада; статистика
+  печатается одной строкой `SPIKE_STATS` в stdout), без флага - производственный
+  экран `OmnistashApp` (табы и библиотека). Стенды из scratch-каталога
+  (`build/scratch/spike/measure.py` и `live_serve.py`) не коммичены: `build/` в
+  репозиторий не входит.
 - `lib/api_client.dart` - транспорт к `--serve`: `POST /api/<имя>`, тело `{}`
   когда аргумента нет и `[аргумент]` когда есть (как `ui_src/app.js:547`),
   заголовок `Bearer`, доверие TLS по сверке отпечатка DER-сертификата с
@@ -1230,12 +1233,12 @@ tests.test_flutter_mirror` под потолком - Ran 215 OK (peak 43 MB);
 
 **Choreia - встроенный плеер (W6-параллель, этапы 0-3 без нативной DLL, прогон 10.12.2026):**
 
-- `pubspec.yaml` - path-зависимость `choreia: path: ../../Choreia` (соседний
-  репозиторий в `B:\projs`; в README самой Choreia путь записан от её корня,
-  поэтому там `../Choreia`). `pubspec.lock` и `windows/flutter/generated_*`
+- `pubspec.yaml` - path-зависимость `choreia: path: ../vendor/choreia`
+  (на момент записи она была `../../Choreia`; позже Choreia вендорена -
+  см. W4 ниже). `pubspec.lock` и `windows/flutter/generated_*`
   (регистрант и cmake-список плагинов) пересобраны `flutter pub get` - они
-  трекаются и готовы к коммиту. Пин версии и пути - `choreia_pin.json`
-  (`0.1.0-dev`, `../../Choreia`); `flutter build windows` после этой
+  трекаются. Пин версии и пути - `choreia_pin.json` (`0.1.0-dev`,
+  `vendor/choreia`); `flutter build windows` после этой
   зависимости требует `MPV_ROOT`/`libmpv-2.dll` и в этом шаге не запускался.
 - `lib/media_access.dart` - узкий `MediaAccess`: адреса байтовых маршрутов
   сервера (`/media/<file_id>`, `/hls/<video_id>/index.m3u8`,
@@ -1333,12 +1336,14 @@ Setup; в git их нет.
 пункты debug.bat G/H/I и mirror-страж.
 
 **Юр-часть:** Flutter engine и framework (BSD-3-Clause), Dart SDK
-(BSD-3-Clause) и пакет `crypto` (BSD-3-Clause) используются при сборке. Их
-тексты лицензий кладутся в `licenses/manifest.json` и `THIRD_PARTY_NOTICES.md`
-на волне W5 - вместе с артефактами Flutter: текущая карта описывает бандл exe,
-а Flutter в него ещё не входит. Рантайм по-прежнему не скачивает ничего:
-SDK и pub-пакеты нужны только при сборке и закреплены версией, sha256 архива
-SDK и `pubspec.lock`.
+(BSD-3-Clause) и пакеты Dart (BSD-3-Clause, Apache-2.0, MIT) используются при
+сборке; их тексты и `NOTICES` Flutter учитываются юр-паком, а собственные
+ассеты окна (`LICENSE`, `NOTICE`, `SOURCE-OFFER.md`, Choreia, libmpv) лежат в
+`ui_flutter/assets/licenses/` и сверяются `tests/test_flutter_licenses.py`.
+Текущий юр-пак - 76 файлов, 67 текстов, 33 компонента
+(`python tools/build_legal_pack.py --check`). Рантайм по-прежнему не скачивает
+ничего: SDK и pub-пакеты нужны только при сборке и закреплены версией, sha256
+архива SDK и `pubspec.lock`.
 
 **Размер артефакта (измерено на машине человека, прогон 05.11.2026):**
 release-бандл 25.5 МБ, сам exe 0.1 МБ, рабочий набор окна с 2000 строк
@@ -2244,6 +2249,8 @@ tests.test_flutter_mirror tests.test_i18n` - Ran 325, OK.
   `python tools/run_tests.py --jobs 6` - Ran 2052, OK (skipped=17);
   `python tools/build_legal_pack.py --check` - exit 0.
 - Названо: для CI (beta/release) сборка окна требует `MPV_ROOT` с mpv -
-  открытый вопрос, откуда его брать на раннере (артетфакт Choreia не
-  опубликован). Правка `_dispose` в контроллере Choreia (broadcast-cancel
-  парковался в fake async) внесена в origin и в вендор.
+  артефакт Choreia не опубликован. Проверка пина добавлена 12.12
+  (`provision_window_deps.py --check` из `vars.MPV_ROOT`, коммит `7c18617`),
+  но без опубликованного артефакта сборка окна в CI остаётся открытой.
+  Правка `_dispose` в контроллере Choreia (broadcast-cancel парковался в fake
+  async) внесена в origin и в вендор.

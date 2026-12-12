@@ -11,6 +11,13 @@
 PolyForm Noncommercial 1.0.0 (позже проект перешёл на GPL-3.0-or-later).
 Состав юр-пака сверяется командой `python tools/build_legal_pack.py --check`.
 
+> **Обновление 12.12.2026:** таблицы ниже - снимок 11.12. С тех пор Choreia
+> вендорена в `vendor/choreia` (пин - `ui_flutter/choreia_pin.json`), тексты
+> libmpv/MSYS2-замыкания и source offer закрыты (`SOURCE-OFFER.md`,
+> `licenses/libmpv/`, written offer), а текущий юр-пак - 76 файлов, 67 текстов
+> лицензий (33 компонента) по выводу `--check`. Открытые вопросы №1-2 ниже
+> закрыты по поставке; вопросы состава exe (№3-6) остаются.
+
 ## 0. Как проверялось и что не проверено
 
 Источники истины:
@@ -115,7 +122,7 @@ PolyForm Noncommercial 1.0.0 (позже проект перешёл на GPL-3.
 |---|---|---|---|---|---|---|
 | Flutter SDK (framework, engine, Dart) | 3.47.9 (`tools/flutter_pin.json`) | не проверено (SDK не установлен) | в окне | собирается Flutter в `NOTICES` (не проверено) | notice | НЕ ПРОВЕРЕНО |
 | Пакеты Dart из `pubspec.lock` | см. список ниже | BSD-3-Clause, Apache-2.0, MIT | в окне | собираются Flutter в `NOTICES` (не проверено) | notice | НЕ ПРОВЕРЕНО (тексты есть в pub cache) |
-| Choreia | 0.1.0-dev (`ui_flutter/choreia_pin.json`) | MIT | в окне | `LICENSE` Choreia; в `licenses/` Omnistash нет | notice | ПРОБЕЛ |
+| Choreia | 0.1.0-dev (`ui_flutter/choreia_pin.json`) | MIT | в окне | `LICENSE` Choreia; в `licenses/` Omnistash нет | notice | ПРОБЕЛ (на момент аудита; теперь - `vendor/choreia`, в `ui_flutter/assets/licenses/choreia/`) |
 | libmpv (`libmpv-2.dll`) | зависит от сборки | LGPL-2.1-or-later | в окне, если Choreia собрана с нативным плеером | `THIRD_PARTY_NOTICES.md` и `LICENSES/` Choreia; в Omnistash нет | текст + возможность замены | ПРОБЕЛ (высокий риск) |
 | MSYS2 runtime DLL (зависимости libmpv) | зависит от сборки | по пакетам MSYS2 | если есть libmpv | нет | notice | ПРОБЕЛ |
 
@@ -237,7 +244,7 @@ UPnP-роутер и YouTube/Google API не поставляются и лиц�
 
 ## 5. Открытые вопросы
 
-1. **libmpv (LGPL-2.1+) в окне.** Choreia (`windows/CMakeLists.txt`) бандлит
+1. **libmpv (LGPL-2.1+) в окне.** **Закрыто 12.12 по поставке:** DLL поставляется, текст LGPL и copyright лежат в `licenses/libmpv/`, источник назван в `SOURCE-OFFER.md`, там же written offer и описание замены DLL. Исторический разбор: Choreia (`windows/CMakeLists.txt`) бандлит
    `libmpv-2.dll`, если он есть в `.deps/libmpv-native` или `MPV_ROOT`; на
    этой машине DLL есть. Если релизное окно собирается с ним, Omnistash
    обязан передать текст LGPL-2.1, уведомление и возможность заменить DLL

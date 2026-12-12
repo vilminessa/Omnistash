@@ -1,7 +1,10 @@
 # DESIGN-NEOMORPHISM - неоморфизм в Omnistash
 
-Basis: `ab5e319`. Статус: концепция, в коде не внедрена; документ не меняет
-`docs/DESIGN-UI.md`, а дополняет его.
+Basis проектирования: `ab5e319`. Статус на 12.12.2026: **внедрено** -
+роли `--nm-*` и `soft_mix` живут в `app/themes.py`/`ui_src/app.css`, Flutter-кит -
+`ui_flutter/lib/neumorphism.dart` (им пользуются библиотека, очередь, настройки,
+участники и диалоги). Документ по-прежнему дополняет `docs/DESIGN-UI.md`, а не
+заменяет его.
 
 Спутник: `docs/neumorphism-preview.html` - самодостаточный макет (одна HTML-страница,
 CSS внутри, без внешних запросов). Это макет, а не прод.
@@ -547,6 +550,12 @@ Omnistash делает то же самое явно.
 
 ## 7. Как это ложится на существующие токены Flutter/JS
 
+> **Обновление 12.12.2026:** большая часть этого раздела уже сделана: роли
+> `--nm-plane/hi/lo` и `soft_mix` есть в `app/themes.py`, шкала и композитные
+> строки - в `ui_src/app.css`, метрики - в `theme_tokens.dart`, а Flutter-кит -
+> `ui_flutter/lib/neumorphism.dart`. Раздел ниже сохранён как проектное
+> обоснование; что именно сделано, говорят код и тесты.
+
 ### 7.1 Что уже есть и что играет какую роль
 
 | Существующий токен | Роль в неоморфизме |
@@ -663,7 +672,9 @@ class NeumorphismTheme extends ThemeExtension<NeumorphismTheme> {
 
 ### 7.8 Тесты, которые придётся добавить
 
-Новый `tests/test_neumorphism.py` (stdlib, без Flutter):
+Проверки (реализованы в `tests/test_themes.py`, `tests/test_brand_theme.py`,
+`tests/test_flutter_mirror.py` и `ui_flutter/test/neumorphism_test.dart`;
+отдельного `tests/test_neumorphism.py` нет):
 
 1. Все 5 тем объявляют `--nm-plane/hi/lo`; `vars_problems` пуст.
 2. `contrast` в `NEUMORPHIC_DISABLED`; `dark`, `light`, `custom` включены,

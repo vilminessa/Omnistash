@@ -6,24 +6,25 @@
 `LICENSE-AUDIT.md`, `DESIGN-NEOMORPHISM.md`, `DESIGN-MOTION.md`,
 `mesh-platform.md`, `adapters/*.md`.
 
-**Вердикт по готовности к релизу: сейчас выпускать нельзя** - четыре
-независимых P0 ниже.
+**Вердикт по готовности к релизу: сейчас выпускать нельзя** - P0-1 (запуск
+установленной копии) не реализован, P0-2 (окно в CI) закрыт частично; P0-3 и
+P0-4 сделаны.
 
 ## P0 - без этого релиз не работает или не собирается
 
 | # | Пункт | Где | Что нужно |
 |---|---|---|---|
-| 1 | Установленное окно не подключается к серверу: ярлык запускает `omnistash_ui.exe` без адреса, ключа и пина | `installer/omnistash.iss:46-52`, `ui_flutter/lib/main.dart:53-62`, `app/gui.py:1916,1961-2021` | продуктовый путь «сервер + окно» или экран привязки в окне; `[Run]` с `runasoriginaluser`. Схема готова ([LAUNCH-PATH.md](LAUNCH-PATH.md)), реализация не начата |
-| 2 | CI не собирает окно: нет `MPV_ROOT`/libmpv | `beta.yml`, `release.yml`, `vendor/choreia/windows/CMakeLists.txt:98-110` | пины и проверка готовы (`tools/window_deps.json`, `provision_window_deps.py --check` до сборки окна); открыто: закреплённый libmpv-бандл (версия, sha256) и `MPV_ROOT` в CI |
+| 1 | **Не реализовано (только схема):** установленное окно не подключается к серверу - ярлык запускает `omnistash_ui.exe` без адреса, ключа и пина | `installer/omnistash.iss:46-52`, `ui_flutter/lib/main.dart:53-62`, `app/gui.py:1971-2100`; схема - `docs/LAUNCH-PATH.md` | продуктовый путь «сервер + окно» или экран привязки в окне; `[Run]` с `runasoriginaluser`; флага `--open-window` в `omnistash.py` ещё нет |
+| 2 | **Частично:** CI не собирает окно: нет опубликованного libmpv-артефакта | `beta.yml`, `release.yml`, `vendor/choreia/windows/CMakeLists.txt` | пины и проверка готовы (`tools/window_deps.json`, `provision_window_deps.py --check` до сборки окна, `MPV_ROOT` из `vars.MPV_ROOT`); открыто: закреплённый libmpv-бандл (версия, sha256) и публикация артефакта - без него `MPV_ROOT` пуст и сборка окна честно отказывает |
 | 3 | **Сделано:** runtime-замыкание `libmpv` не уезжало в окно из CI | `beta.yml`, `release.yml` | `bundle_window_runtime.py` и `--check` после сборки окна; sha256 каждого DLL - в `tools/window_deps.json` |
-| 4 | **Сделано:** source offer для `libmpv`/MSYS2 | `SOURCE-OFFER.md`, `THIRD_PARTY_NOTICES.md` | раздел «Window native runtime»: mpv/FFmpeg и 26 DLL с upstream-адресами и written offer; страж `tests/test_source_offer.py` |
+| 4 | **Сделано 12.12:** source offer для `libmpv`/MSYS2 | `SOURCE-OFFER.md`, `THIRD_PARTY_NOTICES.md`, `licenses/libmpv/`, `tests/test_source_offer.py` | источник каждой поставляемой DLL назван (upstream + версия), для LGPL-части - written offer по LGPL-2.1 §6/GPLv3 §6(b) |
 
 ## P1 - релизные гейты и риски
 
 - Smoke-тест окна в CI: «собралось» ≠ «запустилось».
 - Воспроизводимость: Python-lock, пин patch-версии Python, решение по UPX, пины `curl_cffi`/libcurl, sha256 libmpv/MSYS2.
 - VC++ Redistributable в установщике (иначе `0xC0000135`).
-- Публикация `main` до тега: сейчас 84+ коммитов локально, а `SOURCE-OFFER` ссылается на публичный тег.
+- Публикация `main` до тега: на `500f559` впереди `origin/main` 91 коммит, а `SOURCE-OFFER` ссылается на публичный тег.
 - Первый реальный прогон `check_exe_contents.py` на настоящем TOC.
 - Номер следующего релиза (существующий `b0.1.12` старше `v0.1.11`).
 - Подпись кода - либо сертификат, либо явно принятый риск SmartScreen.
@@ -32,7 +33,7 @@
 
 - **UI-волна 3:** очередь, каталог, участники, add-flow, первый запуск - на неоморфный материал и `motion.dart`.
 - **Лица в окне:** кропы `get_face_thumbs`, назначение/слияние, калибровка и упаковка весов.
-- **Mesh-приватность:** политика `/file` (открыт по id или подпись), `mesh_upnp` по умолчанию, в DHT только внешний адрес.
+- **Mesh-приватность:** политика `/file` решена 11.12 (обмен по id без подписи запросчика); осталось: `mesh_upnp` по умолчанию и в DHT только внешний адрес.
 - **Судьба `ui_src`:** удалить после golden-тестов или оставить браузерный клиент.
 - Медленные хвосты инициализации: `start_sync` 15 с, `PeerServer.stop`, health-поток, очередь `thread.start`.
 
@@ -54,10 +55,16 @@
 
 ## Что уже зелёное
 
-Python-набор зелёный на последнем прогоне (2792 OK, 12 skip), Flutter-набор
-зелёный (500 OK), mirror-страж exit 0, юр-пак `--check` проходит, `.iss`
-соответствует манифесту, Flutter SDK и Inno Setup закреплены по sha256, SLSA-провенанс
-написан для exe/окна/установщика.
+Python-набор: последний полный прогон - 2792 OK (12 skip). Отказы, названные
+предыдущим прогоном, исправлены и проверены точечно: `test_flutter_licenses`
++ `test_flutter_mirror` - 342 OK (копия `SOURCE-OFFER.md` синхронизирована,
+якоря карточки участников обновлены), `peers_card_test` - 35 OK.
+`test_mesh_net.test_slow_reader_is_not_cut` и teardown `test_bulk_ops` -
+известные флейки окружения, изолированно проходят. Полный повторный прогон
+после последних правок - открыт. Flutter-набор: 500 OK.
+Mirror-страж и юр-пак `--check` проходят, `.iss` соответствует манифесту,
+Flutter SDK и Inno Setup закреплены по sha256, SLSA-провенанс написан для
+exe/окна/установщика.
 
 Flutter-гейты в CI: `flutter analyze` и `flutter test` под потолком 4096 МБ во всех
 трёх workflow; зависимости окна сверяются с пином sha256 до сборки, runtime-замыкание

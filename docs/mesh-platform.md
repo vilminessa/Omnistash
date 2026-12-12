@@ -1,6 +1,6 @@
 # Omnistash Mesh: как устроен обмен между участниками
 
-**Сверено с кодом:** 2026-12-11, HEAD `ab5e319` (main). Ниже описано
+**Сверено с кодом:** 2026-12-12, HEAD `500f559` (main). Ниже описано
 ТЕКУЩЕЕ поведение; намерения и отложенные вещи помечены отдельно.
 Расхождения с прежней редакцией этого документа собраны в §11.
 
@@ -83,12 +83,15 @@ Ed25519-идентичности, подписанные манифесты, н�
 | v6 | `truststore` | устройства: `pubkey`, `label`, `verified_at`, `verified_via`, `revoked_at`, `created_at`, `last_addr` |
 | v7 | `mesh_catalog` | зеркало каталогов: `origin, remote_id, title, duration_s, sha256, synced_at, updated_at, addr, fetched_at`; PK `(origin, remote_id)` |
 | v8 | `peer_addrs`, `peer_health` | история адресов устройства с источником и временем; последний статус TLS-пробы |
-| v14 | `relay_journal` | решения relay: `ts, requester, remote_id, size, decision (accepted/declined/quota), reason` |
+| v14 | `relay_journal` | решения relay: `ts, requester, remote_id, size, decision (accepted/declined/quota), reason`; v21 добавляет `source` |
 | v18 | `relay_nonces` | одноразовые nonce для `/catalog` и `/request` |
 | v19 | `mesh_catalog_snapshots` | водяной знак `generated_at` последнего применённого снимка каталога |
 | v20 | `avatar_history` | **не mesh**: история обложек видео и аватаров каналов; упомянута для полноты |
+| v21 | `relay_journal.source` | адрес источника запроса: квоты считаются и по ключу, и по адресу (`relay.usage`) - новый ключ не обходит лимит |
+| v22 | `videos_remote_idx`, узкий FTS-триггер | **не mesh**: оптимизации библиотеки; упомянуты для полноты |
 
-Код: `app/db.py: _migrate_v5..v20`.
+Код: `app/db.py: _migrate_v5..v22` (v20 и v22 - не mesh). `relay_journal`
+по HTTP входит в скоуп `mesh` (`app/http/scopes.py`).
 
 ### 1.5 Файлы на диске
 
@@ -511,7 +514,7 @@ remote_id), и отдаётся он устройству, подписавше�
 - `relay_enabled` и принятый AUP (`legal.aup_accepted_at`);
 - файл есть в СВОЕЙ библиотеке с известным хешем (`_own_file`) — чужие
   архивы по чужой просьбе не качаются;
-- суточная квота файлов и объёма на запросчика, месячный потолок;
+- суточная квота файлов и объёма на запросчика, месячный потолок; счётчики берутся по журналу и по ключу, и по адресу источника (`relay.usage`) - смена ключа не обнуляет израсходованное (v21);
 - всё решённое пишется в `relay_journal`; счётчики считаются по журналу,
   поэтому перезапуск их не обнуляет; ретеншн 90 дней;
 - 0 у суточной квоты = сознательно закрыто.
