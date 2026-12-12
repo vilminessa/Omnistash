@@ -1240,5 +1240,19 @@ class TestThumbCache(GuiCase):
         self.assertIsNone(cache.get(("b",)))
 
 
+class TestSecretLog(GuiCase):
+    """Значение секрета не уходит в журнал: poll отдаёт его любому read."""
+
+    def test_secret_value_is_not_logged(self):
+        api = self.make_api()
+        result = api.save_setting({"key": "bot_token",
+                                   "value": "PROBE_SECRET_42"})
+        self.assertNotIn("error", result, result)
+        joined = "\n".join(api._logs)
+        self.assertNotIn("PROBE_SECRET_42", joined,
+                         "значение секрета ушло в журнал")
+        self.assertIn("bot_token", joined)
+
+
 if __name__ == "__main__":
     unittest.main()

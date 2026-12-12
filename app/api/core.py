@@ -203,6 +203,12 @@ class CoreMixin:
         settings.reload_if_changed(self._settings_cache)
         if key == "library_roots":
             self._log("Корни библиотеки обновлены")
+        elif settings.is_secret(key):
+            # Значение секрета не пишем даже в журнал: poll отдаёт журнал
+            # любому read-клиенту, а as_public скрывает секрет в настройках.
+            self._log(f"Настройка {key}: "
+                      + ("значение установлено" if pair.get("value")
+                         else "значение снято"))
         else:
             self._log(f"Настройка {key} = {pair.get('value')!r}")
         self._heavy_at = 0.0  # дерево/счётчики могли измениться
