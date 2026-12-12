@@ -2809,9 +2809,8 @@ class PeersMirrorTest(unittest.TestCase):
         broken = _patch(self.card,
                         "      parts.add(_found > 0\n"
                         "          ? Text('$kPeerFoundNoChannelPrefix$_found$kPeerFoundNoChannelSuffix',\n"
-                        "              style: Theme.of(context).textTheme.bodySmall)\n"
-                        "          : Text(kPeerNoAddresses,\n"
-                        "              style: Theme.of(context).textTheme.bodySmall));",
+                        "              style: theme.textTheme.bodySmall)\n"
+                        "          : Text(kPeerNoAddresses, style: theme.textTheme.bodySmall));",
                         "      parts.add(Text(kPeerNoAddresses,\n"
                         "          style: Theme.of(context).textTheme.bodySmall));")
         problems = mirror.peers_problems(broken)
@@ -2820,7 +2819,8 @@ class PeersMirrorTest(unittest.TestCase):
 
     def test_search_busy_button_not_gated_is_named(self):
         broken = _patch(self.card,
-                        "                  onPressed: _busy ? null : () => _search(_queryField?.text ?? ''),",
+                        "                onPressed:\n"
+                        "                    _busy ? null : () => _search(_queryField?.text ?? ''),",
                         "                  onPressed: () => _search(_queryField?.text ?? ''),")
         problems = mirror.peers_problems(broken)
         self.assertTrue(any("не гасит кнопку поиска" in line
