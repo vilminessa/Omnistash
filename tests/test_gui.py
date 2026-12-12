@@ -8,11 +8,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from app import gui as gui_mod
 from app import repo
 from app import settings as settings_mod
 from app import ui
 from app.db import Database
-from app.gui import MAX_LOG_BYTES, Api, _wait_for_listener
+from app.gui import MAX_LOG_BYTES, Api, _ThumbCache, _thumb_key, _wait_for_listener
 from app.http import scopes
 from app.mesh import channel as mesh_channel
 from app.mesh import dht as mesh_dht
@@ -1181,6 +1182,62 @@ class TestDhtApply(GuiCase):
         set_current.assert_not_called()
         self.assertTrue(any("DHT-узел не поднялся" in line
                             for line in api._logs))
+
+
+class TestThumbCache(GuiCase):
+    """Кэш data-URI обложек: тот же ответ без повторного чтения, LRU по пределу."""
+
+    def setUp(self):
+        super().setUp()
+        self.api = self.make_api()
+        self.conn = self.api.db.conn
+
+    def add_cover(self, name: str, payload: bytes) -> int:
+        path = self.dir / name
+        path.write_bytes(payload)
+        video_id, _created = repo.upsert_video(
+            self.conn, {"remote_id": name.split(".")[0], "title": name})
+        repo.record_file(self.conn, video_id, str(path), "thumbnail",
+                         size=len(payload), mtime=path.stat().st_mtime)
+        return video_id
+
+    def test_get_thumb_returns_the_same_data_uri_without_rereading(self):
+        video_id = self.add_cover("cover.png", b"cover-bytes")
+        reads: list[str] = []
+        real = gui_mod._thumb_data_uri
+
+        def probe(path):
+            reads.append(path)
+            return real(path)
+
+        with mock.patch("app.gui._thumb_data_uri", side_effect=probe):
+            first = self.api.get_thumb({"id": video_id})
+            second = self.api.get_thumb({"id": video_id})
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(first["data"], second["data"])
+        self.assertEqual(len(reads), 1, "обложка прочитана повторно мимо кэша")
+
+    def test_get_thumbs_uses_the_cache_and_evicts_at_the_limit(self):
+        first_id = self.add_cover("first.png", b"first-cover")
+        second_id = self.add_cover("second.png", b"second-cover")
+        first = self.api.get_thumbs({"ids": [first_id]})["thumbs"][str(first_id)]
+        # Предел ровно под одну запись: вторая обязана вытеснить первую.
+        self.api._thumb_cache.limit_bytes = len(first)
+        second = self.api.get_thumbs({"ids": [second_id]})["thumbs"][str(second_id)]
+        self.assertTrue(second)
+        self.assertEqual(len(self.api._thumb_cache), 1)
+        self.assertIsNone(
+            self.api._thumb_cache.get(_thumb_key(str(self.dir / "first.png"))),
+            "старая обложка не вытеснена по пределу")
+
+    def test_lru_keeps_the_recently_used_entry(self):
+        cache = _ThumbCache(limit_bytes=10)
+        cache.put(("a",), "12345")
+        cache.put(("b",), "12345")
+        cache.get(("a",))                       # a снова свежая
+        cache.put(("c",), "12345")              # 15 байт > 10: уходит b
+        self.assertIsNotNone(cache.get(("a",)))
+        self.assertIsNone(cache.get(("b",)))
 
 
 if __name__ == "__main__":

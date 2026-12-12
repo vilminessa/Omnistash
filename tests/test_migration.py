@@ -995,5 +995,98 @@ class TestAvatarHistoryV20(unittest.TestCase):
         self.assertIn("avatar_history_subject_idx", indexes)
 
 
+class TestMigrationV22(unittest.TestCase):
+    """Миграция v22: индекс videos(remote_id) и узкий FTS-триггер.
+
+    База строится до v21 и получает СТАРЫЙ триггер AFTER UPDATE (как у
+    пользователей до обновления): новый шаг обязан пересоздать его сам -
+    IF NOT EXISTS в _migrate_v1 уже существующий триггер не заменит.
+    """
+
+    OLD_TRIGGER = """
+        CREATE TRIGGER videos_fts_au AFTER UPDATE ON videos BEGIN
+            INSERT INTO videos_fts(videos_fts, rowid, title, description, user_tags)
+            VALUES ('delete', old.id, coalesce(old.title,''),
+                    coalesce(old.description,''), coalesce(old.user_tags,''));
+            INSERT INTO videos_fts(rowid, title, description, user_tags)
+            VALUES (new.id, coalesce(new.title,''),
+                    coalesce(new.description,''), coalesce(new.user_tags,''));
+        END
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "v21.db"
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        for step in db_mod.MIGRATIONS[:21]:          # база до шага v22
+            step(conn)
+        conn.execute("PRAGMA user_version = 21")
+        # 200 строк: планировщик видит реальный размер таблицы и выбирает
+        # индекс, а не скан.
+        for i in range(200):
+            conn.execute(
+                "INSERT INTO videos (key, platform, remote_id, title, "
+                "first_seen_at, updated_at) VALUES (?, 'youtube', ?, ?, 't','t')",
+                (f"youtube:x{i:011d}", f"x{i:011d}", f"Видео {i}"))
+        conn.execute("DROP TRIGGER videos_fts_au")
+        conn.execute(self.OLD_TRIGGER)
+        conn.commit()
+        conn.close()
+
+    def open_db(self):
+        database = db_mod.Database(self.path)
+        self.addCleanup(database.close)
+        return database
+
+    def test_index_created_and_used(self):
+        conn = self.open_db().conn
+        self.assertEqual(
+            int(conn.execute("PRAGMA user_version").fetchone()[0]),
+            len(db_mod.MIGRATIONS))
+        indexes = {row["name"] for row in conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='index' AND tbl_name='videos'")}
+        self.assertIn("videos_remote_idx", indexes)
+        plan = " ".join(row["detail"] for row in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM videos v "
+            "WHERE v.remote_id = ? AND v.platform <> 'local'",
+            ("x00000000001",)))
+        self.assertIn("videos_remote_idx", plan,
+                      "индекс есть, но подзапрос каталога идёт сканом")
+
+    def test_status_update_does_not_rewrite_fts(self):
+        conn = self.open_db().conn
+        seen: list[str] = []
+        conn.set_trace_callback(seen.append)
+        try:
+            conn.execute("UPDATE videos SET status='downloaded' WHERE id=1")
+        finally:
+            conn.set_trace_callback(None)
+        self.assertEqual([sql for sql in seen if "videos_fts" in sql], [],
+                         "смена статуса переписала строку FTS")
+
+    def test_title_update_still_reindexes(self):
+        conn = self.open_db().conn
+        conn.execute("UPDATE videos SET title='Новое имя' WHERE id=1")
+        hits = conn.execute(
+            "SELECT COUNT(*) n FROM videos_fts "
+            "WHERE videos_fts MATCH 'Новое'").fetchone()["n"]
+        self.assertEqual(hits, 1, "сужение триггера сломало поиск по названию")
+
+    def test_second_run_is_idempotent(self):
+        database = self.open_db()
+        conn = database.conn
+        db_mod._migrate_v22(conn)                  # обрыв + повтор
+        indexes = [row["name"] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' "
+            "AND name='videos_remote_idx'")]
+        self.assertEqual(indexes, ["videos_remote_idx"])
+        self.assertEqual(conn.execute(
+            "PRAGMA integrity_check").fetchone()[0], "ok")
+
+
 if __name__ == "__main__":
     unittest.main()

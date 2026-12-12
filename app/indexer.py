@@ -674,8 +674,10 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
         folder = str(media_path.parent)
         if folder not in lookups.aggregate_dirs:
             # Первое чтение агрегата папки - тоже файл; дальше он в кэше.
-            _flush(conn)
+            # Нет файла - и коммитить не перед чем (проверка - stat).
             lookups.aggregate_dirs.add(folder)
+            if (media_path.parent / aggregate.FILENAME).is_file():
+                _flush(conn)
         sidecar = _aggregate_sidecar(media_path.parent, stem, lookups)
         origin = "aggregate"
     if sidecar:
