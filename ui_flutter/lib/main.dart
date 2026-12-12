@@ -44,22 +44,94 @@ void main() {
     ));
     return;
   }
-  // Производственный экран (W2, шаг 2): табы и библиотека с сортировкой
+  // Продуктовый экран (W2, шаг 2): табы и библиотека с сортировкой
   // колонок; тема, размер текста и сохранённый порядок приходят из настройки
-  // бэкенда (app.dart: OmnistashApp).
-  runApp(OmnistashApp(facade: _apiFromEnv(env)));
+  // бэкенда (app.dart: OmnistashApp). Адрес, ключ и пин - из файла
+  // подключения профиля (ярлык Omnistash) или dev-окружения (debug.bat [1]).
+  final connection = connectWindow(env: env);
+  runApp(OmnistashApp(facade: connection.api,
+      startupProblem: connection.problem));
 }
 
+/// Файл подключения, который пишет `omnistash.py --window` в профиль.
+const String kWindowSessionFile = 'window_client.json';
+
+/// Что окно знает о подключении до первого вызова фасада.
+class WindowConnection {
+  const WindowConnection({this.api, this.problem = ''});
+
+  final ApiClient? api;
+
+  /// Почему подключения нет (пусто - подключение есть).
+  final String problem;
+}
+
+/// Подключение окна при старте: сначала dev-окружение (оно выставлено
+/// именно этим запуском), затем `window_client.json` из профиля
+/// пользователя. Ошибка называется текстом, а не молчанием.
+WindowConnection connectWindow({
+  Map<String, String>? env,
+  String? sessionPath,
+}) {
+  final environment = env ?? Platform.environment;
+  final fromEnv = _apiFromEnv(environment);
+  if (fromEnv != null) return WindowConnection(api: fromEnv);
+
+  final path = sessionPath ?? windowSessionPath(environment);
+  if (path == null) return const WindowConnection(problem: kNoServerMessage);
+  final file = File(path);
+  if (!file.existsSync()) {
+    return const WindowConnection(problem: kNoServerMessage);
+  }
+  try {
+    final api = _apiFromSession(jsonDecode(file.readAsStringSync()));
+    if (api != null) return WindowConnection(api: api);
+    return const WindowConnection(
+        problem: 'Файл подключения окна неполон (нет адреса, ключа или пина). '
+            'Перезапустите ярлык Omnistash.');
+  } on FileSystemException catch (error) {
+    return WindowConnection(
+        problem: 'Файл подключения окна не прочитан ($path): $error. '
+            'Перезапустите ярлык Omnistash.');
+  } on FormatException {
+    return const WindowConnection(
+        problem: 'Файл подключения окна повреждён. Перезапустите ярлык '
+            'Omnistash.');
+  }
+}
+
+/// Путь к файлу подключения: %LOCALAPPDATA%\Omnistash\window_client.json.
+String? windowSessionPath(Map<String, String> env) {
+  final root = env['LOCALAPPDATA'] ?? '';
+  if (root.isEmpty) return null;
+  return '$root${Platform.pathSeparator}Omnistash'
+      '${Platform.pathSeparator}$kWindowSessionFile';
+}
+
+ApiClient? _apiFromSession(Object? decoded) {
+  if (decoded is! Map) return null;
+  final url = decoded['url'];
+  final token = decoded['token'];
+  final pin = decoded['cert_sha256'];
+  if (url is! String || token is! String || pin is! String) return null;
+  return _apiFromParts(url, token, pin);
+}
+
+/// Dev-путь debug.bat [1] остаётся: те же три значения приходят
+/// переменными окружения.
 ApiClient? _apiFromEnv(Map<String, String> env) {
-  final url = env['OMNISTASH_API_URL'] ?? '';
-  final token = env['OMNISTASH_API_TOKEN'] ?? '';
-  final pin = env['OMNISTASH_API_CERT_SHA256'] ?? '';
+  return _apiFromParts(
+      env['OMNISTASH_API_URL'] ?? '',
+      env['OMNISTASH_API_TOKEN'] ?? '',
+      env['OMNISTASH_API_CERT_SHA256'] ?? '');
+}
+
+ApiClient? _apiFromParts(String url, String token, String pin) {
   if (url.isEmpty || token.isEmpty || pin.isEmpty) return null;
-  final hostPort = url.split('//').last.split(':');
-  if (hostPort.length < 2) return null;
-  final port = int.tryParse(hostPort[1].split('/').first);
-  if (port == null) return null;
-  return ApiClient(host: hostPort[0], port: port, token: token, certSha256: pin);
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host.isEmpty) return null;
+  final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+  return ApiClient(host: uri.host, port: port, token: token, certSha256: pin);
 }
 
 class SpikeApp extends StatelessWidget {

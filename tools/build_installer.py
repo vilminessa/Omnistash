@@ -71,8 +71,10 @@ INSTALL_DIR = r"{commonappdata}\Omnistash"
 # путь внутри каталога программы (он же путь внутри portable ZIP).
 # Каталог уезжает целиком: окно Flutter - это exe, flutter_windows.dll и data/,
 # и потеря любого файла ломает запуск молча.
+SERVER_EXE = "Omnistash.exe"
+WINDOW_EXE = "omnistash_ui.exe"
 PROGRAM_FILES = (
-    ("Omnistash.exe", "Omnistash.exe"),
+    (SERVER_EXE, SERVER_EXE),
 )
 PROGRAM_DIRS = (
     ("ui_flutter/build/windows/x64/runner/Release", ""),
@@ -90,12 +92,13 @@ DOC_FILES = (
 LEGAL_ZIP = "release_pack/omnistash-notices.zip"
 LEGAL_DEST = "omnistash-notices.zip"
 
-# Ярлыки: (имя, цель в каталоге программы). Окно - главный вход (точка
-# человека - интерфейс), сервер - отдельный пункт: окно без слушателя
-# называет это экраном, а не молчит.
+# Ярлыки: (имя, exe в каталоге программы, аргументы). Главный вход -
+# `Omnistash.exe --window`: сервер поднимает слушатель, выдаёт окну ключ и
+# ждёт его закрытия (app/http/window_session.py). Отдельный пункт без
+# аргументов - сервер без окна.
 SHORTCUTS = (
-    ("Omnistash", "omnistash_ui.exe"),
-    ("Omnistash: сервер", "Omnistash.exe"),
+    ("Omnistash", SERVER_EXE, "--window"),
+    ("Omnistash: сервер", SERVER_EXE, ""),
 )
 
 # Раздельные чекбоксы деинсталлятора: (переменная результата, переменная
@@ -209,14 +212,22 @@ def _files_block() -> list[str]:
     return lines
 
 
+def _shortcut_args(params: str) -> str:
+    """Параметры ярлыка в форме Inno (пусто - без строки Parameters)."""
+    return f'; Parameters: "{params}"' if params else ""
+
+
 def _icons_block() -> list[str]:
     lines = ["[Icons]"]
-    for name, target in SHORTCUTS:
-        lines.append(f'Name: "{GROUP}\\{name}"; Filename: "{APP}\\{target}"')
+    for name, target, params in SHORTCUTS:
+        lines.append(f'Name: "{GROUP}\\{name}"; Filename: "{APP}\\{target}"'
+                     + _shortcut_args(params))
     lines.append(f'Name: "{GROUP}\\Удалить {APP_NAME}"; '
                  'Filename: "{uninstallexe}"')
+    name, target, params = SHORTCUTS[0]
     lines.append(f'Name: "{{autodesktop}}\\{APP_NAME}"; '
-                 f'Filename: "{APP}\\{SHORTCUTS[0][1]}"; Tasks: desktopicon')
+                 f'Filename: "{APP}\\{target}"'
+                 + _shortcut_args(params) + '; Tasks: desktopicon')
     return lines
 
 
@@ -377,7 +388,7 @@ def iss_text(version: str = __version__) -> str:
         "SolidCompression=yes",
         "WizardStyle=modern",
         f"UninstallDisplayName={APP_NAME}",
-        f"UninstallDisplayIcon={APP}\\{SHORTCUTS[0][1]}",
+        f"UninstallDisplayIcon={APP}\\{WINDOW_EXE}",
         "",
         "[Languages]",
         'Name: "russian"; MessagesFile: "compiler:Languages\\Russian.isl"',
@@ -391,10 +402,15 @@ def iss_text(version: str = __version__) -> str:
     lines += _files_block()
     lines += [""]
     lines += _icons_block()
+    _name, target, params = SHORTCUTS[0]
     lines += ["", "[Run]",
-              f'Filename: "{APP}\\{SHORTCUTS[0][1]}"; '
-              'Description: "{cm:LaunchProgram,Omnistash}"; '
-              "Flags: nowait postinstall skipifsilent",
+              f'Filename: "{APP}\\{target}"'
+              + _shortcut_args(params) +
+              '; Description: "{cm:LaunchProgram,Omnistash}"; '
+              # runasoriginaluser: окно и профиль - вошедшего человека, а не
+              # администратора, которым ставили программу (ProgramData -
+              # только каталог программы).
+              "Flags: nowait postinstall skipifsilent runasoriginaluser",
               ""]
     lines += _code_block()
     return "\n".join(lines) + "\n"
@@ -464,7 +480,7 @@ def digests(root: Path = ROOT) -> tuple[int, list[str]]:
     в base64-subjects.
     """
     server = root / PROGRAM_FILES[0][0]
-    window = root / PROGRAM_DIRS[0][0] / SHORTCUTS[0][1]
+    window = root / PROGRAM_DIRS[0][0] / WINDOW_EXE
     setup = root / PACKAGE_DIR_REL / (SETUP_NAME + ".exe")
     lines = []
     for path in (server, window, setup):

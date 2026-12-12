@@ -1,10 +1,13 @@
 """Дымовой тест фасада: Api без окна + сборка страницы."""
 
+import io
 import json
+import sys
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -14,7 +17,10 @@ from app import settings as settings_mod
 from app import ui
 from app.db import Database
 from app.gui import MAX_LOG_BYTES, Api, _ThumbCache, _thumb_key, _wait_for_listener
+from app.http import pair as serve_pair
 from app.http import scopes
+from app.http import tokens as serve_tokens
+from app.http import window_session
 from app.mesh import channel as mesh_channel
 from app.mesh import dht as mesh_dht
 from app.mesh import identity as mesh_identity
@@ -1105,6 +1111,177 @@ class TestListenerWait(unittest.TestCase):
     def test_running_listener_returns_immediately(self):
         self.assertTrue(_wait_for_listener(self.Fake(running=True),
                                            timeout=5.0))
+
+
+class TestWindowSession(unittest.TestCase):
+    """Продуктовый запуск окна: файл подключения, сессионный ключ, отказ порта."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name)
+        self.path = self.dir / window_session.SESSION_FILE
+
+    def store(self) -> serve_tokens.TokenStore:
+        return serve_tokens.TokenStore(self.dir / "tokens.json")
+
+    def test_session_file_round_trip(self):
+        window_session.write_session(self.path, "https://127.0.0.1:1001",
+                                     "sekret-tOKEN", "abc123")
+        self.assertEqual(window_session.read_session(self.path), {
+            "url": "https://127.0.0.1:1001",
+            "token": "sekret-tOKEN",
+            "cert_sha256": "abc123",
+        })
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(data), sorted(window_session.SESSION_KEYS),
+                         "форма файла разошлась с тем, что читает окно")
+
+    def test_missing_or_broken_session_is_empty(self):
+        self.assertEqual(window_session.read_session(self.path), {})
+        self.path.write_text("{не json", encoding="utf-8")
+        self.assertEqual(window_session.read_session(self.path), {})
+        self.path.write_text(json.dumps({"url": "https://x", "token": "",
+                                        "cert_sha256": "p"}),
+                             encoding="utf-8")
+        self.assertEqual(window_session.read_session(self.path),
+                         {"url": "https://x", "cert_sha256": "p"},
+                         "пустое значение прочитано как право")
+
+    def test_write_session_replaces_without_leftovers(self):
+        window_session.write_session(self.path, "https://127.0.0.1:1",
+                                     "first", "pin1")
+        window_session.write_session(self.path, "https://127.0.0.1:2",
+                                     "second", "pin2")
+        self.assertEqual(window_session.read_session(self.path)["url"],
+                         "https://127.0.0.1:2")
+        self.assertEqual(list(self.dir.glob("*.tmp")), [],
+                         "временный файл остался рядом с профилем")
+
+    def test_token_never_in_argv_or_log(self):
+        store = self.store()
+        logs: list[str] = []
+        pairing = serve_pair.Pairing(store, log=logs.append)
+        buf = io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(buf):
+            result = window_session.issue_key(store, pairing)
+            window_session.write_session(self.path, "https://127.0.0.1:1",
+                                         result["token"], "pin")
+        self.assertTrue(result.get("ok"), result)
+        token = result["token"]
+        self.assertNotIn(token, "\n".join(logs),
+                         "значение токена попало в журнал")
+        self.assertNotIn(token, buf.getvalue(),
+                         "значение токена напечатано")
+
+        exe = self.dir / "omnistash_ui.exe"
+        exe.write_bytes(b"MZ")
+        calls: list[tuple[list[str], dict]] = []
+
+        class Process:
+            pid = 4242
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                return 0
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+
+        def fake_popen(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return Process()
+
+        with mock.patch.dict(window_session.os.environ,
+                             {"OMNISTASH_API_TOKEN": token,
+                              "OMNISTASH_API_URL": "https://127.0.0.1:1"}), \
+                mock.patch.object(window_session.subprocess, "Popen", fake_popen), \
+                mock.patch.object(window_session, "SPAWN_SETTLE_SECONDS", 0):
+            spawn = window_session.spawn_window(exe=exe)
+        self.assertTrue(spawn["ok"], spawn)
+        argv, kwargs = calls[0]
+        self.assertEqual(argv, [str(exe)],
+                         "окно получило лишние аргументы: ключ должен идти "
+                         "только через файл профиля")
+        self.assertNotIn(token, " ".join(argv))
+        self.assertNotIn("OMNISTASH_API_TOKEN", kwargs["env"],
+                         "dev-ключ передан окну ярлыка: файл сессии перекрыт")
+
+    def test_repeat_issue_revokes_previous_window_key(self):
+        store = self.store()
+        pairing = serve_pair.Pairing(store)
+        first = window_session.issue_key(store, pairing)
+        second = window_session.issue_key(store, pairing)
+        self.assertTrue(first.get("ok"), first)
+        self.assertTrue(second.get("ok"), second)
+        self.assertEqual(second["window_revoked_prev"], 1,
+                         "прежний ключ окна не снят - реестр копится молча")
+        self.assertNotEqual(first["token"], second["token"])
+        self.assertIsNone(store.verify(first["token"]),
+                          "снятый ключ всё ещё право")
+        self.assertEqual([record["label"] for record in store.list()],
+                         [window_session.WINDOW_LABEL])
+
+    def test_other_keys_not_touched(self):
+        store = self.store()
+        client = store.issue(["read"], label="ноутбук клиента")
+        window_session.issue_key(store, serve_pair.Pairing(store))
+        self.assertIn(client.id, [record["id"] for record in store.list()],
+                      "чужой ключ снят запуском окна")
+
+    def test_session_path_is_in_the_user_profile(self):
+        with mock.patch("app.paths.profile_dir", return_value=self.dir):
+            self.assertEqual(window_session.session_path(),
+                             self.dir / window_session.SESSION_FILE)
+
+    def test_cli_window_flag_selects_the_product_path(self):
+        import omnistash
+        with mock.patch("app.gui.run", return_value=0) as launch, \
+                mock.patch.object(sys, "argv", ["omnistash.py", "--window"]):
+            self.assertEqual(omnistash.main(), 0)
+        launch.assert_called_once_with(window=True)
+
+    def test_cli_dev_window_flag_keeps_the_dev_path(self):
+        import omnistash
+        with mock.patch("app.gui.run", return_value=0) as launch, \
+                mock.patch.object(sys, "argv",
+                                  ["omnistash.py", "--dev-window"]):
+            self.assertEqual(omnistash.main(), 0)
+        launch.assert_called_once_with(dev_window=True)
+
+    def test_refusal_without_console_uses_native_box(self):
+        with mock.patch.object(window_session, "_message_box") as box:
+            self.assertTrue(window_session.show_refusal(
+                "порт 1001 занят", native=True))
+        box.assert_called_once_with("порт 1001 занят")
+
+    def test_refusal_falls_back_without_native_box(self):
+        with mock.patch.object(window_session, "_message_box",
+                               side_effect=OSError("нет user32")):
+            self.assertFalse(window_session.show_refusal(
+                "порт 1001 занят", native=True),
+                "сбой нативного окна выдан за показанный отказ")
+        self.assertFalse(window_session.show_refusal("порт 1001 занят",
+                                                     native=False))
+
+    def test_listener_refusal_names_port_and_change(self):
+        text = window_session.listener_refusal(
+            1001, "[WinError 10048] указанный адрес уже используется")
+        self.assertIn("1001", text)
+        self.assertIn("занят", text)
+        self.assertIn("serve_port", text,
+                      "отказ не говорит, что порт можно сменить")
+        other = window_session.listener_refusal(
+            1001, "TLS-контекст не построен")
+        self.assertIn("1001", other)
+        self.assertIn("serve_port", other)
+        self.assertNotIn("занят", other,
+                         "неизвестная причина выдана за занятый порт")
 
 
 class TestMdnsApply(GuiCase):
