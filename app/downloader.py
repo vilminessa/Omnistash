@@ -678,7 +678,8 @@ def _download(video: dict, settings: dict, *, stop: threading.Event,
             try:
                 aggregate.write_record(
                     main.parent, str(info.get("id") or ""),
-                    aggregate.build_record(info, main, digest))
+                    aggregate.build_record(info, main, digest,
+                                           platform=platform))
                 # Сайдкар от прежнего режима остался бы врать (старый хеш
                 # не про этот файл) - убираем только после успеха записи.
                 stale = main.with_suffix(SIDECAR_SUFFIX)

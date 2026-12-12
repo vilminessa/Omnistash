@@ -137,7 +137,11 @@ def _payload(data: dict) -> dict | None:
                 "description", "webpage_url", "thumbnail"):
         if key not in merged and key in data:
             merged[key] = data[key]
-    return {"remote_id": str(remote_id), "info": merged,
+    # Площадка записи: сайдкар нового образца её несёт; старый - нет, тогда
+    # дефолт (youtube) сохраняет прежнее поведение, но не выдумывает чужое.
+    platform = str(data.get("platform") or merged.get("platform") or PLATFORM)
+    merged.setdefault("platform", platform)
+    return {"remote_id": str(remote_id), "platform": platform, "info": merged,
             "hash": data.get("hash"), "downloaded_at": data.get("downloaded_at")}
 
 
@@ -173,9 +177,10 @@ def rewrite_sidecar(video_path: str | Path, sidecar_path: str | Path) -> None:
         pass  # не смог переписать - не беда, скан восстановит сайдкар
 
 
-def build_sidecar(info: dict, path: str | Path, digest: str | None = None) -> str:
+def build_sidecar(info: dict, path: str | Path, digest: str | None = None,
+                  platform: str | None = None) -> str:
     """post.json для свежескачанного файла (пишет загрузчик в режиме files)."""
-    payload = aggregate.build_record(info, path, digest)
+    payload = aggregate.build_record(info, path, digest, platform=platform)
     # У пофайлового сайдкара путь полный (исторически): rewrite_sidecar
     # держит его в курсе переименований.
     payload["path"] = str(path)
@@ -681,10 +686,12 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
         sidecar = _aggregate_sidecar(media_path.parent, stem, lookups)
         origin = "aggregate"
     if sidecar:
-        data = normalize_video(sidecar["info"], origin=origin)
+        platform = str(sidecar.get("platform") or PLATFORM)
+        data = normalize_video(sidecar["info"], platform=platform,
+                               origin=origin)
         if not data.get("remote_id"):
             data["remote_id"] = sidecar["remote_id"]
-            data["key"] = video_key(PLATFORM, sidecar["remote_id"])
+            data["key"] = video_key(platform, sidecar["remote_id"])
         vid, created = repo.upsert_video(conn, data, full=True)
         if vid:
             _register_media(conn, vid, file_path, size, mtime, None,

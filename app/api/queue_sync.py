@@ -257,7 +257,7 @@ class QueueSyncMixin:
         if self._sync_stop.is_set():
             return
         rows = [dict(r) for r in conn.execute(
-            """SELECT id, remote_id, webpage_url FROM videos
+            """SELECT id, remote_id, platform, webpage_url FROM videos
                 WHERE platform <> 'local'
                   AND id NOT IN (SELECT video_id FROM playlist_items)
                 ORDER BY id""")]

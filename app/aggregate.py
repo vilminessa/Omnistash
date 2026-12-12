@@ -153,11 +153,17 @@ def relocate(old_folder, remote_id, new_folder, new_name: str) -> None:
     drop_record(old_folder, remote_id)
 
 
-def build_record(info: dict, path, digest: str | None = None) -> dict:
-    """Payload записи из info-dict качалки: тот же состав, что у post.json."""
+def build_record(info: dict, path, digest: str | None = None,
+                 platform: str | None = None) -> dict:
+    """Payload записи из info-dict качалки: тот же состав, что у post.json.
+
+    platform - площадка видео (строка могла быть скачана не с YouTube):
+    жёсткий PLATFORM при переиндексации превращал VK/PH/Hitomi в youtube.
+    None - исторический дефолт для старых вызовов.
+    """
     return {
         "omnistash": 1,
-        "platform": PLATFORM,
+        "platform": str(platform or PLATFORM),
         "remote_id": str(info.get("id") or ""),
         # Имя, а не путь: папку переехали - имя файла не изменилось.
         "path": os.path.basename(str(path)),
