@@ -89,6 +89,9 @@ analyze чистые, таймеры/подписки/контроллеры о�
 
 | Severity | Место | Находка | Статус |
 |---|---|---|---|
+| **Высокая** | `app/db.py` `_migrate_v9` | `DROP TABLE playlists` при включённых FK каскадом удалял `playlist_items`: на любой базе ≤ v8 состав плейлистов терялся молча; v9 также не идемпотентна | **Исправлено** (`1fcd2c6`): FK выключаются на подмену, копия `DROP IF EXISTS`, тест `tests/test_migration_v9.py` |
+| Средняя | `app/storages.py:394,448` | `videos.target_storage_id` без `ON DELETE`: `detach(keep_trace=False)`/`forget` дают `IntegrityError` - хранилище не забыть | Открыто |
+| Средняя | `app/queue.py:191`, `repo.py:901,2542` | Строка ставится в `downloading` до загрузки; после аварии её не берёт ни `next_queued`, ни `retry_failed`, ни `enqueue` | Открыто |
 | Средняя | `app/indexer.py` `_WriteBatch` | В ветке сайдкара/агрегата чтение с диска идёт после `BEGIN IMMEDIATE` - писатели БД ждут медленный диск | Открыто |
 | Средняя | `app/db.py` `avatar_history`, `app/repo.py` `record_avatar` | История не чистится при удалении видео/человека - база растёт вечно | Открыто |
 | Средняя | `app/api/core.py:207-212` | Значение секрета в журнале | **Исправлено** (`186fe41`) |
