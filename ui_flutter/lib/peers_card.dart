@@ -40,6 +40,8 @@ import 'package:flutter/material.dart';
 import 'access.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart';
+import 'motion.dart';
+import 'neumorphism.dart';
 import 'sas_panel.dart';
 import 'theme.dart';
 
@@ -354,6 +356,28 @@ String peerProbeLine(Map<String, Object?> probe) {
   return line;
 }
 
+/// Контроллер с пределом длины канона: NeumorphicTextField не принимает
+/// `maxLength`, а обрезка в onChanged теряла бы композицию IME. Предел живёт
+/// в значении контроллера - как у TextField(maxLength), но без счётчика.
+class _LimitedController extends TextEditingController {
+  _LimitedController({required this.limit, super.text});
+
+  final int limit;
+
+  @override
+  set value(TextEditingValue newValue) {
+    if (newValue.text.length > limit) {
+      final String text = newValue.text.substring(0, limit);
+      newValue = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+        composing: TextRange.empty,
+      );
+    }
+    super.value = newValue;
+  }
+}
+
 class PeersCard extends StatefulWidget {
   const PeersCard({
     super.key,
@@ -455,6 +479,63 @@ class _PeersCardState extends State<PeersCard> {
     }
   }
 
+  /// Неоморфная группа секции: одна поверхность на регион, строки внутри -
+  /// плоские с разделителями (docs/DESIGN-NEOMORPHISM.md §1.1, §4.3).
+  /// Высокий контраст выключает пару теней, граница и фокусное кольцо остаются
+  /// (§5.6) - смысл секции не держится на тени.
+  Widget _group(
+    BuildContext context, {
+    required Widget child,
+    NeumorphicDepth depth = NeumorphicDepth.raised,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    final EdgeInsetsGeometry padding = EdgeInsets.all(kMetrics.s4);
+    return Padding(
+      padding: EdgeInsets.only(top: kMetrics.s3),
+      child: MediaQuery.highContrastOf(context)
+          ? Container(
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface,
+                borderRadius: BorderRadius.circular(kMetrics.r3),
+                border: Border.all(color: theme.colorScheme.outlineVariant),
+              ),
+              padding: padding,
+              child: child,
+            )
+          : NeumorphicSurface(
+              depth: depth,
+              radius: BorderRadius.circular(kMetrics.r3),
+              padding: padding,
+              child: child,
+            ),
+    );
+  }
+
+  /// Короткое появление: только opacity, layout не едет
+  /// (docs/DESIGN-MOTION.md §3.6); reduced motion даёт нулевую длительность.
+  Widget _reveal(Widget child, {Key? key}) => MotionFade(
+        key: key,
+        duration: MotionName.fast,
+        curve: MotionCurve.standard,
+        child: child,
+      );
+
+  /// Появление блока со сдвигом на --s-1: короткий вход, а не «доезд».
+  Widget _revealSlide(Widget child, {Key? key}) => MotionSlide(
+        key: key,
+        duration: MotionName.fast,
+        curve: MotionCurve.standard,
+        offset: Offset(0, kMetrics.s1),
+        child: child,
+      );
+
+  /// Разделитель плоских строк внутри группы (DESIGN-NEOMORPHISM §1.3:
+  /// строки таблицы остаются плоскими, тень несёт только контейнер).
+  Widget _divider(BuildContext context) => Divider(
+        height: kMetrics.s3,
+        color: Theme.of(context).colorScheme.outlineVariant,
+      );
+
   /// Чтение профиля по канону `openPeerOverlay`: до ответа сервера тело
   /// называет «Читаю профиль…», отказ - канонную подпись (§8).
   Future<void> _loadProfile() async {
@@ -503,11 +584,11 @@ class _PeersCardState extends State<PeersCard> {
     _catalogQueryField?.dispose();
     _wormholePathField?.dispose();
     _wormholeCodeField?.dispose();
-    _nickField = TextEditingController();
-    _queryField = TextEditingController();
-    _catalogQueryField = TextEditingController();
-    _wormholePathField = TextEditingController();
-    _wormholeCodeField = TextEditingController();
+    _nickField = _LimitedController(limit: 32);
+    _queryField = _LimitedController(limit: 32);
+    _catalogQueryField = _LimitedController(limit: 80);
+    _wormholePathField = _LimitedController(limit: 500);
+    _wormholeCodeField = _LimitedController(limit: 60);
     if (!mounted) return;
     // Тот же канон: оверлей открывается сразу, профиль читается асинхронно -
     // до ответа сервера тело называет «Читаю профиль…» (app.js:2053-2054).
@@ -524,64 +605,15 @@ class _PeersCardState extends State<PeersCard> {
           final List<Widget> body = <Widget>[];
           if (p == null) {
             if (_dialogNotice.isEmpty) {
-              body.add(Semantics(liveRegion: true, label: kPeerLoading,
-                  child: Text(kPeerLoading,
-                      style: Theme.of(context).textTheme.bodySmall)));
+              body.add(_reveal(
+                  Semantics(liveRegion: true, label: kPeerLoading,
+                      child: Text(kPeerLoading,
+                          style: Theme.of(context).textTheme.bodySmall)),
+                  key: const ValueKey<String>('peer-loading')));
             }
           } else {
-            final String nickText = '${p['nick'] ?? ''}';
-            body.add(Text(kPeerNickLabel,
-                style: Theme.of(context).textTheme.titleSmall));
-            body.add(dialogHint(context, kPeerNickHint));
-            body.add(Row(
-              children: <Widget>[
-                Expanded(child: TextField(
-                  key: const ValueKey<String>('peer-nick'),
-                  controller: _nickField,
-                  maxLength: 32,
-                  decoration: InputDecoration(
-                    hintText: kPeerNickPlaceholder,
-                    border: const OutlineInputBorder(),
-                  ),
-                )),
-                SizedBox(width: kMetrics.s2),
-                OutlinedButton(onPressed: () => _saveNick(),
-                    child: const Text(kPeerNickSave)),
-              ],
-            ));
-            final bool enabled = p['enabled'] == true || p['enabled'] == 1;
-            final bool dht = p['dht'] == true || p['dht'] == 1;
-            final String participation =
-                enabled ? (dht ? '' : kPeerParticipationDht) : kPeerParticipationOff;
-            if (participation.isNotEmpty) {
-              body.add(Semantics(liveRegion: true, label: participation,
-                  child: Text(participation,
-                      style: Theme.of(context).textTheme.bodySmall)));
-            }
-            final String status = peerStatusText(p);
-            body.add(Semantics(liveRegion: true, label: status,
-                child: Text(status, style: Theme.of(context).textTheme.bodySmall)));
-            body.add(Text(kPeerFpLabel,
-                style: Theme.of(context).textTheme.titleSmall));
-            body.add(dialogHint(context, kPeerFpHint));
-            body.add(Text('${p['fingerprint'] ?? kPeerDash}',
-                style: Theme.of(context).textTheme.bodyMedium));
-            body.add(Text(kPeerTrustLabel,
-                style: Theme.of(context).textTheme.titleSmall));
-            body.add(dialogHint(context, kPeerTrustHint));
-            final List<Object?> devices =
-                p['devices'] as List? ?? const <Object?>[];
-            if (devices.isEmpty) {
-              body.add(Semantics(liveRegion: true, label: kPeerDevicesEmpty,
-                  child: Text(kPeerDevicesEmpty,
-                      style: Theme.of(context).textTheme.bodySmall)));
-            } else {
-              for (final Object? device in devices) {
-                if (device is Map) {
-                  body.add(_deviceRow(context, Map<String, Object?>.from(device)));
-                }
-              }
-            }
+            body.add(_profileGroup(context, p));
+            body.add(_devicesSection(context, p));
             // Каталоги участников (шаг 3): канон catalogSectionHtml -
             // секция после устройств, до поиска (app.js:2001-2020).
             body.add(_catalogSection(context));
@@ -592,45 +624,30 @@ class _PeersCardState extends State<PeersCard> {
             // же, без вложенного диалога - фокусная ловушка одна (§3.8).
             if (_sasResult != null || _sasError.isNotEmpty ||
                 _sasNotice.isNotEmpty) {
-              body.add(SasPanel(
-                result: _sasResult,
-                error: _sasError,
-                notice: _sasNotice,
-                busy: _sasBusy,
-                onConfirm: _sasConfirm,
-                onCancel: _sasCancel,
-              ));
+              // SAS остаётся жёсткой: решение человека не прячется в мягкий
+              // материал (§3.8, docs/DESIGN-MOTION.md §6).
+              body.add(_reveal(
+                  SasPanel(
+                    result: _sasResult,
+                    error: _sasError,
+                    notice: _sasNotice,
+                    busy: _sasBusy,
+                    onConfirm: _sasConfirm,
+                    onCancel: _sasCancel,
+                  ),
+                  key: ValueKey<String>(
+                      'peer-sas-$_sasError-$_sasNotice')));
             }
             // Остаточков нет: kPeerBlocksNotBuilt пуст, и цикл по капшонам
             // снят - пустота честная, страж сверяет её (peers_problems).
-            body.add(Text(kPeerFindLabel,
-                style: Theme.of(context).textTheme.titleSmall));
-            body.add(dialogHint(context,
-                '$kPeerSearchPrefix${nickText.isEmpty ? kPeerDash : nickText}$kPeerSearchSuffix'));
-            body.add(Row(
-              children: <Widget>[
-                Expanded(child: TextField(
-                  key: const ValueKey<String>('peer-query'),
-                  controller: _queryField,
-                  maxLength: 32,
-                  decoration: InputDecoration(
-                    hintText: kPeerQueryPlaceholder,
-                    border: const OutlineInputBorder(),
-                  ),
-                )),
-                SizedBox(width: kMetrics.s2),
-                // Тот же канон: во время поиска кнопка гаснет и зовётся «Ищу…».
-                OutlinedButton(
-                  onPressed: _busy ? null : () => _search(_queryField?.text ?? ''),
-                  child: Text(_busy ? kPeerFindBusyButton : kPeerFindButton),
-                ),
-              ],
-            ));
+            body.add(_searchSection(context, p));
           }
           if (_dialogNotice.isNotEmpty) {
-            body.add(Semantics(liveRegion: true, label: _dialogNotice,
-                child: Text(_dialogNotice,
-                    style: Theme.of(context).textTheme.bodySmall)));
+            body.add(_reveal(
+                Semantics(liveRegion: true, label: _dialogNotice,
+                    child: Text(_dialogNotice,
+                        style: Theme.of(context).textTheme.bodySmall)),
+                key: ValueKey<String>('peer-notice-$_dialogNotice')));
           }
           if (_searched) {
             body.add(_searchResults(context));
@@ -656,11 +673,136 @@ class _PeersCardState extends State<PeersCard> {
     _profile = null;
   }
 
+  /// Профиль: ник, участие, диагностика и отпечаток одной выпуклой группой.
+  /// Статус и участие - живые регионы; они не прячутся за глубиной.
+  Widget _profileGroup(BuildContext context, Map<String, Object?> p) {
+    final ThemeData theme = Theme.of(context);
+    final bool enabled = p['enabled'] == true || p['enabled'] == 1;
+    final bool dht = p['dht'] == true || p['dht'] == 1;
+    final String participation =
+        enabled ? (dht ? '' : kPeerParticipationDht) : kPeerParticipationOff;
+    final String status = peerStatusText(p);
+    final List<Widget> children = <Widget>[
+      Text(kPeerNickLabel, style: theme.textTheme.titleSmall),
+      dialogHint(context, kPeerNickHint),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            child: NeumorphicTextField(
+              key: const ValueKey<String>('peer-nick'),
+              controller: _nickField,
+              semanticLabel: kPeerNickLabel,
+              hint: kPeerNickPlaceholder,
+            ),
+          ),
+          SizedBox(width: kMetrics.s2),
+          OutlinedButton(
+              onPressed: () => _saveNick(),
+              child: const Text(kPeerNickSave)),
+        ],
+      ),
+    ];
+    if (participation.isNotEmpty) {
+      children.add(_reveal(
+          Semantics(
+              liveRegion: true,
+              label: participation,
+              child: Text(participation, style: theme.textTheme.bodySmall)),
+          key: const ValueKey<String>('peer-participation')));
+    }
+    children.add(_reveal(
+        Semantics(
+            liveRegion: true,
+            label: status,
+            child: Text(status, style: theme.textTheme.bodySmall)),
+        key: ValueKey<String>('peer-status-$status')));
+    children.addAll(<Widget>[
+      Text(kPeerFpLabel, style: theme.textTheme.titleSmall),
+      dialogHint(context, kPeerFpHint),
+      Text('${p['fingerprint'] ?? kPeerDash}',
+          style: theme.textTheme.bodyMedium),
+    ]);
+    return _group(context,
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start, children: children));
+  }
+
+  /// Устройства: группа держит тень, строки внутри плоские и разделены
+  /// линией - плотность и виртуализация не платят за пару на каждой (§5.7).
+  Widget _devicesSection(BuildContext context, Map<String, Object?> p) {
+    final ThemeData theme = Theme.of(context);
+    final List<Object?> devices =
+        p['devices'] as List? ?? const <Object?>[];
+    final List<Widget> children = <Widget>[
+      Text(kPeerTrustLabel, style: theme.textTheme.titleSmall),
+      dialogHint(context, kPeerTrustHint),
+    ];
+    if (devices.isEmpty) {
+      children.add(_reveal(
+          Semantics(
+              liveRegion: true,
+              label: kPeerDevicesEmpty,
+              child: Text(kPeerDevicesEmpty, style: theme.textTheme.bodySmall)),
+          key: const ValueKey<String>('peer-devices-empty')));
+    } else {
+      bool first = true;
+      for (final Object? device in devices) {
+        if (device is! Map) continue;
+        if (!first) children.add(_divider(context));
+        first = false;
+        children.add(
+            _deviceRow(context, Map<String, Object?>.from(device)));
+      }
+    }
+    return _group(context,
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start, children: children));
+  }
+
+  /// Поиск: подпись, точный ник канона и поле с кнопкой. Право проверяет
+  /// [_search] до запроса - группа только материал.
+  Widget _searchSection(BuildContext context, Map<String, Object?> p) {
+    final ThemeData theme = Theme.of(context);
+    final String nickText = '${p['nick'] ?? ''}';
+    return _group(context,
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+          Text(kPeerFindLabel, style: theme.textTheme.titleSmall),
+          dialogHint(
+              context,
+              '$kPeerSearchPrefix'
+              '${nickText.isEmpty ? kPeerDash : nickText}'
+              '$kPeerSearchSuffix'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: NeumorphicTextField(
+                  key: const ValueKey<String>('peer-query'),
+                  controller: _queryField,
+                  semanticLabel: kPeerFindLabel,
+                  hint: kPeerQueryPlaceholder,
+                ),
+              ),
+              SizedBox(width: kMetrics.s2),
+              // Тот же канон: во время поиска кнопка гаснет и зовётся «Ищу…».
+              OutlinedButton(
+                onPressed:
+                    _busy ? null : () => _search(_queryField?.text ?? ''),
+                child: Text(_busy ? kPeerFindBusyButton : kPeerFindButton),
+              ),
+            ],
+          ),
+        ]));
+  }
+
   Widget _deviceRow(BuildContext context, Map<String, Object?> device) {
     final String pubkey = '${device['pubkey'] ?? ''}';
     final String label = '${device['label'] ?? ''}';
     final TextEditingController field = _labelFields.putIfAbsent(
-        pubkey, () => TextEditingController(text: label));
+        pubkey, () => _LimitedController(limit: 32, text: label));
     final Object? lastAddr = device['last_addr'];
     final Object? path = device['path'];
     final List<Widget> children = <Widget>[
@@ -674,16 +816,16 @@ class _PeersCardState extends State<PeersCard> {
         Text('$lastAddr${path is String && path.isNotEmpty ? '$kPeerDot$path' : ''}',
             style: Theme.of(context).textTheme.bodySmall),
       Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Expanded(child: TextField(
-            key: ValueKey<String>('peer-label-$pubkey'),
-            controller: field,
-            maxLength: 32,
-            decoration: InputDecoration(
-              hintText: kPeerLabelPlaceholder,
-              border: const OutlineInputBorder(),
+          Expanded(
+            child: NeumorphicTextField(
+              key: ValueKey<String>('peer-label-$pubkey'),
+              controller: field,
+              semanticLabel: kPeerLabelPlaceholder,
+              hint: kPeerLabelPlaceholder,
             ),
-          )),
+          ),
           SizedBox(width: kMetrics.s2),
           OutlinedButton(onPressed: () => _trustOp('label', pubkey, field.text),
               child: const Text(kPeerLabelButton)),
@@ -742,7 +884,7 @@ class _PeersCardState extends State<PeersCard> {
       ),
     ];
     return Padding(
-      padding: EdgeInsets.only(top: kMetrics.s2),
+      padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
@@ -767,21 +909,21 @@ class _PeersCardState extends State<PeersCard> {
       Text(kPeerCatalogLabel, style: Theme.of(context).textTheme.titleSmall),
       dialogHint(context, '$kPeerCatalogHint$originsText'),
       Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           OutlinedButton(
             onPressed: _catalogBusy ? null : _catalogRefresh,
             child: const Text(kPeerCatalogRefreshButton),
           ),
           SizedBox(width: kMetrics.s2),
-          Expanded(child: TextField(
-            key: const ValueKey<String>('catalog-query'),
-            controller: _catalogQueryField,
-            maxLength: 80,
-            decoration: InputDecoration(
-              hintText: kPeerCatalogQueryPlaceholder,
-              border: const OutlineInputBorder(),
+          Expanded(
+            child: NeumorphicTextField(
+              key: const ValueKey<String>('catalog-query'),
+              controller: _catalogQueryField,
+              semanticLabel: kPeerCatalogLabel,
+              hint: kPeerCatalogQueryPlaceholder,
             ),
-          )),
+          ),
           SizedBox(width: kMetrics.s2),
           OutlinedButton(
             onPressed: _catalogList,
@@ -792,25 +934,33 @@ class _PeersCardState extends State<PeersCard> {
     ];
     final List<Object?>? rows = _catalogRows;
     if (rows != null) {
+      final List<Widget> rowWidgets = <Widget>[];
       if (rows.isEmpty) {
-        children.add(Semantics(liveRegion: true, label: kPeerCatalogEmptyRows,
+        rowWidgets.add(Semantics(liveRegion: true, label: kPeerCatalogEmptyRows,
             child: Text(kPeerCatalogEmptyRows,
                 style: Theme.of(context).textTheme.bodySmall)));
       } else {
         // Канон рисует первые 60 строк (app.js:1977 slice(0, 60)): список
-        // не раздувает диалог, остаток достижим поиском.
+        // не раздувает диалог, остаток достижим поиском. Строки плоские,
+        // разделитель один на стык - тень несёт группа.
+        bool first = true;
         for (final Object? row in rows.take(60)) {
-          if (row is Map) {
-            children.add(
-                _catalogRow(context, Map<String, Object?>.from(row)));
-          }
+          if (row is! Map) continue;
+          if (!first) rowWidgets.add(_divider(context));
+          first = false;
+          rowWidgets.add(
+              _catalogRow(context, Map<String, Object?>.from(row)));
         }
       }
+      children.add(_reveal(
+          Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: rowWidgets),
+          key: ObjectKey(rows)));
     }
-    return Padding(
-      padding: EdgeInsets.only(top: kMetrics.s2),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
-    );
+    return _group(context,
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start, children: children));
   }
 
   /// Строка зеркала по канону `catalogRowsHtml` (app.js:1970-1999): автор
@@ -827,7 +977,7 @@ class _PeersCardState extends State<PeersCard> {
         : '';
     final bool own = row['own_id'] != null;
     return Padding(
-      padding: EdgeInsets.only(top: kMetrics.s2),
+      padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
         Text(title, style: Theme.of(context).textTheme.bodyMedium),
         Text('$who$syncedText${own ? '' : kPeerCatalogNotMine}',
@@ -869,91 +1019,110 @@ class _PeersCardState extends State<PeersCard> {
       ));
     } else {
       // Лимиты длины - канон (maxlength 500 и 60), не выдуманы.
-      children.add(Row(children: <Widget>[
-        Expanded(child: TextField(
-          key: const ValueKey<String>('wormhole-path'),
-          controller: _wormholePathField,
-          maxLength: 500,
-          decoration: InputDecoration(
-            hintText: kPeerWormholePathPlaceholder,
-            border: const OutlineInputBorder(),
+      children.add(Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            child: NeumorphicTextField(
+              key: const ValueKey<String>('wormhole-path'),
+              controller: _wormholePathField,
+              semanticLabel: kPeerWormholeSendButton,
+              hint: kPeerWormholePathPlaceholder,
+            ),
           ),
-        )),
-        SizedBox(width: kMetrics.s2),
-        OutlinedButton(
-          key: const ValueKey<String>('wormhole-send'),
-          onPressed: _wormholeSend,
-          child: const Text(kPeerWormholeSendButton),
-        ),
-      ]));
-      children.add(Row(children: <Widget>[
-        Expanded(child: TextField(
-          key: const ValueKey<String>('wormhole-code'),
-          controller: _wormholeCodeField,
-          maxLength: 60,
-          decoration: InputDecoration(
-            hintText: kPeerWormholeCodePlaceholder,
-            border: const OutlineInputBorder(),
+          SizedBox(width: kMetrics.s2),
+          OutlinedButton(
+            key: const ValueKey<String>('wormhole-send'),
+            onPressed: _wormholeSend,
+            child: const Text(kPeerWormholeSendButton),
           ),
-        )),
-        SizedBox(width: kMetrics.s2),
-        OutlinedButton(
-          key: const ValueKey<String>('wormhole-receive'),
-          onPressed: _wormholeReceive,
-          child: const Text(kPeerWormholeReceiveButton),
-        ),
-      ]));
+        ],
+      ));
+      children.add(Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            child: NeumorphicTextField(
+              key: const ValueKey<String>('wormhole-code'),
+              controller: _wormholeCodeField,
+              semanticLabel: kPeerWormholeReceiveButton,
+              hint: kPeerWormholeCodePlaceholder,
+            ),
+          ),
+          SizedBox(width: kMetrics.s2),
+          OutlinedButton(
+            key: const ValueKey<String>('wormhole-receive'),
+            onPressed: _wormholeReceive,
+            child: const Text(kPeerWormholeReceiveButton),
+          ),
+        ],
+      ));
     }
-    return Padding(
-      padding: EdgeInsets.only(top: kMetrics.s2),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
-    );
+    return _revealSlide(
+        _group(context,
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: children)),
+        key: ValueKey<String>('peer-wormhole-$installed-$busy'));
   }
 
   Widget _searchResults(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
     final List<Widget> parts = <Widget>[];
     if (_results.isEmpty) {
       // Две РАЗНЫЕ болезни не должны выглядеть одинаково (тот же канон
       // app.js:2097-2112): адреса дали, но канал не прошёл / адресов нет.
       parts.add(_found > 0
           ? Text('$kPeerFoundNoChannelPrefix$_found$kPeerFoundNoChannelSuffix',
-              style: Theme.of(context).textTheme.bodySmall)
-          : Text(kPeerNoAddresses,
-              style: Theme.of(context).textTheme.bodySmall));
+              style: theme.textTheme.bodySmall)
+          : Text(kPeerNoAddresses, style: theme.textTheme.bodySmall));
     } else {
+      bool first = true;
       for (final Object? item in _results) {
-        if (item is Map) {
-          parts.add(_resultRow(context, Map<String, Object?>.from(item)));
-        }
+        if (item is! Map) continue;
+        if (!first) parts.add(_divider(context));
+        first = false;
+        parts.add(_resultRow(context, Map<String, Object?>.from(item)));
       }
-      parts.add(Text(kPeerProbeFooter,
-          style: Theme.of(context).textTheme.bodySmall));
+      parts.add(_divider(context));
+      parts.add(Text(kPeerProbeFooter, style: theme.textTheme.bodySmall));
     }
-    return Padding(
-      padding: EdgeInsets.only(top: kMetrics.s2),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: parts),
-    );
+    // Результаты - «колодец» данных: группа вдавлена, строки плоские.
+    return _group(context,
+        depth: NeumorphicDepth.inset,
+        child: _reveal(
+            Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: parts),
+            key: ObjectKey(_results)));
   }
 
   Widget _resultRow(BuildContext context, Map<String, Object?> result) {
+    final ThemeData theme = Theme.of(context);
     final String addr = '${result['addr'] ?? ''}';
     final Object? probeRaw = _probes[addr];
+    final Map<String, Object?>? probe = probeRaw is Map
+        ? Map<String, Object?>.from(probeRaw)
+        : null;
+    final String probeLine = probe == null ? '' : peerProbeLine(probe);
     final String fp = '${result['fingerprint'] ?? ''}';
     final List<Widget> children = <Widget>[
-      Text('${result['nick'] ?? ''}',
-          style: Theme.of(context).textTheme.bodyMedium),
+      Text('${result['nick'] ?? ''}', style: theme.textTheme.bodyMedium),
       Text('$fp${result['pinned'] == true || result['pinned'] == 1 ? kPeerPinned : ''}',
-          style: Theme.of(context).textTheme.bodySmall),
-      Text(addr, style: Theme.of(context).textTheme.bodySmall),
+          style: theme.textTheme.bodySmall),
+      Text(addr, style: theme.textTheme.bodySmall),
       TextButton(onPressed: () => _probe(addr, '${result['pubkey'] ?? ''}'),
           child: const Text(kPeerProbeButton)),
-      if (probeRaw is Map)
-        Semantics(liveRegion: true, label: peerProbeLine(Map<String, Object?>.from(probeRaw)),
-            child: Text(peerProbeLine(Map<String, Object?>.from(probeRaw)),
-                style: Theme.of(context).textTheme.bodySmall)),
+      if (probe != null)
+        _reveal(
+            Semantics(
+                liveRegion: true,
+                label: probeLine,
+                child: Text(probeLine, style: theme.textTheme.bodySmall)),
+            key: ValueKey<String>('peer-probe-$addr-$probeLine')),
     ];
     return Padding(
-      padding: EdgeInsets.only(top: kMetrics.s2),
+      padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }

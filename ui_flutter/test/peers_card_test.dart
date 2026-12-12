@@ -14,6 +14,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omnistash_ui/neumorphism.dart';
 import 'package:omnistash_ui/peers_card.dart';
 import 'package:omnistash_ui/sas_panel.dart';
 import 'package:omnistash_ui/settings.dart';
@@ -64,6 +65,15 @@ Future<void> _pump(WidgetTester tester) async {
 Finder segmentsText(String text) => find.byWidgetPredicate(
     (Widget widget) => widget is Text && widget.data == text);
 
+/// Ввод в поле кита: диалог держит фокус на выходе, и тестовому вводу нужен
+/// кадр на подключение до текста (иначе текст теряется).
+Future<void> enterField(WidgetTester tester, Finder field, String text) async {
+  await tester.showKeyboard(field);
+  await tester.pump();
+  await tester.enterText(field, text);
+  await tester.pump();
+}
+
 Future<void> pumpCard(WidgetTester tester, FakeFacade facade) async {
   await tester.pumpWidget(MaterialApp(
     home: Scaffold(body: SingleChildScrollView(
@@ -100,6 +110,9 @@ Future<void> tapInDialog(WidgetTester tester, String text) async {
         return child is Text && child.data == text;
       }));
   await tester.ensureVisible(button);
+  // ensureVisible запускает прокрутку: без кадра она ещё в пути, и tap
+  // попадает в скроллер, а не в кнопку (карточка стала выше).
+  await tester.pumpAndSettle();
   await tester.tap(button);
   await tester.pumpAndSettle();
 }
@@ -140,6 +153,27 @@ void main() {
       expect(RegExp('волна W\\d').hasMatch(caption), true,
           reason: 'остаточок диалога участников не назван волной: §8');
     }
+  });
+
+  testWidgets('поля карточки - NeumorphicTextField, ввод доходит до цели',
+      (tester) async {
+    final facade = FakeFacade(scopes: kMeshOnlyScopes, peerProfile: kProfileTofu);
+    await pumpCard(tester, facade);
+    await openOverlay(tester);
+    for (final String key in <String>[
+      'peer-nick',
+      'peer-query',
+      'catalog-query',
+    ]) {
+      final Finder field = find.byKey(ValueKey<String>(key));
+      expect(field, findsOneWidget);
+      expect(tester.widget(field), isA<NeumorphicTextField>(),
+          reason: 'поле $key не на неоморфном материале кита');
+    }
+    await enterField(tester,
+        find.byKey(const ValueKey<String>('peer-query')), 'Мок Ник');
+    expect(find.text('Мок Ник'), findsWidgets,
+        reason: 'ввод в поле кита не дошёл до контроллера');
   });
 
   testWidgets('право mesh подписано до запроса (§4)', (tester) async {
@@ -296,7 +330,7 @@ void main() {
     await openOverlay(tester);
     final field = find.byKey(const ValueKey<String>('peer-label-ab12cd34e567890a'));
     await tester.ensureVisible(field);
-    await tester.enterText(field, 'коробка в мастерской');
+    await enterField(tester, field, 'коробка в мастерской');
     await tapInDialog(tester, kPeerLabelButton);
     final sent = facade.peerRequests
         .firstWhere((Map<String, Object?> r) => r['name'] == 'trust_op');
@@ -336,7 +370,7 @@ void main() {
     await openOverlay(tester);
     final field = find.byKey(const ValueKey<String>('peer-nick'));
     await tester.ensureVisible(field);
-    await tester.enterText(field, 'Иван Петров');
+    await enterField(tester, field, 'Иван Петров');
     await tapInDialog(tester, kPeerNickSave);
     final saved = facade.savedSettings.last;
     expect(saved['key'], 'mesh_nick',
@@ -380,7 +414,7 @@ void main() {
         reason: 'хинт поиска канона не показан: поиск точный не назван (§8)');
     final query = find.byKey(const ValueKey<String>('peer-query'));
     await tester.ensureVisible(query);
-    await tester.enterText(query, 'Мок Ник');
+    await enterField(tester, query, 'Мок Ник');
     await tapInDialog(tester, kPeerFindButton);
     final sent = facade.peerRequests
         .firstWhere((Map<String, Object?> r) => r['name'] == 'nick_search');
@@ -623,7 +657,7 @@ void main() {
         reason: 'список зеркал профиля не назван (канон catalogSectionHtml)');
     final query = find.byKey(const ValueKey<String>('catalog-query'));
     await tester.ensureVisible(query);
-    await tester.enterText(query, 'Клип');
+    await enterField(tester, query, 'Клип');
     await tapInDialog(tester, kPeerCatalogSearchButton);
     final sent = facade.peerRequests
         .firstWhere((Map<String, Object?> r) => r['name'] == 'catalog_list');
@@ -730,7 +764,7 @@ void main() {
         reason: 'пустой путь ушёл на сервер - канон отказывает до запроса');
     final Finder path = find.byKey(const ValueKey<String>('wormhole-path'));
     await tester.ensureVisible(path);
-    await tester.enterText(path, r'D:\видео\клип.mp4');
+    await enterField(tester, path, r'D:\видео\клип.mp4');
     await tapInDialog(tester, kPeerWormholeSendButton);
     expect(find.text(kPeerWormholeSendQuestion), findsOneWidget,
         reason: 'вопрос отправки канона не назван (§3.8)');
@@ -756,7 +790,7 @@ void main() {
     await openOverlay(tester);
     final Finder path = find.byKey(const ValueKey<String>('wormhole-path'));
     await tester.ensureVisible(path);
-    await tester.enterText(path, r'D:\видео\клип.mp4');
+    await enterField(tester, path, r'D:\видео\клип.mp4');
     await tapInDialog(tester, kPeerWormholeSendButton);
     await tapInDialog(tester, kPeerOk);
     expect(find.textContaining('Вы передаёте файл ДРУГОМУ ЛИЦУ'),
@@ -793,8 +827,8 @@ void main() {
     expect(facade.peerRequests.map((Map<String, Object?> r) => r['name']),
         isNot(contains('wormhole_receive')));
     const String code = '3-сова-мост';
-    await tester.enterText(
-        find.byKey(const ValueKey<String>('wormhole-code')), code);
+    await enterField(
+        tester, find.byKey(const ValueKey<String>('wormhole-code')), code);
     await tapInDialog(tester, kPeerWormholeReceiveButton);
     final sent = facade.peerRequests.firstWhere(
         (Map<String, Object?> r) => r['name'] == 'wormhole_receive');
