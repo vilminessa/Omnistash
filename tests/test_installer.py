@@ -85,7 +85,8 @@ class TestIssMatchesManifest(unittest.TestCase):
         # запись в «Установленные программы» ведёт Inno по AppId: имя,
         # издатель и иконка обязаны быть в скрипте.
         self.assertIn(f"UninstallDisplayName={BUILD.APP_NAME}", text)
-        self.assertIn(f"UninstallDisplayIcon={BUILD.APP}\\", text)
+        self.assertIn(f"UninstallDisplayIcon={BUILD.APP}\\{BUILD.WINDOW_EXE}",
+                      text)
         self.assertIn(f"AppPublisher={BUILD.APP_PUBLISHER}", text)
         self.assertIn("AppId={{" + BUILD.APP_ID, text,
                       "AppId не записан: GUID без удвоенной скобки Inno читает "
@@ -93,15 +94,39 @@ class TestIssMatchesManifest(unittest.TestCase):
 
     def test_shortcuts_from_manifest(self):
         text = ISS.read_text(encoding="utf-8-sig")
-        for name, target in BUILD.SHORTCUTS:
-            self.assertIn(f'Name: "{{group}}\\{name}"; Filename: "{{app}}\\{target}"',
-                          text, f"ярлык {name} не сгенерирован")
+        for name, target, params in BUILD.SHORTCUTS:
+            expected = (f'Name: "{{group}}\\{name}"; '
+                        f'Filename: "{{app}}\\{target}"')
+            if params:
+                expected += f'; Parameters: "{params}"'
+            self.assertIn(expected, text, f"ярлык {name} не сгенерирован")
         self.assertIn('Name: "{autodesktop}\\Omnistash"', text,
                       "ярлык на рабочий стол не сгенерирован")
         self.assertIn("Tasks: desktopicon", text)
         self.assertIn('Name: "desktopicon"', text)
         self.assertIn('Filename: "{uninstallexe}"', text,
                       "в группе нет удаления программы")
+
+    def test_main_shortcut_starts_the_window_from_the_server(self):
+        """Ярлык и [Run] - Omnistash.exe --window от имени пользователя:
+        окно без адреса и ключа не подключается к серверу."""
+        text = ISS.read_text(encoding="utf-8-sig")
+        name, target, params = BUILD.SHORTCUTS[0]
+        self.assertEqual(name, "Omnistash")
+        self.assertEqual(params, "--window",
+                         "главный ярлык не просит сервер поднять окно")
+        self.assertIn(f'Name: "{{group}}\\{name}"; Filename: "{{app}}\\{target}"; '
+                      f'Parameters: "{params}"', text)
+        run_line = next(line for line in text.splitlines()
+                        if line.startswith("Filename:")
+                        and "postinstall" in line)
+        self.assertIn(f'Filename: "{{app}}\\{target}"', run_line)
+        self.assertIn(f'Parameters: "{params}"', run_line)
+        self.assertIn("runasoriginaluser", run_line,
+                      "[Run] запустил бы сервер от администратора: профиль и "
+                      "окно были бы не пользователя")
+        self.assertNotIn(BUILD.WINDOW_EXE, run_line,
+                         "[Run] открывает окно без сервера - адреса и ключа нет")
 
     def test_files_section_covers_the_manifest(self):
         text = ISS.read_text(encoding="utf-8-sig")

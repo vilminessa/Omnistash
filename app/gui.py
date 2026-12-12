@@ -1953,7 +1953,8 @@ def _wait_for_listener(api, timeout: float = LISTENER_WAIT_SECONDS) -> bool:
     return api._serve_server.running
 
 
-def run(serve: bool = False, dev_window: bool = False) -> int:
+def run(serve: bool = False, dev_window: bool = False,
+        window: bool = False) -> int:
     """Запуск процесса сервера - headless (решение человека от 09.11.2026:
     окно программы - Flutter `omnistash_ui.exe`, старое pywebview-окно
     больше не поднимается; docs/FLUTTER-TRANSITION.md).
@@ -1972,6 +1973,14 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
     и `omnistash_ui.exe` запускается с ними. Значение токена в консоль не
     печатается; бинарь не построен - причина названа (debug.bat [I]).
 
+    `window` (--window, ярлык установленной копии) - продуктовый путь: тот же
+    loopback-слушатель, но ключ и адрес окно получает из
+    `%LOCALAPPDATA%\\Omnistash\\window_client.json`
+    (app/http/window_session.py), без переменных окружения. Сервер ждёт
+    закрытия окна и завершается вместе с ним; при выходе ключ отзывается, а
+    файл удаляется. Занятый порт назван причиной и предложением сменить
+    `serve_port`.
+
     Код возврата != 0 - сервер не поднялся, слушатель не выдан или окно не
     запущено. Ctrl+C - остановка сервера (код 0).
     """
@@ -1984,9 +1993,9 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
         except (OSError, ValueError):
             pass
 
-    from .http import devlaunch
+    from .http import devlaunch, window_session
 
-    if dev_window:
+    if dev_window or window:
         # Настройки пишутся до старта Api: _serve_apply на boot читает
         # новые значения и слушатель поднимается вместе с процессом.
         settings.set_value("serve_enabled", True)
@@ -1995,7 +2004,7 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
     api = None
     try:
         api = Api()
-        if serve or dev_window:
+        if serve or dev_window or window:
             # Ждём не дольше 10 с и не ждём заведомый отказ: причина уже есть.
             _wait_for_listener(api)
 
@@ -2098,6 +2107,80 @@ def run(serve: bool = False, dev_window: bool = False) -> int:
                 api._log(f"Dev-запуск: {spawn['error']}")
                 api._close()
                 return 1
+        elif window:
+            def refuse(text: str) -> int:
+                """Отказ окну: текст в консоль/журнал и нативное окно, если
+                консоли нет (ярлык запускает exe без консоли)."""
+                print(text, file=sys.stderr)
+                api._log(text)
+                window_session.show_refusal(text)
+                api._close()
+                return 1
+
+            if not state["running"]:
+                reason = (state.get("listen_error") or state.get("problem")
+                          or state.get("error"))
+                return refuse(window_session.listener_refusal(
+                    state.get("port"), reason))
+            tokens = api._serve_server.tokens_store
+            pairing = api._serve_server.pairing
+            if tokens is None or pairing is None:
+                return refuse("Окно не запущено: реестр ключей или коды "
+                              "привязки не открыты (причина - строка выше)")
+            try:
+                result = window_session.issue_key(tokens, pairing)
+            except Exception as exc:  # noqa: BLE001 - причина важнее трейса
+                return refuse(f"Ключ окна не выдан: {exc}")
+            if not result.get("ok"):
+                return refuse(f"Ключ окна не выдан: {result['error']}")
+            pin = api._serve_server.cert_der_sha256
+            if not pin:
+                return refuse("Ключ окна не выдан: сертификат слушателя не "
+                              "разобран - пин неизвестен")
+            path = window_session.session_path()
+            issued = result["token"]
+            window_proc = None
+            try:
+                try:
+                    window_session.write_session(path, state["url"], issued,
+                                                 pin)
+                except OSError as exc:
+                    return refuse(f"Файл подключения не записан ({path}): "
+                                  f"{exc}")
+                print(f"Ключ окна выдан (права: {'+'.join(result['scopes'])}, "
+                      "прежних ключей окна снято: "
+                      f"{result['window_revoked_prev']})")
+                print(f"Файл подключения: {path} (значение токена в консоль "
+                      "не печатается)")
+                api._log(f"Запуск окна: ключ выдан ({result['label']}), "
+                         "слушатель на loopback, файл подключения в профиле")
+                spawn = window_session.spawn_window(
+                    logs=os.environ.get("OMNISTASH_LOG_STDOUT") == "1")
+                if not spawn["ok"]:
+                    return refuse(spawn["error"])
+                window_proc = spawn["proc"]
+                print(f"Окно запущено (pid {spawn['pid']}); сервер работает, "
+                      "пока окно открыто")
+                code = window_session.wait_window(window_proc)
+                window_proc = None
+                if code != 0:
+                    text = (f"Окно Omnistash завершилось с кодом {code}. "
+                            "Перезапустите ярлык.")
+                    print(text, file=sys.stderr)
+                    api._log(f"Запуск окна: {text}")
+                    window_session.show_refusal(text)
+                    return 1
+                print("Окно закрыто - сервер завершается")
+                api._log("Запуск окна: окно закрыто - сервер завершается")
+                return 0
+            finally:
+                if window_proc is not None:
+                    window_session.stop_window(window_proc)
+                if not window_session.revoke_key(tokens, issued):
+                    api._log("Запуск окна: сессионный ключ не отозван")
+                if not window_session.clear_session(path):
+                    api._log(f"Запуск окна: файл подключения не удалён: {path}")
+                api._close()
         else:
             print("Сервер без окна: окно программы - Flutter "
                   "omnistash_ui.exe (debug.bat [I]); добавь --dev-window, "

@@ -43,13 +43,13 @@ Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\release_pack\omnistash-notices.zip"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Omnistash"; Filename: "{app}\omnistash_ui.exe"
+Name: "{group}\Omnistash"; Filename: "{app}\Omnistash.exe"; Parameters: "--window"
 Name: "{group}\Omnistash: сервер"; Filename: "{app}\Omnistash.exe"
 Name: "{group}\Удалить Omnistash"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Omnistash"; Filename: "{app}\omnistash_ui.exe"; Tasks: desktopicon
+Name: "{autodesktop}\Omnistash"; Filename: "{app}\Omnistash.exe"; Parameters: "--window"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\omnistash_ui.exe"; Description: "{cm:LaunchProgram,Omnistash}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Omnistash.exe"; Parameters: "--window"; Description: "{cm:LaunchProgram,Omnistash}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 var

@@ -107,6 +107,19 @@ def serve_tokens_path() -> Path:
     return profile_dir() / "serve_tokens.bin"
 
 
+WINDOW_CLIENT_FILE = "window_client.json"
+
+
+def window_client_path() -> Path:
+    """Файл подключения окна: адрес, сессионный ключ и пин (--window).
+
+    Лежит в профиле пользователя, а не рядом с программой: окно и сервер
+    должны видеть один и тот же файл под учёткой человека (ярлык -
+    runasoriginaluser), а %ProgramData% общий для всех учётных записей.
+    """
+    return profile_dir() / WINDOW_CLIENT_FILE
+
+
 def serve_audit_path() -> Path:
     """Журнал обращений HTTP-сервера: ключ -> метод -> код -> адрес (S1).
 

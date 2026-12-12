@@ -65,10 +65,17 @@ import 'theme.dart';
 /// (3800 мс, ui_src/app.js:997-1007) - сообщение не остаётся навсегда.
 const int kLegalNoticeMs = 3800;
 
+/// Экран без сервера: человеку нужен ярлык, а не список переменных
+/// окружения.
+const String kNoServerMessage =
+    'Сервер не запущен: запустите ярлык Omnistash - он поднимет сервер и '
+    'откроет это окно.';
+
 class OmnistashApp extends StatefulWidget {
   const OmnistashApp({
     super.key,
     required this.facade,
+    this.startupProblem,
     this.opener,
     this.media,
     this.engineFactory,
@@ -76,6 +83,10 @@ class OmnistashApp extends StatefulWidget {
 
   /// Реальный транспорт к `--serve` или подмена в тесте (Facade).
   final Facade? facade;
+
+  /// Почему подключения нет (файл подключения не найден/не разобран):
+  /// экран без сервера показывает это вместо общего текста.
+  final String? startupProblem;
 
   /// Открытие адресов карточки (страница плеера, площадка). По умолчанию -
   /// системный браузер; тест подменяет его, чтобы прогон не запускал cmd.
@@ -586,7 +597,8 @@ class _OmnistashAppState extends State<OmnistashApp> {
       supportedLocales: AppLocalizations.supportedLocales,
       home: L10nBinder(
         child: facade == null
-            ? _NoServerHome(themeId: _themeId, error: _error)
+            ? _NoServerHome(themeId: _themeId, error: _error,
+                problem: widget.startupProblem)
             : OmnistashTabs(
               facade: facade,
               version: _appVersion,
@@ -625,22 +637,20 @@ class _OmnistashAppState extends State<OmnistashApp> {
 
 /// Честный экран без слушателя: называет, чего не хватает, а не молчит.
 class _NoServerHome extends StatelessWidget {
-  const _NoServerHome({required this.themeId, this.error});
+  const _NoServerHome({required this.themeId, this.error, this.problem});
 
   final String themeId;
   final String? error;
+  final String? problem;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final text = error == null
-        ? 'Сервер не запущен: слушатель не поднят (--serve без serve_enabled '
-            'не поднимает его вовсе; окно к серверу - omnistash.py --dev-window '
-            'из debug.bat [1]), адрес, ключ и пин не '
-            'переданы в окружении (OMNISTASH_API_URL, OMNISTASH_API_TOKEN, '
-            'OMNISTASH_API_CERT_SHA256). Данные библиотеки не показаны - это '
-            'отсутствие сервера, а не пустая библиотека.'
-        : 'Сервер отвечает отказом: $error';
+    final text = error != null
+        ? 'Сервер отвечает отказом: $error'
+        : (problem != null && problem!.isNotEmpty
+            ? problem!
+            : kNoServerMessage);
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: Center(

@@ -12,6 +12,10 @@ HTTPS-слушатель поднимается только при включё
 
 Запуск из исходников:
     python omnistash.py                # сервер без окна (журнал - в файле)
+    python omnistash.py --window       # продуктовый путь ярлыка: сервер +
+                                       # Flutter-окно; адрес, ключ и пин окно
+                                       # читает из профиля, сервер ждёт его
+                                       # закрытия
     python omnistash.py --dev-window   # сервер + Flutter-окно на loopback
                                        # (debug.bat [1]; ключ окну выдаётся
                                        # в этом же процессе, токен в консоль
@@ -38,6 +42,12 @@ def main() -> int:
         # Тот же сценарий, но для источников: синк и доедание очереди.
         from app.gui import headless_sync
         return headless_sync()
+
+    if "--window" in sys.argv:
+        # Ярлык установленной копии: слушатель на loopback, сессионный ключ
+        # окну через файл профиля, ожидание закрытия окна (app/gui.py run).
+        from app.gui import run
+        return run(window=True)
 
     if "--dev-window" in sys.argv:
         # Согласие, которое человек печатает в консоли: слушатель на loopback
