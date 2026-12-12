@@ -125,21 +125,41 @@ rem  Запуск (модель: сервер + Flutter-окно; Stashroom - в
 rem ---------------------------------------------------------------
 
 :op_run
+call :pick_python
 if not exist "ui_flutter\build\windows\x64\runner\Release\omnistash_ui.exe" (
   echo Окно не построено: сначала пункт [I] - flutter build windows --release.
   set "rc=2"
   goto after
 )
 echo Omnistash: сервер в фоне + Flutter-окно (окно получает адрес, ключ и пин из dev_client.env)...
-start "" cmd /c "python omnistash.py --dev-window > %LOCALAPPDATA%\Omnistash\server_console.log 2>&1"
+rem Профиль может ещё не существовать (первый запуск): перенаправление в
+rem несуществующую папку не создало бы её - сервер молча не стартовал бы.
+if not exist "%LOCALAPPDATA%\Omnistash" mkdir "%LOCALAPPDATA%\Omnistash"
+start "" cmd /c "%SERVER_PY% omnistash.py --dev-window > %LOCALAPPDATA%\Omnistash\server_console.log 2>&1"
 echo Сервер запущен в фоне; журнал консоли: %LOCALAPPDATA%\Omnistash\server_console.log
 rem Не притворяемся успехом: слушатель мог не подняться (порт занят) и окно
 rem не стартовать. Ждём коротко и читаем журнал консоли.
 set "LOG=%LOCALAPPDATA%\Omnistash\server_console.log"
 ping -n 9 127.0.0.1 >nul
-findstr /c:"Flutter-окно не запущено" /c:"Сервер не поднялся" /c:"Traceback" "%LOG%" >nul 2>nul
+if not exist "%LOG%" (
+  echo Сервер не оставил журнал: %LOG%
+  set "rc=1"
+  goto after
+)
+rem findstr не разбирает кириллицу в UTF-8-журнале (chcp 65001): строки
+rem русских сообщений искали бы молчание. Читаем журнал тем же python.
+%SERVER_PY% -c "import sys; d=open(sys.argv[1], encoding='utf-8', errors='replace').read(); sys.exit(0 if any(m in d for m in ('Flutter-окно не запущено', 'Сервер не поднялся', 'Traceback')) else 1)" "%LOG%"
 if not errorlevel 1 (
   echo Сервер или окно не поднялись - журнал:
+  type "%LOG%"
+  set "rc=1"
+  goto after
+)
+rem Успех окна подтверждает сервер: он пишет строку после spawn_window.
+rem Иначе tasklist ниже нашёл бы ЧУЖОЕ окно и выдал его за наше.
+%SERVER_PY% -c "import sys; d=open(sys.argv[1], encoding='utf-8', errors='replace').read(); sys.exit(0 if 'Dev-ключ выдан окну' in d else 1)" "%LOG%"
+if errorlevel 1 (
+  echo Сервер не подтвердил выдачу ключа окну - журнал:
   type "%LOG%"
   set "rc=1"
   goto after
@@ -156,26 +176,30 @@ echo Остановить процессы: пункт [B]
 goto after
 
 :op_run_logs
+call :pick_python
 echo Omnistash: сервер в этой консоли (строки журнала в stdout) + Flutter-окно... Ctrl+C остановит сервер.
 set "OMNISTASH_LOG_STDOUT=1"
-python omnistash.py --dev-window
+%SERVER_PY% omnistash.py --dev-window
 set "rc=%errorlevel%"
 set "OMNISTASH_LOG_STDOUT="
 goto after
 
 :op_both
+call :pick_python
 echo Omnistash + Stashroom: сервер в фоне, затем клиент...
-start "" cmd /c "python omnistash.py --dev-window > %LOCALAPPDATA%\Omnistash\server_console.log 2>&1"
+if not exist "%LOCALAPPDATA%\Omnistash" mkdir "%LOCALAPPDATA%\Omnistash"
+start "" cmd /c "%SERVER_PY% omnistash.py --dev-window > %LOCALAPPDATA%\Omnistash\server_console.log 2>&1"
 python tools\launch_ui.py --flavor stashroom
 set "rc=%errorlevel%"
 goto after
 
 :op_both_logs
+call :pick_python
 echo Omnistash + Stashroom с логами: сначала клиент (причина отказа ниже), затем сервер в этой консоли... Ctrl+C остановит сервер.
 python tools\launch_ui.py --flavor stashroom --logs
 set "rc=%errorlevel%"
 set "OMNISTASH_LOG_STDOUT=1"
-python omnistash.py --dev-window
+%SERVER_PY% omnistash.py --dev-window
 set "OMNISTASH_LOG_STDOUT="
 goto after
 
@@ -192,14 +216,16 @@ set "rc=%errorlevel%"
 goto after
 
 :op_scan
+call :pick_python
 echo Переиндексация без окна...
-python omnistash.py --scan
+%SERVER_PY% omnistash.py --scan
 set "rc=%errorlevel%"
 goto after
 
 :op_sync
+call :pick_python
 echo Синхронизация без окна (синк + очередь)...
-python omnistash.py --sync
+%SERVER_PY% omnistash.py --sync
 set "rc=%errorlevel%"
 goto after
 
@@ -410,6 +436,31 @@ if not defined MPV_ROOT if not exist vendor\choreia\mpv (
   set "rc=2"
   goto after
 )
+rem Developer Mode выключен - flutter pub get не создаёт symlink для
+rem path-плагина и падает "requires symlink support". Junction делает то же
+rem самое и работает без Developer Mode и без прав администратора.
+set "CHOREIA_LINK=ui_flutter\windows\flutter\ephemeral\.plugin_symlinks\choreia"
+rem Только reparse point (junction/symlink) снимается rmdir'ом; настоящий
+rem каталог с кодом плагина не трогаем.
+fsutil reparsepoint query "%CHOREIA_LINK%" >nul 2>nul
+if not errorlevel 1 rmdir "%CHOREIA_LINK%" 2>nul
+if not exist "%CHOREIA_LINK%" (
+  if not exist "vendor\choreia" (
+    echo vendor\choreia нет: плагин Choreia не связать, сборка остановится.
+    set "rc=2"
+    goto after
+  )
+  if not exist "ui_flutter\windows\flutter\ephemeral\.plugin_symlinks" mkdir "ui_flutter\windows\flutter\ephemeral\.plugin_symlinks"
+  mklink /J "%CHOREIA_LINK%" "%CD%\vendor\choreia" >nul
+  if errorlevel 1 (
+    echo Плагин choreia не связан: junction не создан.
+    echo Включите Developer Mode или создайте вручную:
+    echo   mklink /J "%CHOREIA_LINK%" "%CD%\vendor\choreia"
+    set "rc=2"
+    goto after
+  )
+  echo Плагин choreia связан junction - Developer Mode не нужен.
+)
 cd ui_flutter
 rem Сборка тоже под потолком commit: dart compile + clang на linking пикают
 rem несколько ГБ; 4096 MB - наблюдённый запас на машине человека.
@@ -417,9 +468,21 @@ python ..\tools\run_capped.py --cmd "flutter build windows --release" --max-mem-
 set "rc=%errorlevel%"
 cd ..
 if not "%rc%"=="0" goto after
-rem  Окно собрано - доложить рядом с ним DLL-замыкание libmpv из MSYS2: без
-rem  него на машине без MSYS2 в PATH окно падает с 0xC0000135 (DLL not found).
-python tools\bundle_window_runtime.py
+rem Окно собрано - доложить рядом с ним DLL-замыкание libmpv из MSYS2: без
+rem него на машине без MSYS2 в PATH окно падает с 0xC0000135 (DLL not found).
+rem pefile нужен разбору импортов; если первым в PATH стоит MSYS2 python,
+rem он затеняет системный и pefile в нём нет - пробуем launcher py -3.
+set "BUNDLE_PY=python"
+python -c "import pefile" >nul 2>nul
+if errorlevel 1 (
+  py -3 -c "import pefile" >nul 2>nul
+  if not errorlevel 1 set "BUNDLE_PY=py -3"
+)
+if "%BUNDLE_PY%"=="python" (
+  python -c "import pefile" >nul 2>nul
+  if errorlevel 1 echo pefile нет ни в python, ни в py -3: runtime не собрать; установите pefile в тот python, что первым в PATH.
+)
+%BUNDLE_PY% tools\bundle_window_runtime.py
 if errorlevel 1 (
   echo Runtime окна не собран: причины названы выше.
   set "rc=2"
@@ -546,6 +609,20 @@ goto after
 rem ---------------------------------------------------------------
 rem  Возврат в меню
 rem ---------------------------------------------------------------
+
+:pick_python
+rem python из MSYS2 (clang64\bin) затеняет системный: у него нет зависимостей
+rem проекта, и сервер падает на import yt_dlp. Предпочитаем тот python, что
+rem видит зависимости; если это launcher py -3 - называем замену вслух.
+set "SERVER_PY=python"
+python -c "import yt_dlp" >nul 2>nul
+if not errorlevel 1 goto :eof
+py -3 -c "import yt_dlp" >nul 2>nul
+if not errorlevel 1 (
+  set "SERVER_PY=py -3"
+  echo python в PATH не видит зависимости проекта - запускаю через py -3.
+)
+goto :eof
 
 :after
 if defined scripted exit /b %rc%
