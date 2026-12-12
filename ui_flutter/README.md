@@ -1296,6 +1296,22 @@ flutter test
 flutter build windows --release               # артефакт build\windows\x64\runner\Release\omnistash_ui.exe
 ```
 
+Сборке окна нужны два источника зависимостей: `MPV_ROOT` (каталог с
+`libmpv-2.dll`, `mpv.lib`, `include/mpv`) и `MSYS2_CLANG64_BIN` (MinGW-сборки
+libass/libplacebo и транзитивов; по умолчанию `C:\msys64\clang64\bin`). Их
+состав закреплён sha256 в `tools/window_deps.json`, а сверяет и раскладывает
+`tools/provision_window_deps.py`:
+
+```powershell
+$env:MPV_ROOT = "D:\deps\libmpv-native"
+python tools/provision_window_deps.py --check          # каждый файл против пина
+python tools/provision_window_deps.py --copy D:\deps\window   # разложить DLL
+```
+
+Без источника скрипт отказывает с именем переменной, а не оставляет CMake
+падать без объяснения. Пересчёт пинов (нужен pefile) - `--pin`. В CI
+(`beta.yml`/`release.yml`) `--check` идёт до сборки окна.
+
 `flutter build windows --release` кладёт рядом с exe только `libmpv-2.dll`
 (CMake плагина Choreia), а его MinGW-зависимости остаются в MSYS2 - на машине
 без MSYS2 в PATH окно падает с `0xC0000135` (STATUS_DLL_NOT_FOUND). Поэтому
@@ -1304,8 +1320,10 @@ flutter build windows --release               # артефакт build\windows\x
 рекурсивно и копирует замыкание в папку Release (не перетирая файлы и
 отказывая на ненайденной DLL). Проверка без копирования -
 `python tools/bundle_window_runtime.py --check` (нужна собранная папка или
-`MPV_ROOT` с libmpv). Установщик копирует Release целиком, поэтому DLL уезжают
-в portable ZIP и Setup; в git их нет.
+`MPV_ROOT` с libmpv). В CI те же шаги идут после сборки окна: копирование
+замыкания и затем `--check`, иначе окно уехало бы в установщик без DLL.
+Установщик копирует Release целиком, поэтому DLL уезжают в portable ZIP и
+Setup; в git их нет.
 
 Стенды замера W0-W2 (`build/scratch/spike/mock_api.py` - проводка контракта
 и TLS, `live_serve.py` - настоящий `app.http.server.ServeServer`, права

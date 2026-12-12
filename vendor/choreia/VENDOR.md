@@ -46,13 +46,24 @@ DLL/libmpv и заголовки **не входят ни в этот катал
 В собранном окне DLL кладётся рядом с бинарём (`choreia_bundled_libraries`);
 текст LGPL - в `notices/`.
 
+Состав зависимостей окна закреплён sha256 в `tools/window_deps.json`
+(`libmpv-2.dll` из `MPV_ROOT` и несистемное замыкание его импортов из
+`MSYS2_CLANG64_BIN`). Проверка и подготовка - `tools/provision_window_deps.py`:
+
+- `--check` - каждый файл против пина; в CI (`beta.yml`/`release.yml`) шаг
+  идёт до `flutter build windows`, поэтому отсутствие источника названо
+  переменной (`MPV_ROOT`/`MSYS2_CLANG64_BIN`), а не тонет в CMake;
+- `--pin` - пересчитать пины по источникам (обход импортов через pefile);
+- `--copy <dir>` - разложить пиновые DLL в каталог, не перетирая чужие.
+
 ## Runtime окна: шаг упаковки (не патч исходников)
 
 `choreia_bundled_libraries` кладёт рядом с `omnistash_ui.exe` только
 `libmpv-2.dll`. Его MinGW-зависимости (libass, libplacebo, zlib и транзитивы)
 остаются в MSYS2, и на машине без MSYS2 в PATH окно падает с `0xC0000135`
 (STATUS_DLL_NOT_FOUND). Поэтому после `flutter build windows --release`
-выполняется `python tools/bundle_window_runtime.py` (в `debug.bat I`):
+выполняется `python tools/bundle_window_runtime.py` (в `debug.bat I` и в CI
+`beta.yml`/`release.yml`, где следом идёт `--check`):
 
 - скрипт обходит таблицы импорта и отложенного импорта `libmpv-2.dll` через
   pefile рекурсивно и отличает системные DLL (System32/API set) от

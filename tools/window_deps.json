@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "comment": "Пины DLL окна: MPV_ROOT/libmpv-2.dll и несистемное замыкание MSYS2 clang64. Пересчитать: python tools/provision_window_deps.py --pin",
+  "files": [
+    {
+      "name": "libmpv-2.dll",
+      "source": "mpv",
+      "sha256": "f52a09434d92154a8fbe319a7dbdbeb808e373ed7a95f24573c36a294a8520ed"
+    },
+    {
+      "name": "libass-9.dll",
+      "source": "msys2",
+      "sha256": "396345a2d54cf91ddb164df956015c53086889127a26ea0c6b5319005629c202"
+    },
+    {
+      "name": "libiconv-2.dll",
+      "source": "msys2",
+      "sha256": "de91a00fc21d31a7a672ab04f44cd86db05d8711e07c873a8d5c57cd4a093d7a"
+    },
+    {
+      "name": "libz-1.dll",
+      "source": "msys2",
+      "sha256": "c648f09bc7ed68cd92ffb300a43ab2be0c63bcb93cc8be9791ccb86c2c482ea6"
+    },
+    {
+      "name": "libplacebo-387.dll",
+      "source": "msys2",
+      "sha256": "956ca30d348361a7298687de2807690208e7e56439a7382e530107d05a57195d"
+    },
+    {
+      "name": "liblcms2-2.dll",
+      "source": "msys2",
+      "sha256": "6d667aac0038ad1fc735a60423e5a960ea5cf4be3600dedac72a21bfc92cbcee"
+    },
+    {
+      "name": "libjpeg-8.dll",
+      "source": "msys2",
+      "sha256": "50f2066123f52a9d49c95d278ad8f5de7200aee2a04f27f48be98ccef90621d1"
+    },
+    {
+      "name": "libshaderc_shared.dll",
+      "source": "msys2",
+      "sha256": "33eb00c3f2e7ab27a623695809c57201d96b0e220724da41fb0bc7c3e5ab0a1d"
+    },
+    {
+      "name": "libspirv-cross-c-shared.dll",
+      "source": "msys2",
+      "sha256": "0ea5a6d457ed802071e704d160945c2321c3bf6ae01c98be19f09250068d22b1"
+    },
+    {
+      "name": "liblzma-5.dll",
+      "source": "msys2",
+      "sha256": "36e22b60759fd5e4882b97ce7af2786a1708a9ddb308d31500720b00c9852600"
+    },
+    {
+      "name": "libbz2-1.dll",
+      "source": "msys2",
+      "sha256": "9423d22ac6e6ea4cedec5f63c194fe9809acbb8e56669e48982551313c69e3ff"
+    },
+    {
+      "name": "libfreetype-6.dll",
+      "source": "msys2",
+      "sha256": "c890a2b7cb1465b1b221124276e2e62f3930352ff6103e8f165fc184d68b989f"
+    },
+    {
+      "name": "libfribidi-0.dll",
+      "source": "msys2",
+      "sha256": "736b33828a56a7ac29e382c7849ee8feb9bab23c92c45f8e18b2d59855bd8ee8"
+    },
+    {
+      "name": "libharfbuzz-0.dll",
+      "source": "msys2",
+      "sha256": "a8a049a7b770df315fb92358a03ffbab956d9b215a10374c1c3415923cb22e69"
+    },
+    {
+      "name": "libunibreak-7.dll",
+      "source": "msys2",
+      "sha256": "5d1b2de59b6fba821d3bf767083dbd58fc7e306345f76193f7da7e10b87f9f0b"
+    },
+    {
+      "name": "libfontconfig-1.dll",
+      "source": "msys2",
+      "sha256": "fa7e84b2d94b92213239ab9016424042c42073837e11761d2a3f1e6e41ca87f7"
+    },
+    {
+      "name": "libdovi.dll",
+      "source": "msys2",
+      "sha256": "33ffb9f0e7c27db5e8d8961e90f23a64b96f2b2d6e40c3e7f9a0cc8317ffb0b9"
+    },
+    {
+      "name": "libc++.dll",
+      "source": "msys2",
+      "sha256": "592ad5fad80b0b5d51f134b5ba0e4eaedb3eff1df19ec83f736ff548a32bafec"
+    },
+    {
+      "name": "zlib1.dll",
+      "source": "msys2",
+      "sha256": "a75bf60bb041f9f2eddac798d6ec9efa1780b32d57a5c465221b8e260eb8d35a"
+    },
+    {
+      "name": "libpng16-16.dll",
+      "source": "msys2",
+      "sha256": "b748cb5b162b2b1f2108ab5a0503caeefadb4f22fbee37b151e1b0a91f1fc52c"
+    },
+    {
+      "name": "libbrotlidec.dll",
+      "source": "msys2",
+      "sha256": "9bcc73149b2f4a1cf8ee60aec7a3e5a655c3b7d2cd5e730e47721599f128a107"
+    },
+    {
+      "name": "libglib-2.0-0.dll",
+      "source": "msys2",
+      "sha256": "ce2cb02ce17e238594d19ba9151279c184b51d4b95d531b955d0520af75c3e5f"
+    },
+    {
+      "name": "libgraphite2.dll",
+      "source": "msys2",
+      "sha256": "40401e99734dc7f7887dbf7859d499d72c6bf1ff2a9ee4a94cc7d535e42ecf91"
+    },
+    {
+      "name": "libexpat-1.dll",
+      "source": "msys2",
+      "sha256": "20efd5815cad8a36d84c69a83dc7618abe6f569d53076c10ef7453bc52502dfc"
+    },
+    {
+      "name": "libintl-8.dll",
+      "source": "msys2",
+      "sha256": "b648dfd190711371bedd58f36cf7bf80cc60be0ff78e574e57f3bd81135eeff5"
+    },
+    {
+      "name": "libbrotlicommon.dll",
+      "source": "msys2",
+      "sha256": "43c599e593d47bb645db4704bd01a39aa94c70dbd5119ee93b3d58084b15ccf8"
+    },
+    {
+      "name": "libpcre2-8-0.dll",
+      "source": "msys2",
+      "sha256": "a58e4a67cf8b0669b26134a2bbc9af84c3d7b0faaed2592d5555d0e753df468a"
+    }
+  ]
+}

@@ -14,13 +14,12 @@
 | # | Пункт | Где | Что нужно |
 |---|---|---|---|
 | 1 | Установленное окно не подключается к серверу: ярлык запускает `omnistash_ui.exe` без адреса, ключа и пина | `installer/omnistash.iss:46-52`, `ui_flutter/lib/main.dart:53-62`, `app/gui.py:1916,1961-2021` | продуктовый путь «сервер + окно» или экран привязки в окне; `[Run]` с `runasoriginaluser` |
-| 2 | CI не собирает окно: нет `MPV_ROOT`/libmpv | `beta.yml:118-122`, `release.yml:96-100`, `vendor/choreia/windows/CMakeLists.txt:98-110` | закреплённый libmpv-бандл (версия, sha256) и `MPV_ROOT` в CI |
-| 3 | Runtime-замыкание `libmpv` не уезжает в окно из CI | `debug.bat` (единственный вызов `bundle_window_runtime.py`), workflows | шаг `bundle_window_runtime.py` после сборки окна + `--check`; sha256 каждого DLL |
+| 2 | CI не собирает окно: нет `MPV_ROOT`/libmpv | `beta.yml`, `release.yml`, `vendor/choreia/windows/CMakeLists.txt:98-110` | пины и проверка готовы (`tools/window_deps.json`, `provision_window_deps.py --check` до сборки окна); открыто: закреплённый libmpv-бандл (версия, sha256) и `MPV_ROOT` в CI |
+| 3 | **Сделано:** runtime-замыкание `libmpv` не уезжало в окно из CI | `beta.yml`, `release.yml` | `bundle_window_runtime.py` и `--check` после сборки окна; sha256 каждого DLL - в `tools/window_deps.json` |
 | 4 | Source offer для `libmpv`/MSYS2 не закрыт | `PLAN-3D.md:140`, `SOURCE-OFFER.md`, `THIRD_PARTY_NOTICES.md` | исходники или письменное предложение для каждой поставляемой DLL |
 
 ## P1 - релизные гейты и риски
 
-- Flutter-гейты в CI: `flutter analyze`, `flutter test` с лимитом памяти (пик 3911/4096 МБ); сейчас их нет ни в одном workflow.
 - Smoke-тест окна в CI: «собралось» ≠ «запустилось».
 - Воспроизводимость: Python-lock, пин patch-версии Python, решение по UPX, пины `curl_cffi`/libcurl, sha256 libmpv/MSYS2.
 - VC++ Redistributable в установщике (иначе `0xC0000135`).
@@ -59,6 +58,10 @@ Python-набор зелёный на последнем прогоне (2782 OK
 (494 OK на `0b9f351`), mirror-страж exit 0, юр-пак `--check` проходит, `.iss`
 соответствует манифесту, Flutter SDK и Inno Setup закреплены по sha256, SLSA-провенанс
 написан для exe/окна/установщика.
+
+Flutter-гейты в CI: `flutter analyze` и `flutter test` под потолком 4096 МБ во всех
+трёх workflow; зависимости окна сверяются с пином sha256 до сборки, runtime-замыкание
+кладётся рядом с окном после неё.
 
 ## Критерий «релиз готов»
 

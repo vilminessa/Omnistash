@@ -52,6 +52,33 @@ jobs:
         # поэтому гоняются параллельно по ядрам раннера: то же покрытие
         # проверок и заметно быстрее последовательного discover.
         run: python tools/run_tests.py
+      # Flutter-гейты (P1 дорожной карты): analyze и test до сборки бандла.
+      # SDK ставится по пину sha256, как в beta/release - экшен не сверяет
+      # скачанный архив с пином.
+      - name: Flutter SDK по пину (tools/flutter_pin.json, sha256)
+        shell: pwsh
+        run: |
+          $pin = Get-Content tools/flutter_pin.json -Raw | ConvertFrom-Json
+          $zip = Join-Path $env:RUNNER_TEMP "flutter-$($pin.version).zip"
+          Invoke-WebRequest -Uri $pin.archive_url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $pin.sha256) {
+            Write-Error "sha256 Flutter SDK не совпал: файл $hash, пин $($pin.sha256)"
+            exit 1
+          }
+          $sdk = Join-Path $env:RUNNER_TEMP "flutter-sdk"
+          Expand-Archive -Path $zip -DestinationPath $sdk
+          Join-Path $sdk "flutter" "bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Flutter-зависимости
+        working-directory: ui_flutter
+        run: flutter pub get
+      - name: Flutter analyze
+        working-directory: ui_flutter
+        run: flutter analyze
+      - name: Flutter test под потолком памяти
+        # flutter_tester резервирует арену commit гигабайтами (пик набора был
+        # 3911 MB): потолок 4096 MB - страховка раннера, не мера корректности.
+        run: python tools/run_capped.py --cmd "flutter test" --max-mem-mb 4096 --workdir ui_flutter
       # Бандл клиента (S7): собирается после набора проверок, потому что
       # проверяется тем же кодом, что раздаёт слушатель (--serve). Линт пинов
       # - сверка sha256 вендора с метадатой; несоответствие называет причину,

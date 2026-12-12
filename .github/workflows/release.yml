@@ -93,11 +93,38 @@ jobs:
           $sdk = Join-Path $env:RUNNER_TEMP "flutter-sdk"
           Expand-Archive -Path $zip -DestinationPath $sdk
           Join-Path $sdk "flutter" "bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      # Flutter-гейты (P1 дорожной карты): analyze и test до сборки окна -
+      # ошибка Dart видна до CMake, а не как отказ сборки.
+      - name: Flutter-зависимости
+        working-directory: ui_flutter
+        run: flutter pub get
+      - name: Flutter analyze
+        working-directory: ui_flutter
+        run: flutter analyze
+      - name: Flutter test под потолком памяти
+        # flutter_tester резервирует арену commit гигабайтами (пик набора был
+        # 3911 MB): потолок 4096 MB - страховка раннера, не мера корректности.
+        run: python tools/run_capped.py --cmd "flutter test" --max-mem-mb 4096 --workdir ui_flutter
+      # Зависимости окна (libmpv и MinGW-замыкание) сверяются с пином до
+      # CMake: без MPV_ROOT был бы FATAL_ERROR внутри Flutter, а так отказ
+      # называет источник. Артефакт libmpv в CI не опубликован - пустая
+      # переменная даёт честный отказ, а не сборку без окна.
+      - name: Зависимости окна сверяются с пином (MPV_ROOT, MSYS2_CLANG64_BIN)
+        env:
+          MPV_ROOT: ${{ vars.MPV_ROOT }}
+        run: python tools/provision_window_deps.py --check
       - name: Сборка окна (Flutter release)
         working-directory: ui_flutter
         run: |
           flutter pub get
           flutter build windows --release
+      # CMake кладёт рядом с окном только libmpv-2.dll: без MinGW-замыкания
+      # окно падало бы с 0xC0000135. Сначала копирование, затем --check -
+      # проверка доказывает полноту Release, а не надеется на неё.
+      - name: Runtime окна: DLL libmpv рядом с exe
+        run: |
+          python tools/bundle_window_runtime.py
+          python tools/bundle_window_runtime.py --check
       # Inno Setup - инструмент сборки, не поставляется с продуктом.
       # Официальный установщик закреплённой версии, sha256 сверяется до
       # запуска; не choco: пакет из индекса поставил бы «что там сейчас».
