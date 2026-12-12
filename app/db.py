@@ -564,8 +564,17 @@ def _migrate_v9(conn: sqlite3.Connection) -> None:
     legacy_alter_table=ON - так ссылки playlist_items остаются на имя
     «playlists» и после подмены попадают в новую таблицу.
     """
-    conn.execute(
-        """
+    # DROP TABLE при включённых FK делает неявный DELETE FROM, и
+    # playlist_items уходит каскадом: состав плейлистов терялся бы молча.
+    # Как в v2/v16: выключаем FK на время подмены и возвращаем режим.
+    had_fk = bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        # Идемпотентность: обрыв после CREATE оставил бы готовую копию, и
+        # повтор v9 падал бы «table already exists» - база не стартует.
+        conn.execute("DROP TABLE IF EXISTS playlists_v9_new")
+        conn.execute(
+            """
         CREATE TABLE playlists_v9_new (
             id             INTEGER PRIMARY KEY,
             platform       TEXT NOT NULL,
@@ -589,25 +598,29 @@ def _migrate_v9(conn: sqlite3.Connection) -> None:
             UNIQUE (platform, remote_id)
         );
         """
-    )
-    conn.execute(
-        "INSERT INTO playlists_v9_new (id, platform, remote_id, title, "
-        "description, channel_id, kind, url, item_count, sync_mode, "
-        "raw_json, created_at, updated_at, last_synced_at, storage_id, "
-        "account_id) "
-        "SELECT id, platform, remote_id, title, description, channel_id, "
-        "kind, url, item_count, sync_mode, raw_json, created_at, "
-        "updated_at, last_synced_at, storage_id, account_id "
-        "FROM playlists"
-    )
-    conn.execute("DROP TABLE playlists")
-    conn.execute("PRAGMA legacy_alter_table = ON")
-    conn.execute("ALTER TABLE playlists_v9_new RENAME TO playlists")
-    conn.execute("PRAGMA legacy_alter_table = OFF")
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS playlists_channel_idx "
-        "ON playlists(channel_id)"
-    )
+        )
+        conn.execute(
+            "INSERT INTO playlists_v9_new (id, platform, remote_id, title, "
+            "description, channel_id, kind, url, item_count, sync_mode, "
+            "raw_json, created_at, updated_at, last_synced_at, storage_id, "
+            "account_id) "
+            "SELECT id, platform, remote_id, title, description, channel_id, "
+            "kind, url, item_count, sync_mode, raw_json, created_at, "
+            "updated_at, last_synced_at, storage_id, account_id "
+            "FROM playlists"
+        )
+        conn.execute("DROP TABLE playlists")
+        conn.execute("PRAGMA legacy_alter_table = ON")
+        try:
+            conn.execute("ALTER TABLE playlists_v9_new RENAME TO playlists")
+        finally:
+            conn.execute("PRAGMA legacy_alter_table = OFF")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS playlists_channel_idx "
+            "ON playlists(channel_id)"
+        )
+    finally:
+        conn.execute(f"PRAGMA foreign_keys={'ON' if had_fk else 'OFF'}")
 
 
 def _migrate_v10(conn: sqlite3.Connection) -> None:
