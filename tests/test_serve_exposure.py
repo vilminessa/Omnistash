@@ -54,7 +54,7 @@ from app.mesh import channel as channel_mod
 from app.mesh import identity
 from app.mesh import sas_words
 from tests.test_gui import GuiCase
-from tests.test_serve import FakeApi, ServeCase
+from tests.test_serve import FakeApi, ServeCase, occupy_port
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = ROOT / "ui_src" / "app.js"
@@ -689,7 +689,32 @@ class TestServeExposureInGui(GuiCase):
         self.assertIn("не поднят", blob,
                       "отказ подъёма назван в журнале причиной, а не молчанием")
         self.assertIn("Экспозиция", blob)
+        self.assertNotIn("выбран свободный", blob,
+                         "недоступный адрес замаскирован свободным портом")
         self.assertFalse(api._serve_server.running)
+
+    def test_busy_port_moves_the_listener_and_the_state_names_the_actual_port(self):
+        """Занятый порт: слушатель поднят на свободном, статус - фактический.
+
+        Адрес из состояния доходит до окна (dev_client.env пишется из
+        state["url"]), поэтому в нём обязан быть реальный порт.
+        """
+        holder, busy = occupy_port()
+        self.addCleanup(holder.close)
+        api = self.make_api()
+        api.save_setting({"key": "serve_port", "value": busy})
+        api.save_setting({"key": "serve_enabled", "value": True})
+        state = api.serve_state()
+        self.assertTrue(state["running"], state)
+        actual = api._serve_server.port
+        self.assertNotEqual(actual, busy, "слушатель остался на занятом порту")
+        self.assertEqual(state["port"], actual,
+                         "статус называет настроенный порт вместо фактического")
+        self.assertIn(f":{actual}", state["url"],
+                      "адрес клиента не содержит фактический порт")
+        blob = self.journal(api)
+        self.assertIn(f"настроенный порт {busy} недоступен", blob)
+        self.assertIn(f"выбран свободный {actual}", blob)
 
     def test_declining_consent_puts_the_listener_back_to_loopback(self):
         api = self.make_api()

@@ -64,6 +64,43 @@ DOC = ROOT / "docs" / "SERVER-CLIENT.md"
 BACKEND = ROOT / "app" / "gui.py"
 
 
+def free_port() -> int:
+    """Свободный TCP-порт loopback (система выбирает его через bind(0))."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def occupy_port() -> tuple:
+    """Занять TCP-порт loopback; держать, пока жив возвращённый сокет.
+
+    Windows: SO_EXCLUSIVEADDRUSE обязателен - иначе второй bind с
+    SO_REUSEADDR (allow_reuse_address слушателя) может «поделить» порт, и
+    занятость не воспроизведётся. На остальных системах обычного
+    bind/listen хватает: повтор даёт EADDRINUSE.
+    """
+    holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        holder.bind(("127.0.0.1", 0))
+        holder.listen(1)
+    except OSError:
+        holder.close()
+        raise
+    return holder, holder.getsockname()[1]
+
+
+def can_bind(address: str, port: int = 0) -> bool:
+    """Привязывается ли TCP-сокет к адресу (среда воспроизводит сценарий?)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind((address, port))
+        except OSError:
+            return False
+        return True
+
+
 def api_public_names() -> set:
     """Публичные методы класса Api из app/gui.py (без импорта модуля)."""
     tree = ast.parse(BACKEND.read_text(encoding="utf-8"))
@@ -211,6 +248,85 @@ class ServeCase(unittest.TestCase):
         server.start()
         self.assertTrue(server.running)
         server.stop()
+
+    # -- занятый порт: слушатель не отказывает, а называет фактический -----
+
+    def test_busy_port_falls_back_to_a_free_one_and_names_both(self):
+        """Занятый настроенный порт уступает свободному на том же адресе.
+
+        Раньше чужая служба на порту валила весь слушатель (WinError
+        10013/10048), и debug.bat 1 завершался кодом 1 без окна.
+        """
+        holder, busy = occupy_port()
+        self.addCleanup(holder.close)
+        notes: list[str] = []
+        server = serve_http.ServeServer(
+            FakeApi(), bind="127.0.0.1", port=busy,
+            tokens=self.store, audit=self.journal, language=lambda: "ru",
+            log=notes.append)
+        self.addCleanup(server.stop)
+        actual = server.start()
+        self.assertTrue(server.running)
+        self.assertNotEqual(actual, busy, "слушатель остался на занятом порту")
+        self.assertEqual(server.port, actual)
+        self.assertIn(f":{actual}", server.base_url())
+        blob = "\n".join(notes)
+        self.assertIn(f"настроенный порт {busy} недоступен", blob,
+                      "журнал не назвал занятый настроенный порт")
+        self.assertIn(f"выбран свободный {actual}", blob,
+                      "журнал не назвал фактический порт")
+        self.assertRegex(blob, r"WinError 100(13|48)|Errno (98|48|13)",
+                         "причина недоступности порта не названа")
+        # На выбранном порту слушатель действительно обслуживает запросы.
+        self.port = actual
+        status, _, text, _ = self.get("/")
+        self.assertEqual(status, 200, text[:80])
+
+    def test_free_configured_port_is_used_as_before(self):
+        """Свободный настроенный порт - прежнее поведение, без подмены."""
+        port = free_port()
+        notes: list[str] = []
+        server = serve_http.ServeServer(
+            FakeApi(), bind="127.0.0.1", port=port,
+            tokens=self.store, audit=self.journal, language=lambda: "ru",
+            log=notes.append)
+        self.addCleanup(server.stop)
+        self.assertEqual(server.start(), port,
+                         "свободный настроенный порт не использован")
+        self.assertNotIn("недоступен", "\n".join(notes))
+
+    def test_zero_port_is_a_system_port(self):
+        """serve_port=0 - сразу свободный порт (настройка «порт не задан»)."""
+        notes: list[str] = []
+        server = serve_http.ServeServer(
+            FakeApi(), bind="127.0.0.1", port=0,
+            tokens=self.store, audit=self.journal, language=lambda: "ru",
+            log=notes.append)
+        self.addCleanup(server.stop)
+        actual = server.start()
+        self.assertGreater(actual, 0)
+        self.assertEqual(server.port, actual)
+        self.assertNotIn("недоступен", "\n".join(notes))
+
+    def test_unbindable_address_is_refused_not_masked_by_a_free_port(self):
+        """Недоступный АДРЕС - прежний честный отказ, а не подмена порта."""
+        if not can_bind("127.0.0.1"):
+            self.skipTest("loopback-сокет не привязывается в этой среде: "
+                          "честный старт слушателя не воспроизвести")
+        if can_bind("192.0.2.1"):
+            self.skipTest("адрес TEST-NET-1 (192.0.2.1) настроен на этой "
+                          "машине: «непривязываемый» адрес не воспроизвести")
+        notes: list[str] = []
+        server = serve_http.ServeServer(
+            FakeApi(), bind="192.0.2.1", port=free_port(),
+            tokens=self.store, audit=self.journal, language=lambda: "ru",
+            log=notes.append)
+        self.addCleanup(server.stop)
+        with self.assertRaises(OSError):
+            server.start()
+        self.assertFalse(server.running, "отказ не должен числиться «поднят»")
+        self.assertNotIn("выбран свободный", "\n".join(notes),
+                         "недоступный адрес замаскирован свободным портом")
 
     # -- помощь ------------------------------------------------------------
 
@@ -1309,6 +1425,11 @@ class TestGuiWiring(GuiCase):
 
         def base_url(self):
             return f"https://{self.kwargs.get('bind')}:{self.kwargs.get('port')}"
+
+        @property
+        def port(self):
+            # Фактический порт поднятого слушателя (у настоящего - из сокета).
+            return int(self.kwargs.get("port") or 0)
 
         def tokens_state(self):
             return {"tokens": [], "count": 0}

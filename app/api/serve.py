@@ -240,7 +240,10 @@ class ServeMixin:
             "running": running,
             "url": self._serve_server.base_url() if running else "",
             "bind": self._serve_bind,
-            "port": self._serve_port,
+            # Фактический порт поднятого слушателя: занятый настроенный порт
+            # уступает свободному (ServeServer._open_server), и окно/сводка
+            # должны называть тот, куда действительно можно войти.
+            "port": self._serve_server.port,
             "rate_mbit": int(config.get("serve_rate_mbit") or 0),
             "watchers_max": int(config.get("serve_watchers_max") or 0),
             "tokens": state.get("tokens") or [],

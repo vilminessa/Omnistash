@@ -41,6 +41,7 @@ from app.http import server as serve_http
 from app.http import tls as serve_tls
 from app.http import tokens as serve_tokens
 from app.http.scopes import SCOPES
+from tests.test_serve import occupy_port
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -201,6 +202,28 @@ class DevLaunchCase(unittest.TestCase):
             server.stop()
 
     # -- запуск окна ------------------------------------------------------
+
+    def test_env_carries_the_actual_port_when_the_configured_one_is_busy(self):
+        """dev_client.env получает адрес слушателя, а не настроенный порт.
+
+        Окно ходит по URL из env: если занятый serve_port остался бы в
+        адресе, окно не подключилось бы к слушателю на свободном порту.
+        """
+        holder, busy = occupy_port()
+        self.addCleanup(holder.close)
+        server = serve_http.ServeServer(
+            object(), bind="127.0.0.1", port=busy, tokens=self.store,
+            audit=serve_audit.Audit(self.root / "audit.log"),
+            pairing=self.pairing, log=self.logs.append)
+        self.addCleanup(server.stop)
+        actual = server.start()
+        self.assertNotEqual(actual, busy)
+        path = self.root / "dev_client.env"
+        devlaunch.write_env(path, server.base_url(), "t", "p")
+        env = devlaunch.read_env(path)
+        self.assertEqual(env["OMNISTASH_API_URL"],
+                         f"https://127.0.0.1:{actual}",
+                         "окно получило настроенный порт вместо фактического")
 
     def test_spawn_missing_exe_names_reason(self):
         result = devlaunch.spawn_window({"OMNISTASH_API_URL": "https://x"},

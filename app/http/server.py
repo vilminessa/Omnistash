@@ -964,6 +964,33 @@ class ServeServer:
         except Exception:  # noqa: BLE001 - сертификат не разобран
             return ""
 
+    def _open_server(self, handler) -> _ServeServer:
+        """Привязать слушатель: занятый порт - свободный на ТОМ ЖЕ адресе.
+
+        Настроенный порт - предпочтение, а не единственный вариант: чужая
+        служба на 1001 раньше валила весь слушатель (WinError 10013/10048),
+        и debug.bat 1 завершался кодом 1 без окна. Пробуем 0 на том же
+        адресе и называем оба порта в журнале.
+
+        Недоступный АДРЕС (не порт) так не маскируется: повтор на том же
+        адресе тоже откажет, и наружу уходит прежний честный отказ с
+        причиной - без тихой подмены адреса или порта.
+        """
+        try:
+            return _ServeServer((self._bind, self._port), handler)
+        except OSError as exc:
+            if self._port == 0:
+                raise
+            try:
+                httpd = _ServeServer((self._bind, 0), handler)
+            except OSError:
+                raise exc from None
+            chosen = httpd.server_address[1]
+            reason = " ".join(str(exc).split()) or type(exc).__name__
+            self._log(f"настроенный порт {self._port} недоступен ({reason}), "
+                      f"выбран свободный {chosen}")
+            return httpd
+
     def start(self) -> int:
         """Поднять слушатель. Возвращает порт (повторный вызов - без вреда)."""
         with self._lock:
@@ -1040,7 +1067,7 @@ class ServeServer:
             "allowlists": nets,
             "pairing": self._pairing,
         })
-        httpd = _ServeServer((self._bind, self._port), handler)
+        httpd = self._open_server(handler)
         httpd.daemon_threads = True
         httpd.log = self._log
         # Один лимит полосы на сервер: параллельные раздачи делят настройку,
