@@ -1,3 +1,10 @@
+---
+title: Путь запуска установленной копии (P0 из ROADMAP)
+tags: [area/plans, kind/plan, status/current]
+updated: 2026-12-13
+aliases: [LAUNCH-PATH, Путь запуска]
+---
+
 # Путь запуска установленной копии (P0 из ROADMAP)
 
 **Статус 12.12.2026: схема, в коде не реализована.** Флага `--open-window` у
@@ -45,3 +52,10 @@
 4. Админский профиль: обязательно `runasoriginaluser`.
 5. Порт 1001 может быть занят (Canon на этой машине) - отказ должен
    называть порт и предлагать смену.
+
+## Связано
+
+- [[ROADMAP]]
+- [[STATUS]]
+- [[FLUTTER-TRANSITION]]
+- [[SERVER-CLIENT]]

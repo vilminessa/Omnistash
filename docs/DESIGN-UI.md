@@ -1,3 +1,10 @@
+---
+title: DESIGN-UI — спецификация интерфейса Omnistash
+tags: [area/ui, kind/design]
+updated: 2026-12-13
+aliases: [DESIGN-UI, UI-спецификация, Дизайн интерфейса]
+---
+
 # DESIGN-UI — спецификация интерфейса Omnistash
 
 Дата: 2026-10-31. Basis: `2ce35b8` + волны 1–3 из `docs/archive/PLAN-15H.md`.
@@ -1087,3 +1094,11 @@ empty state → (10)(11)(12); контраст/фокус/цели → (22)(23)(
 - 3 приоритет: плотность и честный прогресс (§3.1, §4.4) — находки №8, 9, 14, 23.
 - 4 приоритет: состояния без цвета-only и без opacity (§3.2, §3.4, §5.6) — №4, 14, 18.
 - 5 приоритет: empty-state placement и нейтральные тексты (§3.3, §3.5, §7) — №7, 20, 16.
+
+## Связано
+
+- [[MOC-UI]]
+- [[DESIGN-NEOMORPHISM]]
+- [[DESIGN-MOTION]]
+- [[ICONS]]
+- [[SERVER-CLIENT]]

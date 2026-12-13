@@ -1,3 +1,10 @@
+---
+title: Hitomi.la
+tags: [area/adapters, kind/adapter, platform/hitomi]
+updated: 2026-12-13
+aliases: [hitomi, Hitomi.la, Hitomi]
+---
+
 # Hitomi.la
 
 Статус: реализовано своим HTTP-адаптером в `app/sources.py` (галереи,
@@ -138,3 +145,11 @@ avif, где `N = 1 + m(s(hash))`; путь
 `tests/test_sources.py` (`TestHitomiFormats`, `TestHitomiSnapshots`,
 `TestHitomiErrors`), `tests/test_platforms.py::TestHitomiRegistry`,
 `tests/test_metadata.py::TestClassifyHitomi`.
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[adapters/hentaichan]]
+- [[adapters/kemono-family]]
+- [[adapters/pixiv]]

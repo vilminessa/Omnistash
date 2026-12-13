@@ -1,3 +1,10 @@
+---
+title: Правовые вопросы и ответы (FAQ)
+tags: [area/legal, kind/legal]
+updated: 2026-12-13
+aliases: [LEGAL_FAQ, Legal FAQ, Правовой FAQ]
+---
+
 # Правовые вопросы и ответы (FAQ)
 
 Короткие ответы на вопросы, которые проект слышит чаще всего. Это
@@ -185,3 +192,11 @@ vilminessa@gmail.com — по всем правовым обращениям, в
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) ·
 [ACCEPTABLE_USE.md](ACCEPTABLE_USE.md) ·
 [CONTRIBUTING.md](../CONTRIBUTING.md)
+
+## Связано
+
+- [[MOC-Legal]]
+- [[ACCEPTABLE_USE]]
+- [[LEGAL-REVIEW]]
+- [[GPL3-TRANSITION]]
+- [[LICENSE-AUDIT]]

@@ -1,3 +1,10 @@
+---
+title: "W6: леджер канона ui_src"
+tags: [area/product, kind/report, status/current]
+updated: 2026-12-13
+aliases: [W6-CANON-LEDGER, Леджер канона]
+---
+
 # W6: леджер канона ui_src
 
 Удаление `ui_src/app.js` и `ui_src/index.html` снимает канон, на который
@@ -114,3 +121,10 @@ Grep по `tests/` (`app.js|index.html`) даёт 23 модуля - все на�
 | T-test_ui_settings_mirror | Зеркало настроек в превью (ui_src/app.js) сверяется со схемой бэкенда. | app.js | pending | нет | к решению |
 | T-test_ui_transport | Страж S0: HTTP-транспорт клиента (docs/SERVER-CLIENT.md §3, §4). | app.js + index.html | pending | нет | к решению |
 | T-test_ui_watch | SV-C S4: страница воспроизведения клиента (docs/SERVER-CLIENT.md §3, §6, §7). | app.js | pending | нет | к решению |
+
+## Связано
+
+- [[FLUTTER-TRANSITION]]
+- [[REVIEW-12.12]]
+- [[STATUS]]
+- [[PLAN-3D]]

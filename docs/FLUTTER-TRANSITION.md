@@ -1,3 +1,10 @@
+---
+title: Переход интерфейса Omnistash на Flutter (Impeller)
+tags: [area/plans, kind/plan, status/current]
+updated: 2026-12-13
+aliases: [FLUTTER-TRANSITION, Переход на Flutter]
+---
+
 # Переход интерфейса Omnistash на Flutter (Impeller) с сохранением Python-бэкенда
 
 Документ - план и записанные решения человека. Реализация идёт волнами W0-W6;
@@ -1414,3 +1421,12 @@ mock терял строку чтения пути и падал с `NameError`,
    128/256); страж `tests/test_icon.py` переписывается под новую палитру,
    дизайн-источник остаётся прежний (своя рисунка, доступные роли),
    публикация ассета - только после подтверждения дизайна человеком.
+
+## Связано
+
+- [[STATUS]]
+- [[DESIGN-UI]]
+- [[DESIGN-MOTION]]
+- [[DESIGN-NEOMORPHISM]]
+- [[W6-CANON-LEDGER]]
+- [[REVIEW-12.12]]

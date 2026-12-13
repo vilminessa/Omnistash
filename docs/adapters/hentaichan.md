@@ -1,3 +1,10 @@
+---
+title: HentaiChan (hentaichan.cc)
+tags: [area/adapters, kind/adapter, platform/hentaichan]
+updated: 2026-12-13
+aliases: [hentaichan, HentaiChan, Хентай Чан]
+---
+
 # HentaiChan (hentaichan.cc)
 
 Статус: реализовано своим HTTP-адаптером HTML/RSC в `app/sources.py`.
@@ -148,3 +155,11 @@ cookie-файл (`_account_cookiefile`) либо настройка `cookies_fil
 `TestHentaiChanErrors`, `TestHentaiChanSnapshots`),
 `tests/test_platforms.py::TestHentaiChanRegistry`,
 `tests/test_metadata.py::TestClassifyHentaiChan`.
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[adapters/hitomi]]
+- [[adapters/pixiv]]
+- [[adapters/kemono-family]]

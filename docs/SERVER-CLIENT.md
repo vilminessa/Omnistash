@@ -1,3 +1,10 @@
+---
+title: SERVER-CLIENT — раздел «Сервер» и «Клиент»
+tags: [area/architecture, kind/design]
+updated: 2026-12-13
+aliases: [SERVER-CLIENT, Сервер и клиент, Server-Client]
+---
+
 # SERVER-CLIENT — раздел «Сервер» и «Клиент»
 
 Дата: 2026-11-03. Basis: `d1ce071` (DESIGN-UI шаги 1–7 закоммичены).
@@ -415,3 +422,12 @@ S0 работает с mock-бэкендом (превью) и со «стуб-�
 обход блокировок через клиент, публичная экспозиция без явного согласия,
 ре-encode по умолчанию, второй владелец базы, `desktop`-цели по HTTP,
 выдуманные индикаторы прогресса.
+
+## Связано
+
+- [[MOC-Architecture]]
+- [[mesh-platform]]
+- [[DESIGN-UI]]
+- [[ACCEPTABLE_USE]]
+- [[LEGAL-REVIEW]]
+- [[TEST-SCENARIOS]]

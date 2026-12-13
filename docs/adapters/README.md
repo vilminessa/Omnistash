@@ -1,3 +1,10 @@
+---
+title: Адаптеры площадок
+tags: [area/adapters, kind/reference]
+updated: 2026-12-13
+aliases: [adapters/README, Адаптеры, Adapters]
+---
+
 # Адаптеры площадок
 
 Внутренняя база знаний по API площадок и фактическому поведению адаптеров
@@ -152,3 +159,12 @@ media_kind  "audio" у аудио-площадок, иначе None
 
 X и Instagram в реестре отсутствуют; их документы - план и вопросы
 для исследования, а не описание кода.
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/youtube]]
+- [[adapters/vk]]
+- [[adapters/adult-site]]
+- [[adapters/kemono-family]]
+- [[adapters/hitomi]]

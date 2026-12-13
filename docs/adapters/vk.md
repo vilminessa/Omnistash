@@ -1,3 +1,10 @@
+---
+title: VK Видео
+tags: [area/adapters, kind/adapter, platform/vk]
+updated: 2026-12-13
+aliases: [vk, VK Видео, VK Video]
+---
+
 # VK Видео
 
 Статус: реализовано через yt-dlp (отдельного API-адаптера нет).
@@ -69,3 +76,10 @@ VK-адаптера.
 - Плейлисты/подборки VK.
 - Стена, поиск, прочие служебные страницы - `unknown`.
 - Отдельный VK API не используется.
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[adapters/youtube]]
+- [[adapters/adult-site]]

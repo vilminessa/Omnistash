@@ -1,3 +1,10 @@
+---
+title: Правила использования Omnistash (Acceptable Use)
+tags: [area/legal, kind/legal]
+updated: 2026-12-13
+aliases: [ACCEPTABLE_USE, AUP, Правила использования]
+---
+
 # Правила использования Omnistash (Acceptable Use)
 
 Коротко: Omnistash — инструмент для **вашего личного архива**. Программа
@@ -126,3 +133,11 @@ Relay — когда ваша программа качает и пересыл�
 Лицензия программы: [GPL-3.0-or-later](../LICENSE).
 Что поставляется и что не поставляется: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 Частые правовые вопросы: [LEGAL_FAQ.md](LEGAL_FAQ.md).
+
+## Связано
+
+- [[MOC-Legal]]
+- [[LEGAL_FAQ]]
+- [[LEGAL-REVIEW]]
+- [[mesh-platform]]
+- [[SERVER-CLIENT]]

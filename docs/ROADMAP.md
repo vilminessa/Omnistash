@@ -1,3 +1,10 @@
+---
+title: Дорожная карта Omnistash
+tags: [area/plans, kind/plan, status/current]
+updated: 2026-12-13
+aliases: [ROADMAP, Дорожная карта]
+---
+
 # Дорожная карта Omnistash
 
 Сведено 12.12.2026 из трёх независимых разборов: бэклог (37 открытых пунктов после
@@ -165,3 +172,12 @@ tag/search. X и Instagram не реализуются (решение), док�
 
 После фаз 1-2: libmpv-артефакт для CI -> SBOM и notices -> `CHANGELOG`, единая версия, `RELEASING` ->
 тег beta. Подпись кода отложена (решение): предупреждение SmartScreen документируется как известное.
+
+## Связано
+
+- [[STATUS]]
+- [[PLAN-3D]]
+- [[OPTIMIZATIONS]]
+- [[LAUNCH-PATH]]
+- [[GPL3-TRANSITION]]
+- [[CLEANUP-AUDIT]]

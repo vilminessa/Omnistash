@@ -1,3 +1,10 @@
+---
+title: Взрослая площадка (id в реестре)
+tags: [area/adapters, kind/adapter, platform/adult-site]
+updated: 2026-12-13
+aliases: [adult-site, Взрослая площадка]
+---
+
 # Взрослая площадка (id в реестре)
 
 Статус: реализовано через yt-dlp (отдельного API-адаптера нет).
@@ -64,3 +71,10 @@
 - Поиск и прочие страницы, не сводящиеся к видео/тегу/плейлисту/каналу -
   `unknown`.
 - Отдельный API площадки не используется.
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[ACCEPTABLE_USE]]
+- [[adapters/youtube]]

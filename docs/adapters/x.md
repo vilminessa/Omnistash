@@ -1,3 +1,10 @@
+---
+title: X (бывший Twitter)
+tags: [area/adapters, kind/adapter, platform/x]
+updated: 2026-12-13
+aliases: [x, Twitter]
+---
+
 # X (бывший Twitter)
 
 Статус: **не реализовано**. Документ-план.
@@ -67,3 +74,10 @@
 - Не использовать youtube-шаблон для URL X.
 - Не встраивать обход блокировок площадки вне существующих дорог
   `app/bypass.py`.
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[adapters/instagram]]
+- [[adapters/youtube]]

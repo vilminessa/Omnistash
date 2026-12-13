@@ -1,3 +1,10 @@
+---
+title: DESIGN-MOTION - язык движения окна Omnistash
+tags: [area/ui, kind/design]
+updated: 2026-12-13
+aliases: [DESIGN-MOTION, Язык движения, Motion]
+---
+
 # DESIGN-MOTION - язык движения окна Omnistash
 
 Basis проектирования: `c7c45ec`. Статус на 12.12.2026: **реализовано** -
@@ -418,3 +425,10 @@ test('шаг в полосе', () {
 `kMetrics` или собственные константы. Рекомендация - `kMetrics` (один источник,
 mirror-страж); альтернатива - литералы + `motion.dart` в `PRODUCTION_FILES` и
 тест полос.
+
+## Связано
+
+- [[MOC-UI]]
+- [[DESIGN-UI]]
+- [[DESIGN-NEOMORPHISM]]
+- [[FLUTTER-TRANSITION]]

@@ -1,3 +1,10 @@
+---
+title: Аудит состояния проекта (13.12.2026)
+tags: [area/audit, kind/report, status/historical]
+updated: 2026-12-13
+aliases: [CLEANUP-AUDIT, Аудит состояния]
+---
+
 # Аудит состояния проекта (13.12.2026)
 
 Источники: два агента аудита (инвентаризация дерева и фактический прогон проверок).
@@ -46,3 +53,10 @@
 - `build_installer.py --check`, `check_workflows.py`, `build_flutter_l10n.py --check`, `git diff --check` - зелёные.
 - Flutter: `flutter analyze` требует Developer Mode для symlink плагинов (обходится junction'ом);
   `flutter test` красный из-за п.1 (память не при чём: peak 900 МБ из 4096).
+
+## Связано
+
+- [[PLAN-3D]]
+- [[STATUS]]
+- [[OPTIMIZATIONS]]
+- [[ROADMAP]]

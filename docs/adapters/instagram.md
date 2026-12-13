@@ -1,3 +1,10 @@
+---
+title: Instagram
+tags: [area/adapters, kind/adapter, platform/instagram]
+updated: 2026-12-13
+aliases: [instagram, Instagram]
+---
+
 # Instagram
 
 Статус: **не реализовано**. Документ-план.
@@ -65,3 +72,10 @@
 - Не хранить сессию в открытом виде: секреты - только через
   существующий механизм секретов (`app/settings.py::SECRET_KEYS`,
   `app/paths.py`).
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[adapters/x]]
+- [[adapters/youtube]]

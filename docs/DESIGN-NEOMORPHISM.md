@@ -1,3 +1,10 @@
+---
+title: DESIGN-NEOMORPHISM - неоморфизм в Omnistash
+tags: [area/ui, kind/design]
+updated: 2026-12-13
+aliases: [DESIGN-NEOMORPHISM, Неоморфизм, Neumorphism]
+---
+
 # DESIGN-NEOMORPHISM - неоморфизм в Omnistash
 
 Basis проектирования: `ab5e319`. Статус на 12.12.2026: **внедрено** -
@@ -729,4 +736,11 @@ Flutter-виджет-тест на `SoftSurface` (raised/inset) и на поря
 Внутренние источники: `docs/DESIGN-UI.md` (§2 токены, §4 веяния, §5 доступность),
 `docs/ICONS.md` (иконки), `docs/FLUTTER-TRANSITION.md` (текущий UI),
 `agentGuide.md` (правила репозитория).
+
+## Связано
+
+- [[MOC-UI]]
+- [[DESIGN-UI]]
+- [[DESIGN-MOTION]]
+- [[ICONS]]
 

@@ -1,3 +1,10 @@
+---
+title: Юридический review Omnistash (wave 2)
+tags: [area/legal, kind/legal, status/historical]
+updated: 2026-12-13
+aliases: [LEGAL-REVIEW, Юридический review, Legal review]
+---
+
 # Юридический review Omnistash (wave 2)
 
 > **Historical:** этот review написан для эпохи PolyForm Noncommercial 1.0.0.
@@ -854,3 +861,12 @@
   `docs/archive/REVIEW-WAVE1.md` (п.4 — контракт нейтральных публичных текстов),
   `docs/archive/PLAN-15H.md` (гейт 18+ и `tests/test_adult_gate.py`)
 - `.github/workflows/release.yml` и `beta.yml` (ассеты релиза: только exe)
+
+## Связано
+
+- [[MOC-Legal]]
+- [[LEGAL_FAQ]]
+- [[ACCEPTABLE_USE]]
+- [[GPL3-TRANSITION]]
+- [[archive/REVIEW-WAVE1]]
+- [[archive/PLAN-15H]]

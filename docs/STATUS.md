@@ -1,3 +1,10 @@
+---
+title: Статус проекта и летопись
+tags: [area/product, kind/report, status/current]
+updated: 2026-12-13
+aliases: [STATUS, Статус проекта]
+---
+
 # Статус проекта и летопись
 
 Продуктовая страница - [README.md](../README.md). Здесь летопись разработки:
@@ -1177,3 +1184,10 @@ pull request ценят больше всего. Условия вкладов (
 ---
 
 © 2026 [vilminessa](https://github.com/vilminessa) · GPL-3.0-or-later · обращения: vilminessa@gmail.com
+
+## Связано
+
+- [[ROADMAP]]
+- [[WORKLOG-12.12]]
+- [[FLUTTER-TRANSITION]]
+- [[PLAN-3D]]

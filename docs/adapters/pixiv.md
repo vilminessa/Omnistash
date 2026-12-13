@@ -1,3 +1,10 @@
+---
+title: Pixiv
+tags: [area/adapters, kind/adapter, platform/pixiv]
+updated: 2026-12-13
+aliases: [pixiv, Pixiv]
+---
+
 # Pixiv
 
 Статус: **реализовано** своим HTTP JSON адаптером в `app/sources.py`
@@ -126,3 +133,11 @@ AJAX API требует cookie `PHPSESSID` (значение может быть
 `tests/test_platforms.py::TestPixivRegistry`,
 `tests/test_metadata.py::TestClassifyPixiv`. Фикстуры - ответы AJAX API
 без сети.
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[adapters/hentaichan]]
+- [[adapters/hitomi]]
+- [[adapters/kemono-family]]

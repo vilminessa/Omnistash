@@ -1,3 +1,10 @@
+---
+title: Система иконок Omnistash и Stashroom
+tags: [area/ui, kind/design]
+updated: 2026-12-13
+aliases: [ICONS, Иконки, Icon system]
+---
+
 # Система иконок Omnistash и Stashroom
 
 Иконки рисуются вектором и сохраняются как ассеты `assets/icons/`. Один
@@ -131,3 +138,10 @@ hex-переменная не вне палитры, а CSS-блок `body[data-
   W1/W3 плана `docs/FLUTTER-TRANSITION.md`: там спрайт ложится в UI, а для диалога
   «Участники» SAS-иконки рисуются отдельным `CustomPainter` по байтовым
   индексам из `app/mesh/sas.py`.
+
+## Связано
+
+- [[MOC-UI]]
+- [[DESIGN-UI]]
+- [[DESIGN-NEOMORPHISM]]
+- [[FLUTTER-TRANSITION]]

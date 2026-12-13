@@ -1,3 +1,10 @@
+---
+title: "Omnistash Mesh: как устроен обмен между участниками"
+tags: [area/architecture, kind/reference]
+updated: 2026-12-13
+aliases: [mesh-platform, Mesh, Mesh-обмен]
+---
+
 # Omnistash Mesh: как устроен обмен между участниками
 
 **Сверено с кодом:** 2026-12-12, HEAD `500f559` (main). Ниже описано
@@ -641,3 +648,11 @@ TLS-probe `last_addr` без пина, что видит DHT (число узл�
   видны так же, как всем остальным.
 - **Прежнее утверждение о скрытности DHT «по природе протокола»** —
   неверно: это открытый UDP.
+
+## Связано
+
+- [[MOC-Architecture]]
+- [[SERVER-CLIENT]]
+- [[MESH-TEST-LAB]]
+- [[TEST-SCENARIOS]]
+- [[ACCEPTABLE_USE]]

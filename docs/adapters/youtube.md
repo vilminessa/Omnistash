@@ -1,3 +1,10 @@
+---
+title: YouTube
+tags: [area/adapters, kind/adapter, platform/youtube]
+updated: 2026-12-13
+aliases: [youtube, YouTube]
+---
+
 # YouTube
 
 Статус: реализовано. Основной путь - yt-dlp (`app/sources.py`), карточка
@@ -102,3 +109,11 @@ timeout/connection/403/410/429 - `blocked`; прочее - `network`.
 
 - `socket_timeout` у yt-dlp-пути захардкожен 25 с; у HTTP-адаптеров -
   общая константа `HTTP_TIMEOUT = 25` (`app/sources.py`).
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[adapters/vk]]
+- [[adapters/adult-site]]
+- [[adapters/x]]

@@ -1,3 +1,10 @@
+---
+title: Kemono-семейство (Kemono / Coomer / Pawchive)
+tags: [area/adapters, kind/adapter, platform/kemono]
+updated: 2026-12-13
+aliases: [kemono-family, Kemono, Coomer, Pawchive]
+---
+
 # Kemono-семейство (Kemono / Coomer / Pawchive)
 
 Статус: реализовано своим HTTP JSON адаптером в `app/sources.py` (не yt-dlp).
@@ -157,3 +164,11 @@ Pawchive - `application/json`. `kemono_media_headers` - только UA.
 `TestChannelPagination`, `TestPostAndProfile`, `TestErrors`, `TestMedia`,
 `TestSnapshots`), `tests/test_platforms.py::TestKemonoFamilyRegistry`,
 `tests/test_metadata.py::TestClassifyKemono`.
+
+## Связано
+
+- [[MOC-Adapters]]
+- [[adapters/README]]
+- [[adapters/hitomi]]
+- [[adapters/hentaichan]]
+- [[adapters/pixiv]]

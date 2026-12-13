@@ -1,3 +1,10 @@
+---
+title: Функциональное ревью 12.12.2026
+tags: [area/audit, kind/report, status/historical]
+updated: 2026-12-13
+aliases: [REVIEW-12.12, Ревью 12.12]
+---
+
 # Функциональное ревью 12.12.2026
 
 Пять независимых ревьюеров проверили работу программы по зонам. Ниже -
@@ -100,4 +107,12 @@ analyze чистые, таймеры/подписки/контроллеры о�
 | Низкая | `app/repo.py` `record_file` | Вне батча - autocommit на файл | Частично (скан в батче) |
 | Низкая | `app/queue.py`, `app/downloader.py` | Долгие сетевые операции под общим замком (если есть) | Проверить |
 | Низкая | `app/api/core.py` `_close` | HTTP-потоки daemon, не дожидаются до `db.close()` | Открыто |
+
+## Связано
+
+- [[WORKLOG-12.12]]
+- [[FLUTTER-TRANSITION]]
+- [[mesh-platform]]
+- [[STATUS]]
+- [[PLAN-3D]]
 
