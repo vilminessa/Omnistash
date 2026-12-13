@@ -16,7 +16,9 @@
   * схема имён sidecar и next_version;
   * tracks_of(files) - дорожки видео из строк files (format_json главнее
     имени, имя - fallback);
-  * cache_key - sha256 структурной JSON-сериализации входа задачи.
+  * cache_key - sha256 структурной JSON-сериализации входа задачи;
+  * движки: интерфейсы AsrEngine/Translator и фейковые реализации (реальные
+    появятся на следующем этапе), реестры имён для выбора по настройке.
 
 Схема имён (design 13.12):
 
@@ -33,7 +35,9 @@ from __future__ import annotations
 import codecs
 import hashlib
 import json
+import math
 import re
+import wave
 from typing import Any, Iterable, Mapping
 
 MAX_LINE = 42          # символов в строке субтитра - стандарт читаемости
@@ -654,3 +658,114 @@ def cache_key(source_hash: Any, kind: Any, lang: Any, *,
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+# --- движки распознавания и перевода --------------------------------------
+
+class SubtitleCancelled(Exception):
+    """Прогон остановлен stop-событием: не ошибка, задание станет cancelled."""
+
+
+class AsrEngine:
+    """Распознавание речи: аудио 16 кГц mono -> cue [{start, end, text}]."""
+
+    name = ""
+    version = "0"
+
+    def transcribe(self, audio_path, *, lang=None, stop=None,
+                   on_segment=None) -> list[dict]:
+        """Cue из аудио; stop проверяется между сегментами.
+
+        on_segment(index, cue) - тик прогресса после готового сегмента.
+        """
+        raise NotImplementedError
+
+
+class Translator:
+    """Перевод cue: тайминги сохраняются, меняется только текст."""
+
+    name = ""
+    version = "0"
+
+    def translate(self, cues, *, source_lang=None, target_lang=None,
+                  stop=None, on_segment=None) -> list[dict]:
+        """Переведённые cue в том же порядке и с теми же start/end."""
+        raise NotImplementedError
+
+
+def _wav_duration(path) -> float | None:
+    """Длительность WAV по заголовку; битый файл - None (не ошибка)."""
+    try:
+        with wave.open(str(path), "rb") as handle:
+            rate = handle.getframerate()
+            if not rate:
+                return None
+            return handle.getnframes() / float(rate)
+    except (OSError, EOFError, wave.Error):
+        return None
+
+
+class FakeAsrEngine(AsrEngine):
+    """Фейковое распознавание: детерминированные cue по длительности.
+
+    Реальные модели - следующий этап; фейк нужен, чтобы конвейер (аудио ->
+    сегменты -> VTT -> сайдкар -> кэш) работал и проверялся целиком.
+    Сегмент - до SEGMENT секунд, текст явно помечен как фейковый.
+    """
+
+    name = "fake"
+    version = "0"
+    SEGMENT = 5.0
+
+    def transcribe(self, audio_path, *, lang=None, stop=None,
+                   on_segment=None) -> list[dict]:
+        duration = _wav_duration(audio_path)
+        if duration is None or duration <= 0:
+            count = 1
+        else:
+            count = max(1, int(math.ceil(duration / self.SEGMENT)))
+        cues = []
+        for index in range(count):
+            if stop is not None and stop.is_set():
+                raise SubtitleCancelled("остановлено до сегмента")
+            start = round(index * self.SEGMENT, 3)
+            end = (round(min(duration, start + self.SEGMENT), 3)
+                   if duration else round(start + self.SEGMENT, 3))
+            if end <= start:
+                end = round(start + 1.0, 3)
+            cue = {"start": start, "end": end,
+                   "text": f"Фейковое распознавание {index + 1} "
+                           f"({lang or 'auto'})"}
+            cues.append(cue)
+            if on_segment is not None:
+                on_segment(index, cue)
+        return cues
+
+
+class FakeTranslator(Translator):
+    """Фейковый перевод: тот же тайминг, текст с меткой целевого языка."""
+
+    name = "fake"
+    version = "0"
+
+    def translate(self, cues, *, source_lang=None, target_lang=None,
+                  stop=None, on_segment=None) -> list[dict]:
+        out = []
+        for index, cue in enumerate(cues or []):
+            if stop is not None and stop.is_set():
+                raise SubtitleCancelled("остановлено до сегмента перевода")
+            text = str(cue.get("text") or "").strip()
+            if not text:
+                continue
+            translated = {"start": cue.get("start"), "end": cue.get("end"),
+                          "text": f"[{target_lang or '?'}] {text}"}
+            out.append(translated)
+            if on_segment is not None:
+                on_segment(index, translated)
+        return out
+
+
+# Реестр движков: имя -> класс. Реальные движки появятся здесь же, поэтому
+# неизвестное имя - отказ, а не молчаливая подмена фейком.
+ASR_ENGINES: dict[str, type] = {"fake": FakeAsrEngine}
+TRANSLATORS: dict[str, type] = {"fake": FakeTranslator}

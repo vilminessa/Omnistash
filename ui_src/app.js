@@ -320,7 +320,8 @@
     "platforms_list", "poll", "repack_preview", "site_catalog",
     "site_catalog_cancel", "site_catalog_channels", "site_catalog_clear",
     "site_catalog_more", "site_catalog_status", "storage_preview_detach",
-    "storages_list", "tags_popular", "theme_list", "ui_texts",
+    "storages_list", "subtitles_status", "tags_popular", "theme_list",
+    "ui_texts",
     // queue: добавление, очередь, закачка (включает подтверждение 18+)
     "add_close", "add_confirm", "add_start", "bulk_download", "enqueue",
     "legal_accept", "queue_retry", "queue_start", "queue_stop",
@@ -338,7 +339,10 @@
     "refresh_meta_start", "refresh_meta_stop", "repack_start", "repack_stop",
     "start_scan", "stop_scan", "storage_add", "storage_check",
     "storage_detach", "storage_enable", "storage_forget", "storage_restore",
-    "storage_set_default", "storage_set_path", "sync_start", "sync_stop",
+    "storage_set_default", "storage_set_path", "subtitle_delete",
+    "subtitle_generate_start", "subtitle_generate_stop",
+    "subtitle_translate_start", "subtitle_translate_stop",
+    "sync_start", "sync_stop",
     "verify_start", "verify_stop",
     // mesh: сеть участников, доверие, wormhole
     "catalog_forget", "catalog_list", "catalog_refresh", "catalog_restore",
@@ -354,7 +358,8 @@
     "oauth_status",
     // server_config: настройки программы и установка инструментов
     "adult_tab_hide", "adult_tab_show", "faces_enable", "ffmpeg_start",
-    "ffmpeg_stop", "rotate_log_file", "save_setting", "wormhole_setup",
+    "ffmpeg_stop", "rotate_log_file", "save_setting",
+    "subtitle_models_start", "subtitle_models_stop", "wormhole_setup",
     // S6: состояние доступа, ключи и привязка. serve_pair_begin и
     // serve_consent_accept решает только человек у сервера (WINDOW_ONLY):
     // процесс сервера или HTTP с loopback этой машины и server_config;
@@ -408,8 +413,8 @@
     "site_catalog_cancel": "read", "site_catalog_channels": "read",
     "site_catalog_clear": "read", "site_catalog_more": "read",
     "site_catalog_status": "read", "storage_preview_detach": "read",
-    "storages_list": "read", "tags_popular": "read", "theme_list": "read",
-    "ui_texts": "read",
+    "storages_list": "read", "subtitles_status": "read",
+    "tags_popular": "read", "theme_list": "read", "ui_texts": "read",
     // queue
     "add_close": "queue", "add_confirm": "queue", "add_start": "queue",
     "bulk_download": "queue", "enqueue": "queue", "legal_accept": "queue",
@@ -437,6 +442,9 @@
     "storage_detach": "sources", "storage_enable": "sources",
     "storage_forget": "sources", "storage_restore": "sources",
     "storage_set_default": "sources", "storage_set_path": "sources",
+    "subtitle_delete": "sources", "subtitle_generate_start": "sources",
+    "subtitle_generate_stop": "sources", "subtitle_translate_start": "sources",
+    "subtitle_translate_stop": "sources",
     "sync_start": "sources", "sync_stop": "sources", "verify_start": "sources",
     "verify_stop": "sources",
     // mesh
@@ -458,7 +466,9 @@
     "adult_tab_hide": "server_config", "adult_tab_show": "server_config",
     "faces_enable": "server_config", "ffmpeg_start": "server_config",
     "ffmpeg_stop": "server_config",
-    "rotate_log_file": "server_config", "save_setting": "server_config",
+    "rotate_log_file": "server_config", "subtitle_models_start": "server_config",
+    "subtitle_models_stop": "server_config",
+    "save_setting": "server_config",
     "wormhole_setup": "server_config",
     "serve_state": "server_config", "serve_pair_status": "server_config",
     "serve_token_revoke": "server_config", "serve_pair_begin": "server_config",
