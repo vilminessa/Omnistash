@@ -12,8 +12,6 @@ settings.json
 config.local.*
 *.conf
 !*.conf.example
-ftp.conf
-dev_client.env
 token.txt
 *.env
 
@@ -49,6 +47,9 @@ Desktop.ini
 *.bak_opencode
 *.md.tmp
 result_log.txt
+
+# Служебный каталог инструмента Delta (может появиться снова)
+.delta/
 
 # Превью интерфейса - сборка tools/build_preview.py, в git не идёт
 preview.html
