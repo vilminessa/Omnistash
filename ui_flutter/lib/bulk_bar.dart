@@ -29,11 +29,23 @@
 /// выбранными строками - тот же диалог, что у кнопки toolbar экрана; без
 /// выделения отказ называется текстом канона `kDiskNoSelection`.
 ///
-/// Цели канона `sel-bar`, не построенные на этом шаге, названы в
-/// `kToolbarTargetsNotBuilt` с волной: «В коллекцию…» вместе с деревом папок
-/// и хранилищами ложится на волну W3; папочные цели канона («Убрать из
-/// папки», «Переименовать…», «Удалить папку») в каноне скрыты для выбора
-/// пула (hidden до scope коллекции) - здесь их нет, каждая названа.
+/// «В коллекцию…» (index.html:180-181, право sources) открывает диалог
+/// выбора папки: список `collections_list` под read и поле «номер или новое
+/// имя» - тот же порядок, что prompt канона `collectAdd` (app.js:2908-2942):
+/// номер берёт существующую папку, иное имя создаёт новую, затем
+/// `collection_edit {id, add}`. Отказ без выделения назван текстом канона
+/// («Сначала выделите строки»), а не молчанием.
+///
+/// Папочные цели канона («Убрать из папки», «Переименовать…», «Удалить
+/// папку») в каноне скрыты для выбора пула (hidden до scope коллекции) -
+/// в панели выделения их нет, каждая названа в `kToolbarTargetsNotBuilt`
+/// с волной; панель папки (`CollectionBar`, library_tree.dart) держит
+/// remove/rename/delete.
+///
+/// `BulkDialog` работает и с папкой-целью: без выбора строк цели посылаются
+/// с `collection_id` (канон `bulkTarget` app.js:1504-1511), а цели, которым
+/// нужен явный список id (добавление/снятие связей), получают его из
+/// открытой папки.
 library;
 
 import 'package:flutter/material.dart';
@@ -51,6 +63,7 @@ const String kToolbarAria = 'Действия над выбранными';
 const String kStorageLabel = 'Хранилище:';
 const String kMarkLabel = 'Пометить…';
 const String kBulkLabel = 'Операции…';
+const String kCollectLabel = 'В коллекцию…';
 const String kDownloadLabel = 'Скачать';
 const String kClearLabel = 'Снять выбор';
 /// Подпись цели переноса - та же строка канона, что `kMigrateToolbarLabel`
@@ -99,12 +112,18 @@ String pluralRows(int n) => '$n ${pluralRu(n, kRowPlural)}';
 /// Заголовок диалога пометок - канонная особая форма («1 строку»).
 String markTitleFor(int n) => '$kMarkPrefix$n${n == 1 ? ' строку' : ' строк'}';
 
-/// Подпись группы в диалоге операций: пул - «N строка/строки/строк»;
-/// папка целиком (bulkLabel app.js:1478-1480 «папка «имя»») не построена:
-/// дерево папок - волна W3, названо в `kToolbarTargetsNotBuilt`.
+/// Подпись группы в диалоге операций: выбор - «N строка/строки/строк»
+/// (`pluralRows`), папка целиком - «папка «имя»» (канон `bulkLabel`
+/// app.js:1513-1521: выделение сильнее контекста, иначе открытая папка).
+const String kFolderTargetPrefix = 'папка «';
+const String kFolderTargetSuffix = '»';
+
 String bulkLabelFor(int n) => pluralRows(n);
 
 String bulkTitleFor(int n) => '$kBulkPrefix${bulkLabelFor(n)}';
+
+String bulkFolderTitleFor(String name) =>
+    '$kBulkPrefix$kFolderTargetPrefix$name$kFolderTargetSuffix';
 
 /// Сводки канона (app.js): пропуск с причинами из бэка (`skipNote:1538`),
 /// «строк в индексе нет» (`goneNote:1547`), ответ выкачки («В очередь: N из
@@ -130,6 +149,10 @@ const String kFilesKeptNote = ' (файлы на диске не тронуты)
 const String kDeleteCancelled = 'Удаление отменено';
 const String kNothingFilled = 'Ничего не заполнено';
 const String kNoFoldersOption = 'папок пока нет';
+/// Папка-цель, а список её строк не пришёл (отказ list_videos): цель связи
+/// не отправляется, причина названа.
+const String kFolderIdsUnread =
+    'строки папки не прочитаны - цель не отправлена';
 const String kNoStorageText = 'Не выбрано хранилище - добавьте папку в настройках';
 const String kNoSelectionText = 'Сначала выберите строки или откройте папку';
 /// Канон после отказа «Скачать» без хранилища идёт `switchTab("settings")`
@@ -174,14 +197,15 @@ const String kAcceptLabel = 'Принять';
 const String kDeclineLabel = 'Отклонить';
 
 /// Построенные цели панели в канонном порядке (`sel-bar` index.html:173-201:
-/// «Пометить…», «Перенести…», «Операции…», «Скачать», «Снять выбор»;
-/// «В коллекцию…» и папочные цели скрыты каноном до области коллекции - они
-/// не построены, названы ниже). Право цели - тот же `data-need` канона;
-/// «Операции…» права смешивает внутри диалога (`''` - полоса её не гасит,
-/// канонный комментарий index.html:190-191).
+/// «В коллекцию…», «Пометить…», «Перенести…», «Операции…», «Скачать», «Снять
+/// выбор»; папочные цели скрыты каноном до области коллекции - они названы
+/// ниже). Право цели - тот же `data-need` канона; «Операции…» права
+/// смешивает внутри диалога (`''` - полоса её не гасит, канонный комментарий
+/// index.html:190-191).
 const List<String> kToolbarBuilt =
-    <String>[kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel];
+    <String>[kCollectLabel, kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel];
 const Map<String, String> kToolbarScopes = <String, String>{
+  kCollectLabel: 'sources',
   kMarkLabel: 'mark',
   kMoveLabel: 'sources',
   kBulkLabel: '',
@@ -192,8 +216,6 @@ const Map<String, String> kToolbarScopes = <String, String>{
 /// Цели канона, не построенные на этом шаге: подпись -> причина и волна
 /// (страж сверяет, что каждая названа и указывает волну).
 const Map<String, String> kToolbarTargetsNotBuilt = <String, String>{
-  'В коллекцию…': 'выбор папки для выбранных строк не построен: волна W3 '
-      '(вместе с деревом папок и sources-панелью)',
   'Убрать из папки': 'снятие связей выбранных строк с текущей папкой не '
       'построено: волна W3 (папка-коллекция как панель)',
   'Переименовать…': 'переименование папки не построено: волна W3',
@@ -316,6 +338,7 @@ class SelectionBar extends StatelessWidget {
     required this.storageId,
     required this.nodes,
     required this.onStorage,
+    required this.onCollect,
     required this.onMark,
     required this.onMove,
     required this.onBulk,
@@ -330,6 +353,7 @@ class SelectionBar extends StatelessWidget {
   /// dialogLeave app.js:4810) после pop делает caller post-frame.
   final Map<String, FocusNode> nodes;
   final ValueChanged<String?> onStorage;
+  final VoidCallback onCollect;
   final VoidCallback onMark;
   final VoidCallback onMove;
   final VoidCallback onBulk;
@@ -400,6 +424,7 @@ class SelectionBar extends StatelessWidget {
                     onChanged: onStorage,
                   ),
                 ),
+                OutlinedButton(focusNode: nodes['collect'], onPressed: onCollect, child: const Text(kCollectLabel)),
                 OutlinedButton(focusNode: nodes['mark'], onPressed: onMark, child: const Text(kMarkLabel)),
                 OutlinedButton(focusNode: nodes['migrate'], onPressed: onMove, child: const Text(kMoveLabel)),
                 OutlinedButton(focusNode: nodes['bulk'], onPressed: onBulk, child: const Text(kBulkLabel)),
@@ -584,6 +609,9 @@ class BulkDialog extends StatefulWidget {
     required this.ids,
     required this.access,
     required this.onReload,
+    this.collectionId,
+    this.collectionName,
+    this.folderIds,
   });
 
   final Facade facade;
@@ -592,6 +620,20 @@ class BulkDialog extends StatefulWidget {
   /// Перерисовка строк после операции (канон renderGrid после сводки):
   /// caller перечитывает загруженные страницы.
   final VoidCallback onReload;
+
+  /// Папка-цель (канон `bulkTarget` app.js:1504-1511): строки не выбраны,
+  /// открыта папка - цели идут с `collection_id`, а не с `ids`. null - цель
+  /// обычная группа выбранных строк.
+  final int? collectionId;
+
+  /// Имя папки-цели для заголовка (канон `bulkLabel` «папка «имя»»); без
+  /// снимка дерева берётся id.
+  final String? collectionName;
+
+  /// Все id строк открытой папки: цели, которым сервер не разворачивает
+  /// `collection_id` сам (добавление/снятие связей), получают явный список.
+  /// null - списка нет, такие цели назовут отказ.
+  final Future<List<int>?> Function()? folderIds;
 
   @override
   State<BulkDialog> createState() => _BulkDialogState();
@@ -640,9 +682,17 @@ class _BulkDialogState extends State<BulkDialog> {
           (res['collections'] as List?)?.cast<Map<String, Object?>>() ?? const <Map<String, Object?>>[];
       setState(() {
         _collections = list;
-        // default select канона (bulkCollectionOptions app.js:1580): без
-        // текущей папки выбран первый список; пустой список назван текстом.
-        _folderId = list.isEmpty ? null : (list.first['id'] as num).toInt();
+        // default select канона (bulkCollectionOptions app.js:1580): в папке
+        // выбран сама открытая папка (canon current), иначе первый список;
+        // пустой список назван текстом.
+        final int? current = widget.collectionId;
+        _folderId = list.isEmpty
+            ? null
+            : (current != null &&
+                    list.any((Map<String, Object?> c) =>
+                        (c['id'] as num?)?.toInt() == current)
+                ? current
+                : (list.first['id'] as num).toInt());
       });
     } on ApiFailure catch (failure) {
       setState(() => _notice = 'папки не прочитаны: ${failure.reason}');
@@ -651,14 +701,37 @@ class _BulkDialogState extends State<BulkDialog> {
     }
   }
 
+  /// Цель запроса: ids выбранных строк или collection_id открытой папки
+  /// (канон `bulkTarget` app.js:1504-1511 - выделение сильнее контекста,
+  /// иначе папка целиком).
+  Map<String, Object?> get _target => widget.collectionId == null
+      ? <String, Object?>{'ids': widget.ids}
+      : <String, Object?>{'collection_id': widget.collectionId};
+
+  /// Подпись группы для заголовка и разрушительного диалога: N строк или
+  /// «папка «имя»» (канон `bulkLabel` app.js:1513-1521).
+  String get _groupLabel => widget.collectionId == null
+      ? bulkLabelFor(widget.ids.length)
+      : '$kFolderTargetPrefix${widget.collectionName ?? widget.collectionId}'
+          '$kFolderTargetSuffix';
+
   Future<void> _collect(String action) async {
     // Тот же канон (runCollect app.js:1669-1671): collection_id кладётся
     // только когда папка выбрана; без неё бэкенд отказывает сам
     // («Не указана коллекция», app/gui.py:902-903) - текст отказа приходит
     // от сервера, клиент не выдумывает свою подпись.
     final int? cid = _folderId;
+    // Папка-цель: сервер разворачивает `collection_id` в строки, но здесь
+    // collection_id - цель связи, и явный список строк открытой папки
+    // разводит источник и цель (канон Object.assign складывал папку в себя).
+    final List<int>? ids =
+        widget.collectionId == null ? widget.ids : await widget.folderIds?.call();
+    if (ids == null) {
+      setState(() => _notice = kFolderIdsUnread);
+      return;
+    }
     final Map<String, Object?> payload = <String, Object?>{
-      'ids': widget.ids, 'action': action,
+      'ids': ids, 'action': action,
     };
     if (cid != null && cid != 0) payload['collection_id'] = cid;
     final Map<String, Object?>? res = await bulkCall(widget.facade, widget.access,
@@ -692,7 +765,7 @@ class _BulkDialogState extends State<BulkDialog> {
     for (final String step in steps) {
       if (step == 'tags') {
         final Map<String, Object?>? res = await bulkCall(widget.facade, widget.access,
-            'bulk_tags', <String, Object?>{'ids': widget.ids, 'add': add, 'remove': remove},
+            'bulk_tags', <String, Object?>{..._target, 'add': add, 'remove': remove},
             'mark', (String text) => setState(() => _notice = text));
         if (res == null) return;
         final Object? updated = res['updated'];
@@ -700,7 +773,7 @@ class _BulkDialogState extends State<BulkDialog> {
       } else {
         final int rating = _rating ?? 0;
         final Map<String, Object?>? res = await bulkCall(widget.facade, widget.access,
-            'bulk_rating', <String, Object?>{'ids': widget.ids, 'rating': rating},
+            'bulk_rating', <String, Object?>{..._target, 'rating': rating},
             'mark', (String text) => setState(() => _notice = text));
         if (res == null) return;
         final Object? updated = res['updated'];
@@ -734,7 +807,7 @@ class _BulkDialogState extends State<BulkDialog> {
       routeSettings: const RouteSettings(name: 'confirm-remove'),
       builder: (BuildContext context) => ConfirmDialog(
         title: kRemoveConfirmTitle,
-        label: bulkLabelFor(widget.ids.length),
+        label: _groupLabel,
         checkLabel: kRemoveConfirmCheck,
       ),
     );
@@ -749,7 +822,7 @@ class _BulkDialogState extends State<BulkDialog> {
       return;
     }
     final Map<String, Object?>? res = await bulkCall(widget.facade, widget.access,
-        'bulk_remove_rows', <String, Object?>{'ids': widget.ids, 'confirm': true},
+        'bulk_remove_rows', <String, Object?>{..._target, 'confirm': true},
         'sources', (String text) => setState(() => _notice = text));
     if (res == null) return;
     if (!mounted) return;
@@ -772,7 +845,9 @@ class _BulkDialogState extends State<BulkDialog> {
           ),
     ];
     return DialogScaffold(
-      title: bulkTitleFor(widget.ids.length),
+      title: widget.collectionId == null
+          ? bulkTitleFor(widget.ids.length)
+          : bulkFolderTitleFor(widget.collectionName ?? '${widget.collectionId}'),
       exitName: 'exit',
       body: (BuildContext context, DialogTrap trap) {
         _dangerNode = trap.node('danger');

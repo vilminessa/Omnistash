@@ -21,12 +21,14 @@
 ///   libraries_list (полоса чипсов, единственный источник COUNT); браузерный
 ///   канон этой ревизии группу не рисует - она построена здесь, подпись
 ///   «Медиатеки» клиентская (названо в таблицах mirror-стража);
-/// - «В коллекцию…» канона (диалог выбора папки, app.js:2908-2942) не
-///   построено: добавление идёт в ОТКРЫТУЮ папку прямым `collection_edit`
-///   с `add` - выбор папки диалогом назван не построенным;
-/// - «Скачать всё» и «Операции…» панели папки канона (index.html:210-213) не
-///   построены этим шагом: те же цели панели выделения покрывают их для
-///   выбранных строк.
+/// - «В коллекцию…» канона (диалог выбора папки, app.js:2908-2942)
+///   построена диалогом [CollectionPickDialog]: список папок и поле «номер
+///   или новое имя» - номер берёт существующую, иное имя создаёт новую,
+///   затем `collection_edit {id, add}`;
+/// - «Скачать всё» и «Операции…» панели папки канона (index.html:210-213)
+///   построены: выкачка идёт `bulk_download` с `{collection_id, storage_id}`
+///   (сервер сам разворачивает папку в строки - app/api/bulk.py), операции -
+///   тем же `BulkDialog` с папкой-целью.
 library;
 
 import 'dart:typed_data';
@@ -35,12 +37,14 @@ import 'package:flutter/material.dart';
 
 import 'access.dart';
 import 'api_client.dart';
-import 'bulk_bar.dart' show pluralRows, kAcceptLabel, kDeclineLabel;
+import 'bulk_bar.dart'
+    show pluralRows, kAcceptLabel, kDeclineLabel, kStorageLabel;
 import 'dialog_trap.dart';
 import 'motion.dart';
 import 'neumorphism.dart';
 import 'theme.dart';
 import 'tiles.dart' show decodeThumbDataUri;
+import 'video_card.dart' show kNoStoragesText, storageLabel;
 
 /// Ключ дерева в снимке poll: app/api/core.py: poll -> heavy["tree"].
 const String kTreeKey = 'tree';
@@ -157,9 +161,24 @@ const String kCollectionRenamedPrefix = 'Папка переименована: 
 const String kCollectionDeleted = 'Папка удалена - область снова «Пул»';
 const String kCollectionDeleteCancelled = 'Удаление папки отменено';
 const String kCollectionNoSelection = 'Сначала выделите строки';
-const String kCollectionBarNote =
-    '«Скачать всё» и «Операции…» папки не построены этим шагом: панель '
-    'выделения покрывает их для выбранных строк';
+
+/// Цели панели папки - строки `col-bar` (ui_src/index.html:210-215) и
+/// `sel-collect` (180-181), сверяются mirror-стражем.
+const String kCollectionDownloadAllLabel = 'Скачать всё';
+const String kCollectionOpsLabel = 'Операции…';
+const String kCollectionAddToLabel = 'В коллекцию…';
+
+/// Диалог выбора папки - тот же prompt канона `collectAdd`
+/// (ui_src/app.js:2932-2936): список существующих папок строкой
+/// «N) имя (строк)» и поле «номер или новое имя».
+const String kCollectExistingPrefix = 'Существующие папки:';
+const String kCollectPromptHint = 'Введите номер или новое имя:';
+const String kCollectNoFoldersHint = 'Папок пока нет - введите имя новой:';
+
+/// Клиентские подписи диалога выбора папки (у prompt канона их нет):
+/// кнопка добавления и отказ чтения списка - текст сервера после префикса.
+const String kCollectPickAccept = 'Добавить';
+const String kCollectUnreadPrefix = 'папки не прочитаны: ';
 
 /// Ключ области для сверки: канон сравнивает `JSON.stringify(state.scope)`
 /// (ui_src/app.js:2808), здесь тип и id строкой - полей у области два и
@@ -957,7 +976,9 @@ class LibraryChips extends StatelessWidget {
 }
 
 /// Панель открытой папки (канон `col-bar` + папочные цели `sel-bar`):
-/// заголовок «Папка «имя» · N строк» и операции над папкой.
+/// заголовок «Папка «имя» · N строк», хранилище выкачки и операции над
+/// папкой - канонный ряд `col-bar` («Скачать всё», «Операции…», «Убрать из
+/// папки») плюс «В коллекцию…» и формы панели выделения.
 ///
 /// Кнопки не гаснут по праву: право подписывает хозяин экрана до вызова и
 /// называет отказ текстом (тот же договор access.dart, что у панели
@@ -966,6 +987,12 @@ class CollectionBar extends StatelessWidget {
   const CollectionBar({
     super.key,
     required this.title,
+    required this.storages,
+    required this.storageId,
+    required this.onStorage,
+    required this.onDownloadAll,
+    required this.onBulk,
+    required this.onCollect,
     required this.onAddSelected,
     required this.onRemoveSelected,
     required this.onRename,
@@ -973,6 +1000,16 @@ class CollectionBar extends StatelessWidget {
   });
 
   final String title;
+
+  /// Хранилища выкачки папки - тот же `storages_list`, что у панели
+  /// выделения (`col-storage` канона index.html:206-208).
+  final List<Map<String, Object?>> storages;
+  final String storageId;
+  final ValueChanged<String?> onStorage;
+
+  final VoidCallback onDownloadAll;
+  final VoidCallback onBulk;
+  final VoidCallback onCollect;
   final VoidCallback onAddSelected;
   final VoidCallback onRemoveSelected;
   final VoidCallback onRename;
@@ -981,6 +1018,18 @@ class CollectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[
+      if (storages.isEmpty)
+        const DropdownMenuItem<String>(value: '', child: Text(kNoStoragesText))
+      else
+        for (final Map<String, Object?> storage in storages)
+          DropdownMenuItem<String>(
+              value: '${storage['id']}', child: Text(storageLabel(storage))),
+    ];
+    final String chosen =
+        storages.any((Map<String, Object?> s) => '${s['id']}' == storageId)
+            ? storageId
+            : (storages.isEmpty ? '' : '${storages.first['id']}');
     return NeumorphicSurface(
       depth: NeumorphicDepth.raised,
       radius: BorderRadius.circular(kMetrics.r3),
@@ -994,6 +1043,26 @@ class CollectionBar extends StatelessWidget {
             child: Text(title, style: theme.textTheme.titleSmall),
           ),
           SizedBox(height: kMetrics.s2),
+          Wrap(
+            spacing: kMetrics.s2,
+            runSpacing: kMetrics.s2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Text(kStorageLabel,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant)),
+              SizedBox(
+                width: kMetrics.tileMin,
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: chosen,
+                  items: items,
+                  onChanged: onStorage,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: kMetrics.s2),
           // Кнопки лежат на непрозрачной плоскости кита: прозрачный Material
           // возвращает им видимый hover/pressed - чернила рисуются выше
           // заливки поверхности, а не под ней.
@@ -1004,6 +1073,18 @@ class CollectionBar extends StatelessWidget {
               runSpacing: kMetrics.s2,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
+                FilledButton(
+                  onPressed: onDownloadAll,
+                  child: const Text(kCollectionDownloadAllLabel),
+                ),
+                TextButton(
+                  onPressed: onBulk,
+                  child: const Text(kCollectionOpsLabel),
+                ),
+                TextButton(
+                  onPressed: onCollect,
+                  child: const Text(kCollectionAddToLabel),
+                ),
                 TextButton(
                   onPressed: onAddSelected,
                   child: const Text(kCollectionAddSelected),
@@ -1025,9 +1106,6 @@ class CollectionBar extends StatelessWidget {
               ],
             ),
           ),
-          Text(kCollectionBarNote,
-              style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant)),
         ],
       ),
     );
@@ -1087,6 +1165,98 @@ class _CollectionNameDialogState extends State<CollectionNameDialog> {
           focusNode: trap.node('accept'),
           onPressed: _submit,
           child: Text(widget.acceptLabel),
+        ),
+        OutlinedButton(
+          focusNode: trap.node('decline'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text(kDeclineLabel),
+        ),
+      ],
+    );
+  }
+}
+
+/// Диалог выбора папки для «В коллекцию…» - тот же prompt канона
+/// `collectAdd` (ui_src/app.js:2927-2956): список папок «N) имя (строк)» и
+/// поле «номер или новое имя». Возвращает введённый текст; caller решает,
+/// номер это или имя новой папки (канон разрешает ответ против того же
+/// списка). Непрочитанный список назван текстом сервера, а не «папок пока
+/// нет» (§8): создать новую папку можно и без списка.
+class CollectionPickDialog extends StatefulWidget {
+  const CollectionPickDialog({super.key, required this.collections, this.unread});
+
+  /// Строки `collections_list` (id, name, total) или null - ответ не
+  /// прочитан (причина в [unread]).
+  final List<Map<String, Object?>>? collections;
+
+  /// Причина непрочитанного списка: текст сервера или названный отказ права.
+  final String? unread;
+
+  @override
+  State<CollectionPickDialog> createState() => _CollectionPickDialogState();
+}
+
+class _CollectionPickDialogState extends State<CollectionPickDialog> {
+  final TextEditingController _answer = TextEditingController();
+
+  @override
+  void dispose() {
+    _answer.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final String value = _answer.text.trim();
+    // Пустой ответ канон не отправляет (проверка `!answer.trim()` до вызова).
+    if (value.isEmpty) return;
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final List<Map<String, Object?>>? list = widget.collections;
+    final String hint = list == null
+        ? kCollectionCreatePrompt
+        : list.isEmpty
+            ? kCollectNoFoldersHint
+            : kCollectPromptHint;
+    return DialogScaffold(
+      title: kCollectionAddToLabel,
+      exitName: 'decline',
+      showExitIcon: false,
+      onExit: () => Navigator.of(context).pop(),
+      body: (BuildContext context, DialogTrap trap) => <Widget>[
+        if (list == null)
+          Text('$kCollectUnreadPrefix${widget.unread ?? ''}',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.error))
+        else if (list.isEmpty)
+          Text(kCollectNoFoldersHint, style: theme.textTheme.bodySmall)
+        else ...<Widget>[
+          Text(kCollectExistingPrefix, style: theme.textTheme.bodySmall),
+          for (int i = 0; i < list.length; i++)
+            Text(
+              '${i + 1}) ${list[i]['name'] ?? kTreeUnnamed} '
+              '(${list[i]['total'] ?? 0})',
+              style: theme.textTheme.bodySmall,
+            ),
+        ],
+        SizedBox(height: kMetrics.s3),
+        TextField(
+          controller: _answer,
+          autofocus: true,
+          focusNode: trap.node('name'),
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(
+              border: const OutlineInputBorder(), hintText: hint),
+        ),
+      ],
+      actions: (BuildContext context, DialogTrap trap) => <Widget>[
+        FilledButton(
+          focusNode: trap.node('accept'),
+          onPressed: _submit,
+          child: const Text(kCollectPickAccept),
         ),
         OutlinedButton(
           focusNode: trap.node('decline'),

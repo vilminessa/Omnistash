@@ -931,9 +931,19 @@ class FakeFacade implements Facade, MediaAccess {
   }
 
   /// Сколько ids в проводке группы (сервер считает total именно так -
-  /// app/gui.py: len(ids)).
-  int _groupSize(Map<String, Object?> request) =>
-      (request['ids'] as List? ?? const <Object?>[]).length;
+  /// app/gui.py: len(ids)). Папка-цель шлёт collection_id без ids: сервер
+  /// разворачивает её сам (app/api/bulk.py: _bulk_selection), мок берёт
+  /// счётчик живого списка папок.
+  int _groupSize(Map<String, Object?> request) {
+    final Object? raw = request['ids'];
+    if (raw is List) return raw.length;
+    final Object? cid = request['collection_id'];
+    if (cid is num) {
+      final Map<String, Object?>? row = _collectionById(cid.toInt());
+      return (row?['total'] as num?)?.toInt() ?? 0;
+    }
+    return 0;
+  }
 
   /// Живой список папок: явный `collections` или узлы переданного дерева -
   /// один источник для collections_list, poll.tree и collection_*.

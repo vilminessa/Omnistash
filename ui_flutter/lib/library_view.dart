@@ -422,6 +422,9 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// `defaultStorageId` канона (дефолт из ответа, иначе первое активное).
   List<Map<String, Object?>> _storages = const <Map<String, Object?>>[];
   String _storageId = '';
+  /// Хранилище панели папки - отдельный `col-storage` канона
+  /// (index.html:206-208): выбор в панели выделения не переставляет его.
+  String _colStorageId = '';
 
   /// Узлы фокуса целей панели выделения: возврат фокуса на инициатор
   /// диалога после pop (§3.8, dialogLeave в ui_src/app.js:4810).
@@ -580,6 +583,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       setState(() {
         _storages = active;
         _storageId = defaultStorageId(res, active);
+        _colStorageId = _storageId;
       });
     } on ApiFailure catch (failure) {
       setState(() => _notice = 'хранилища не прочитаны: ${failure.reason}');
@@ -749,6 +753,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         _selected.clear();
         _storages = const <Map<String, Object?>>[];
         _storageId = '';
+        _colStorageId = '';
         // Дерево и область принадлежат фасаду: снимок прежнего сервера не
         // имеет смысла (id папок другого бэкенда увели бы список в пустоту).
         _scope = <String, Object?>{'type': 'pool'};
@@ -1627,6 +1632,213 @@ class _LibraryHomeState extends State<LibraryHome> {
     });
     await _reloadLoadedPages();
     await _pollJournal();
+  }
+
+  /// Строки открытой папки для целей, которым нужен явный список id
+  /// (`collection_edit`): сервер разворачивает `collection_id` только в
+  /// `bulk_*` (app/api/bulk.py: _bulk_selection). Читается страницами того же
+  /// `list_videos` (scope папки, без фильтров экрана и взрослых строк - как
+  /// общий список), пока сервер называет `total`; отказ назван, список не
+  /// отдан (цель не уйдёт с половиной строк).
+  Future<List<int>?> _folderRowIds() async {
+    if (_scope['type'] != 'collection') return null;
+    final List<int> ids = <int>[];
+    int offset = 0;
+    while (true) {
+      try {
+        final Map<String, Object?> res =
+            await widget.facade.call('list_videos', <String, Object?>{
+          'scope': _scope,
+          'exclude_adult': true,
+          'offset': offset,
+          'limit': kPageLimit,
+          'order': null,
+        });
+        final String? refusal = _refusalOf(res);
+        if (refusal != null) {
+          if (mounted) setState(() => _notice = refusal);
+          return null;
+        }
+        final List<Map<String, Object?>> page = _rowsOf(res);
+        for (final Map<String, Object?> row in page) {
+          final Object? id = row['id'];
+          if (id is num) ids.add(id.toInt());
+        }
+        final Object? total = res[kTotalKey];
+        offset += page.length;
+        if (page.isEmpty) break;
+        if (total is num && offset >= total.toInt()) break;
+      } catch (error) {
+        if (mounted) {
+          setState(() => _notice = 'строки папки не прочитаны: $error');
+        }
+        return null;
+      }
+    }
+    return ids;
+  }
+
+  /// «В коллекцию…» панели выделения: ids выбранных строк; без выделения
+  /// причина названа текстом канона, а не молчанием.
+  Future<void> _collectSelected() async {
+    if (_selected.isEmpty) {
+      setState(() => _notice = kCollectionNoSelection);
+      return;
+    }
+    await _collectAdd(_selected.toList(), clearSelection: true);
+  }
+
+  /// «В коллекцию…» панели папки: строки открытой папки (все страницы).
+  Future<void> _collectFolder() async {
+    final List<int>? ids = await _folderRowIds();
+    if (ids == null) return;
+    await _collectAdd(ids);
+  }
+
+  /// Диалог выбора папки и добавление строк - тот же `collectAdd` канона
+  /// (app.js:2908-2956): номер берёт существующую папку, иное имя создаёт
+  /// новую одним диалогом, затем `collection_edit {id, add}`. Право sources
+  /// подписано до запросов; список папок читается под read, непрочитанный
+  /// назван в диалоге, а не выдан пустым (§8).
+  Future<void> _collectAdd(List<int> ids, {bool clearSelection = false}) async {
+    // Канон сначала называет пустой выбор (collectAdd app.js:2925-2926) - до
+    // запроса списка папок и подписи права.
+    if (ids.isEmpty) {
+      setState(() => _notice = kCollectionNoSelection);
+      return;
+    }
+    final Access? access = _signedForCollection();
+    if (access == null) return;
+    List<Map<String, Object?>>? list;
+    String? unread;
+    if (access.has('read')) {
+      try {
+        final Map<String, Object?> res =
+            await widget.facade.call('collections_list', null);
+        final String? refusal = _refusalOf(res);
+        if (refusal != null) {
+          unread = refusal;
+        } else {
+          final Object? raw = res['collections'];
+          if (raw is List) {
+            list = <Map<String, Object?>>[
+              for (final Object? item in raw)
+                if (item is Map) Map<String, Object?>.from(item),
+            ];
+          } else {
+            unread = 'ответ сервера без поля collections';
+          }
+        }
+      } on ApiFailure catch (failure) {
+        unread = failure.reason;
+      } catch (error) {
+        unread = '$error';
+      }
+    } else {
+      unread = access.denial('read');
+    }
+    if (!mounted) return;
+    final String? answer = await showDialog<String>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть диалог выбора папки',
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      requestFocus: false,
+      routeSettings: const RouteSettings(name: 'collection-pick'),
+      builder: (BuildContext context) =>
+          CollectionPickDialog(collections: list, unread: unread),
+    );
+    if (answer == null || !mounted) return;
+    int? target;
+    final List<Map<String, Object?>>? rows = list;
+    final int? number = int.tryParse(answer);
+    if (rows != null && number != null && number >= 1 && number <= rows.length) {
+      final Object? id = rows[number - 1]['id'];
+      if (id is num) target = id.toInt();
+    }
+    if (target == null) {
+      // Не номер (или список не прочитан) - канон создаёт папку этим именем.
+      final Map<String, Object?>? created = await _collectionCall(
+          access, 'collection_create', <String, Object?>{'name': answer});
+      if (created == null || !mounted) return;
+      final Object? id = created['id'];
+      if (id is! num) return;
+      target = id.toInt();
+    }
+    final Map<String, Object?>? res = await _collectionCall(
+        access, 'collection_edit', <String, Object?>{'id': target, 'add': ids});
+    if (res == null || !mounted) return;
+    final Object? added = res['added'];
+    setState(() {
+      _notice = '$kCollectionAddedPrefix${added is num ? added.toInt() : 0}';
+      if (clearSelection) _selected.clear();
+    });
+    await _reloadLoadedPages();
+    await _pollJournal();
+  }
+
+  /// «Скачать всё» панели папки - канон `col-download` -> downloadSelection с
+  /// `bulkTarget` папки (app.js:1504-1511, 7306): ОДНО действие на всю папку,
+  /// сервер сам разворачивает `collection_id` в строки (app/api/bulk.py).
+  /// Сводка канона «В очередь: N из M · пропущено: причины».
+  Future<void> _downloadFolder() async {
+    if (_scope['type'] != 'collection') return;
+    if (_colStorageId.isEmpty) {
+      setState(() => _notice = '$kNoStorageText · $kNoSettingsJump');
+      return;
+    }
+    final Map<String, Object?>? res = await bulkCall(
+        widget.facade,
+        _access ?? Access(refusal: 'права не прочитаны - цель не подписана'),
+        'bulk_download',
+        <String, Object?>{
+          'collection_id': _collectionId(),
+          'storage_id': _colStorageId,
+        },
+        'queue',
+        (String text) => setState(() => _notice = text));
+    if (res == null) return;
+    final Object? queued = res['queued'];
+    setState(() => _notice = '$kQueuedPrefix${queued is num ? queued.toInt() : 0}'
+        '$kFromPrefix${res['total'] ?? 0}${skipNoteOf(res)}');
+    await _reloadLoadedPages();
+  }
+
+  /// «Операции…» панели папки - тот же [BulkDialog] с папкой-целью (канон
+  /// `col-ops` -> openBulk, `bulkTarget` папки): цели уходят с
+  /// `collection_id`, а связи - явным списком строк папки.
+  Future<void> _openFolderBulk() async {
+    final int id = _collectionId();
+    final Map<String, Object?>? node = _collectionNode();
+    final Object? title = node?['name'];
+    final String? result = await showDialog<String>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      barrierLabel: 'закрыть диалог операций',
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      requestFocus: false,
+      animationStyle: AnimationStyle(
+        duration: durationExpand(),
+        curve: kMetrics.easeExpressive,
+        reverseCurve: kMetrics.easeExit,
+      ),
+      routeSettings: const RouteSettings(name: 'folder-bulk-dialog'),
+      builder: (BuildContext context) => BulkDialog(
+        facade: widget.facade,
+        ids: const <int>[],
+        access: _access ?? Access(refusal: 'права не прочитаны - цель не подписана'),
+        onReload: _reloadLoadedPages,
+        collectionId: id,
+        collectionName: title is String && title.isNotEmpty ? title : '$id',
+        folderIds: _folderRowIds,
+      ),
+    );
+    // Удаление строк не зовёт onReload само (сводка - результат диалога):
+    // после него список и выделение перечитываются, как в _openBulk.
+    if (result != null && result.startsWith(kRemoveSuccessPrefix)) {
+      setState(() => _selected.clear());
+      await _reloadLoadedPages();
+    }
   }
 
   Future<String?> _askCollectionName(
@@ -2671,6 +2883,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                         storageId: _storageId,
                         nodes: <String, FocusNode>{
                           'storage': _barNode('storage'),
+                          'collect': _barNode('collect'),
                           'mark': _barNode('mark'),
                           'migrate': _barNode('sel-migrate'),
                           'bulk': _barNode('bulk'),
@@ -2679,6 +2892,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                         },
                         onStorage: (String? id) =>
                             setState(() => _storageId = id ?? _storageId),
+                        onCollect: _collectSelected,
                         onMark: () => _openMark(_barNode('mark')),
                         onMove: () => _openMigrate('sel-migrate'),
                         onBulk: () => _openBulk(_barNode('bulk')),
@@ -2699,6 +2913,13 @@ class _LibraryHomeState extends State<LibraryHome> {
                         (BuildContext context, Map<String, Object?>? _, Widget? _) =>
                             CollectionBar(
                       title: _collectionTitle(),
+                      storages: _storages,
+                      storageId: _colStorageId,
+                      onStorage: (String? id) =>
+                          setState(() => _colStorageId = id ?? _colStorageId),
+                      onDownloadAll: _downloadFolder,
+                      onBulk: _openFolderBulk,
+                      onCollect: _collectFolder,
                       onAddSelected: () => _editCollection(add: true),
                       onRemoveSelected: () => _editCollection(add: false),
                       onRename: _renameCollection,

@@ -6,6 +6,8 @@ import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/bulk_bar.dart';
 import 'package:omnistash_ui/first_run.dart' show kWizardLater;
+import 'package:omnistash_ui/library_tree.dart'
+    show CollectionPickDialog, kCollectExistingPrefix, kCollectPickAccept;
 import 'package:omnistash_ui/migrate_dialog.dart' show kMigrateTitle;
 
 void main() {
@@ -29,12 +31,15 @@ void main() {
                 (Widget widget) => widget is ButtonStyleButton)))
         .map((ButtonStyleButton button) => (button.child as Text).data)
         .toList();
-    expect(labels, <String>['Пометить…', 'Перенести…', 'Операции…', 'Скачать', 'Снять выбор'],
-        reason: 'порядок целей не равен канонному sel-bar (index.html:173-201) без пропущенных');
-    expect(find.text('В коллекцию…'), findsNothing,
-        reason: 'не построенная цель не должна молча существовать кнопкой');
-    expect(find.textContaining('В коллекцию…: '), findsOneWidget,
-        reason: 'не построенная цель не названа в панели');
+    expect(labels, <String>[
+      'В коллекцию…', 'Пометить…', 'Перенести…', 'Операции…', 'Скачать',
+      'Снять выбор',
+    ], reason: 'порядок целей не равен канонному sel-bar (index.html:173-201) '
+        'без пропущенных');
+    expect(find.text('В коллекцию…'), findsOneWidget,
+        reason: 'построенная цель «В коллекцию…» не нарисована целью панели');
+    expect(find.textContaining('В коллекцию…: '), findsNothing,
+        reason: 'построенная цель не должна оставаться в списке не-построенных');
     expect(find.text('Перенести…'), findsOneWidget,
         reason: 'построенная цель «Перенести…» не нарисована целью панели');
     expect(find.textContaining('Перенести…: '), findsNothing,
@@ -42,7 +47,7 @@ void main() {
     expect(find.textContaining('Убрать из папки: '), findsOneWidget);
     expect(find.textContaining('Переименовать…: '), findsOneWidget);
     expect(find.textContaining('Удалить папку: '), findsOneWidget);
-    expect(find.textContaining('волна W3'), findsNWidgets(4),
+    expect(find.textContaining('волна W3'), findsNWidgets(3),
         reason: 'не каждая не построенная цель названа волной');
     // Подпись панели: в этом SDK узел Semantics merge'ит подписи plain-Text
     // детей (ряд целей и названные не-построенные цели) в одну label -
@@ -159,6 +164,68 @@ void main() {
         reason: 'отказ по праву не назван текстом i18n (http.scope из app/i18n.py)');
     expect(facade.bulkRequests, isEmpty,
         reason: 'цель подписана без права: сервер ответил бы 403 молча');
+  });
+
+  testWidgets('«В коллекцию…» панели: номер папки шлёт collection_edit add',
+      (tester) async {
+    final facade = FakeFacade(
+        total: 2, scopes: kFakeBulkScopes,
+        collections: <Map<String, Object?>>[collection('4', 'Папка А', total: 7)],
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0), row(1)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    final boxes = find.descendant(of: find.byType(ListView),
+        matching: find.byType(Checkbox));
+    await tester.tap(boxes.first);
+    await tester.tap(boxes.last);
+    await pumpFrames(tester);
+
+    await tapRevealed(tester, barButton('В коллекцию…'));
+    await pumpFrames(tester);
+
+    expect(find.text(kCollectExistingPrefix), findsOneWidget,
+        reason: 'диалог не назвал список существующих папок (prompt канона)');
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(CollectionPickDialog),
+            matching: find.byType(TextField)),
+        '1');
+    await tester.tap(find.descendant(of: find.byType(CollectionPickDialog), matching: find.text(kCollectPickAccept)));
+    await pumpFrames(tester);
+
+    expect(facade.collectionRequests.single['name'], 'collection_edit');
+    expect(facade.collectionRequests.single['request'],
+        <String, Object?>{'id': 4, 'add': <int>[0, 1]},
+        reason: 'номер списка не стал collection_edit add выбранной папки '
+            '(collectAdd app.js:2940-2950)');
+    expect(find.text('Добавлено в папку: 2'), findsOneWidget,
+        reason: 'сводка добавления не названа каноном');
+  });
+
+  testWidgets('«В коллекцию…» без права sources названа отказом i18n и не отправлена',
+      (tester) async {
+    // Права по умолчанию: read+watch+queue - sources не выдан.
+    final facade = FakeFacade(total: 1,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    await tester.tap(find.descendant(of: find.byType(ListView),
+        matching: find.byType(Checkbox)).first);
+    await pumpFrames(tester);
+
+    await tapRevealed(tester, barButton('В коллекцию…'));
+    await pumpFrames(tester);
+
+    expect(find.textContaining(kScopeDeniedText), findsOneWidget,
+        reason: 'отказ по праву не назван текстом i18n');
+    expect(facade.collectionRequests, isEmpty,
+        reason: 'цель ушла без подписанного sources');
+    expect(facade.calls, isNot(contains('collections_list')),
+        reason: 'список папок прочитан без подписи права');
   });
 
 }

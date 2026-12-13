@@ -3648,6 +3648,9 @@ TREE_JS_TEXTS = {
     "kCollectionRemovedPrefix": "Убрано из папки: ",
     "kCollectionDeleteCancelled": "Удаление папки отменено",
     "kCollectionNoSelection": "Сначала выделите строки",
+    "kCollectExistingPrefix": "Существующие папки:",
+    "kCollectPromptHint": "Введите номер или новое имя:",
+    "kCollectNoFoldersHint": "Папок пока нет - введите имя новой:",
 }
 
 # Строки разметки панели: ui_src/index.html (sel-bar 180-201, col-bar 204-216).
@@ -3655,6 +3658,9 @@ TREE_HTML_TEXTS = {
     "kCollectionRenameLabel": "Переименовать…",
     "kCollectionDeleteLabel": "Удалить папку",
     "kCollectionRemoveLabel": "Убрать из папки",
+    "kCollectionDownloadAllLabel": "Скачать всё",
+    "kCollectionOpsLabel": "Операции…",
+    "kCollectionAddToLabel": "В коллекцию…",
 }
 
 # Фрагменты разрушительного диалога удаления папки (канон legalDialog,
@@ -3683,7 +3689,8 @@ TREE_CLIENT_ONLY = {
     "kCollectionCountPending", "kCollectionAddSelected",
     "kCollectionCreateAccept", "kCollectionRenameAccept",
     "kCollectionCreatedPrefix", "kCollectionRenamedPrefix",
-    "kCollectionDeleted", "kCollectionBarNote",
+    "kCollectionDeleted",
+    "kCollectPickAccept", "kCollectUnreadPrefix",
 }
 
 
@@ -3921,8 +3928,9 @@ def tree_problems(tree_text: str | None = None,
                             "которых нет в app/api/library.py - поле выдумано "
                             "клиентом")
 
-    # Scope области уходит в КАЖДЫЙ запрос списка.
-    for body_name in ("_loadFirst", "_loadMore", "_reloadLoadedPages"):
+    # Scope области уходит в КАЖДЫЙ запрос списка (включая чтение строк
+    # папки для явного списка id целей связей).
+    for body_name in ("_loadFirst", "_loadMore", "_reloadLoadedPages", "_folderRowIds"):
         if "'scope': _scope" not in _dart_body(view, body_name,
                                               "library_view.dart"):
             problems.append(f"library_view.dart: {body_name} не шлёт scope - "
@@ -3980,6 +3988,39 @@ def tree_problems(tree_text: str | None = None,
     if f'aria-label="{dart_text_constant(tree_text, "kTreeAria", "library_tree.dart")}"' not in html:
         problems.append("library_tree.dart: kTreeAria != aria-label дерева "
                         "(index.html:91)")
+
+    # Панель папки: «Скачать всё», «Операции…» и «В коллекцию…» встроены и
+    # проводят канонные запросы (index.html:210-213, app.js:2908-2956,
+    # 7305-7308). Право подписывает хозяин экрана до вызова.
+    for needle, reason in (
+        ("onDownloadAll: _downloadFolder",
+         "«Скачать всё» панели папки не встроена - цель мертва"),
+        ("onBulk: _openFolderBulk",
+         "«Операции…» панели папки не встроена - цель мертва"),
+        ("onCollect: _collectFolder",
+         "«В коллекцию…» панели папки не встроена - цель мертва"),
+        ("onCollect: _collectSelected",
+         "«В коллекцию…» панели выделения не встроена - цель мертва"),
+        ("CollectionPickDialog(", "диалог выбора папки не строится"),
+    ):
+        if needle not in view:
+            problems.append(f"library_view.dart: {reason} ({needle})")
+    download_body = _dart_body(view, "_downloadFolder", "library_view.dart")
+    for key in ("'bulk_download'", "'collection_id': _collectionId()", "'storage_id'"):
+        if key not in download_body:
+            problems.append(f"library_view.dart: «Скачать всё» папки не шлёт {key} - "
+                            "выкачка папки ушла бы без цели или хранилища")
+    collect_body = _dart_body(view, "_collectAdd", "library_view.dart")
+    for needle, reason in (
+        ("'collections_list'", "список папок не читается"),
+        ("'collection_create'", "новая папка не создаётся"),
+        ("'collection_edit'", "строки не добавляются в папку"),
+        ("'add': ids", "collection_edit не шлёт add"),
+        ("kCollectionNoSelection", "пустой выбор не назван причиной"),
+        ("unread: unread", "непрочитанный список папок не доходит до диалога"),
+    ):
+        if needle not in collect_body:
+            problems.append(f"library_view.dart: _collectAdd - {reason} ({needle})")
 
     # Полоса медиатек: источник - libraries_list домена libraries под правом
     # read; отказ назван текстом; чипсы и дерево ведут одну область, а пустая
@@ -6368,6 +6409,22 @@ def sas_problems(panel_text: str | None = None,
 
 BULK_TARGETS = ("bulk_download", "bulk_tags", "bulk_rating",
                 "bulk_collection", "bulk_remove_rows", "save_fields")
+BULK_API = ROOT / "app" / "api" / "bulk.py"
+
+
+def bulk_selection_keys() -> set[str]:
+    """Ключи общего помощника `_bulk_selection` (app/api/bulk.py:15-43).
+
+    Группа - мультивыбор (`ids`) ИЛИ папка (`collection_id`): «Скачать всё» и
+    операции панели папки шлют второй ключ, и он читается сервером, хотя тела
+    целей app/gui.py его не называют.
+    """
+    block = _py_block(BULK_API.read_text(encoding="utf-8"), "_bulk_selection")
+    keys = set(re.findall(r'request\.get\("([a-z_]+)"\)', block))
+    if not keys:
+        raise AssertionError("_bulk_selection не читает ключей - сверка "
+                             "проводки потеряла источник формы группы")
+    return keys
 
 
 def _unescape(text: str) -> str:
@@ -6731,6 +6788,7 @@ def bulk_texts_problems(bulk_text: str | None = None, js_text: str | None = None
     problems = []
     pairs = (
         ("kSelCountPrefix", "Выбрано: "), ("kToolbarAria", "Действия над выбранными"),
+        ("kCollectLabel", "В коллекцию…"),
         ("kStorageLabel", "Хранилище:"), ("kTagsAddLabel", "Теги добавить"),
         ("kTagsRemoveLabel", "Теги убрать"), ("kRatingLabel", "Рейтинг"),
         ("kFolderLabel", "Папка"), ("kTagsLabel", "Теги"), ("kNotesLabel", "Заметка"),
@@ -6755,6 +6813,7 @@ def bulk_texts_problems(bulk_text: str | None = None, js_text: str | None = None
         ("kCollectRemovePrefix", "Из папки «"), ("kCollectSuffix", "»: "),
         ("kFromPrefix", " из "), ("kRemoveSuccessPrefix", "Убраны строки из индекса: "),
         ("kFilesKeptNote", " (файлы на диске не тронуты)"),
+        ("kFolderTargetPrefix", "папка «"), ("kFolderTargetSuffix", "»"),
     )
     for name, needle in pairs:
         if needle not in hay:
@@ -6837,7 +6896,7 @@ def payload_problems(bulk_text: str | None = None, library_text: str | None = No
         for hit in hits:
             window = combined[max(0, hit.start() - 320): hit.start() + 320]
             keys |= set(re.findall(r"'([a-z_]+)':", window))
-        server = _gui_keys(target, gui) | {"ids"}
+        server = _gui_keys(target, gui) | {"ids"} | bulk_selection_keys()
         extra = sorted(keys - server)
         if extra:
             problems.append(f"{target}: проводка шлёт ключи {extra}, которых сервер "
