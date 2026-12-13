@@ -63,6 +63,16 @@ const String kQueueColKey = 'Ключ';
 /// список, а не молчание.
 const String kQueueEmpty = 'Очередь пуста.';
 
+/// Пустая очередь (M4): канон молчит после «Очередь пуста.», человек ищет,
+/// откуда взять строки. Подсказка называет вход, кнопка ведёт в библиотеку;
+/// экран вне оболочки вкладок (переход невозможен) - это названо, а не
+/// спрятано мёртвой кнопкой.
+const String kQueueEmptyHint =
+    'Строки появляются из библиотеки: скачайте видео там или из карточки.';
+const String kQueueToLibrary = 'Открыть библиотеку';
+const String kQueueNoLibraryLink =
+    'Переход в библиотеку недоступен: экран открыт вне оболочки вкладок.';
+
 /// Непрочитанная очередь: poll ещё не ответил - подпись называет источник,
 /// а не притворяется пустой очередью (§8).
 const String kQueuePending =
@@ -146,6 +156,7 @@ class QueueHome extends StatefulWidget {
     required this.facade,
     this.onOpenFfmpeg,
     this.onOpenAccounts,
+    this.onOpenLibrary,
   });
 
   final Facade facade;
@@ -156,6 +167,11 @@ class QueueHome extends StatefulWidget {
   /// а не рисуется мёртвой.
   final VoidCallback? onOpenFfmpeg;
   final VoidCallback? onOpenAccounts;
+
+  /// Переход в библиотеку из пустой очереди (M4). null - экран открыт вне
+  /// оболочки вкладок, и пустая очередь это называет, а не держит мёртвую
+  /// кнопку.
+  final VoidCallback? onOpenLibrary;
 
   @override
   State<QueueHome> createState() => _QueueHomeState();
@@ -391,8 +407,7 @@ class _QueueHomeState extends State<QueueHome> {
     );
   }
 
-  Widget _progress(ThemeData theme,
-      Map<String, Object?> dl, Map<String, Object?> current) {
+  Widget _progress(ThemeData theme, Map<String, Object?> current) {
     final Object? title = current['title'];
     final Object? stage = current['stage'];
     final Object? rawPercent = current['percent'];
@@ -429,16 +444,58 @@ class _QueueHomeState extends State<QueueHome> {
               height: kMetrics.s2,
             ),
           ),
-          SizedBox(height: kMetrics.s2),
-          Wrap(
-            spacing: kMetrics.gapCta,
-            runSpacing: kMetrics.s1,
-            children: <Widget>[
-              Text(queueProgressText(current),
-                  style: theme.textTheme.bodySmall),
-              Text(queueCountersText(dl), style: theme.textTheme.bodySmall),
-            ],
-          ),
+          SizedBox(height: kMetrics.s1),
+          Text(queueProgressText(current), style: theme.textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+
+  /// Счётчики одной строкой и действия рядом с ошибкой (M4): «скачано ·
+  /// ошибок · сессия» - один Text канона (app.js:4165-4167), ошибка воркера -
+  /// сразу за ним, повтор упавших и флаг «другая дорога» - там же, а не в
+  /// шапке панели. Ошибки нет - действия стоят у счётчиков, которые её
+  /// называют числом.
+  Widget _countersLine(ThemeData theme, Map<String, Object?> dl, int failed) {
+    final Object? error = dl['error'];
+    final String errorText = error is String ? error : '';
+    final TextStyle? small = theme.textTheme.bodySmall;
+    return Padding(
+      padding: EdgeInsets.only(top: kMetrics.s2),
+      child: Wrap(
+        spacing: kMetrics.gapCta,
+        runSpacing: kMetrics.s1,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Text(queueCountersText(dl), style: small),
+          if (errorText.isNotEmpty)
+            Text(errorText,
+                style: small?.copyWith(color: theme.colorScheme.error)),
+          if (failed > 0)
+            NeumorphicButton(
+                onPressed: _retryFailed, label: queueRetryLabel(failed)),
+          // Флаг живёт вместе с кнопкой повтора: упавших нет - решения не о
+          // чём спрашивать (канон queue-chain-wrap, app.js:4147-4148).
+          if (failed > 0)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Checkbox(
+                  value: _chain,
+                  onChanged: (bool? value) =>
+                      setState(() => _chain = value ?? false),
+                ),
+                // Подпись переносится: на узком окне с крупным текстом ряд
+                // иначе шире Wrap (RenderFlex overflow, факт
+                // adaptive_layout_test).
+                Flexible(
+                  child: Tooltip(
+                    message: kQueueChainTip,
+                    child: Text(kQueueChain),
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
     );
@@ -480,7 +537,7 @@ class _QueueHomeState extends State<QueueHome> {
         if (rows == null)
           Text(kQueuePending, style: theme.textTheme.bodyMedium)
         else if (rows.isEmpty)
-          Text(kQueueEmpty, style: theme.textTheme.bodyMedium)
+          _emptyState(theme)
         else
           for (final Map<String, Object?> row in rows)
             _QueueRow(
@@ -494,6 +551,29 @@ class _QueueHomeState extends State<QueueHome> {
                   (row['id'] as num).toInt() == activeId,
               onRetry: _retryRow,
             ),
+      ],
+    );
+  }
+
+  /// Пустая очередь (M4): текст канона, подсказка входа и переход в
+  /// библиотеку. Перехода нет - экран это называет, а не рисует мёртвую
+  /// кнопку.
+  Widget _emptyState(ThemeData theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(kQueueEmpty, style: theme.textTheme.bodyMedium),
+        SizedBox(height: kMetrics.s1),
+        Text(kQueueEmptyHint, style: theme.textTheme.bodySmall),
+        SizedBox(height: kMetrics.s1),
+        if (widget.onOpenLibrary != null)
+          TextButton(
+            key: const ValueKey<String>('queue-open-library'),
+            onPressed: widget.onOpenLibrary,
+            child: const Text(kQueueToLibrary),
+          )
+        else
+          Text(kQueueNoLibraryLink, style: theme.textTheme.bodySmall),
       ],
     );
   }
@@ -553,33 +633,6 @@ class _QueueHomeState extends State<QueueHome> {
                         if (active)
                           NeumorphicButton(
                               onPressed: _stop, label: kQueueStop),
-                        if (failed > 0)
-                          NeumorphicButton(
-                              onPressed: _retryFailed,
-                              label: queueRetryLabel(failed)),
-                        // Флаг живёт вместе с кнопкой повтора: упавших нет -
-                        // решения не о чём спрашивать (канон queue-chain-wrap,
-                        // app.js:4147-4148).
-                        if (failed > 0)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Checkbox(
-                                value: _chain,
-                                onChanged: (bool? value) =>
-                                    setState(() => _chain = value ?? false),
-                              ),
-                              // Подпись переносится: на узком окне с крупным
-                              // текстом ряд иначе шире Wrap (RenderFlex
-                              // overflow, факт adaptive_layout_test).
-                              Flexible(
-                                child: Tooltip(
-                                  message: kQueueChainTip,
-                                  child: Text(kQueueChain),
-                                ),
-                              ),
-                            ],
-                          ),
                       ],
                     ),
                     if (showFfmpegNote)
@@ -614,8 +667,10 @@ class _QueueHomeState extends State<QueueHome> {
                     if (active || current != null)
                       MotionSlide(
                         duration: MotionName.fast,
-                        child: _progress(theme, dl, currentMap),
+                        child: _progress(theme, currentMap),
                       ),
+                    if (_dl != null && dl.isNotEmpty)
+                      _countersLine(theme, dl, failed),
                     if (_notice.isNotEmpty)
                       MotionFade(
                         duration: MotionName.fast,

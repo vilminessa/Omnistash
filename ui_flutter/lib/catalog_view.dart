@@ -31,7 +31,8 @@ import 'package:flutter/material.dart';
 import 'access.dart';
 import 'api_client.dart';
 import 'grid_cells.dart' show bigCountOf;
-import 'library_view.dart' show kPollIntervalMs;
+import 'library_view.dart'
+    show kPollIntervalMs, kFiltersCollapseGlyph, kFiltersExpandGlyph;
 import 'theme.dart';
 import 'video_card.dart'
     show activeStorages, defaultStorageId, humanDurationOf, shortDateOf;
@@ -204,6 +205,13 @@ const String kCatalogChipCountClose = ')';
 const String kCatalogAllChannels = 'все каналы';
 const String kCatalogChannelsPending =
     'каналы не прочитаны - жду ответ site_catalog_channels';
+
+/// Заголовки сворачиваемых секций чипсов (M4, аудит UX) и подпись селекта
+/// сортировки: канон рисует чипсы полосами подряд, здесь они секции с
+/// бейджем числа. Подписи - навигация окна, не тексты состояния сервера.
+const String kCatalogChannelsTitle = 'Каналы';
+const String kCatalogTagsTitle = 'Теги';
+const String kCatalogSortTitle = 'Сортировка';
 
 /// Добавление (catAddItem/catFlowDone/catStart, app.js:6109-6219).
 const String kCatalogNoUrl = 'У карточки нет ссылки';
@@ -542,6 +550,11 @@ class _CatalogViewState extends State<CatalogView> {
 
   List<Map<String, Object?>>? _channels;
   String _channelsError = '';
+
+  /// Секции чипсов свёрнуты/раскрыты (M4): по умолчанию свёрнуты, выбор
+  /// канала/тега держит свою секцию раскрытой.
+  bool _channelsOpen = false;
+  bool _chipsOpen = false;
 
   String _storageId = '';
   String _storagesError = '';
@@ -1151,6 +1164,36 @@ class _CatalogViewState extends State<CatalogView> {
     );
   }
 
+  /// Сворачиваемая секция чипсов (M4): заголовок-кнопка с бейджем числа
+  /// чипсов, содержимое - под ним. Бейдж называет, сколько внутри, а не
+  /// обещает: непрочитанный список в секцию не заворачивается (его строка
+  /// видна всегда).
+  Widget _chipSection(
+    BuildContext context, {
+    required String id,
+    required String title,
+    required int count,
+    required bool open,
+    required VoidCallback onToggle,
+    required Widget child,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+          child: TextButton(
+            key: ValueKey<String>('$id-toggle'),
+            onPressed: onToggle,
+            child: Text('$title ($count) '
+                '${open ? kFiltersCollapseGlyph : kFiltersExpandGlyph}'),
+          ),
+        ),
+        if (open) child,
+      ],
+    );
+  }
+
   Widget _catalogChips(BuildContext context) {
     final ({List<({String name, int n})> people, List<({String name, int n})> tags})
         chips = catalogChipsOf(_sortedItems);
@@ -1159,39 +1202,49 @@ class _CatalogViewState extends State<CatalogView> {
         _query.isEmpty &&
         _tag.isEmpty;
     if (empty) return const SizedBox.shrink();
-    return _chipsRow(context, <Widget>[
-      ChoiceChip(
-        label: const Text(kCatalogChipAll),
-        selected: _query.isEmpty && _tag.isEmpty,
-        onSelected: (_) => _clearChips(),
-      ),
-      for (final ({String name, int n}) person in chips.people)
+    final bool open = _chipsOpen || _query.isNotEmpty || _tag.isNotEmpty;
+    return _chipSection(
+      context,
+      id: 'catalog-chips',
+      title: kCatalogTagsTitle,
+      count: chips.people.length + chips.tags.length,
+      open: open,
+      onToggle: () => setState(() => _chipsOpen = !_chipsOpen),
+      child: _chipsRow(context, <Widget>[
         ChoiceChip(
-          label: Text('${person.name}'
-              '$kCatalogChipCountOpen${person.n}$kCatalogChipCountClose'),
-          selected: _query == person.name,
-          onSelected: (_) => _pickPerson(person.name),
+          label: const Text(kCatalogChipAll),
+          selected: _query.isEmpty && _tag.isEmpty,
+          onSelected: (_) => _clearChips(),
         ),
-      for (final ({String name, int n}) tag in chips.tags)
-        ChoiceChip(
-          label: Text('${tag.name}'
-              '$kCatalogChipCountOpen${tag.n}$kCatalogChipCountClose'),
-          selected: _tag == tag.name,
-          onSelected: (_) => _pickTag(tag.name),
-        ),
-    ]);
+        for (final ({String name, int n}) person in chips.people)
+          ChoiceChip(
+            label: Text('${person.name}'
+                '$kCatalogChipCountOpen${person.n}$kCatalogChipCountClose'),
+            selected: _query == person.name,
+            onSelected: (_) => _pickPerson(person.name),
+          ),
+        for (final ({String name, int n}) tag in chips.tags)
+          ChoiceChip(
+            label: Text('${tag.name}'
+                '$kCatalogChipCountOpen${tag.n}$kCatalogChipCountClose'),
+            selected: _tag == tag.name,
+            onSelected: (_) => _pickTag(tag.name),
+          ),
+      ]),
+    );
   }
 
   Widget _channelChips(BuildContext context) {
     final List<Map<String, Object?>>? channels = _channels;
     if (channels == null) {
-      return _channelsError.isNotEmpty
-          ? Padding(
-              padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
-              child: _errorText(context, _channelsError))
-          : Padding(
-              padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
-              child: _muted(context, kCatalogChannelsPending));
+      // Непрочитанное и отказ видны всегда: это состояние, а не чипсы -
+      // свёрнутая секция спрятала бы причину.
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+        child: _channelsError.isNotEmpty
+            ? _errorText(context, _channelsError)
+            : _muted(context, kCatalogChannelsPending),
+      );
     }
     if (channels.isEmpty) return const SizedBox.shrink();
     final List<Widget> chips = <Widget>[
@@ -1212,7 +1265,16 @@ class _CatalogViewState extends State<CatalogView> {
         onSelected: (_) => _pickChannel(key),
       ));
     }
-    return _chipsRow(context, chips);
+    final bool open = _channelsOpen || _channel.isNotEmpty;
+    return _chipSection(
+      context,
+      id: 'catalog-channels',
+      title: kCatalogChannelsTitle,
+      count: channels.length,
+      open: open,
+      onToggle: () => setState(() => _channelsOpen = !_channelsOpen),
+      child: _chipsRow(context, chips),
+    );
   }
 
   Widget _card(BuildContext context, Map<String, Object?> item) {
@@ -1291,22 +1353,48 @@ class _CatalogViewState extends State<CatalogView> {
             child: _live(context, Text(_notice, style: theme.textTheme.bodySmall)),
           ),
         Padding(
-          padding: EdgeInsets.all(kMetrics.s2),
-          child: TextField(
-            controller: _search,
-            focusNode: _searchFocus,
-            decoration: InputDecoration(
-              hintText: 'Поиск по ${widget.platformLabel}…',
-              isDense: true,
-            ),
-            onChanged: _searchChanged,
-            onSubmitted: (String value) {
-              _debounce?.cancel();
-              _query = value.trim();
-              _tag = '';
-              _channel = '';
-              _load(reset: true);
-            },
+          padding: EdgeInsets.symmetric(
+              horizontal: kMetrics.s2, vertical: kMetrics.s1),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  focusNode: _searchFocus,
+                  decoration: InputDecoration(
+                    hintText: 'Поиск по ${widget.platformLabel}…',
+                    isDense: true,
+                  ),
+                  onChanged: _searchChanged,
+                  onSubmitted: (String value) {
+                    _debounce?.cancel();
+                    _query = value.trim();
+                    _tag = '';
+                    _channel = '';
+                    _load(reset: true);
+                  },
+                ),
+              ),
+              SizedBox(width: kMetrics.s2),
+              // Сортировка рядом с поиском (M4): одна строка, а не полоса
+              // селектов под ней.
+              Semantics(
+                label: kCatalogSortTitle,
+                child: DropdownButton<String>(
+                  value: _sort,
+                  isDense: true,
+                  items: <DropdownMenuItem<String>>[
+                    for (final String value in kCatalogSorts)
+                      DropdownMenuItem<String>(
+                          value: value,
+                          child: Text(
+                              kCatalogSortNames[value.split(':').first] ??
+                                  value)),
+                  ],
+                  onChanged: _setSort,
+                ),
+              ),
+            ],
           ),
         ),
         Padding(
@@ -1331,17 +1419,6 @@ class _CatalogViewState extends State<CatalogView> {
                   ],
                   onChanged: _setMode,
                 ),
-              DropdownButton<String>(
-                value: _sort,
-                items: <DropdownMenuItem<String>>[
-                  for (final String value in kCatalogSorts)
-                    DropdownMenuItem<String>(
-                        value: value,
-                        child: Text(kCatalogSortNames[value.split(':').first] ??
-                            value)),
-                ],
-                onChanged: _setSort,
-              ),
               TextButton(
                 onPressed: () => _load(reset: true, force: true),
                 child: const Text('↻ Обновить'),
@@ -1372,7 +1449,15 @@ class _CatalogViewState extends State<CatalogView> {
         Padding(
           padding: EdgeInsets.symmetric(
               horizontal: kMetrics.s2, vertical: kMetrics.s1),
-          child: Text(caption, style: theme.textTheme.bodySmall),
+          // Подпись режима одной строкой (M4): полный текст - в подсказке и
+          // семантике, строка не раздувает шапку.
+          child: Tooltip(
+            message: caption,
+            child: Text(caption,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall),
+          ),
         ),
         if (_error.isNotEmpty) _noticeCard(context),
         if (_items == null)

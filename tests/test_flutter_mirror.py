@@ -3929,5 +3929,44 @@ class PeopleMirrorTest(unittest.TestCase):
         self.assertTrue(any("person_ids" in line for line in problems), problems)
 
 
+class StripCommentsTest(unittest.TestCase):
+    """Снятие комментариев для текстовых сверок: код без пояснений, но
+    строковые литералы целиком - прежний regex резал строку на `//` внутри
+    литерала и не снимал `/* */`."""
+
+    def test_line_comment_is_removed(self):
+        self.assertEqual(mirror._strip_comments("a // b\nc"), "a \nc")
+
+    def test_block_comment_is_removed(self):
+        self.assertEqual(mirror._strip_comments("a /* b\nc */ d"), "a  d")
+
+    def test_nested_block_comment_is_removed(self):
+        """Dart вкладывает блочные комментарии: внешний закрывается вторым `*/`."""
+        text = "a /* x /* y */ z */ b // c\n"
+        self.assertEqual(mirror._strip_comments(text), "a  b \n")
+
+    def test_comment_markers_inside_strings_are_kept(self):
+        for literal in ("'https://example.org/a'", "'a /* b */ c'",
+                        '"// not a comment"', "'''// x\n/* y */'''"):
+            self.assertEqual(mirror._strip_comments(literal), literal,
+                             f"строковый литерал {literal!r} принят за комментарий")
+
+    def test_escaped_quote_does_not_end_the_string(self):
+        text = r"var a = 'it\'s // here'; var b = 1; // tail"
+        self.assertEqual(mirror._strip_comments(text),
+                         r"var a = 'it\'s // here'; var b = 1; ")
+
+    def test_raw_string_keeps_backslash(self):
+        text = "var p = r'D:\\Видео\\'; // tail"
+        self.assertEqual(mirror._strip_comments(text),
+                         "var p = r'D:\\Видео\\'; ")
+
+    def test_string_after_comment_is_kept(self):
+        text = "// 'выдуманный отказ'\nconst String kReal = 'настоящий';"
+        self.assertEqual(mirror._strip_comments(text),
+                         "\nconst String kReal = 'настоящий';",
+                         "код после комментария пострадал")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

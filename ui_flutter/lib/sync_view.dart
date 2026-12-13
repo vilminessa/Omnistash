@@ -100,6 +100,28 @@ const String kSyncColRemoved = 'Убрано';
 const String kSyncColQueued = 'В очередь';
 const String kSyncColError = 'Ошибка';
 
+// -- разделы панели (M4, аудит UX): три таблицы канона не стоят подряд --------
+
+/// Сегмент разделов: источники, итог и журнал переключаются, а не идут
+/// столбцом (аудит UX M4). Подписи короткие - это навигация, а не заголовки
+/// таблиц; «Источники» - заголовок панели [kSyncTitle].
+const String kSyncSectionLabel = 'Раздел панели синхронизации';
+const String kSyncShortResults = 'Итог';
+const String kSyncShortRuns = 'Журнал';
+const String kSyncSectionSources = 'sources';
+const String kSyncSectionResults = 'results';
+const String kSyncSectionRuns = 'runs';
+
+/// Прочитанный пустой итог: прогон не возвращал строк - это ответ, а не
+/// молчание, и он назван (пустая таблица выглядела бы поломанной).
+const String kSyncResultsEmpty =
+    'Итогов пока нет: прогон ещё не завершался или не вернул строк.';
+
+/// Порог двухстрочной строки источника (M4): на узком окне восемь колонок
+/// таблицы сжимаются до нечитаемых - строка переносится в две: имя и кнопка,
+/// ниже сведения. Ширина - окно минус отступы панели, не окно целиком.
+const double kSyncNarrowWidth = 640;
+
 /// Кнопка «Поставить новые в очередь» (index.html:280): цель
 /// `sync_queue_new` есть на сервере (app/api/queue_sync.py, право queue),
 /// но кнопки в панели Flutter ещё нет. Подпись называет это, а не прячет
@@ -355,6 +377,10 @@ class _SyncHomeState extends State<SyncHome> {
   String _notice = '';
   Timer? _ticker;
 
+  /// Открытый раздел панели (M4): источники по умолчанию, итог и журнал - по
+  /// сегменту. Одна таблица за раз вместо трёх подряд.
+  String _section = kSyncSectionSources;
+
   /// Тик в полёте (канон `ticking`, app.js:1025-1027): медленный poll не
   /// наслаивается сам на себя.
   bool _reading = false;
@@ -508,49 +534,138 @@ class _SyncHomeState extends State<SyncHome> {
     );
   }
 
-  Widget _sourcesTable(ThemeData theme) {
-    final List<Map<String, Object?>>? rows = _sources;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Row(
+  Widget _sourcesSection(ThemeData theme) {
+    // Узкое окно: восемь колонок таблицы сжимаются до нечитаемых - строка
+    // источника переносится в две (M4). Порог - ширина панели, не окна.
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool narrow = constraints.maxWidth < kSyncNarrowWidth;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            _cellHeader(theme, kSyncColSource, flex: 4),
-            _cellHeader(theme, kSyncColKind, flex: 2),
-            _cellHeader(theme, kSyncColMode, flex: 2),
-            _cellHeader(theme, kSyncColWhere, flex: 3),
-            _cellHeader(theme, kSyncColTotal),
-            _cellHeader(theme, kSyncColDownloaded),
-            _cellHeader(theme, kSyncColPending),
-            _cellHeader(theme, kSyncColLast, flex: 2),
+            if (!narrow)
+              Row(
+                children: <Widget>[
+                  _cellHeader(theme, kSyncColSource, flex: 4),
+                  _cellHeader(theme, kSyncColKind, flex: 2),
+                  _cellHeader(theme, kSyncColMode, flex: 2),
+                  _cellHeader(theme, kSyncColWhere, flex: 3),
+                  _cellHeader(theme, kSyncColTotal),
+                  _cellHeader(theme, kSyncColDownloaded),
+                  _cellHeader(theme, kSyncColPending),
+                  _cellHeader(theme, kSyncColLast, flex: 2),
+                ],
+              ),
+            ..._sourcesBody(theme, narrow: narrow),
           ],
+        );
+      },
+    );
+  }
+
+  /// Строки источников или честное непрочитанное/пустое - общее для широкой
+  /// таблицы и двухстрочного узкого вида.
+  List<Widget> _sourcesBody(ThemeData theme, {required bool narrow}) {
+    final List<Map<String, Object?>>? rows = _sources;
+    if (rows == null) {
+      return <Widget>[
+        Padding(
+          padding: EdgeInsets.only(top: kMetrics.s3),
+          child: Text(kSourcesPending, style: theme.textTheme.bodyMedium),
         ),
-        if (rows == null)
-          Padding(
-            padding: EdgeInsets.only(top: kMetrics.s3),
-            child: Text(kSourcesPending, style: theme.textTheme.bodyMedium),
-          )
-        else if (rows.isEmpty) ...<Widget>[
-          Padding(
-            padding: EdgeInsets.only(top: kMetrics.s3),
-            child: Text(kSourcesEmpty, style: theme.textTheme.bodyMedium),
+      ];
+    }
+    if (rows.isEmpty) {
+      return <Widget>[
+        Padding(
+          padding: EdgeInsets.only(top: kMetrics.s3),
+          child: Text(kSourcesEmpty, style: theme.textTheme.bodyMedium),
+        ),
+        Text(kSourcesEmptyHint, style: theme.textTheme.bodySmall),
+      ];
+    }
+    return <Widget>[
+      for (final Map<String, Object?> src in rows)
+        narrow ? _sourceRowNarrow(theme, src) : _sourceRow(theme, src),
+    ];
+  }
+
+  String _sourceName(Map<String, Object?> src) {
+    final Object? title = src['title'];
+    return title is String && title.isNotEmpty
+        ? title
+        : '${src['remote_id'] ?? ''}';
+  }
+
+  /// Двухстрочная строка источника для узкого окна (M4): первая строка -
+  /// имя, тип, режим и кнопка; вторая - куда, счётчики и последний синк с
+  /// подписями колонок (в узком виде шапки нет, и числа без подписей были бы
+  /// немыми). Значения - те же поля repo.sources, что в таблице.
+  Widget _sourceRowNarrow(ThemeData theme, Map<String, Object?> src) {
+    final Object? id = src['id'];
+    final Object? kind = src['kind_label'];
+    final Object? storage = src['storage_label'];
+    final Object? account = src['account_label'];
+    final TextStyle? small = theme.textTheme.bodySmall;
+    final String name = _sourceName(src);
+    final String mode = syncModeLabel(src['sync_mode']);
+    final String where = storage is String && storage.isNotEmpty
+        ? storage
+        : kSourceDefaultStorage;
+    final String accountText = account is String && account.isNotEmpty
+        ? '$kSyncDot$kSourceAccountPrefix$account'
+        : '';
+    final String counters = '$kSyncColTotal ${src['total'] ?? 0}'
+        '$kSyncDot$kSyncColDownloaded ${src['downloaded'] ?? 0}'
+        '$kSyncDot$kSyncColPending ${src['pending'] ?? 0}';
+    return Container(
+      padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
+      decoration: BoxDecoration(
+        border: Border(
+            bottom: BorderSide(color: theme.colorScheme.outlineVariant)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  <String>[
+                    name,
+                    if (kind is String && kind.isNotEmpty) kind,
+                    if (mode.isNotEmpty) mode,
+                  ].join(kSyncDot),
+                ),
+              ),
+              Semantics(
+                label: '$kSyncRow: $name',
+                button: true,
+                child: Tooltip(
+                  message: kSyncRowTip,
+                  child: TextButton(
+                    onPressed: id is num ? () => _startSource(id.toInt()) : null,
+                    child: const Text(kSyncRow),
+                  ),
+                ),
+              ),
+            ],
           ),
-          Text(kSourcesEmptyHint, style: theme.textTheme.bodySmall),
-        ] else
-          for (final Map<String, Object?> src in rows) _sourceRow(theme, src),
-      ],
+          Text(
+            '$where$accountText$kSyncDot$counters'
+            '$kSyncDot$kSyncColLast ${shortTimeOf(src['last_synced_at'])}',
+            style: small,
+          ),
+        ],
+      ),
     );
   }
 
   Widget _sourceRow(ThemeData theme, Map<String, Object?> src) {
     final Object? id = src['id'];
-    final Object? title = src['title'];
-    final Object? remote = src['remote_id'];
     final Object? storage = src['storage_label'];
     final Object? account = src['account_label'];
-    final String name = title is String && title.isNotEmpty
-        ? title
-        : '${remote ?? ''}';
+    final String name = _sourceName(src);
     final TextStyle? small = theme.textTheme.bodySmall;
     return Container(
       padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
@@ -744,6 +859,54 @@ class _SyncHomeState extends State<SyncHome> {
     );
   }
 
+  /// Сегмент разделов панели (M4): одна таблица за раз вместо трёх подряд.
+  /// Ключи у подписей - тесты целят в сегмент, а не в одноимённую шапку
+  /// таблицы («Итог» есть и колонкой журнала).
+  Widget _sectionBar() {
+    return Semantics(
+      label: kSyncSectionLabel,
+      child: SegmentedButton<String>(
+        showSelectedIcon: false,
+        segments: const <ButtonSegment<String>>[
+          ButtonSegment<String>(
+            value: kSyncSectionSources,
+            label: Text(kSyncTitle,
+                key: ValueKey<String>('sync-seg-sources')),
+          ),
+          ButtonSegment<String>(
+            value: kSyncSectionResults,
+            label: Text(kSyncShortResults,
+                key: ValueKey<String>('sync-seg-results')),
+          ),
+          ButtonSegment<String>(
+            value: kSyncSectionRuns,
+            label: Text(kSyncShortRuns,
+                key: ValueKey<String>('sync-seg-runs')),
+          ),
+        ],
+        selected: <String>{_section},
+        onSelectionChanged: (Set<String> values) =>
+            setState(() => _section = values.first),
+      ),
+    );
+  }
+
+  /// Содержимое выбранного раздела: непрочитанный ход назван и здесь, а не
+  /// выдан за пустой итог (§8).
+  Widget _sectionContent(
+      ThemeData theme, List<Map<String, Object?>> results) {
+    if (_section == kSyncSectionResults) {
+      if (_sync == null) {
+        return Text(kSyncPending, style: theme.textTheme.bodyMedium);
+      }
+      return results.isEmpty
+          ? Text(kSyncResultsEmpty, style: theme.textTheme.bodyMedium)
+          : _resultsTable(theme, results);
+    }
+    if (_section == kSyncSectionRuns) return _runsTable(theme);
+    return _sourcesSection(theme);
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -795,10 +958,10 @@ class _SyncHomeState extends State<SyncHome> {
               _progress(theme, sync, results.length),
             if (_notice.isNotEmpty) _noticeLine(context, _notice),
             SizedBox(height: kMetrics.s4),
-            _sourcesTable(theme),
-            if (results.isNotEmpty) _resultsTable(theme, results),
+            _sectionBar(),
+            SizedBox(height: kMetrics.s3),
+            _sectionContent(theme, results),
             SizedBox(height: kMetrics.s5),
-            _runsTable(theme),
           ],
         ),
       ),

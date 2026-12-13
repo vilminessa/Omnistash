@@ -3136,7 +3136,13 @@ QUEUE_HTML_TEXTS = {
 
 # Не тексты канона: право сверяется со SCOPE_OF, подпись непрочитанного
 # снимка - факт панели (страж сверяет источник и запрет пустой очереди).
-QUEUE_NON_TEXT_NAMES = {"kQueueScope", "kQueuePending"}
+# Пустая очередь (M4, аудит UX) подсказывает вход в библиотеку: канон молчит
+# после «Очередь пуста.», строки в окне берутся из библиотеки, и переход в неё
+# (или честное «недоступен») - решение окна, а не текст сервера.
+QUEUE_NON_TEXT_NAMES = {
+    "kQueueScope", "kQueuePending", "kQueueEmptyHint", "kQueueToLibrary",
+    "kQueueNoLibraryLink",
+}
 
 # Цели вкладки: три метода воркера (app/api/queue_sync.py) и постановка
 # строки enqueue - все под queue (app/http/scopes.py).
@@ -3419,10 +3425,17 @@ SYNC_HTML_TEXTS = {
 
 # Не тексты состояния: право сверяется со SCOPE_OF, разделители - строки канона,
 # подписи непрочитанного - факт панели (сверяются отдельно), капшон называет
-# волну непостроенной цели.
+# волну непостроенной цели. Разделы панели (M4, аудит UX) - навигация клиента:
+# короткие подписи сегмента «Источники/Итог/Журнал», его семантическая подпись,
+# значения сегмента и подпись пустого итога; канон держит те же таблицы
+# подряд, а сегмент - решение окна, поэтому строки названы здесь, а не сверены
+# с app.js.
 SYNC_NON_TEXT_NAMES = {
     "kSyncScope", "kSyncDot", "kSyncSlash", "kScheduleColon", "kScheduleJoin",
     "kSyncPending", "kSourcesPending", "kRunsPending", "kSyncQueueNotBuilt",
+    "kSyncSectionLabel", "kSyncShortResults", "kSyncShortRuns",
+    "kSyncSectionSources", "kSyncSectionResults", "kSyncSectionRuns",
+    "kSyncResultsEmpty",
 }
 
 # Цели вкладки из app/api/queue_sync.py - обе под sources (app/http/scopes.py).
@@ -6912,10 +6925,69 @@ def _unescape(text: str) -> str:
 
 
 def _strip_comments(text: str) -> str:
-    """Код без комментариев: сверки «клиент не выдумывает текст» читают код,
-    а не пояснения, где канонный отказ сервера назван цитатой (факт прогона
-    стража: комментарий bulk_bar.dart:156 давал ложное «дублирует отказ»)."""
-    return re.sub(r"//[^\n]*", "", text)
+    """Код без комментариев, но со строковыми литералами целиком.
+
+    Сверки «клиент не выдумывает текст» читают код, а не пояснения, где
+    канонный отказ сервера назван цитатой (факт прогона стража: комментарий
+    bulk_bar.dart:156 давал ложное «дублирует отказ»).
+
+    Dart комментирует `//` до конца строки и `/* ... */` - блочные
+    комментарии вкладываются друг в друга. Оба вида встречаются и ВНУТРИ
+    строковых литералов (`'https://...'`, `'a /* b */ c'`), а прежний regex
+    резал строку на первом `//` и не снимал блочные вовсе: сверка читала
+    обрывок литерала или комментарий как код. Здесь строки (`'`, `"`,
+    тройные, raw `r'...'`) переносятся как есть, экранирование учитывается;
+    содержимое интерполяции `${...}` остаётся частью литерала - это данные
+    сверки, и полноценный лексер Dart стражу не нужен (названное
+    ограничение: кавычка вложенной строки внутри интерполяции закрыла бы
+    внешний литерал раньше срока).
+    """
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        char = text[i]
+        pair = text[i:i + 2]
+        if pair == "//":
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        if pair == "/*":
+            depth = 0
+            while i < n:
+                if text.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif text.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                    if depth == 0:
+                        break
+                else:
+                    i += 1
+            continue
+        if char in "'\"":
+            # raw-литерал: кавычке предшествует r/R, и это не конец имени.
+            raw = (i > 0 and text[i - 1] in "rR"
+                   and (i < 2 or not (text[i - 2].isalnum()
+                                      or text[i - 2] == "_")))
+            quote = char
+            closing = quote * 3 if text.startswith(quote * 3, i) else quote
+            j = i + len(closing)
+            while j < n:
+                if not raw and text[j] == "\\":
+                    j += 2
+                    continue
+                if text.startswith(closing, j):
+                    j += len(closing)
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
 
 
 def _dart_string_consts(text: str) -> dict[str, str]:

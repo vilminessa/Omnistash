@@ -19,6 +19,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/catalog_view.dart';
+import 'package:omnistash_ui/library_view.dart'
+    show kFiltersCollapseGlyph, kFiltersExpandGlyph;
 
 import 'fake_facade.dart';
 
@@ -258,6 +260,11 @@ void main() {
       ],
     );
     await _openCatalog(tester, facade);
+    // Секция свёрнута по умолчанию (M4) - чипсы живут под её заголовком.
+    expect(find.text('Аня (1)'), findsNothing,
+        reason: 'свёрнутая секция всё равно держит чипсы');
+    await tester.tap(find.byKey(const ValueKey<String>('catalog-chips-toggle')));
+    await tester.pump();
     expect(find.text('Аня (1)'), findsOneWidget);
     await tester.tap(find.text('lofi (1)'));
     await tester.pump();
@@ -281,6 +288,11 @@ void main() {
       ],
     );
     await _openCatalog(tester, facade);
+    expect(find.text('Канал 1 (3)'), findsNothing,
+        reason: 'секция каналов свёрнута по умолчанию, но чипсы видны');
+    await tester
+        .tap(find.byKey(const ValueKey<String>('catalog-channels-toggle')));
+    await tester.pump();
     expect(find.text('Канал 1 (3)'), findsOneWidget);
     await tester.tap(find.text('Канал 1 (3)'));
     await tester.pump();
@@ -290,6 +302,44 @@ void main() {
             call['name'] == 'site_catalog')['request'] as Map<String, Object?>;
     expect(request['mode'], 'channel');
     expect(request['query'], 'https://youtube.com/channel/UC1');
+  });
+
+  testWidgets('секции чипсов: бейдж числа, свёрнуты по умолчанию',
+      (tester) async {
+    final facade = FakeFacade(
+      catalogItems: <Map<String, Object?>>[
+        card(1, people: <String>['Аня', 'Боря'], tags: <String>['lofi']),
+      ],
+      catalogChannels: <Map<String, Object?>>[
+        <String, Object?>{'remote_id': 'UC1', 'title': 'Канал 1', 'n': 3},
+        <String, Object?>{'remote_id': 'UC2', 'title': 'Канал 2', 'n': 1},
+      ],
+    );
+    await _openCatalog(tester, facade);
+    expect(find.text('$kCatalogChannelsTitle (2) $kFiltersExpandGlyph'),
+        findsOneWidget,
+        reason: 'бейдж каналов не называет число пришедших каналов');
+    expect(find.text('$kCatalogTagsTitle (3) $kFiltersExpandGlyph'),
+        findsOneWidget,
+        reason: 'бейдж тегов/исполнителей не называет число чипсов');
+    await tester
+        .tap(find.byKey(const ValueKey<String>('catalog-channels-toggle')));
+    await tester.pump();
+    expect(find.text('$kCatalogChannelsTitle (2) $kFiltersCollapseGlyph'),
+        findsOneWidget);
+  });
+
+  testWidgets('поиск и сортировка каталога - одна строка', (tester) async {
+    await _openCatalog(tester, FakeFacade());
+    final Rect search = tester.getRect(find.byType(TextField));
+    final Offset sort = tester.getCenter(find.text('по дате'));
+    expect((sort.dy - search.center.dy).abs(), lessThan(search.height / 2),
+        reason: 'сортировка стоит отдельной полосой под поиском');
+    expect(sort.dx, greaterThan(search.right),
+        reason: 'сортировка не рядом с поиском');
+    expect(tester.getCenter(find.text(kCatalogModeTrendingLabel)).dy,
+        greaterThan(search.bottom),
+        reason: 'селект режима должен остаться вторым рядом шапки');
   });
 
   testWidgets('«+ Добавить»: add_start и ход из poll add_flow',

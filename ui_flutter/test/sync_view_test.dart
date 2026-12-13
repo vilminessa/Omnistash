@@ -10,6 +10,9 @@
 ///   * строка расписания - интервал, срок в минутах и последний запуск;
 ///   * ход синка - этапы 1/2 и 2/2, записи выборки, подписи этапов записи;
 ///   * итог по источникам и журнал запусков - числа и сводка stats;
+///   * разделы «Источники | Итог | Журнал» переключаются сегментом (одна
+///     таблица за раз), а на узком окне строка источника переносится в две
+///     строки с подписями колонок;
 ///   * кнопки «Актуализировать»/«Остановить» по running и «Синк» строки
 ///     проводят ту же цель, что канон; право sources подписано до запроса,
 ///     отказ сервера назван его текстом.
@@ -71,14 +74,18 @@ void main() {
 
     expect(find.text(kSourcesPending), findsOneWidget,
         reason: 'непрочитанные источники выглядят пустым списком (§8)');
-    expect(find.text(kRunsPending), findsOneWidget,
-        reason: 'непрочитанный журнал выглядят пустым журналом (§8)');
     expect(find.text(kSyncPending), findsOneWidget,
         reason: 'непрочитанный ход синка не назван');
     expect(find.textContaining(kScheduleNote), findsNothing,
         reason: 'непрочитанное расписание выдано за «выключено» (§8)');
     expect(find.text(kSourcesEmpty), findsNothing,
         reason: 'молчание прочиталось «Источников пока нет»');
+    // Журнал живёт в своём разделе: непрочитанный журнал назван там, а не
+    // выдан за пустой журнал (§8).
+    await tester.tap(find.byKey(const ValueKey<String>('sync-seg-runs')));
+    await tester.pump();
+    expect(find.text(kRunsPending), findsOneWidget,
+        reason: 'непрочитанный журнал выглядят пустым журналом (§8)');
     expect(find.text(kRunsEmpty), findsNothing,
         reason: 'молчание прочиталось «Журнал пуст»');
   });
@@ -89,12 +96,19 @@ void main() {
 
     expect(find.text(kSourcesEmpty), findsOneWidget);
     expect(find.text(kSourcesEmptyHint), findsOneWidget);
-    expect(find.text(kRunsEmpty), findsOneWidget);
     expect(find.text(kSyncPending), findsNothing);
     // В простое цели хода нет: только «Актуализировать» (канон hidden).
     expect(find.text(kSyncAll), findsOneWidget);
     expect(find.text(kSyncStop), findsNothing,
         reason: '«Остановить» видна в простое - нечего останавливать');
+    // Журнал - отдельный раздел: прочитанный пустой журнал назван каноном.
+    await tester.tap(find.byKey(const ValueKey<String>('sync-seg-runs')));
+    await tester.pump();
+    expect(find.text(kRunsEmpty), findsOneWidget);
+    // Итог без строк назван, а не нарисован пустой таблицей.
+    await tester.tap(find.byKey(const ValueKey<String>('sync-seg-results')));
+    await tester.pump();
+    expect(find.text(kSyncResultsEmpty), findsOneWidget);
   });
 
   testWidgets('расписание: интервал, срок в минутах и последний запуск',
@@ -229,23 +243,33 @@ void main() {
     );
     await _pump(tester, facade);
 
-    expect(find.text(kSyncResultsTitle), findsOneWidget);
-    expect(find.text('Плейлист А'), findsOneWidget);
-    expect(find.text('площадка недоступна'), findsOneWidget,
-        reason: 'ошибка источника не названа в итоге');
+    // Ход прогона - над разделами: он общий для всех.
     expect(find.text(kSyncDone), findsOneWidget);
     final LinearProgressIndicator bar = tester.widget<LinearProgressIndicator>(
         find.byType(LinearProgressIndicator));
     expect(bar.value, 1.0,
         reason: 'завершённый прогон не рисует полную полосу (канон 100%)');
-    expect(find.text(kSyncQueueNotBuilt), findsOneWidget,
-        reason: 'непостроенная постановка в очередь не названа');
     expect(find.text('источников 2${kSyncSlash}2${kSyncSummaryNew}2'),
         findsOneWidget,
         reason: 'сводка итога не канонной формы');
-    // Журнал: сводка stats и прочерк пустой.
+
+    // Итог - свой раздел: строки источников с ошибкой и честный остаток канона.
+    await tester.tap(find.byKey(const ValueKey<String>('sync-seg-results')));
+    await tester.pump();
+    expect(find.text(kSyncResultsTitle), findsOneWidget);
+    expect(find.text('Плейлист А'), findsOneWidget);
+    expect(find.text('площадка недоступна'), findsOneWidget,
+        reason: 'ошибка источника не названа в итоге');
+    expect(find.text(kSyncQueueNotBuilt), findsOneWidget,
+        reason: 'непостроенная постановка в очередь не названа');
+
+    // Журнал - свой раздел: сводка stats и прочерк пустой.
+    await tester.tap(find.byKey(const ValueKey<String>('sync-seg-runs')));
+    await tester.pump();
     expect(find.text('new: 3, removed: 1'), findsOneWidget);
     expect(find.text(kRunsStatsDash), findsOneWidget);
+    expect(find.text(kSyncResultsTitle), findsNothing,
+        reason: 'таблицы синхронизации снова стоят подряд - раздел не один');
   });
 
   testWidgets('право sources подписано до запроса: без него цель не уходит',
@@ -321,5 +345,34 @@ void main() {
     expect(facade.pollRequests.first, <String, Object?>{'since': 0});
     expect(facade.pollRequests.last, <String, Object?>{'since': 2},
         reason: 'тик шлёт since: 0 вместо курсора - весь журнал каждый раз');
+  });
+
+  testWidgets('узкое окно: строка источника в две строки с подписями',
+      (tester) async {
+    // 500 px - панель уже порога kSyncNarrowWidth (640): восемь колонок
+    // таблицы сжались бы до нечитаемых.
+    await tester.binding.setSurfaceSize(const Size(500, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final facade = FakeFacade(sourceRows: <Map<String, Object?>>[
+      source(1, title: 'Мой канал', kind: 'uploads', syncMode: 'full',
+          storageLabel: 'Второй диск', accountLabel: 'куки@example.com',
+          total: 10, downloaded: 4, pending: 6,
+          lastSyncedAt: '2026-12-01T10:00:00'),
+    ]);
+    await _pump(tester, facade);
+
+    expect(find.text(kSyncColKind), findsNothing,
+        reason: 'узкая шапка таблицы осталась - колонки не перенесены');
+    expect(find.text('Мой канал$kSyncDotКанал$kSyncDot$kModeFull'),
+        findsOneWidget,
+        reason: 'первая строка узкого вида не называет имя, тип и режим');
+    expect(
+        find.text('Второй диск$kSyncDot$kSourceAccountPrefixкуки@example.com'
+            '$kSyncDot$kSyncColTotal 10$kSyncDot$kSyncColDownloaded 4'
+            '$kSyncDot$kSyncColPending 6$kSyncDot$kSyncColLast 2026-12-01 10:00'),
+        findsOneWidget,
+        reason: 'вторая строка узкого вида не подписывает счётчики - в узком '
+            'виде шапки нет, числа без подписей немые');
+    expect(find.text(kSyncRow), findsOneWidget);
   });
 }
