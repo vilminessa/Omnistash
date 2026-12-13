@@ -9,7 +9,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
-import 'package:omnistash_ui/bulk_bar.dart' show kAcceptLabel;
+import 'package:omnistash_ui/bulk_bar.dart'
+    show kAcceptLabel, kApplyLabel, BulkDialog;
+import 'package:omnistash_ui/first_run.dart' show kWizardLater;
 import 'package:omnistash_ui/library_tree.dart';
 import 'package:omnistash_ui/library_view.dart'
     show kLibraryEmptyText, kLibraryFilterNone, kPageLimit, kPollIntervalMs;
@@ -886,5 +888,168 @@ void main() {
       expect(scope, <String, Object?>{'type': 'library', 'id': 5},
           reason: 'запрос списка ушёл без scope медиатеки - чужая страница');
     }
+  });
+
+  // -- действия папки (W6): «Скачать всё», «Операции…», «В коллекцию…» -------
+
+  testWidgets('«Скачать всё» папки ставит строки папки в очередь',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), scopes: kFakeBulkScopes,
+        total: 0,
+        storages: <Map<String, Object?>>[storage('main')],
+        defaultStorage: 'main');
+    await pumpLibrary(tester, facade);
+    await openCollection(tester);
+
+    await tapVisible(tester, find.text(kCollectionDownloadAllLabel));
+
+    expect(facade.bulkRequests.single['name'], 'bulk_download');
+    expect(facade.bulkRequests.single['request'],
+        <String, Object?>{'collection_id': 4, 'storage_id': 'main'},
+        reason: '«Скачать всё» не шлёт папку и хранилище (канон col-download '
+            '-> downloadSelection, bulkTarget папки app.js:1504-1511)');
+    expect(find.textContaining('В очередь: 7 из 7'), findsOneWidget,
+        reason: 'сводка выкачки папки не названа каноном');
+  });
+
+  testWidgets('«Скачать всё» без хранилища называет отказ канона',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), scopes: kFakeBulkScopes,
+        total: 0, storages: const <Map<String, Object?>>[]);
+    await pumpLibrary(tester, facade);
+    await tester.tap(find.text(kWizardLater));
+    await pumpFrames(tester);
+    await openCollection(tester);
+
+    await tapVisible(tester, find.text(kCollectionDownloadAllLabel));
+
+    expect(facade.bulkRequests, isEmpty,
+        reason: 'выкачка папки ушла без хранилища');
+    expect(find.textContaining('Не выбрано хранилище - добавьте папку в настройках'),
+        findsOneWidget,
+        reason: 'отказ без хранилища не назван текстом канона (app.js:1565)');
+  });
+
+  testWidgets('«Операции…» папки ведут BulkDialog папкой-целью',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), scopes: kFakeBulkScopes,
+        total: 0);
+    await pumpLibrary(tester, facade);
+    await openCollection(tester);
+
+    await tapVisible(tester, find.text(kCollectionOpsLabel));
+
+    expect(find.text('Операции: папка «Папка А»'), findsOneWidget,
+        reason: 'заголовок диалога не назвал папку (bulkLabel канона '
+            'app.js:1513-1521)');
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(BulkDialog), matching: find.byType(TextField)).first,
+        'папка');
+    await tester.tap(find.text(kApplyLabel));
+    await pumpFrames(tester);
+
+    expect(facade.bulkRequests.first['name'], 'bulk_tags');
+    expect(facade.bulkRequests.first['request'], <String, Object?>{
+      'collection_id': 4, 'add': 'папка', 'remove': '',
+    }, reason: 'цель папки ушла не с collection_id (канон bulkTarget) или '
+        'потеряла поля канона');
+  });
+
+  testWidgets('«В коллекцию…» папки добавляет строки папки в выбранную папку',
+      (tester) async {
+    final facade = FakeFacade(
+        tree: treeFixture(), scopes: kFakeBulkScopes, total: 2,
+        collections: <Map<String, Object?>>[
+          collection('4', 'Папка А', total: 7),
+          collection('6', 'Другая', total: 3),
+        ],
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0), row(1)],
+        ]);
+    await pumpLibrary(tester, facade);
+    await openCollection(tester);
+
+    await tapVisible(tester, find.text(kCollectionAddToLabel));
+
+    expect(find.text(kCollectExistingPrefix), findsOneWidget,
+        reason: 'диалог не назвал существующие папки');
+    expect(find.text('1) Папка А (7)'), findsOneWidget);
+    expect(find.text('2) Другая (3)'), findsOneWidget);
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(CollectionPickDialog),
+            matching: find.byType(TextField)),
+        '2');
+    await tester.tap(find.descendant(of: find.byType(CollectionPickDialog), matching: find.text(kCollectPickAccept)));
+    await pumpFrames(tester);
+
+    expect(facade.collectionRequests.last['name'], 'collection_edit');
+    expect(facade.collectionRequests.last['request'],
+        <String, Object?>{'id': 6, 'add': <int>[0, 1]},
+        reason: 'номер списка не стал collection_edit add выбранной папки');
+    expect(find.text('Добавлено в папку: 2'), findsOneWidget);
+  });
+
+  testWidgets('«В коллекцию…» с новым именем создаёт папку и добавляет в неё',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), scopes: kFakeBulkScopes,
+        total: 1,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await pumpLibrary(tester, facade);
+    await openCollection(tester);
+
+    await tapVisible(tester, find.text(kCollectionAddToLabel));
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(CollectionPickDialog),
+            matching: find.byType(TextField)),
+        'Новая папка');
+    await tester.tap(find.descendant(of: find.byType(CollectionPickDialog), matching: find.text(kCollectPickAccept)));
+    await pumpFrames(tester);
+
+    expect(
+        facade.collectionRequests
+            .map((Map<String, Object?> entry) => entry['name']),
+        <String>['collection_create', 'collection_edit'],
+        reason: 'новое имя не создало папку перед добавлением (канон '
+            'collectAdd app.js:2945-2952)');
+    expect(facade.collectionRequests.last['request'],
+        <String, Object?>{'id': 5, 'add': <int>[0]});
+  });
+
+  testWidgets('непрочитанный список папок назван в диалоге, а не пустым',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), scopes: kFakeBulkScopes,
+        total: 1, collectionsRefusal: 'база занята',
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await pumpLibrary(tester, facade);
+    await openCollection(tester);
+
+    await tapVisible(tester, find.text(kCollectionAddToLabel));
+
+    expect(find.textContaining('папки не прочитаны: база занята'), findsOneWidget,
+        reason: 'отказ collections_list спрятан - список выглядел бы пустым (§8)');
+    expect(find.text(kCollectNoFoldersHint), findsNothing,
+        reason: 'отказ выдан за «папок пока нет» (§8)');
+  });
+
+  testWidgets('«В коллекцию…» пустой папки называет причину, а не молчит',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), scopes: kFakeBulkScopes,
+        total: 0);
+    await pumpLibrary(tester, facade);
+    await openCollection(tester);
+
+    await tapVisible(tester, find.text(kCollectionAddToLabel));
+
+    expect(facade.collectionRequests, isEmpty,
+        reason: 'цель ушла без строк');
+    expect(find.text(kCollectionNoSelection), findsOneWidget,
+        reason: 'пустой набор строк назван причиной, а не молчанием');
   });
 }

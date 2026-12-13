@@ -220,8 +220,10 @@ void main() {
         of: find.byType(SelectionBar),
         matching: find.byWidgetPredicate((Widget widget) =>
             widget is ButtonStyleButton));
-    expect(targets, findsNWidgets(5));
-    for (int i = 0; i < 5; i++) {
+    final int targetCount = targets.evaluate().length;
+    expect(targetCount, kToolbarBuilt.length,
+        reason: 'ряд целей панели не совпал с построенными целями канона');
+    for (int i = 0; i < targetCount; i++) {
       final Size size = tester.getSize(targets.at(i));
       expect(size.width, greaterThanOrEqualTo(kMetrics.targetMin));
       expect(size.height, greaterThanOrEqualTo(kMetrics.targetMin));

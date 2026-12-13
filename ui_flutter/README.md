@@ -2316,3 +2316,56 @@ tests.test_flutter_mirror tests.test_i18n` - Ran 325, OK.
 `lib['count']`/`lib['error']`, которых больше нет в `repo.tree` после
 параллельной правки `app/repo.py`) - к этому шагу не относится и чинится
 владельцем дерева.
+
+**W6 - действия папки и массовое «В коллекцию…» (прогон 13.12.2026):**
+
+- `lib/library_tree.dart` - панель папки добрана канонным рядом `col-bar`
+  (`ui_src/index.html:204-216`): селект хранилища («Хранилище:», тот же
+  `storages_list`), «Скачать всё» (`bulk_download {collection_id,
+  storage_id}` - сервер сам разворачивает папку, `app/api/bulk.py:
+  _bulk_selection`), «Операции…» (тот же `BulkDialog` с папкой-целью),
+  «В коллекцию…» и прежние remove/rename/delete/add-selected. Диалог
+  `CollectionPickDialog` повторяет prompt канона `collectAdd`
+  (`app.js:2908-2956`): список папок «N) имя (строк)» и поле «номер или
+  новое имя»; номер берёт существующую папку, иное имя создаёт новую, затем
+  `collection_edit {id, add}`. Непрочитанный `collections_list` назван в
+  диалоге текстом отказа, а не «папок пока нет» (§8).
+- `lib/bulk_bar.dart` - цель `sel-bar` «В коллекцию…» (`sel-collect`,
+  `data-need="sources"`) построена: `kCollectLabel` в `kToolbarBuilt`
+  первым по DOM-порядку канона, право в `kToolbarScopes`; из
+  `kToolbarTargetsNotBuilt` убрана (остались три папочные цели).
+  `BulkDialog` умеет папку-цель (`collectionId/collectionName/folderIds`):
+  заголовок «Операции: папка «имя»» (`bulkLabel`), теги/рейтинг/удаление
+  строк идут с `collection_id`, а связи - явным списком id строк папки
+  (канонный `Object.assign` складывал папку в себя; расхождение названо в
+  шапке файла).
+- `lib/library_view.dart` - проводка: «Скачать всё» папки (`_downloadFolder`,
+  сводка «В очередь: N из M»), «Операции…» папки (`_openFolderBulk`),
+  «В коллекцию…» (`_collectAdd` с диалогом, `_collectSelected` для панели
+  выделения и `_collectFolder` для строк папки). Право `sources`
+  подписывается до запроса; отказ без строк назван текстом канона; строки
+  папки читаются страницами `list_videos`, отказ списка не отправляет
+  половину.
+- `test/fake_facade.dart` - `_groupSize` считает папку-цель по живому
+  счётчику коллекции (сервер разворачивает `collection_id`).
+- `test/library_tree_test.dart` - +7 проверок панели папки: выкачка папки,
+  отказ без хранилища, диалог операций, добавление строк папки в папку,
+  создание новой папки, непрочитанный список и пустой набор.
+- `test/library_bulk_test.dart` - канонный ряд обновлён (+«В коллекцию…»
+  первой), +2 проверки: номер папки -> `collection_edit add`, без права
+  sources отказ i18n и цель не уходит.
+- `test/library_adaptive_test.dart` - ряд целей считается по
+  `kToolbarBuilt.length`, а не числом.
+- `tools/check_flutter_mirror.py` / `tests/test_flutter_mirror.py` -
+  таблицы дерева добраны новыми подписями (канонные строки и клиентские),
+  сверка панели требует встройку трёх целей, форму выкачки и диалога
+  добавления; `payload_problems` читает ключи `_bulk_selection` из
+  `app/api/bulk.py` (ключ `collection_id` читается сервером, хотя тела
+  целей его не называют). +4 guard-теста дерева, панельные подмены
+  обновлены.
+
+Меры прогона: `flutter analyze` - No issues found; `flutter test` (полный,
+через `python tools/run_capped.py --cmd "flutter test" --max-mem-mb 4096
+--workdir ui_flutter`) - 591 проверка, All tests passed, peak 2614 MB под
+потолком 4096; `python tools/check_flutter_mirror.py` - exit 0;
+`python -m unittest tests.test_flutter_mirror` - Ran 353, OK.

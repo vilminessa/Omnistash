@@ -653,6 +653,35 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertTrue(any("kLibraryEmptyText" in line for line in problems),
                         problems)
 
+    def test_folder_collect_lost_is_named(self):
+        """Цель «В коллекцию…» панели папки не встроена - мёртвая кнопка."""
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "onCollect: _collectFolder,", "onCollect: () {},")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("В коллекцию" in line for line in problems), problems)
+
+    def test_folder_download_without_collection_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "'collection_id': _collectionId(),",
+                        "'ids': const <int>[],")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("Скачать всё" in line for line in problems), problems)
+
+    def test_folder_collect_edit_without_add_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "{'id': target, 'add': ids}",
+                        "{'id': target, 'ids': ids}")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("_collectAdd" in line and "add" in line
+                            for line in problems), problems)
+
+    def test_collect_picker_unread_silenced_is_named(self):
+        view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+        broken = _patch(view, "unread: unread", "unread: null")
+        problems = mirror.tree_problems(view_text=broken)
+        self.assertTrue(any("непрочитанный список папок" in line
+                            for line in problems), problems)
+
     # -- редактор фильтра медиатеки (Б6c) -----------------------------------
 
     def test_library_filter_editor_matches_spec_and_scopes(self):
@@ -1390,20 +1419,25 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertEqual(mirror.toolbar_problems(), [], mirror.toolbar_problems())
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
         self.assertEqual(mirror._dart_named_list(bulk, "kToolbarBuilt", "bulk_bar.dart"),
-                         ["Пометить…", "Перенести…", "Операции…", "Скачать",
-                          "Снять выбор"],
+                         ["В коллекцию…", "Пометить…", "Перенести…", "Операции…",
+                          "Скачать", "Снять выбор"],
                          "цели панели не в канонном порядке sel-bar")
         scopes_map = mirror._dart_map(bulk, "kToolbarScopes", "bulk_bar.dart")
         self.assertEqual(scopes_map["Скачать"], "queue",
                          "«Скачать» подписывает не то право, что data-need канона")
         self.assertEqual(scopes_map["Перенести…"], "sources",
                          "«Перенести…» подписывает не то право, что data-need sel-move")
+        self.assertEqual(scopes_map["В коллекцию…"], "sources",
+                         "«В коллекцию…» подписывает не то право, что data-need sel-collect")
 
     def test_toolbar_order_drift_is_named(self):
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
         patched = _patch(
-            bulk, "<String>[kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
-            "<String>[kBulkLabel, kMarkLabel, kMoveLabel, kDownloadLabel, kClearLabel]")
+            bulk,
+            "<String>[kCollectLabel, kMarkLabel, kMoveLabel, kBulkLabel, "
+            "kDownloadLabel, kClearLabel]",
+            "<String>[kMarkLabel, kCollectLabel, kMoveLabel, kBulkLabel, "
+            "kDownloadLabel, kClearLabel]")
         problems = mirror.toolbar_problems(bulk_text=patched)
         self.assertTrue(any("порядок построенных" in line for line in problems), problems)
 
@@ -1411,8 +1445,10 @@ class FlutterMirrorTest(unittest.TestCase):
         """Снятая цель без причины: полоса выглядела бы полной молча."""
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
         patched = _patch(
-            bulk, "<String>[kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
-            "<String>[kMarkLabel, kBulkLabel, kDownloadLabel]")
+            bulk,
+            "<String>[kCollectLabel, kMarkLabel, kMoveLabel, kBulkLabel, "
+            "kDownloadLabel, kClearLabel]",
+            "<String>[kMarkLabel, kDownloadLabel]")
         problems = mirror.toolbar_problems(bulk_text=patched)
         self.assertTrue(any("не построены и не названы" in line for line in problems),
                         problems)
@@ -1433,7 +1469,9 @@ class FlutterMirrorTest(unittest.TestCase):
     def test_toolbar_invented_target_is_named(self):
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
         patched = _patch(
-            bulk, "<String>[kMarkLabel, kMoveLabel, kBulkLabel, kDownloadLabel, kClearLabel]",
+            bulk,
+            "<String>[kCollectLabel, kMarkLabel, kMoveLabel, kBulkLabel, "
+            "kDownloadLabel, kClearLabel]",
             "<String>['Выкачать всё', kMarkLabel, kBulkLabel, kClearLabel]")
         problems = mirror.toolbar_problems(bulk_text=patched)
         self.assertTrue(any("которых нет в каноне sel-bar" in line for line in problems),
@@ -1492,15 +1530,16 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_invented_payload_key_is_named(self):
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
-        patched = _patch(bulk, "'ids': widget.ids, 'confirm': true}",
-                         "'ids': widget.ids, 'confirm': true, 'force': true}")
+        patched = _patch(bulk, "..._target, 'confirm': true}",
+                         "..._target, 'confirm': true, 'force': true}")
         problems = mirror.payload_problems(bulk_text=patched)
         self.assertTrue(any("ключ выдуман" in line for line in problems), problems)
 
     def test_remove_rows_without_confirm_is_named(self):
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
-        patched = _patch(bulk, "'bulk_remove_rows', <String, Object?>{'ids': widget.ids, 'confirm': true}",
-                         "'bulk_remove_rows', <String, Object?>{'ids': widget.ids}")
+        patched = _patch(bulk,
+                         "'bulk_remove_rows', <String, Object?>{..._target, 'confirm': true}",
+                         "'bulk_remove_rows', <String, Object?>{..._target}")
         problems = mirror.payload_problems(bulk_text=patched)
         self.assertTrue(any("без confirm" in line for line in problems), problems)
 
