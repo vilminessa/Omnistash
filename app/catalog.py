@@ -11,10 +11,14 @@
     ограничивается границами video-wrapper и не выдумывает записей;
   * VK - каталога нет (списки площадок не разбираются): вкладка остаётся
     «Библиотекой», переключатель не показывается;
+  * Kemono/Coomer/Pawchive, Hitomi, HentaiChan - листинги HTTP-адаптеров
+    app/sources.py (тег/поиск/каталог): адаптер отдаёт окно страницы, а
+    его записи (flat_entry) приводятся к общему формату карточки;
   * кэш в профиле (catalog_cache/) с TTL: тренды 10 мин, поиск 5 мин;
     «Обновить» (force) игнорирует кэш;
   * пагинация: youtube - диапазоном записей (playlist_items), PH -
-    страницей ?page=N; has_more решается по длине;
+    страницей ?page=N, HTTP-адаптеры - окном своего листинга; has_more
+    решается по длине;
   * ссылки канонизированы (PH-зеркала сводим к www.pornhub.com), карточки
     дедуплицируются по video_id;
   * отказ площадки классифицирован по kind: blocked (недоступна из сети),
@@ -29,11 +33,12 @@ import json
 import os
 import re
 import time
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 import yt_dlp
 
 from . import metadata
+from . import sources
 from .paths import profile_dir
 from .util import QuietLogger, clean_text, iso_date, to_int, to_text
 
@@ -490,9 +495,171 @@ def _fetch_pornhub(mode: str, query: str, page: int,
     return cards, len(cards) >= PAGE_SIZE
 
 
+# ------------------- HTTP-адаптеры источников (L3.1) ------------------- #
+# Kemono/Coomer/Pawchive, Hitomi и HentaiChan уже умеют листинги в
+# app/sources.py: здесь они приводятся к механизму каталога (FETCHERS) -
+# одна страница карточек, has_more и честный kind отказа. Запись адаптера
+# (flat_entry) переводится в форму _normalize, чтобы формат карточки
+# остался один для всех площадок.
+
+
+def _entry_raw(entry: dict, platform: str) -> dict:
+    """Запись снапшота HTTP-адаптера -> вход общего _normalize.
+
+    У адаптеров запись уже нормализована под БД (remote_id/thumb/…), а
+    карточка каталога собирается общим _normalize: приводим имена полей
+    (id/title/thumbnail/upload_date/...), не меняя сами данные.
+    """
+    entry = entry if isinstance(entry, dict) else {}
+    channel = (entry.get("channel")
+               if isinstance(entry.get("channel"), dict) else {})
+    return {
+        "id": entry.get("remote_id"),
+        "title": entry.get("title"),
+        "url": entry.get("webpage_url"),
+        "webpage_url": entry.get("webpage_url"),
+        "thumbnail": entry.get("thumb"),
+        "duration": entry.get("duration_s"),
+        "view_count": entry.get("view_count"),
+        "upload_date": entry.get("uploaded_at"),
+        "channel": channel.get("title"),
+        "channel_id": channel.get("remote_id"),
+        "tags": entry.get("platform_tags") or [],
+    }
+
+
+def _listing_kind(kind: str) -> str:
+    """kind FetchError -> kind CatalogError (одна причина отказа).
+
+    blocked/bot/network - сеть или подтверждение: каталог называет это
+    blocked (VPN/повтор/mesh). unsupported остаётся собой, остальное -
+    empty («площадка ответила, но данных нет»).
+    """
+    kind = str(kind or "empty")
+    if kind in ("blocked", "bot", "network"):
+        return "blocked"
+    if kind == "unsupported":
+        return "unsupported"
+    return "empty"
+
+
+def _listing(fn, *args, fail_page: int = 1, **kwargs):
+    """Вызов листинга адаптера: отмена и отказы -> язык каталога.
+
+    None - прогон остановлен (отмена) или страница за концом списка:
+    каталог трактует это как конец листа, а не как ошибку площадки.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except sources.Aborted:
+        return None
+    except sources.FetchError as exc:
+        if fail_page > 1 and getattr(exc, "kind", "") == "empty":
+            return None          # пусто за первой страницей = конец списка
+        raise CatalogError(str(exc), kind=_listing_kind(
+            getattr(exc, "kind", ""))) from exc
+
+
+def _kemono_fetcher(platform: str):
+    """Листинг Kemono-семейства: тег / поиск / свежие посты."""
+
+    def fetch(mode: str, query: str, page: int, settings: dict | None,
+              log=None, channels: list[dict] | None = None,
+              on_progress=None, stop=None) -> tuple[list, bool]:
+        if mode == "channel":
+            raise CatalogError(
+                "Канал Kemono открывается ссылкой в «Добавить», а каталог "
+                "листает теги, поиск и свежие посты", kind="unsupported")
+        snapshot = _listing(
+            sources.fetch_kemono_listing, platform,
+            tag=(query if mode == "tag" else ""),
+            query=(query if mode == "search" else ""),
+            page=page, limit=PAGE_SIZE, settings=settings, stop=stop,
+            fail_page=page)
+        if snapshot is None:
+            return [], False
+        raw = [_entry_raw(entry, platform)
+               for entry in snapshot.get("entries") or []]
+        if log:
+            log(f"Каталог {platform}: {len(raw)} карточек, стр. {page}")
+        return raw, bool(snapshot.get("has_more"))
+
+    return fetch
+
+
+def _hitomi_catalog_url(mode: str, query: str) -> str:
+    """Адрес каталога Hitomi: готовая ссылка, канал-артист или тег."""
+    text = str(query or "").strip()
+    if text.startswith(("http://", "https://")):
+        return text           # каталог артиста/серии/персонажа - как есть
+    if mode == "channel":
+        name = metadata.split_hitomi_channel_id(text) or text
+        return metadata.hitomi_channel_url(name) or ""
+    if text:
+        return f"https://hitomi.la/tag/{quote(text, safe='')}-all.html"
+    return ""
+
+
+def _fetch_hitomi(mode: str, query: str, page: int, settings: dict | None,
+                  log=None, channels: list[dict] | None = None,
+                  on_progress=None, stop=None) -> tuple[list, bool]:
+    url = _hitomi_catalog_url(mode, query)
+    if not url:
+        raise CatalogError(
+            "Hitomi: каталог открывается тегом или ссылкой на каталог - "
+            "введите тег в поиск", kind="unsupported")
+    snapshot = _listing(sources.fetch_hitomi_listing, url,
+                        settings=settings, stop=stop, page=page,
+                        limit=PAGE_SIZE, fail_page=page)
+    if snapshot is None:
+        return [], False
+    raw = [_entry_raw(entry, "hitomi")
+           for entry in snapshot.get("entries") or []]
+    if log:
+        log(f"Каталог Hitomi: {len(raw)} карточек, стр. {page}")
+    return raw, bool(snapshot.get("has_more"))
+
+
+def _fetch_hentaichan(mode: str, query: str, page: int,
+                      settings: dict | None, log=None,
+                      channels: list[dict] | None = None,
+                      on_progress=None, stop=None) -> tuple[list, bool]:
+    if mode == "channel":
+        raise CatalogError(
+            "Канал HentaiChan открывается ссылкой в «Добавить», а каталог "
+            "листает поиск и общий список", kind="unsupported")
+    text = query if mode in ("search", "tag") else ""
+    data = _listing(sources.fetch_hentaichan_catalog, text, page=page,
+                    pages=1, settings=settings, stop=stop, fail_page=page)
+    if data is None:
+        return [], False
+    raw: list[dict] = []
+    for card in data.get("items") or []:
+        card = card if isinstance(card, dict) else {}
+        slug = str(card.get("slug") or "")
+        if not slug:
+            continue
+        raw.append({
+            "id": slug,
+            "title": card.get("name") or slug,
+            "url": f"{sources.HENTAICHAN_FRONT}/manga/{quote(slug, safe='')}",
+            "thumbnail": card.get("cover") or card.get("src"),
+            "view_count": card.get("views"),
+            "like_count": card.get("likes"),
+        })
+    if log:
+        log(f"Каталог HentaiChan: {len(raw)} карточек, стр. {page}")
+    return raw, bool(data.get("has_next"))
+
+
 FETCHERS = {
     "youtube": _fetch_youtube,
     "pornhub": _fetch_pornhub,
+    "hitomi": _fetch_hitomi,
+    "hentaichan": _fetch_hentaichan,
+    "kemono": _kemono_fetcher("kemono"),
+    "coomer": _kemono_fetcher("coomer"),
+    "pawchive": _kemono_fetcher("pawchive"),
 }
 
 
