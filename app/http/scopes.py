@@ -34,7 +34,8 @@ SCOPE_OF: dict[str, str] = {
     "site_catalog_cancel": "read", "site_catalog_channels": "read",
     "site_catalog_clear": "read", "site_catalog_more": "read",
     "site_catalog_status": "read", "storage_preview_detach": "read",
-    "storages_list": "read", "tags_popular": "read", "theme_list": "read",
+    "storages_list": "read", "subtitles_status": "read",
+    "tags_popular": "read", "theme_list": "read",
     "ui_texts": "read",
 
     # queue: добавление, очередь, закачка; включает подтверждение 18+
@@ -68,6 +69,9 @@ SCOPE_OF: dict[str, str] = {
     "storage_detach": "sources", "storage_enable": "sources",
     "storage_forget": "sources", "storage_restore": "sources",
     "storage_set_default": "sources", "storage_set_path": "sources",
+    "subtitle_delete": "sources", "subtitle_generate_start": "sources",
+    "subtitle_generate_stop": "sources", "subtitle_translate_start": "sources",
+    "subtitle_translate_stop": "sources",
     "sync_start": "sources", "sync_stop": "sources", "verify_start": "sources",
     "verify_stop": "sources",
 
@@ -94,7 +98,9 @@ SCOPE_OF: dict[str, str] = {
     "adult_tab_hide": "server_config", "adult_tab_show": "server_config",
     "faces_enable": "server_config",
     "ffmpeg_start": "server_config", "ffmpeg_stop": "server_config",
-    "rotate_log_file": "server_config", "wormhole_setup": "server_config",
+    "rotate_log_file": "server_config", "subtitle_models_start": "server_config",
+    "subtitle_models_stop": "server_config",
+    "wormhole_setup": "server_config",
     "save_setting": "server_config",
     # S6: состояние доступа, ключи и привязка - право server_config. Значение
     # кода привязки и согласие наружу решаются только на сервере (WINDOW_ONLY).

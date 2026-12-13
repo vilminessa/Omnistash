@@ -93,6 +93,7 @@ from .api.wormhole import WormholeMixin
 from .api.ffmpeg import FfmpegMixin
 from .api.accounts import AccountsMixin
 from .api.faces import FacesMixin
+from .api.subtitles import SubtitlesMixin
 from .api.queue_sync import QueueSyncMixin
 
 MAX_LOG = 2000          # строк в кольцевом буфере памяти
@@ -202,7 +203,7 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
           ServeMixin, MeshMixin, PeersMixin, MeshCatalogMixin, ScanMixin,
           AddMixin, StorageMixin, TransferMixin, VerifyMixin, LegalMixin,
           UiPrefsMixin, DeviceMixin, WormholeMixin, FfmpegMixin, AccountsMixin,
-          QueueSyncMixin, FacesMixin):
+          QueueSyncMixin, FacesMixin, SubtitlesMixin):
     """Методы, которые вызывает JavaScript (js_api)."""
 
     def __init__(self) -> None:
@@ -540,8 +541,17 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         return super().get_initial()
 
     def poll(self, since: int = 0) -> dict:
-        """Снимок состояния: журнал дельтой, агрегаты, ход скана."""
-        return super().poll(since)
+        """Снимок состояния: журнал дельтой, агрегаты, ход скана и субтитров."""
+        snapshot = super().poll(since)
+        # Прогресс воркера субтитров - дешёвый снимок из памяти (без SQL):
+        # окно видит ход распознавания/перевода на каждом тике.
+        snapshot["subtitles"] = self._subtitles_poll()
+        return snapshot
+
+    def _close(self) -> None:
+        """Остановить воркер субтитров до закрытия базы."""
+        self._subtitles_close()
+        super()._close()
 
     def list_videos(self, request=None) -> dict:
         """Страница таблицы библиотеки (виртуализация на стороне окна)."""
@@ -1438,6 +1448,42 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
     def faces_wipe_all(self, request=None) -> dict:
         """Стереть все лицевые данные (нужен ввод-подтверждение)."""
         return super().faces_wipe_all(request)
+
+    # ------------------------------------------------------------------ #
+    #  Субтитры (S3): распознавание, перевод, модели и удаление дорожек
+    # ------------------------------------------------------------------ #
+
+    def subtitles_status(self, request=None) -> dict:
+        """Состояние субтитров: ffmpeg, модели, прогон, прогресс, счётчики."""
+        return super().subtitles_status(request)
+
+    def subtitle_generate_start(self, request=None) -> dict:
+        """Распознавание речи: видео -> VTT-сайдкар в фоне."""
+        return super().subtitle_generate_start(request)
+
+    def subtitle_generate_stop(self, request=None) -> dict:
+        """Остановить распознавание речи."""
+        return super().subtitle_generate_stop(request)
+
+    def subtitle_translate_start(self, request=None) -> dict:
+        """Перевод дорожек по cue с сохранением таймингов."""
+        return super().subtitle_translate_start(request)
+
+    def subtitle_translate_stop(self, request=None) -> dict:
+        """Остановить перевод субтитров."""
+        return super().subtitle_translate_stop(request)
+
+    def subtitle_delete(self, request=None) -> dict:
+        """Удалить дорожки субтитров: строки индекса и файлы."""
+        return super().subtitle_delete(request)
+
+    def subtitle_models_start(self, request=None) -> dict:
+        """Модели субтитров: честный отказ, пока они не построены."""
+        return super().subtitle_models_start(request)
+
+    def subtitle_models_stop(self, request=None) -> dict:
+        """Остановка моделей субтитров: в этом шаге нечего останавливать."""
+        return super().subtitle_models_stop(request)
 
     # ------------------------------------------------------------------ #
     #  Открыть локально: системный плеер и проводник

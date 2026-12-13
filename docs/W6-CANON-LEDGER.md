@@ -110,6 +110,7 @@ Grep по `tests/` (`app.js|index.html`) даёт 23 модуля - все на�
 | T-test_public_texts | Нейтральные публичные тексты: имя и домены взрослой площадки не в текстах окна. | app.js + index.html | pending | нет | к решению |
 | T-test_serve | SV-C S1: HTTPS-сервер с тем же фасадом для клиента (docs/SERVER-CLIENT.md §3, §5). | app.js + index.html | pending | нет | к решению |
 | T-test_serve_exposure | Страж S6: режимы экспозиции, адресный гейт и привязка по короткому коду. | app.js + index.html | pending | нет | к решению |
+| T-test_subtitles_api | S3: API и воркер субтитров - гейты, прогресс, отмена, кэш, сайдкар и права. | app.js | pending | нет | к решению |
 | T-test_themes | Темы и шрифт интерфейса (M15): палитра и стек-семейства одним источником. | app.js | pending | нет | к решению |
 | T-test_ui_catalog | Страж: карточки каталога и плитки (DESIGN-UI шаг 3). | app.js + index.html | pending | нет | к решению |
 | T-test_ui_dialogs | Страж: диалоги (DESIGN-UI шаг 5). | app.js + index.html | pending | нет | к решению |
