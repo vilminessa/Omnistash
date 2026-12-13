@@ -22,6 +22,7 @@ import 'access.dart';
 import 'api_client.dart';
 import 'dialog_trap.dart';
 import 'i18n.dart';
+import 'people_view.dart';
 import 'theme.dart';
 
 /// Права целей карточки (app/http/scopes.py: SCOPE_OF).
@@ -75,6 +76,10 @@ const String kFacesCountsFaces = 'Лица:';
 const String kFacesCountsUnassigned = 'Без группы:';
 const String kFacesCountsVideos = 'Видео:';
 
+/// Вход в экран «Люди» (people_view.dart): сетка людей, их лица и группы.
+/// Не пятая вкладка - канон вкладок фиксирован (tabs.dart).
+const String kFacesPeople = 'Люди';
+
 class FacesCard extends StatefulWidget {
   const FacesCard({super.key, required this.facade});
 
@@ -105,6 +110,15 @@ class _FacesCardState extends State<FacesCard> {
   }
 
   Future<Access> _rights() async => _access ?? await widget.facade.access();
+
+  /// Экран «Люди» - отдельным маршрутом из карточки лиц: вкладок по-прежнему
+  /// четыре (канон tabs.dart), а люди живут входом из настроек.
+  void _openPeople() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (BuildContext context) =>
+          PeopleView(facade: widget.facade, access: _access),
+    ));
+  }
 
   /// Снимок лицевого домена под правом `read`; отказ назван текстом, а не
   /// пустым состоянием.
@@ -310,6 +324,11 @@ class _FacesCardState extends State<FacesCard> {
                   context, (AppLocalizations l10n) => l10n.facesEnable,
                   kFacesEnable)),
             ),
+          OutlinedButton(
+            key: const ValueKey<String>('faces-people'),
+            onPressed: _openPeople,
+            child: const Text(kFacesPeople),
+          ),
           Semantics(
             liveRegion: true,
             label: enabledText,

@@ -954,7 +954,9 @@ class FlutterMirrorTest(unittest.TestCase):
                      "library_tree.dart", "add_flow.dart",
                      "library_filter.dart", "repack_dialog.dart",
                      "migrate_dialog.dart", "dedupe_dialog.dart",
-                     "platform_tabs.dart", "catalog_view.dart"):
+                     "platform_tabs.dart", "catalog_view.dart",
+                     "faces_card.dart", "people_view.dart",
+                     "person_detail.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -3786,6 +3788,117 @@ class LibraryParityMirrorTest(unittest.TestCase):
                         "        _rowsRead = res[kRowsKey] is List;\n", "")
         problems = mirror.library_parity_problems(view_text=broken)
         self.assertTrue(any("_loadFirst" in line for line in problems), problems)
+
+
+class PeopleMirrorTest(unittest.TestCase):
+    """Экран «Люди» и карточка человека (L2.4): тексты - словарь или
+    названные клиентские строки, права целей - SCOPE_OF, тела запросов - поля
+    app/api/faces.py, гейт 18+ держится на adult_ok, вход - из карточки лиц,
+    фильтр библиотеки шлёт person_ids/person_mode."""
+
+    def setUp(self) -> None:
+        self.people = mirror.PEOPLE_FILE.read_text(encoding="utf-8")
+        self.person = mirror.PERSON_FILE.read_text(encoding="utf-8")
+        self.faces = mirror.FACES_CARD_FILE.read_text(encoding="utf-8")
+        self.library = mirror.LIBRARY_FILE.read_text(encoding="utf-8")
+
+    def test_people_screens_match_backend(self):
+        self.assertEqual(mirror.people_problems(), [], mirror.people_problems())
+        for name, key in mirror.PEOPLE_TEXT_KEYS.items():
+            self.assertEqual(
+                mirror.dart_text_constant(self.people, name, "people_view.dart"),
+                i18n.t(key, "ru"), f"{name} != i18n {key}")
+        for target, scope_name in mirror.PEOPLE_TARGETS.items():
+            self.assertEqual(
+                scopes.scope_for(target),
+                mirror.dart_text_constant(self.people, scope_name,
+                                          "people_view.dart"),
+                f"цель {target} имеет другое право, чем подписано в Dart")
+
+    def test_new_people_files_are_policed(self):
+        for name in ("faces_card.dart", "people_view.dart",
+                     "person_detail.dart"):
+            self.assertIn(name, mirror.PRODUCTION_FILES,
+                          f"{name} не под сверкой литералов")
+
+    def test_invented_people_text_is_named(self):
+        broken = self.people + "\nconst String kPeopleMagic = 'магия';\n"
+        problems = mirror.people_problems(broken)
+        self.assertTrue(any("kPeopleMagic" in line for line in problems),
+                        f"выдуманный текст не назван: {problems}")
+
+    def test_people_text_drift_is_named(self):
+        broken = _patch(self.people,
+                        "Мне есть 18 лет - подтверждаю",
+                        "18+ подтверждено")
+        problems = mirror.people_problems(broken)
+        self.assertTrue(any("kPeopleAdultDialogCheck" in line
+                            for line in problems), problems)
+
+    def test_people_scope_drift_is_named(self):
+        broken = _patch(self.people,
+                        "const String kPeopleMarkScope = 'mark';",
+                        "const String kPeopleMarkScope = 'read';")
+        problems = mirror.people_problems(broken)
+        self.assertTrue(any("face_assign" in line for line in problems), problems)
+
+    def test_lost_people_target_is_named(self):
+        broken = _patch(self.person, "'person_delete'", "'person_remove'")
+        problems = mirror.people_problems(person_text=broken)
+        self.assertTrue(any("person_delete" in line for line in problems), problems)
+
+    def test_face_assign_body_drift_is_named(self):
+        broken = _patch(self.person, "'face_id': faceId", "'id': faceId")
+        problems = mirror.people_problems(person_text=broken)
+        self.assertTrue(any("face_assign" in line for line in problems), problems)
+
+    def test_adult_cover_gate_removed_is_named(self):
+        """Взрослый без adult_ok не показывает кропа - бэкенд всё равно откажет."""
+        broken = _patch(self.people,
+                        "if (!_coverAllowed(person)) continue;",
+                        "if (false) continue;")
+        problems = mirror.people_problems(broken)
+        self.assertTrue(any("кроп взрослого" in line for line in problems),
+                        problems)
+
+    def test_adult_person_not_hidden_is_named(self):
+        broken = _patch(self.people,
+                        "if (!_coverAllowed(person)) return false;",
+                        "if (false) return false;")
+        problems = mirror.people_problems(broken)
+        self.assertTrue(any("не скрыт" in line for line in problems), problems)
+
+    def test_detail_cover_placeholder_lost_is_named(self):
+        broken = _patch(self.person,
+                        "if (!_coverAllowed) return _placeholder(context);",
+                        "")
+        problems = mirror.people_problems(person_text=broken)
+        self.assertTrue(any("заглушкой" in line for line in problems), problems)
+
+    def test_delete_confirm_without_count_is_named(self):
+        broken = _patch(self.person,
+                        r"'$count$kPersonDeleteTail'",
+                        "kPersonDeleteTail")
+        problems = mirror.people_problems(person_text=broken)
+        self.assertTrue(any("N лиц" in line for line in problems), problems)
+
+    def test_delete_apply_without_check_is_named(self):
+        broken = _patch(
+            self.person,
+            "onPressed:\n                  checked ? () => Navigator.of(dialogContext).pop(true) : null,",
+            "onPressed: () => Navigator.of(dialogContext).pop(true),")
+        problems = mirror.people_problems(person_text=broken)
+        self.assertTrue(any("disabled" in line for line in problems), problems)
+
+    def test_people_entry_lost_is_named(self):
+        broken = _patch(self.faces, "import 'people_view.dart';\n", "")
+        problems = mirror.people_problems(faces_text=broken)
+        self.assertTrue(any("вход в «Люди»" in line for line in problems), problems)
+
+    def test_library_person_filter_lost_is_named(self):
+        broken = _patch(self.library, "'person_ids': _personIds,", "")
+        problems = mirror.people_problems(library_text=broken)
+        self.assertTrue(any("person_ids" in line for line in problems), problems)
 
 
 if __name__ == "__main__":

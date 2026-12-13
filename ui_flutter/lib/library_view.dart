@@ -78,6 +78,7 @@ import 'add_flow.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart';
 import 'dedupe_dialog.dart';
+import 'dialog_trap.dart';
 import 'grid_cells.dart';
 import 'library_filter.dart';
 import 'library_tree.dart';
@@ -86,6 +87,7 @@ import 'migrate_dialog.dart';
 import 'motion.dart';
 import 'native.dart';
 import 'neumorphism.dart';
+import 'people_view.dart';
 import 'player.dart';
 import 'player_screen.dart';
 import 'repack_dialog.dart';
@@ -150,6 +152,19 @@ const String kLibTagsAria = 'Фильтр по тегам';
 const String kLibTagsAll = 'все';
 const String kLibTagsPending =
     'теги библиотеки не прочитаны - жду ответ tags_popular';
+
+/// Фильтр по людям (этап L2.4): чип «Люди» с мультивыбором уходит в
+/// `list_videos` полями `person_ids` и `person_mode` (app/api/library.py:39-40;
+/// app/repo.py: 'all' требует КАЖДОГО человека, 'any' - хотя бы одного).
+/// Список выбора - тот же `people_list` под правом read, что у экрана «Люди».
+/// Подписи клиентские: их сверяет mirror-страж.
+const String kPeopleFilterTitle = 'Люди';
+const String kPeopleFilterAnyMode = 'любой из';
+const String kPeopleFilterAllMode = 'все';
+const String kPeopleFilterUnread = 'люди не прочитаны - фильтр недоступен';
+const String kPeopleFilterApply = 'Применить';
+const String kPeopleFilterClear = 'Очистить';
+const String kFilterChipPeople = 'люди: ';
 
 /// Пустой результат под фильтром - текст канона `paintGrid`
 /// (ui_src/app.js:3386-3392), а не пустое место.
@@ -428,6 +443,16 @@ class _LibraryHomeState extends State<LibraryHome> {
   String _ratingMin = '';
   String _mediaKind = '';
   String _tag = '';
+
+  /// Фильтр по людям: выбранные id и режим 'any' (хотя бы один) / 'all'
+  /// (каждый). Уходят в каждый запрос страницы полями person_ids/person_mode.
+  List<int> _personIds = <int>[];
+  String _personMode = 'any';
+
+  /// Люди для выбора в чипсе - ответ `people_list` под read; null - ещё не
+  /// прочитан, отказ назван в [_peopleError] текстом сервера.
+  List<Map<String, Object?>>? _peopleRows;
+  String? _peopleError;
 
   /// Чипсы тегов библиотеки - ответ `tags_popular {limit: 40}`
   /// (app/api/library.py). null - ещё не прочитан (§8); отказ назван
@@ -717,6 +742,164 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
   }
 
+  /// Люди для фильтра: `people_list` под правом read (app/api/faces.py).
+  /// Отказ сервера называется его текстом, ответ без поля people -
+  /// непрочитанным, а не пустым списком (§8).
+  Future<void> _loadPeople() async {
+    if (_peopleRows != null) return;
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call('people_list', null);
+      if (!mounted) return;
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() => _peopleError = refusal);
+        return;
+      }
+      final Object? raw = res['people'];
+      if (raw is! List) {
+        setState(() => _peopleError = '$kFilterNoFieldPrefix people');
+        return;
+      }
+      setState(() {
+        _peopleRows = <Map<String, Object?>>[
+          for (final Object? item in raw)
+            if (item is Map) Map<String, Object?>.from(item),
+        ];
+        _peopleError = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _peopleError = '$error');
+    }
+  }
+
+  /// Подпись человека в фильтре: имя или «Без имени» (тот же текст, что у
+  /// экрана людей), для непрочитанного списка - id.
+  String _personLabel(int id) {
+    for (final Map<String, Object?> person
+        in _peopleRows ?? const <Map<String, Object?>>[]) {
+      if (person['id'] is num && (person['id']! as num).toInt() == id) {
+        final String name = '${person['name'] ?? ''}'.trim();
+        return name.isEmpty ? kPeopleUnnamed : name;
+      }
+    }
+    return '$id';
+  }
+
+  /// Чип «Люди»: мультивыбор и режим any/all; «Применить» отправляет оба поля
+  /// в list_videos, «Очистить» снимает фильтр. Право read подписано до
+  /// запроса people_list; отказ бэкенка называется текстом.
+  Future<void> _pickPeople() async {
+    final Access access = _access ?? Access(
+        refusal: kPeopleRightsPending);
+    if (!access.has(kPeopleReadScope)) {
+      setState(() => _peopleError = access.denial(kPeopleReadScope));
+      return;
+    }
+    await _loadPeople();
+    if (!mounted) return;
+    final Set<int> selected = _personIds.toSet();
+    String mode = _personMode;
+    String query = '';
+    final bool? applied = await showDialog<bool>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      builder: (BuildContext dialogContext) => StatefulBuilder(
+        builder: (BuildContext context, StateSetter setDialogState) {
+          final String needle = query.trim().toLowerCase();
+          final List<Map<String, Object?>> filtered =
+              <Map<String, Object?>>[
+            for (final Map<String, Object?> person
+                in _peopleRows ?? const <Map<String, Object?>>[])
+              if (needle.isEmpty ||
+                  _personLabel(person['id'] is num
+                          ? (person['id']! as num).toInt()
+                          : 0)
+                      .toLowerCase()
+                      .contains(needle))
+                person,
+          ];
+          return DialogScaffold(
+            title: kPeopleFilterTitle,
+            exitName: 'close',
+            body: (BuildContext context, DialogTrap trap) => <Widget>[
+              if (_peopleRows == null)
+                Text(_peopleError ?? kPeopleFilterUnread,
+                    style: Theme.of(context).textTheme.bodySmall)
+              else ...<Widget>[
+                TextField(
+                  key: const ValueKey<String>('people-picker-search'),
+                  onChanged: (String value) =>
+                      setDialogState(() => query = value),
+                  decoration: const InputDecoration(hintText: kPersonSearch),
+                ),
+                SizedBox(height: kMetrics.s2),
+                SegmentedButton<String>(
+                  segments: const <ButtonSegment<String>>[
+                    ButtonSegment<String>(
+                        value: 'any', label: Text(kPeopleFilterAnyMode)),
+                    ButtonSegment<String>(
+                        value: 'all', label: Text(kPeopleFilterAllMode)),
+                  ],
+                  selected: <String>{mode},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (Set<String> next) =>
+                      setDialogState(() => mode = next.first),
+                ),
+                for (final Map<String, Object?> person in filtered)
+                  CheckboxListTile(
+                    key: ValueKey<String>('people-picker-${person['id']}'),
+                    value: selected.contains(person['id'] is num
+                        ? (person['id']! as num).toInt()
+                        : 0),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: (bool? value) => setDialogState(() {
+                      final int id = person['id'] is num
+                          ? (person['id']! as num).toInt()
+                          : 0;
+                      if (value == true) {
+                        selected.add(id);
+                      } else {
+                        selected.remove(id);
+                      }
+                    }),
+                    title: Text(_personLabel(person['id'] is num
+                        ? (person['id']! as num).toInt()
+                        : 0)),
+                  ),
+              ],
+            ],
+            actions: (BuildContext context, DialogTrap trap) =>
+                <Widget>[
+              FilledButton(
+                key: const ValueKey<String>('people-picker-apply'),
+                onPressed: _peopleRows == null
+                    ? null
+                    : () => Navigator.of(dialogContext).pop(true),
+                child: const Text(kPeopleFilterApply),
+              ),
+              TextButton(
+                key: const ValueKey<String>('people-picker-clear'),
+                onPressed: () {
+                  selected.clear();
+                  Navigator.of(dialogContext).pop(true);
+                },
+                child: const Text(kPeopleFilterClear),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (applied != true || !mounted) return;
+    setState(() {
+      _personIds = selected.toList()..sort();
+      _personMode = mode;
+    });
+    _applyFilters();
+  }
+
   /// Печать снимка медиатек изменилась - перечитать `libraries_list`:
   /// дерево отдаёт только узлы навигации (id/name/preset), а счётчики и
   /// ошибки фильтра живут в libraries_list (единственный источник COUNT).
@@ -845,8 +1028,13 @@ class _LibraryHomeState extends State<LibraryHome> {
         _ratingMin = '';
         _mediaKind = '';
         _tag = '';
+        _personIds = <int>[];
+        _personMode = 'any';
         _tags = null;
         _tagsError = null;
+        // Люди прежнего сервера тоже не имеют смысла: список перечитается.
+        _peopleRows = null;
+        _peopleError = null;
         // Счётчики прежнего сервера не имеют смысла.
         _stats = null;
         // Панели прежнего экрана не сохраняются: фильтры и журнал сброшены.
@@ -903,6 +1091,11 @@ class _LibraryHomeState extends State<LibraryHome> {
       'rating_min': _ratingMin.isEmpty ? null : _ratingMin,
       'tag': _tag,
       'media_kind': _mediaKind,
+      // Люди: пустой список сервер читает как «без фильтра»
+      // (app/api/library.py: person_ids=request.get(...) or None), режим -
+      // 'any'/'all' (app/repo.py).
+      'person_ids': _personIds,
+      'person_mode': _personMode,
     };
   }
 
@@ -1275,13 +1468,24 @@ class _LibraryHomeState extends State<LibraryHome> {
     _applyFilters();
   }
 
+  /// Снятие фильтра по людям одним крестиком: оба поля возвращаются к
+  /// пустому набору, список перечитывается.
+  void _clearPeople() {
+    setState(() {
+      _personIds = <int>[];
+      _personMode = 'any';
+    });
+    _applyFilters();
+  }
+
   /// Число активных фильтров панели (поиск не считается - он всегда видим):
   /// это N кнопки «Фильтры (N)».
   int get _activeFilterCount =>
       (_status.isNotEmpty ? 1 : 0) +
       (_ratingMin.isNotEmpty ? 1 : 0) +
       (_mediaKind.isNotEmpty ? 1 : 0) +
-      (_tag.isNotEmpty ? 1 : 0);
+      (_tag.isNotEmpty ? 1 : 0) +
+      (_personIds.isNotEmpty ? 1 : 0);
 
   /// Сброс всех фильтров экрана - крестик чипса снимает один, «Сбросить» и
   /// «Сбросить фильтры» пустого результата - все вместе: поиск, статус,
@@ -1295,6 +1499,8 @@ class _LibraryHomeState extends State<LibraryHome> {
       _ratingMin = '';
       _mediaKind = '';
       _tag = '';
+      _personIds = <int>[];
+      _personMode = 'any';
     });
     _applyFilters();
   }
@@ -1306,7 +1512,8 @@ class _LibraryHomeState extends State<LibraryHome> {
       _status.isNotEmpty ||
       _ratingMin.isNotEmpty ||
       _mediaKind.isNotEmpty ||
-      _tag.isNotEmpty;
+      _tag.isNotEmpty ||
+      _personIds.isNotEmpty;
 
   /// Счётчики статусов из снимка poll.stats.by_status (`renderStatusFilter`
   /// канона, app.js:1233-1248); null - снимок не прочитан: подписи статусов
@@ -1657,6 +1864,23 @@ class _LibraryHomeState extends State<LibraryHome> {
             ],
           ),
           _tagChips(context),
+          Padding(
+            padding: EdgeInsets.only(top: kMetrics.s2),
+            child: Wrap(
+              spacing: kMetrics.s2,
+              runSpacing: kMetrics.s2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                ActionChip(
+                  key: const Key('filter-people'),
+                  avatar: Icon(Icons.people_outline, size: kMetrics.s5),
+                  label: Text('$kPeopleFilterTitle (${_personIds.length})'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _pickPeople,
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -1676,6 +1900,10 @@ class _LibraryHomeState extends State<LibraryHome> {
         ('$kFilterChipMedia${kMediaFilterLabels[_mediaKind] ?? _mediaKind}',
             () => _setMediaKind('')),
       if (_tag.isNotEmpty) ('$kFilterChipTag$_tag', () => _pickTag('')),
+      if (_personIds.isNotEmpty)
+        ('$kFilterChipPeople${_personIds.map(_personLabel).join(', ')}'
+            ' (${_personMode == 'all' ? kPeopleFilterAllMode : kPeopleFilterAnyMode})',
+            _clearPeople),
     ];
     if (entries.isEmpty) return const SizedBox.shrink();
     return Padding(
