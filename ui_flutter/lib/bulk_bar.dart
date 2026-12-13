@@ -384,11 +384,21 @@ class SelectionBar extends StatelessWidget {
                 ),
                 Text(kStorageLabel, style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant)),
-                DropdownButton<String>(
-                  focusNode: nodes['storage'],
-                  value: chosen,
-                  items: items,
-                  onChanged: onStorage,
+                // Нативный select канона сжимается CSS-шириной панели;
+                // Row DropdownButton даёт подписи неограниченную ширину, и
+                // на 600 px с текстом x2 ряд переполнялся (зонд
+                // адаптивности: 576 + 95 px). Потолок - ширина плитки:
+                // длинная подпись переносится внутри селекта, а не
+                // выдавливает цели панели.
+                SizedBox(
+                  width: kMetrics.tileMin,
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    focusNode: nodes['storage'],
+                    value: chosen,
+                    items: items,
+                    onChanged: onStorage,
+                  ),
                 ),
                 OutlinedButton(focusNode: nodes['mark'], onPressed: onMark, child: const Text(kMarkLabel)),
                 OutlinedButton(focusNode: nodes['migrate'], onPressed: onMove, child: const Text(kMoveLabel)),

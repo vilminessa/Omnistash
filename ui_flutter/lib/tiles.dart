@@ -126,6 +126,19 @@ int tileColsFor(double width, String sizeKey) {
   return cols < 1 ? 1 : cols;
 }
 
+/// Высота ячейки плитки под масштаб текста: обложка меряется шириной плитки
+/// (16:9), а текстовая часть растёт вместе с текстом. При масштабе 1 число
+/// равно канонному `row`; на TextScaler 2.0 канонная высота переполняла
+/// Column плитки (подтверждено зондом адаптивности) - ячейка растёт вместе
+/// с текстом, а не обрезает подписи.
+double tileRowHeight(String sizeKey, double textScale) {
+  final ({double w, double row, double gap}) cfg =
+      kTileSizes[sizeKey] ?? kTileSizes['medium']!;
+  final double thumb = cfg.w * 9 / 16;
+  final double grown = thumb + (cfg.row - thumb) * textScale;
+  return grown > cfg.row ? grown : cfg.row;
+}
+
 /// Подпись плитки для AT. Канон `tileHtml` не объявляет `role="row"` и
 /// `tabindex="-1"` (обходятся чекбокс и play-кнопка), поэтому обход стрелками
 /// плиток - волна W3 (названо). Имя плитки - те же части, что `_rowSemantics`
