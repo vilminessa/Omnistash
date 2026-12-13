@@ -70,6 +70,8 @@ _TEXTS: dict = {
     "sec.extra": {"ru": "Дополнительно", "en": "Advanced"},
     # SV-C S1: доступ по HTTPS для клиента (docs/SERVER-CLIENT.md §7).
     "sec.http": {"ru": "Доступ по HTTPS", "en": "HTTPS access"},
+    # Движки субтитров (docs/SUBTITLES-ENGINES.md): отдельный раздел карточки.
+    "sec.subtitles": {"ru": "Субтитры", "en": "Subtitles"},
 
     # ---- новые поля темы/шрифта/языка --------
     "settings.theme.label": {"ru": "Тема", "en": "Theme"},
@@ -257,6 +259,44 @@ _TEXTS: dict = {
               "code is shown here (its value is given to the server window "
               "only). The key list shows labels and scopes - no token values, "
               "and a key can be revoked."},
+
+    # ---- движки субтитров ----------------------------------------------
+    # Реальные движки - опциональные пакеты, которые человек ставит сам;
+    # тексты честно называют пакет, лицензию и куда класть модель.
+    "settings.subtitle_asr_engine.label": {"ru": "Распознавание речи (ASR)",
+                                           "en": "Speech recognition (ASR)"},
+    "settings.subtitle_asr_engine.hint": {
+        "ru": "«Фейковое» работает всегда: конвейер (аудио -> сегменты -> VTT) "
+              "проверяется без моделей. faster-whisper - реальный движок: это "
+              "опциональный пакет (faster-whisper, MIT), ставится отдельно; "
+              "модель - папка CTranslate2 в subtitle-models профиля. Нет пакета "
+              "или модели - честный отказ с причиной, а не тихая подмена фейком.",
+        "en": "\"Fake\" always works: the pipeline (audio -> segments -> VTT) "
+              "is checked without models. faster-whisper is the real engine: "
+              "an optional package (faster-whisper, MIT) installed separately; "
+              "the model is a CTranslate2 folder in the profile's "
+              "subtitle-models. No package or model - an honest refusal with "
+              "the reason, not a silent fake."},
+    "settings.subtitle_mt_engine.label": {"ru": "Перевод субтитров",
+                                          "en": "Subtitle translation"},
+    "settings.subtitle_mt_engine.hint": {
+        "ru": "«Фейковый» работает всегда. OPUS-MT - реальный перевод: веса "
+              "CC-BY 4.0 (Helsinki-NLP), нужен CTranslate2 (ставится "
+              "отдельно); модель - папка opus-mt-<src>-<tgt> в "
+              "subtitle-models. Нет пакета или модели - честный отказ с "
+              "причиной.",
+        "en": "\"Fake\" always works. OPUS-MT is the real translator: weights "
+              "CC-BY 4.0 (Helsinki-NLP), needs CTranslate2 (installed "
+              "separately); the model is an opus-mt-<src>-<tgt> folder in "
+              "subtitle-models. No package or model - an honest refusal with "
+              "the reason."},
+    "settings.subtitle_prefer_lang.label": {"ru": "Язык дорожки для плеера",
+                                            "en": "Player track language"},
+    "settings.subtitle_prefer_lang.hint": {
+        "ru": "Код языка дорожки, которую плеер показывает по умолчанию "
+              "(например ru). Пусто - первая дорожка файла.",
+        "en": "Language code of the track the player shows by default (for "
+              "example ru). Empty - the first track of the file."},
 
     # ---- диалоги согласий --------------------
     "dlg.adult.title": {"ru": "Возрастной контент", "en": "Adult content"},

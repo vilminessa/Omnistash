@@ -212,7 +212,7 @@ const Set<String> kSettingsWidgetsBuilt = <String>{
 const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{};
 
 /// Зеркало схемы - порядок, ключи и формы те же, что FIELDS в
-/// app/settings_schema.py (78 полей; hidden и transient помечены флагами).
+/// app/settings_schema.py (81 поле; hidden и transient помечены флагами).
 const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>[
   <String, Object?>{
     'key': '_storages', 'type': 'storages', 'section': 'Библиотека',
@@ -825,6 +825,36 @@ const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>[
         'подтверждения 18+ (гейт решается на сервере); флаг не обходит '
         'гейты 18+: без подтверждения доступа нет.',
     'default': false,
+  },
+  <String, Object?>{
+    'key': 'subtitle_asr_engine', 'type': 'choice', 'section': 'Субтитры',
+    'label': 'Распознавание речи (ASR)',
+    'hint': '«Фейковое» работает всегда: конвейер (аудио -> сегменты -> VTT) '
+        'проверяется без моделей. faster-whisper - опциональный пакет (MIT), '
+        'ставится отдельно; модель - папка CTranslate2 в subtitle-models.',
+    'choices': <List<String>>[
+      <String>['fake', 'Фейковое (без модели)'],
+      <String>['faster-whisper', 'faster-whisper'],
+    ],
+    'default': 'fake',
+  },
+  <String, Object?>{
+    'key': 'subtitle_mt_engine', 'type': 'choice', 'section': 'Субтитры',
+    'label': 'Перевод субтитров',
+    'hint': '«Фейковый» работает всегда. OPUS-MT - реальный перевод: веса '
+        'CC-BY 4.0 (Helsinki-NLP), нужен CTranslate2 (ставится отдельно); '
+        'модель - папка opus-mt-<src>-<tgt> в subtitle-models.',
+    'choices': <List<String>>[
+      <String>['fake', 'Фейковый (без модели)'], <String>['opus-mt', 'OPUS-MT'],
+    ],
+    'default': 'fake',
+  },
+  <String, Object?>{
+    'key': 'subtitle_prefer_lang', 'type': 'str', 'section': 'Субтитры',
+    'label': 'Язык дорожки для плеера',
+    'hint': 'Код языка дорожки, которую плеер показывает по умолчанию '
+        '(например ru). Пусто - первая дорожка файла.',
+    'default': '',
   },
 ];
 

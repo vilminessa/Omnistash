@@ -62,6 +62,30 @@ class TestCoerce(unittest.TestCase):
         self.assertEqual(settings_schema.coerce("quality", "ultra"), "high")
         self.assertEqual(settings_schema.coerce("default_sync_mode", "мусор"), "partial")
 
+    def test_subtitle_engine_settings(self):
+        # Движки субтитров: фейковые по умолчанию, реальные - явным выбором;
+        # «мусор» не превращается в движок, который человек не выбирал.
+        defaults = settings_schema.defaults()
+        self.assertEqual(defaults["subtitle_asr_engine"], "fake")
+        self.assertEqual(defaults["subtitle_mt_engine"], "fake")
+        self.assertEqual(defaults["subtitle_prefer_lang"], "")
+        self.assertEqual(
+            settings_schema.coerce("subtitle_asr_engine", "faster-whisper"),
+            "faster-whisper")
+        self.assertEqual(
+            settings_schema.coerce("subtitle_mt_engine", "opus-mt"), "opus-mt")
+        self.assertEqual(
+            settings_schema.coerce("subtitle_asr_engine", "мусор"), "fake")
+        self.assertEqual(
+            settings_schema.coerce("subtitle_mt_engine", "gpt"), "fake")
+        self.assertEqual(
+            settings_schema.coerce("subtitle_prefer_lang", "ru"), "ru")
+        self.assertEqual(settings_schema.coerce("subtitle_prefer_lang", None), "")
+        for key in ("subtitle_asr_engine", "subtitle_mt_engine",
+                    "subtitle_prefer_lang"):
+            self.assertEqual(settings_schema.field(key)["section"], "Субтитры",
+                             key)
+
     def test_coerce_unknown_key_passes_through(self):
         # Ключа нет в схеме - значение не трогаем (отсечётся при записи).
         self.assertEqual(settings_schema.coerce("что-то", 42), 42)
@@ -120,7 +144,8 @@ class TestPersistence(unittest.TestCase):
         self.assertEqual(sections, {"Библиотека", "Загрузка", "Mesh",
                                     "Доступ по HTTPS",
                                     "Расписание", "Аккаунт Google",
-                                    "Метаданные API", "Внешний вид"})
+                                    "Метаданные API", "Внешний вид",
+                                    "Субтитры"})
 
     def test_every_field_has_label(self):
         for spec in settings_schema.FIELDS:

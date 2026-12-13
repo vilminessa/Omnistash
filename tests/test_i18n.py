@@ -149,6 +149,12 @@ class TestLanguageRegistry(unittest.TestCase):
         self.assertEqual(labels["font_scale"]["label"], "Text size multiplier")
         self.assertEqual(labels["show_adult_tab"]["label"],
                          "Show the adult site tab")
+        self.assertEqual(labels["subtitle_asr_engine"]["label"],
+                         "Speech recognition (ASR)")
+        self.assertEqual(labels["subtitle_mt_engine"]["label"],
+                         "Subtitle translation")
+        self.assertEqual(labels["subtitle_prefer_lang"]["label"],
+                         "Player track language")
 
     def test_sections_cover_card_sections(self):
         sections = i18n.sections("en")
@@ -159,6 +165,7 @@ class TestLanguageRegistry(unittest.TestCase):
         self.assertEqual(sections["Библиотека"], "Library")
         self.assertEqual(sections["Внешний вид"], "Appearance")
         self.assertEqual(sections["Аккаунт Google"], "Google account")
+        self.assertEqual(sections["Субтитры"], "Subtitles")
         # fallback: раздел без перевода остаётся русским именем из схемы
         self.assertEqual(i18n.sections("ru")["Загрузка"], "Загрузка")
 

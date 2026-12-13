@@ -7943,7 +7943,10 @@
       // по умолчанию, что в app/settings_schema.py (карточку правок в превью
       // проверяем без бэка).
       font_size: 13, font_scale: 100, font_family: "system",
-      language: "ru", show_adult_tab: false
+      language: "ru", show_adult_tab: false,
+      // Движки субтитров: те же ключи и дефолты, что в app/settings_schema.py.
+      subtitle_asr_engine: "fake", subtitle_mt_engine: "fake",
+      subtitle_prefer_lang: ""
     };
     var counter = 0;
     var settingsRev = 1;
@@ -8141,14 +8144,24 @@
       _serve_access: { label: "State, consent and access keys",
         hint: "Whether the listener is up, where it listens, whether consent " +
               "is accepted, whether the pairing code is active; keys can be " +
-              "revoked. No token or code values here." }
+              "revoked. No token or code values here." },
+      // Движки субтитров: те же английские подписи, что в app/i18n.py.
+      subtitle_asr_engine: { label: "Speech recognition (ASR)",
+        hint: "\"Fake\" always works without models; faster-whisper is an " +
+              "optional package (MIT) installed separately." },
+      subtitle_mt_engine: { label: "Subtitle translation",
+        hint: "\"Fake\" always works; OPUS-MT (CC-BY 4.0 weights) needs " +
+              "CTranslate2 installed separately." },
+      subtitle_prefer_lang: { label: "Player track language",
+        hint: "Language code of the track shown by default (for example ru); " +
+              "empty - the first track." }
     };
     var MOCK_SECTIONS_EN = {
       "Библиотека": "Library", "Загрузка": "Downloads", "Mesh": "Mesh",
       "Расписание": "Schedule", "Аккаунт Google": "Google account",
       "Метаданные API": "Metadata API",
       "Внешний вид": "Appearance", "Прочее": "Other",
-      "Доступ по HTTPS": "HTTPS access",
+      "Доступ по HTTPS": "HTTPS access", "Субтитры": "Subtitles",
       // Название вторичного слоя: его рисует превью, а schema его не присылает.
       "Дополнительно": "Advanced"
     };
@@ -8783,7 +8796,27 @@
         label: "Показывать вкладку взрослой площадки",
         hint: "По умолчанию выключено; вкладка появляется только после " +
               "подтверждения 18+. Флаг не обходит гейты 18+.",
-        default: false }
+        default: false },
+      // Движки субтитров: те же ключи, списки и дефолты, что в
+      // app/settings_schema.py (реальные движки - опциональные пакеты).
+      { key: "subtitle_asr_engine", type: "choice", section: "Субтитры",
+        label: "Распознавание речи (ASR)",
+        hint: "«Фейковое» работает всегда (конвейер проверяется без моделей). " +
+              "faster-whisper - опциональный пакет (MIT), ставится отдельно; " +
+              "модель - папка CTranslate2 в subtitle-models.",
+        choices: [["fake", "Фейковое (без модели)"],
+                  ["faster-whisper", "faster-whisper"]],
+        default: "fake" },
+      { key: "subtitle_mt_engine", type: "choice", section: "Субтитры",
+        label: "Перевод субтитров",
+        hint: "«Фейковый» работает всегда. OPUS-MT - реальный перевод: веса " +
+              "CC-BY 4.0 (Helsinki-NLP), нужен CTranslate2 (ставится отдельно).",
+        choices: [["fake", "Фейковый (без модели)"], ["opus-mt", "OPUS-MT"]],
+        default: "fake" },
+      { key: "subtitle_prefer_lang", type: "str", section: "Субтитры",
+        label: "Язык дорожки для плеера",
+        hint: "Код языка дорожки для плеера (например ru); пусто - первая.",
+        default: "" }
     ];
     mock = {
       get_initial: function () {
