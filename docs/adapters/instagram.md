@@ -1,13 +1,15 @@
 ---
 title: Instagram
 tags: [area/adapters, kind/adapter, platform/instagram]
-updated: 2026-12-13
+updated: 2026-12-14
 aliases: [instagram, Instagram]
 ---
 
 # Instagram
 
-Статус: **не реализовано**. Документ-план.
+Статус: **не реализовано**.
+
+> **14.12.2026.** Решение человека 13.12: адаптеры X и Instagram НЕ реализуются; документ остаётся справочным.
 
 - В реестре площадок записи нет: `platforms.by_id("instagram")` -> `None`,
   `platforms.by_host("instagram.com")` -> `None`.

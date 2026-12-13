@@ -1,13 +1,15 @@
 ---
 title: X (бывший Twitter)
 tags: [area/adapters, kind/adapter, platform/x]
-updated: 2026-12-13
+updated: 2026-12-14
 aliases: [x, Twitter]
 ---
 
 # X (бывший Twitter)
 
-Статус: **не реализовано**. Документ-план.
+Статус: **не реализовано**.
+
+> **14.12.2026.** Решение человека 13.12: адаптеры X и Instagram НЕ реализуются; документ остаётся справочным.
 
 - В реестре площадок записи нет: `platforms.by_id("x")` -> `None`,
   `platforms.by_host("x.com")` -> `None`.

@@ -1,7 +1,7 @@
 ---
 title: Статус проекта и летопись
 tags: [area/product, kind/report, status/current]
-updated: 2026-12-13
+updated: 2026-12-14
 aliases: [STATUS, Статус проекта]
 ---
 
@@ -124,6 +124,37 @@ README, чтобы он оставался продуктовой страниц
 - **Адаптеры площадок** - kemono-семейство, hitomi, hentaichan и pixiv
   реализованы (`app/platforms.py`); x/instagram остаются
   документами-планами в `docs/adapters/`.
+
+Запись 14.12.2026: волны 13-14 декабря (worktree-пачки и слияния; факты - `git log`
+и журнал [PLAN-3D.md](PLAN-3D.md)):
+
+- **W6 и канон** - паритет-1 Flutter (поиск/фильтры, счётчики шапки, бейдж
+  очереди), леджер канона и fixture текстов, панель папки и «В коллекцию…»,
+  M1 - рабочее пространство библиотеки.
+- **Субтитры S1-S3** - парсер VTT/SRT (`app/subtitles.py`), миграция v23
+  `subtitle_jobs` с repo-помощниками, API и воркер (`SubtitlesMixin`,
+  `tests/test_subtitles_api.py`); движки ASR/перевода не построены -
+  `subtitle_models_start/stop` честно отказывают.
+- **Лица** - L2.1, L2.2 и L2.4 (экран «Люди»); веса моделей ставятся кнопкой
+  на уровне API (`faces_models_start/stop` в `app/faces_models.py`,
+  `app/api/faces.py`; методы зарегистрированы в `ui_src/app.js`).
+- **Медиатеки и окно** - L1 колонки/пресеты (поповер «Колонки…», пресеты
+  «Основные/Полные/Свои», гейты `col_media`/`col_size`), COUNT медиатек из
+  poll, новые палитры тёмной и светлой тем (colorhunt), UX-переработка
+  настроек и вкладок, командный слой горячих клавиш
+  (`ui_flutter/lib/shortcuts.dart`).
+- **Stashroom** - flavor и поставка: `stashroom.exe` + `data_stashroom` в
+  том же Release, экран подключения (адрес, пин TOFU, код привязки),
+  профиль `%APPDATA%\Stashroom`; упаковка - в установщик Omnistash
+  ([FLUTTER-TRANSITION.md](FLUTTER-TRANSITION.md), W3d).
+- **Адаптеры** - скачивание медиа Kemono прямым HTTP-путём
+  (`app/downloader.py`) и каталог HTTP-адаптеров (L3.1).
+- **Проверки пачек (по журналу)**: worktree-пачка - Python 3092 OK, Flutter
+  647 OK, mirror 384 OK; пачка 17 - Python 3111, Flutter 681, mirror 393.
+  Полный прогон на 14.12 - не проверено.
+
+Документация переведена в Obsidian-vault в `docs/` (MOC-индексы, frontmatter,
+wikilinks).
 
 Дальше — дорожная карта (номера этапов упоминаются и в тексте выше):
 

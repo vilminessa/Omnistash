@@ -1,7 +1,7 @@
 ---
 title: Kemono-семейство (Kemono / Coomer / Pawchive)
 tags: [area/adapters, kind/adapter, platform/kemono]
-updated: 2026-12-13
+updated: 2026-12-14
 aliases: [kemono-family, Kemono, Coomer, Pawchive]
 ---
 
@@ -101,6 +101,36 @@ Pawchive - `application/json`. `kemono_media_headers` - только UA.
   файл.
 - `_kemono_thumb`: `previews[0]` (с его `server`), иначе миниатюра `file`.
 
+## Скачивание медиа в Omnistash
+
+Очередь качает пост Kemono-семейства **прямым HTTP-путём, без yt-dlp**
+(`app/downloader.py::_download_kemono`): адаптер уже отдал метаданные поста и
+готовые URL файлов, а медиахост отдаёт обычные файлы. Путь включается, когда
+`classify_url` узнал площадку семейства и `kind = video`.
+
+- **Главный файл** - по политике адаптера `kemono_primary`
+  (`video -> audio -> image -> text`); он становится дорожкой записи (роль
+  `video`), имя - «Название [токен поста].ext».
+- **Вложения** (`attachments` и `videos` конверта) скачиваются все, без дублей
+  по URL, и ложатся в скрытую папку `<хранилище>/.attachments/<id поста>/`
+  с ролью `sidecar`: скан не обходит скрытые каталоги, поэтому вложение не
+  заводит отдельную строку библиотеки.
+- **Докачка**: `.part` + `Range: bytes=<размер>-`. Сервер либо продолжает
+  (206 с верным `Content-Range`), либо отдаёт файл целиком (200 - `.part`
+  начинается заново); 416 - `.part` не от этого файла, файл качается заново.
+- **Повторы**: `KEMONO_ATTEMPTS = 3` попытки на файл, пауза 1 с с удвоением
+  (`KEMONO_BACKOFF`); успех - атомарная замена `.part` на файл.
+- **Вежливость**: `KEMONO_MEDIA_INTERVAL = 1.0` - не чаще 1 запроса в секунду к
+  медиахосту; потолок 5 одновременных скачиваний задан `KEMONO_MAX_PARALLEL`,
+  но очередь однопоточная - параллельных скачиваний нет.
+- **UA** - `kemono_media_headers`: тот же честный UA адаптера
+  `Omnistash/<версия> (+https://github.com/vilminessa/Omnistash)`.
+- **Отказы честно**: 403 - `blocked` («медиахост отклонил запрос…»),
+  404/410 - `unavailable` («недоступно на площадке…»); 429, 5xx и обрыв -
+  повтор, после трёх попыток - `network`.
+- Сайдкар и агрегат пишутся тем же конвейером, что у yt-dlp-пути (`post.json`
+  в режиме «файлы рядом» или запись `.omnistash.json`).
+
 ## Поля info-dict
 
 `_kemono_info(post, platform, profile)`:
@@ -155,14 +185,16 @@ Pawchive - `application/json`. `kemono_media_headers` - только UA.
 
 - Тег и поиск через add-flow (адаптер умеет, очередь добавления - нет).
 - Отдельного UI для ленты тега/поиска нет.
-- Предел 5 одновременных скачиваний медиа площадки не enforced в коде:
-  отдельной константы нет, параллельные скачивания не ведутся.
+- Потолок 5 одновременных скачиваний медиа площадки (`KEMONO_MAX_PARALLEL`)
+  задан, но очередь однопоточная - параллельные скачивания не ведутся, потолок
+  не проверяется нагрузкой.
 
 ## Тесты
 
 `tests/test_sources.py` (`KemonoCase` и классы `TestHeaders`,
 `TestChannelPagination`, `TestPostAndProfile`, `TestErrors`, `TestMedia`,
-`TestSnapshots`), `tests/test_platforms.py::TestKemonoFamilyRegistry`,
+`TestSnapshots`), `tests/test_download_kemono.py` (прямой HTTP-путь: докачка,
+повторы, вложения в `.attachments`), `tests/test_platforms.py::TestKemonoFamilyRegistry`,
 `tests/test_metadata.py::TestClassifyKemono`.
 
 ## Связано
