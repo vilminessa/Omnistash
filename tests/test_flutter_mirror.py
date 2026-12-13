@@ -144,6 +144,15 @@
     раскрытая панель, потерянный чипс, сброс без очистки, урезанная строка
     подвала, потерянный источник статуса, вернувшаяся заглушка и пул без
     добавления названы отказом.
+  * командный слой (L2 UX): таблица клавиш Flutter сверена с глобальной
+    строкой DESIGN-UI §5.3 (`Esc`, `Ctrl+F`, `Ctrl+.`), каждая команда имеет
+    ровно свою привязку и подпись шпаргалки, шпаргалка строится из той же
+    таблицы и закрывается механизмом §3.8, в текстовом поле команды не
+    перехватываются (кроме Esc), библиотека ведёт команды теми же целями, что
+    кнопки, а F5 при идущей работе спрашивает подтверждение; потерянная или
+    сдвинутая привязка, снятый Ctrl, скопированный руками список, чужой выход
+    диалога, потерянное исключение Esc, F5 без подтверждения и не той целью,
+    поле без узла фокуса и недостижимая шпаргалка дают отказ с текстом.
 """
 
 import pathlib
@@ -981,7 +990,7 @@ class FlutterMirrorTest(unittest.TestCase):
                      "migrate_dialog.dart", "dedupe_dialog.dart",
                      "platform_tabs.dart", "catalog_view.dart",
                      "faces_card.dart", "people_view.dart",
-                     "person_detail.dart"):
+                     "person_detail.dart", "shortcuts.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -3948,6 +3957,144 @@ class PeopleMirrorTest(unittest.TestCase):
         broken = _patch(self.library, "'person_ids': _personIds,", "")
         problems = mirror.people_problems(library_text=broken)
         self.assertTrue(any("person_ids" in line for line in problems), problems)
+
+
+class ShortcutsMirrorTest(unittest.TestCase):
+    """Командный слой окна (L2 UX, DESIGN-UI §5.3): таблица привязок - один
+    источник обработчика и шпаргалки, глобальные клавиши документа в ней,
+    текстовое поле не перехватывает команды кроме Esc, библиотека ведёт
+    команды теми же целями, что кнопки, а F5 при идущей работе спрашивает
+    подтверждение."""
+
+    def setUp(self) -> None:
+        self.shortcuts = mirror.SHORTCUT_FILE.read_text(encoding="utf-8")
+        self.library = mirror.LIBRARY_FILE.read_text(encoding="utf-8")
+        self.app = mirror.APP_FILE.read_text(encoding="utf-8")
+
+    def _problems(self, shortcuts: str | None = None,
+                  library: str | None = None,
+                  app: str | None = None) -> list[str]:
+        return mirror.shortcut_problems(shortcuts_text=shortcuts,
+                                        library_text=library, app_text=app)
+
+    def test_command_layer_matches_design_and_wiring(self):
+        self.assertEqual(mirror.shortcut_problems(), [],
+                         mirror.shortcut_problems())
+
+    def test_design_global_keys_are_really_bound(self):
+        """Строка «global» §5.3 читается и каждая клавиша привязана во Flutter."""
+        doc = (SRC / "docs" / "DESIGN-UI.md").read_text(encoding="utf-8")
+        keys = mirror.design_global_keys(doc)
+        self.assertEqual(keys, ["Esc", "Ctrl+F", "Ctrl+."],
+                         "канон §5.3 изменился - сверка клавиатуры устарела")
+        bindings = mirror.dart_shortcut_bindings(self.shortcuts)
+        labels = {(label, control) for _c, _k, control, label in bindings}
+        for documented in keys:
+            control = documented.startswith("Ctrl+")
+            label = documented[len("Ctrl+"):] if control else documented
+            self.assertIn((label, control), labels,
+                          f"{documented} из §5.3 не привязан во Flutter")
+
+    def test_dropped_binding_is_named(self):
+        broken = _patch(self.shortcuts,
+                        "  ShortcutBinding(AppCommand.reindex, "
+                        "LogicalKeyboardKey.f5, label: 'F5'),\n", "")
+        problems = self._problems(shortcuts=broken)
+        self.assertTrue(any("reindex" in line for line in problems), problems)
+
+    def test_swapped_key_is_named(self):
+        broken = _patch(
+            self.shortcuts,
+            "ShortcutBinding(AppCommand.focusList, LogicalKeyboardKey.keyL,\n"
+            "      control: true, label: 'L')",
+            "ShortcutBinding(AppCommand.focusList, LogicalKeyboardKey.keyK,\n"
+            "      control: true, label: 'K')")
+        problems = self._problems(shortcuts=broken)
+        self.assertTrue(any("focusList" in line for line in problems), problems)
+
+    def test_lost_ctrl_modifier_is_named(self):
+        broken = _patch(self.shortcuts,
+                        "LogicalKeyboardKey.keyF,\n      control: true",
+                        "LogicalKeyboardKey.keyF,\n      control: false")
+        problems = self._problems(shortcuts=broken)
+        self.assertTrue(any("focusSearch" in line for line in problems), problems)
+
+    def test_hand_copied_help_list_is_named(self):
+        broken = _patch(
+            self.shortcuts,
+            "        for (final ShortcutBinding binding in kShortcutBindings)\n"
+            "          _ShortcutRow(binding: binding),",
+            "        const _ShortcutRow(binding: ShortcutBinding(\n"
+            "            AppCommand.help, LogicalKeyboardKey.question,\n"
+            "            label: '?')),")
+        problems = self._problems(shortcuts=broken)
+        self.assertTrue(any("showShortcutHelp" in line for line in problems),
+                        problems)
+
+    def test_help_without_dialog_mechanism_is_named(self):
+        broken = _patch(self.shortcuts, "exitName: 'close',",
+                        "exitName: 'help-exit',")
+        problems = self._problems(shortcuts=broken)
+        self.assertTrue(any("showShortcutHelp" in line for line in problems),
+                        problems)
+
+    def test_text_field_suppression_lost_is_named(self):
+        broken = _patch(
+            self.shortcuts,
+            "    if (command != AppCommand.escape && focusInTextField()) {\n"
+            "      return KeyEventResult.ignored;\n"
+            "    }\n", "")
+        problems = self._problems(shortcuts=broken)
+        self.assertTrue(any("_onKey" in line for line in problems), problems)
+
+    def test_escape_without_reset_is_named(self):
+        broken = _patch(
+            self.library,
+            "    if (_searchText.text.isNotEmpty || _filtersActive) {\n"
+            "      _resetFilters();\n"
+            "      return true;\n"
+            "    }\n", "")
+        problems = self._problems(library=broken)
+        self.assertTrue(any("_escape" in line for line in problems), problems)
+
+    def test_reindex_without_confirmation_is_named(self):
+        broken = _patch(
+            self.library,
+            "    if (_scanRunning || queued > 0) {\n"
+            "      final bool? go = await _confirmReindex(queued: queued);\n"
+            "      if (go != true || !mounted) return;\n"
+            "    }\n", "")
+        problems = self._problems(library=broken)
+        self.assertTrue(any("_reindex" in line for line in problems), problems)
+
+    def test_reindex_not_using_the_button_target_is_named(self):
+        broken = _patch(self.library,
+                        "    await _startScan();\n  }\n\n  /// Подтверждение F5",
+                        "  }\n\n  /// Подтверждение F5")
+        problems = self._problems(library=broken)
+        self.assertTrue(any("F5" in line or "цели" in line for line in problems),
+                        problems)
+
+    def test_search_focus_wiring_lost_is_named(self):
+        broken = _patch(self.library,
+                        "              controller: _searchText,\n"
+                        "              focusNode: _searchNode,\n",
+                        "              controller: _searchText,\n")
+        problems = self._problems(library=broken)
+        self.assertTrue(any("поиска" in line for line in problems), problems)
+
+    def test_help_not_reaching_the_shell_is_named(self):
+        broken = _patch(self.app,
+                        "    unawaited(showShortcutHelp(dialogContext));\n", "")
+        problems = self._problems(app=broken)
+        self.assertTrue(any("_globalCommand" in line for line in problems),
+                        problems)
+
+    def test_command_description_lost_is_named(self):
+        broken = _patch(self.shortcuts,
+                        "  AppCommand.focusList: 'Фокус на список',\n", "")
+        problems = self._problems(shortcuts=broken)
+        self.assertTrue(any("подписи" in line for line in problems), problems)
 
 
 class StripCommentsTest(unittest.TestCase):

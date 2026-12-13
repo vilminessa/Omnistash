@@ -71,6 +71,14 @@ _cat_progress, цели и права - со SCOPE_OF (чтение read, add_st
 Это тот же приём, что tests/test_ui_settings_mirror.py для браузерного клиента:
 значение берётся из одного источника, а второй сверяется с ним, иначе два
 клиента на одном бэкенде расходятся незаметно для глаза.
+
+Командный слой окна (L2 UX, `shortcuts.dart`) сверяется с клавиатурной
+таблицей DESIGN-UI §5.3: строка «global» документа (`Esc`, `Ctrl+F`, `Ctrl+.`)
+обязана быть в таблице привязок Dart, каждая команда - иметь свою привязку и
+подпись шпаргалки, шпаргалка строится из той же таблицы и закрывается
+механизмом §3.8, в текстовом поле команды не перехватываются (кроме Esc), а
+библиотека ведёт команды теми же целями, что кнопки (переиндексация с
+подтверждением при идущем скане/очереди).
 """
 
 from __future__ import annotations
@@ -147,7 +155,7 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "migrate_dialog.dart", "dedupe_dialog.dart",
                     "platform_tabs.dart", "catalog_view.dart",
                     "faces_card.dart", "people_view.dart",
-                    "person_detail.dart")
+                    "person_detail.dart", "shortcuts.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -8598,6 +8606,239 @@ def generation_problems() -> list[str]:
     return []
 
 
+# -- командный слой окна (L2 UX): горячие клавиши по §5.3 ---------------------
+
+SHORTCUT_FILE = LIB / "shortcuts.dart"
+
+# Строка «global» таблицы DESIGN-UI §5.3 - единственная канонная часть
+# клавиатуры в документе; остальные привязки командного слоя (`/`, Ctrl+L,
+# F5, `?`) - расширение L2 из постановки UX-переработки, они сверяются с
+# таблицей Dart ниже.
+DESIGN_GLOBAL_ROW = re.compile(r"^\| global \|(.+)$", re.M)
+
+# Полная таблица привязок: команда -> [(имя LogicalKeyboardKey, Ctrl, подпись
+# шпаргалки)]. Глобальные клавиши §5.3 (`Esc`, `Ctrl+F`, `Ctrl+.`) входят сюда
+# же: документ обязан быть подмножеством, а каждая команда - иметь привязку.
+SHORTCUT_EXPECTED = {
+    "focusSearch": [("slash", False, "/"), ("keyF", True, "F")],
+    "escape": [("escape", False, "Esc")],
+    "clearSelection": [("period", True, ".")],
+    "focusList": [("keyL", True, "L")],
+    "reindex": [("f5", False, "F5")],
+    "help": [("question", False, "?")],
+}
+
+# Что делает каждая команда в библиотеке: кусок тела _command после case.
+SHORTCUT_COMMAND_WIRING = {
+    "focusSearch": "_searchNode.requestFocus()",
+    "escape": "_escape()",
+    "clearSelection": "_clearSelection()",
+    "focusList": "_listNode.requestFocus()",
+    "reindex": "_reindex()",
+    "help": "return false",
+}
+
+
+def design_global_keys(doc: str) -> list[str]:
+    """Клавиши строки «global» таблицы §5.3 - канон документации."""
+    match = DESIGN_GLOBAL_ROW.search(doc)
+    if not match:
+        raise AssertionError("в docs/DESIGN-UI.md нет строки «global» §5.3 - "
+                             "сверка клавиатуры потеряла канон")
+    keys = re.findall(r"`([^`]+)`", match.group(1))
+    if not keys:
+        raise AssertionError("строка «global» §5.3 разобралась без клавиш")
+    return keys
+
+
+def dart_shortcut_bindings(text: str) -> list[tuple[str, str, bool, str]]:
+    """[(команда, клавиша, Ctrl, подпись)] из kShortcutBindings."""
+    match = re.search(r"const List<ShortcutBinding> kShortcutBindings =\s*"
+                      r"<ShortcutBinding>\[(.*?)\];", text, flags=re.S)
+    if not match:
+        raise AssertionError("в shortcuts.dart нет kShortcutBindings - "
+                             "таблица горячих клавиш потеряна")
+    return [(command, key, control == "true", label)
+            for command, key, control, label in re.findall(
+                r"ShortcutBinding\(AppCommand\.(\w+),\s*"
+                r"LogicalKeyboardKey\.(\w+)(?:,\s*control:\s*(true))?,\s*"
+                r"label:\s*'([^']*)'\)", match.group(1))]
+
+
+def dart_app_commands(text: str) -> list[str]:
+    """Значения enum AppCommand (док-комментарии вырезаны)."""
+    match = re.search(r"enum AppCommand \{(.*?)\n\}", text, flags=re.S)
+    if not match:
+        raise AssertionError("в shortcuts.dart нет enum AppCommand - "
+                             "команды клавиатуры потеряны")
+    body = re.sub(r"///[^\n]*", "", match.group(1))
+    return re.findall(r"(\w+)\s*,", body)
+
+
+def dart_shortcut_descriptions(text: str) -> dict[str, str]:
+    """Подписи команд шпаргалки из kShortcutDescriptions."""
+    match = re.search(r"kShortcutDescriptions =\s*<AppCommand, String>\{(.*?)\};",
+                      text, flags=re.S)
+    if not match:
+        raise AssertionError("в shortcuts.dart нет kShortcutDescriptions - "
+                             "шпаргалка не назовёт команды")
+    return dict(re.findall(r"AppCommand\.(\w+):\s*'([^']*)'", match.group(1)))
+
+
+def _command_segments(body: str) -> dict[str, str]:
+    """Куски тела _command после каждого case AppCommand.<имя>:."""
+    parts = re.split(r"case AppCommand\.(\w+):", body)
+    return {parts[index]: parts[index + 1]
+            for index in range(1, len(parts) - 1, 2)}
+
+
+def shortcut_problems(shortcuts_text: str | None = None,
+                      library_text: str | None = None,
+                      app_text: str | None = None) -> list[str]:
+    """Командный слой окна (L2 UX) сверен с DESIGN-UI §5.3 и проводками.
+
+    Таблица kShortcutBindings - один источник обработчика и шпаргалки:
+    глобальные клавиши §5.3 (`Esc`, `Ctrl+F`, `Ctrl+.`) обязаны быть в ней,
+    у каждой команды - ровно своя привязка и подпись; шпаргалка строится из
+    таблицы и закрывается механизмом §3.8; в текстовом поле команды не
+    перехватываются (кроме Esc); библиотека ведёт команды теми же целями,
+    что кнопки (_startScan, _clearSelection, _resetFilters), а F5 при идущем
+    скане/очереди спрашивает подтверждение.
+    """
+    shortcuts = (shortcuts_text if shortcuts_text is not None
+                 else SHORTCUT_FILE.read_text(encoding="utf-8"))
+    library = (library_text if library_text is not None
+               else LIBRARY_FILE.read_text(encoding="utf-8"))
+    app = (app_text if app_text is not None
+           else APP_FILE.read_text(encoding="utf-8"))
+    doc = (ROOT / "docs" / "DESIGN-UI.md").read_text(encoding="utf-8")
+    problems: list[str] = []
+
+    bindings = dart_shortcut_bindings(shortcuts)
+    got: dict[str, list[tuple[str, bool, str]]] = {}
+    for command, key, control, label in bindings:
+        got.setdefault(command, []).append((key, control, label))
+    for command, expected in SHORTCUT_EXPECTED.items():
+        if got.get(command) != expected:
+            problems.append(
+                f"shortcuts.dart: привязки {command} {got.get(command)} != "
+                f"{expected} §5.3 - клавиша ведёт не ту команду или потеряна")
+    for command in sorted(set(got) - set(SHORTCUT_EXPECTED)):
+        problems.append(f"shortcuts.dart: команда {command} вне таблицы §5.3 - "
+                        "выдуманная привязка")
+
+    # Глобальные клавиши документа покрыты таблицей (по подписи и Ctrl).
+    labels = {(label, control) for _command, _key, control, label in bindings}
+    for documented in design_global_keys(doc):
+        control = documented.startswith("Ctrl+")
+        label = documented[len("Ctrl+"):] if control else documented
+        if (label, control) not in labels:
+            problems.append(f"DESIGN-UI §5.3 называет {documented!r}, а таблица "
+                            "Flutter его не привязывает - клавиша документа молчит")
+
+    # Каждая команда названа в шпаргалке, и наоборот.
+    commands = set(dart_app_commands(shortcuts))
+    described = set(dart_shortcut_descriptions(shortcuts))
+    if commands != set(got):
+        problems.append(f"shortcuts.dart: команды {sorted(commands)} != "
+                        f"привязанные {sorted(got)} - команда без клавиши")
+    if described != commands:
+        problems.append(f"shortcuts.dart: подписи {sorted(described)} != "
+                        f"команды {sorted(commands)} - шпаргалка потеряет строку")
+
+    # Шпаргалка строится из той же таблицы и закрывается механизмом §3.8.
+    help_body = _dart_body(shortcuts, "showShortcutHelp", "shortcuts.dart")
+    for needle, reason in (
+        ("kShortcutBindings", "шпаргалка не строится из таблицы привязок - "
+                              "список скопирован руками"),
+        ("DialogScaffold(", "шпаргалка не диалог §3.8 (DialogScaffold)"),
+        ("exitName: 'close'", "у шпаргалки нет выхода -close: Escape не закроет"),
+    ):
+        if needle not in help_body:
+            problems.append(f"shortcuts.dart: showShortcutHelp - {reason}")
+
+    # Текстовое поле: символьные команды не перехватываются, Esc - исключение.
+    key_body = _dart_body(shortcuts, "_onKey", "shortcuts.dart")
+    for needle, reason in (
+        ("commandFor(event, control: _controlDown)",
+         "команда не читается из таблицы"),
+        ("focusInTextField()", "нет проверки фокуса в текстовом поле - ввод "
+                               "перехватывался бы как команда"),
+        ("command != AppCommand.escape",
+         "Esc исключён неверно: только он обязан работать из текстового поля"),
+    ):
+        if needle not in key_body:
+            problems.append(f"shortcuts.dart: _onKey - {reason}")
+    field_body = _dart_body(shortcuts, "focusInTextField", "shortcuts.dart")
+    for needle, reason in (
+        ("primaryFocus", "фокус не читается из FocusManager"),
+        ("EditableTextState", "текстовое поле не распознаётся (EditableText)"),
+    ):
+        if needle not in field_body:
+            problems.append(f"shortcuts.dart: focusInTextField - {reason}")
+
+    # Библиотека ведёт команды теми же целями, что кнопки.
+    if "ShortcutCommands(" not in library or "onCommand: _command" not in library:
+        problems.append("library_view.dart: командный слой не встроен - "
+                        "горячие клавиши библиотеки молчат")
+    command_body = _dart_body(library, "_command", "library_view.dart")
+    segments = _command_segments(command_body)
+    for command, call in SHORTCUT_COMMAND_WIRING.items():
+        if command not in segments:
+            problems.append(f"library_view.dart: _command не ведёт {command}")
+        elif call not in segments[command]:
+            problems.append(f"library_view.dart: {command} не вызывает {call} - "
+                            "горячая клавиша делает не то, что кнопка")
+    escape_body = _dart_body(library, "_escape", "library_view.dart")
+    for needle, reason in (
+        ("_actionsController.isOpen", "открытое меню toolbar не закрывается"),
+        ("_columnsController.isOpen", "открытое меню колонок не закрывается"),
+        ("_drawerOpen", "выезжающая панель дерева не закрывается"),
+        ("_filtersOpen", "панель фильтров не закрывается"),
+        ("_resetFilters()", "активный фильтр не сбрасывается"),
+    ):
+        if needle not in escape_body:
+            problems.append(f"library_view.dart: _escape - {reason}")
+    reindex_body = _dart_body(library, "_reindex", "library_view.dart")
+    for needle, reason in (
+        ("_scanRunning", "идущий скан не учитывается"),
+        ("queued", "идущая очередь не учитывается"),
+        ("_confirmReindex(queued: queued)", "подтверждение не спрашивается"),
+        ("_startScan()", "F5 не ведёт к той же цели, что кнопка меню"),
+    ):
+        if needle not in reindex_body:
+            problems.append(f"library_view.dart: _reindex - {reason}")
+    confirm_body = _dart_body(library, "_confirmReindex", "library_view.dart")
+    for needle, reason in (
+        ("DialogScaffold(", "подтверждение не диалог §3.8"),
+        ("exitName: 'decline'", "вход подтверждения не на отказ §3.8"),
+        ("trap.node('accept')", "у подтверждения нет цели запуска"),
+        ("trap.node('decline')", "у подтверждения нет цели отмены"),
+    ):
+        if needle not in confirm_body:
+            problems.append(f"library_view.dart: _confirmReindex - {reason}")
+    for needle, reason in (
+        ("focusNode: _searchNode", "поле поиска не принимает фокус команды"),
+        ("focusNode: _listNode", "область списка не принимает фокус команды"),
+        ("'library-list-focus'", "у области списка нет ключа для теста"),
+    ):
+        if needle not in library:
+            problems.append(f"library_view.dart: {reason}")
+
+    # Оболочка окна: `?` открывает шпаргалку поверх вкладок.
+    if "ShortcutCommands(" not in app or "onCommand: _globalCommand" not in app:
+        problems.append("app.dart: командный слой окна не встроен - `?` не работает")
+    global_body = _dart_body(app, "_globalCommand", "app.dart")
+    for needle, reason in (
+        ("AppCommand.help", "шпаргалка не единственная команда оболочки"),
+        ("showShortcutHelp(", "шпаргалка не открывается"),
+        ("canPop()", "шпаргалка наслаивается на открытый диалог/плеер"),
+    ):
+        if needle not in global_body:
+            problems.append(f"app.dart: _globalCommand - {reason}")
+    return problems
+
+
 # -- локализация Flutter (l10n): ARB из единого словаря app/i18n.py ---------------
 
 L10N_DIR = ROOT / "ui_flutter" / "lib" / "l10n"
@@ -8969,6 +9210,7 @@ def problems() -> list[str]:
     out += adult_shell_problems()
     out += platform_problems()
     out += people_problems()
+    out += shortcut_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     out += l10n_problems()
@@ -9102,7 +9344,10 @@ def main(argv: list[str]) -> int:
           f"{len(PEOPLE_TARGETS)} сверено с SCOPE_OF app/http/scopes.py, "
           "право подписано до запроса, гейт 18+ по adult_ok (кроп взрослого "
           "не запрашивается), вход - из карточки лиц, фильтр библиотеки шлёт "
-          "person_ids/person_mode")
+          "person_ids/person_mode; командный слой (L2 UX): привязок "
+          f"{len(dart_shortcut_bindings(SHORTCUT_FILE.read_text(encoding='utf-8')))} "
+          "сверено с §5.3, шпаргалка строится из таблицы и закрывается §3.8, "
+          "ввод в текстовом поле не перехватывается (кроме Esc)")
     return 0
 
 

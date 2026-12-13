@@ -50,6 +50,7 @@ import 'media_access.dart';
 import 'player.dart';
 import 'player_screen.dart';
 import 'settings.dart';
+import 'shortcuts.dart';
 import 'storages_card.dart'
     show
         kAlreadyAdded,
@@ -576,6 +577,21 @@ class _OmnistashAppState extends State<OmnistashApp> {
     );
   }
 
+  /// Глобальные команды оболочки: `?` открывает шпаргалку (§5.3). Открытый
+  /// маршрут (карточка, плеер, диалог) её не получает - шпаргалка не
+  /// наслаивается на диалог, у которого свой Esc. Остальные команды ведёт
+  /// библиотека (свой ShortcutCommands в library_view.dart).
+  bool _globalCommand(AppCommand command) {
+    if (command != AppCommand.help) return false;
+    final NavigatorState? navigator = _navigator.currentState;
+    final BuildContext? dialogContext = _navigator.currentContext;
+    if (navigator == null || dialogContext == null || navigator.canPop()) {
+      return false;
+    }
+    unawaited(showShortcutHelp(dialogContext));
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = buildTheme(_themeId, fontSizePx: _fontSizePx);
@@ -596,40 +612,46 @@ class _OmnistashAppState extends State<OmnistashApp> {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: L10nBinder(
-        child: facade == null
-            ? _NoServerHome(themeId: _themeId, error: _error,
-                problem: widget.startupProblem)
-            : OmnistashTabs(
-              facade: facade,
-              version: _appVersion,
-              media: media,
-              engineFactory: widget.engineFactory,
-              settings: _settings,
-              // Карточка строки (W2, шаг 3) открывает адрес: адрес НАШЕГО
-              // сервера (`/watch/<id>`) идёт во встроенный плеер Choreia
-              // (W4), внешний адрес площадки - в системный браузер, как
-              // раньше. Без HTTP-фасада (mock-окно) opener остаётся
-              // браузерным.
-              opener: widget.opener ??
-                  EmbeddedPlayerOpener(
-                    navigator: _navigator,
-                    client: facade is ApiClient ? facade : null,
-                  ),
-              // Карточка настроек (W3, шаг 1) после успешной записи
-              // перечитывает снимок: тема и размер текста обновляются.
-              onReload: _loadSettings,
-              // Взрослая вкладка (M15): видимость - оба условия канона,
-              // действия подтверждения и скрытия проводятся здесь под
-              // подписанными правами.
-              adultShown: _adultShown,
-              adultVisible: _adultVisible,
-              adultConfirmedAt: _adultConfirmedAt,
-              adultProblem: _adultProblem,
-              adultNotice: _adultNotice,
-              onAdultConfirm: _confirmAdult,
-              onAdultHide: _hideAdult,
-              legalNotice: _legalNotice,
-            ),
+        // Командный слой окна (§5.3, shortcuts.dart): шпаргалка по `?`
+        // доступна поверх вкладок; остальные команды ведут экраны ниже
+        // (библиотека встраивает свой слой).
+        child: ShortcutCommands(
+          onCommand: _globalCommand,
+          child: facade == null
+              ? _NoServerHome(themeId: _themeId, error: _error,
+                  problem: widget.startupProblem)
+              : OmnistashTabs(
+                  facade: facade,
+                  version: _appVersion,
+                  media: media,
+                  engineFactory: widget.engineFactory,
+                  settings: _settings,
+                  // Карточка строки (W2, шаг 3) открывает адрес: адрес НАШЕГО
+                  // сервера (`/watch/<id>`) идёт во встроенный плеер Choreia
+                  // (W4), внешний адрес площадки - в системный браузер, как
+                  // раньше. Без HTTP-фасада (mock-окно) opener остаётся
+                  // браузерным.
+                  opener: widget.opener ??
+                      EmbeddedPlayerOpener(
+                        navigator: _navigator,
+                        client: facade is ApiClient ? facade : null,
+                      ),
+                  // Карточка настроек (W3, шаг 1) после успешной записи
+                  // перечитывает снимок: тема и размер текста обновляются.
+                  onReload: _loadSettings,
+                  // Взрослая вкладка (M15): видимость - оба условия канона,
+                  // действия подтверждения и скрытия проводятся здесь под
+                  // подписанными правами.
+                  adultShown: _adultShown,
+                  adultVisible: _adultVisible,
+                  adultConfirmedAt: _adultConfirmedAt,
+                  adultProblem: _adultProblem,
+                  adultNotice: _adultNotice,
+                  onAdultConfirm: _confirmAdult,
+                  onAdultHide: _hideAdult,
+                  legalNotice: _legalNotice,
+                ),
+        ),
       ),
     );
   }

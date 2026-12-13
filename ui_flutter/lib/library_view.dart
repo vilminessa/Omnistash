@@ -99,6 +99,7 @@ import 'people_view.dart';
 import 'player.dart';
 import 'player_screen.dart';
 import 'repack_dialog.dart';
+import 'shortcuts.dart';
 import 'theme.dart';
 import 'tiles.dart';
 import 'video_card.dart';
@@ -304,6 +305,18 @@ const String kScanPathPrefix = ' · ';
 /// подписей стража.
 const String kScanNotRunning = 'переиндексация уже не идёт';
 
+/// Подтверждение F5 (shortcuts.dart, §5.3), когда уже идёт скан или очередь:
+/// горячая клавиша не запускает вторую работу поверх первой молча. Вход
+/// диалога - «Отмена» (§3.8), «Переиндексировать» - та же цель _startScan,
+/// что у кнопки меню.
+const String kReindexConfirmTitle = 'Переиндексация';
+const String kReindexConfirmScanText =
+    'Переиндексация уже идёт - повторный запуск сервер отклонит. '
+    'Всё равно запросить?';
+const String kReindexConfirmQueueHead = 'В очереди ';
+const String kReindexConfirmQueueTail =
+    ': переиндексация может замедлить загрузку. Всё равно запустить?';
+
 /// Отказ «Перенести…» без выделения - текст канона `openMigrate`
 /// (ui_src/app.js:2362-2365: «Сначала выберите строки»).
 const String kDiskNoSelection = 'Сначала выберите строки';
@@ -492,6 +505,19 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// Поле поиска и его коалесинг: текст уходит в `query` через
   /// [kSearchDebounceMs], как `debounce(..., 260)` канона.
   final TextEditingController _searchText = TextEditingController();
+
+  /// Узлы фокуса командного слоя (§5.3, shortcuts.dart): `/` и Ctrl+F ведут
+  /// в поле поиска, Ctrl+L - в область списка. Живут в состоянии, чтобы
+  /// команда не создавала новый узел на каждое нажатие.
+  final FocusNode _searchNode = FocusNode();
+  final FocusNode _listNode = FocusNode();
+
+  /// Контроллеры открытых меню toolbar и колонок: Esc закрывает сначала их
+  /// (§5.3 «меню закрывается своим Esc»), а не панель под меню. Меню самой
+  /// клавишу ловит, только когда фокус внутри него; фокус на кнопке-якоре
+  /// ведёт закрытие этим контроллером.
+  final MenuController _actionsController = MenuController();
+  final MenuController _columnsController = MenuController();
   Timer? _searchDebounce;
   String _query = '';
   String _status = '';
@@ -695,6 +721,8 @@ class _LibraryHomeState extends State<LibraryHome> {
     _poll?.cancel();
     _searchDebounce?.cancel();
     _searchText.dispose();
+    _searchNode.dispose();
+    _listNode.dispose();
     _thumbTimer?.cancel();
     _journalLine.dispose();
     _treeSnapshot.dispose();
@@ -2017,6 +2045,7 @@ class _LibraryHomeState extends State<LibraryHome> {
             child: TextField(
               key: const Key('library-search'),
               controller: _searchText,
+              focusNode: _searchNode,
               onChanged: _searchChanged,
               decoration: const InputDecoration(
                 hintText: kSearchHint,
@@ -2048,6 +2077,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   Widget _columnsMenu() {
     return MenuAnchor(
       key: const Key('columns-menu'),
+      controller: _columnsController,
       menuChildren: <Widget>[
         ConstrainedBox(
           // Ширина и высота меню: 13 строк с пресетами не помещаются в
@@ -2885,6 +2915,112 @@ class _LibraryHomeState extends State<LibraryHome> {
     return KeyEventResult.ignored;
   }
 
+  /// Команды окна (DESIGN-UI §5.3, shortcuts.dart): библиотека ведёт свои -
+  /// поиск, Esc, выделение, список и переиндексацию; `?` не её - шпаргалку
+  /// открывает оболочка окна (app.dart), поэтому здесь отказ (false).
+  bool _command(AppCommand command) {
+    switch (command) {
+      case AppCommand.focusSearch:
+        _searchNode.requestFocus();
+        // Ввод продолжает прежний запрос: текст выделен, первое же нажатие
+        // заменяет старый поиск, курсор - в конец.
+        _searchText.selection = TextSelection(
+            baseOffset: 0, extentOffset: _searchText.text.length);
+        return true;
+      case AppCommand.escape:
+        return _escape();
+      case AppCommand.clearSelection:
+        if (_selected.isEmpty) return false;
+        _clearSelection();
+        return true;
+      case AppCommand.focusList:
+        _listNode.requestFocus();
+        return true;
+      case AppCommand.reindex:
+        unawaited(_reindex());
+        return true;
+      case AppCommand.help:
+        return false;
+    }
+  }
+
+  /// Esc по контексту (§5.3): открытые меню toolbar/колонок, затем
+  /// выезжающая панель дерева, затем панель фильтров, затем активный
+  /// фильтр/поиск. Ничего не открыто - команда не обработана, и клавиша идёт
+  /// дальше (диалоги закрывает своя ловушка §3.8).
+  bool _escape() {
+    if (_actionsController.isOpen) {
+      _actionsController.close();
+      return true;
+    }
+    if (_columnsController.isOpen) {
+      _columnsController.close();
+      return true;
+    }
+    if (_drawerOpen) {
+      setState(() => _drawerOpen = false);
+      return true;
+    }
+    if (_filtersOpen) {
+      setState(() => _filtersOpen = false);
+      return true;
+    }
+    if (_searchText.text.isNotEmpty || _filtersActive) {
+      _resetFilters();
+      return true;
+    }
+    return false;
+  }
+
+  /// F5 (§5.3): та же переиндексация, что цель меню «Переиндексировать»
+  /// ([_startScan]: право sources подписано до запроса, отказ сервера - его
+  /// текстом). Если уже идёт скан или очередь - сначала подтверждение
+  /// (§3.8): горячая клавиша не запускает вторую работу поверх первой молча.
+  Future<void> _reindex() async {
+    final int queued = (_stats?['queued'] as num?)?.toInt() ?? 0;
+    if (_scanRunning || queued > 0) {
+      final bool? go = await _confirmReindex(queued: queued);
+      if (go != true || !mounted) return;
+    }
+    await _startScan();
+  }
+
+  /// Подтверждение F5 при идущем скане/очереди: вход - «Отмена» (§3.8,
+  /// не-разрушительный дефолт), «Переиндексировать» - та же цель скана.
+  Future<bool?> _confirmReindex({required int queued}) {
+    return showDialog<bool>(
+      context: context,
+      barrierColor: veilColor(themeIdOf(context)),
+      routeSettings: const RouteSettings(name: 'reindex-confirm'),
+      builder: (BuildContext context) => DialogScaffold(
+        title: kReindexConfirmTitle,
+        exitName: 'decline',
+        showExitIcon: false,
+        body: (BuildContext context, DialogTrap trap) => <Widget>[
+          Text(
+            _scanRunning
+                ? kReindexConfirmScanText
+                : '$kReindexConfirmQueueHead${pluralRows(queued)}'
+                    '$kReindexConfirmQueueTail',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+        ],
+        actions: (BuildContext context, DialogTrap trap) => <Widget>[
+          FilledButton(
+            focusNode: trap.node('accept'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text(kRescanLabel),
+          ),
+          OutlinedButton(
+            focusNode: trap.node('decline'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text(kCancelLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Home/End: край списка сначала показывается (jumpTo края), затем строка
   /// края получает фокус после кадра - ListView строит её только когда она в
   /// окне. Пустой список и нечисловой id края ничего не делают.
@@ -3630,59 +3766,65 @@ class _LibraryHomeState extends State<LibraryHome> {
   }
 
   @override
-  Widget build(BuildContext context) => FocusTraversalGroup(
-      policy: _traversalPolicy,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final bool narrow = constraints.maxWidth < kLibraryNarrowWidth;
-          final Widget page = _buildBody(context, narrow: narrow);
-          if (!narrow) {
-            // Широкое окно: дерево - постоянный левый рейл, свёрнутый кнопкой
-            // заголовка. Список получает остаток ширины.
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => ShortcutCommands(
+      // Командный слой окна (§5.3): библиотека ведёт свои команды
+      // (поиск, Esc, выделение, список, переиндексация), не её - идут выше
+      // к оболочке окна (шпаргалка).
+      onCommand: _command,
+      child: FocusTraversalGroup(
+        policy: _traversalPolicy,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final bool narrow = constraints.maxWidth < kLibraryNarrowWidth;
+            final Widget page = _buildBody(context, narrow: narrow);
+            if (!narrow) {
+              // Широкое окно: дерево - постоянный левый рейл, свёрнутый кнопкой
+              // заголовка. Список получает остаток ширины.
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (_railOpen)
+                    SizedBox(width: kTreeRailWidth, child: _treeRail(context)),
+                  Expanded(child: page),
+                ],
+              );
+            }
+            // Узкое окно: дерево выезжает поверх страницы по гамбургеру;
+            // страница под ним не принимает ввод и не читается AT, пока панель
+            // открыта (как за барьером диалога).
+            return Stack(
               children: <Widget>[
-                if (_railOpen)
-                  SizedBox(width: kTreeRailWidth, child: _treeRail(context)),
-                Expanded(child: page),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: _drawerOpen,
+                    child: ExcludeSemantics(excluding: _drawerOpen, child: page),
+                  ),
+                ),
+                if (_drawerOpen) ...<Widget>[
+                  Positioned.fill(
+                    child: GestureDetector(
+                      key: const Key('tree-drawer-barrier'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _drawerOpen = false),
+                      child: ColoredBox(color: veilColor(themeIdOf(context))),
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: math.min(kTreeRailWidth, constraints.maxWidth),
+                    child: MotionSlide(
+                      duration: MotionName.medium,
+                      offset: const Offset(-kTreeRailWidth, 0),
+                      child: _treeRail(context),
+                    ),
+                  ),
+                ],
               ],
             );
-          }
-          // Узкое окно: дерево выезжает поверх страницы по гамбургеру;
-          // страница под ним не принимает ввод и не читается AT, пока панель
-          // открыта (как за барьером диалога).
-          return Stack(
-            children: <Widget>[
-              Positioned.fill(
-                child: IgnorePointer(
-                  ignoring: _drawerOpen,
-                  child: ExcludeSemantics(excluding: _drawerOpen, child: page),
-                ),
-              ),
-              if (_drawerOpen) ...<Widget>[
-                Positioned.fill(
-                  child: GestureDetector(
-                    key: const Key('tree-drawer-barrier'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _drawerOpen = false),
-                    child: ColoredBox(color: veilColor(themeIdOf(context))),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: math.min(kTreeRailWidth, constraints.maxWidth),
-                  child: MotionSlide(
-                    duration: MotionName.medium,
-                    offset: const Offset(-kTreeRailWidth, 0),
-                    child: _treeRail(context),
-                  ),
-                ),
-              ],
-            ],
-          );
-        },
+          },
+        ),
       ));
 
   /// Дерево областей одним узлом для рейла и выезжающей панели: снимок
@@ -3743,6 +3885,7 @@ class _LibraryHomeState extends State<LibraryHome> {
             ),
           ),
           MenuAnchor(
+            controller: _actionsController,
             menuChildren: <Widget>[
               MenuItemButton(
                 key: const Key('menu-rescan'),
@@ -3955,7 +4098,13 @@ class _LibraryHomeState extends State<LibraryHome> {
             children: <Widget>[
               _toolbar(context),
               Expanded(
-                child: LayoutBuilder(
+                // Область списка - цель Ctrl+L (§5.3): узел в состоянии,
+                // Tab-обход не получает лишней точки (skipTraversal).
+                child: Focus(
+                  key: const Key('library-list-focus'),
+                  focusNode: _listNode,
+                  skipTraversal: true,
+                  child: LayoutBuilder(
                   builder: (BuildContext context, BoxConstraints constraints) {
                     final double viewport = constraints.maxWidth;
                     Widget rowsOrState() {
@@ -4046,6 +4195,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                         ? rowsOrState()
                         : _buildTiles(context, viewport);
                   },
+                  ),
                 ),
               ),
             ],
