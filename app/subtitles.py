@@ -17,8 +17,10 @@
   * tracks_of(files) - дорожки видео из строк files (format_json главнее
     имени, имя - fallback);
   * cache_key - sha256 структурной JSON-сериализации входа задачи;
-  * движки: интерфейсы AsrEngine/Translator и фейковые реализации (реальные
-    появятся на следующем этапе), реестры имён для выбора по настройке.
+  * движки: интерфейсы AsrEngine/Translator, EngineUnavailable, фейковые
+    реализации и реестры имён; реальные движки (faster-whisper, OPUS-MT)
+    живут в app/asr.py и app/translate.py и дополняют реестры из фасада -
+    сам модуль остаётся чистым и без внешних пакетов.
 
 Схема имён (design 13.12):
 
@@ -666,6 +668,20 @@ class SubtitleCancelled(Exception):
     """Прогон остановлен stop-событием: не ошибка, задание станет cancelled."""
 
 
+class EngineUnavailable(RuntimeError):
+    """Движок не готов: пакет или модель не на месте - причина названа.
+
+    Реальные движки (app/asr.py, app/translate.py) импортируют тяжёлые
+    пакеты лениво: отсутствие - это честный отказ текстом, а не ImportError
+    наружу. Фасад проверяет его до очереди задания, воркер - в работе.
+    """
+
+
+# Папка весов моделей субтитров в профиле: человек кладёт их сам, сеть для
+# этого не нужна. Имя одно на всех: движки, фасад и тесты.
+SUBTITLE_MODELS_DIR_NAME = "subtitle-models"
+
+
 class AsrEngine:
     """Распознавание речи: аудио 16 кГц mono -> cue [{start, end, text}]."""
 
@@ -765,7 +781,9 @@ class FakeTranslator(Translator):
         return out
 
 
-# Реестр движков: имя -> класс. Реальные движки появятся здесь же, поэтому
-# неизвестное имя - отказ, а не молчаливая подмена фейком.
+# Реестр движков: имя -> класс. Фейковые - всегда; реальные (faster-whisper,
+# opus-mt) дополняет фасад (app/api/subtitles.py): здесь их нет, чтобы
+# чистый модуль не зависел от app/asr.py/app/translate.py. Неизвестное
+# имя - отказ, а не молчаливая подмена фейком.
 ASR_ENGINES: dict[str, type] = {"fake": FakeAsrEngine}
 TRANSLATORS: dict[str, type] = {"fake": FakeTranslator}

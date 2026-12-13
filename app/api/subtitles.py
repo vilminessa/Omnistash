@@ -7,12 +7,14 @@
 `subtitle_jobs` (v23): воркер берёт их через repo.job_*, а повторный запуск
 той же работы возвращает кэш, а не делает её заново.
 
-Движки - узкие интерфейсы AsrEngine и Translator. В этом шаге есть только
-фейковые реализации (реальные - следующий этап): они детерминированы,
-поэтому конвейер - извлечение аудио, нарезка, запись сайдкара, кэш и отмена -
-проверяется целиком без моделей и без сети. Выбор движка - настройка
-(subtitle_asr_engine / subtitle_mt_engine) или поле запроса; неизвестный
-движок - названный отказ, а не тихое «ничего не сделано».
+Движки - узкие интерфейсы AsrEngine и Translator. Фейковые реализации
+детерминированы, поэтому конвейер - извлечение аудио, нарезка, запись
+сайдкара, кэш и отмена - проверяется целиком без моделей и без сети.
+Реальные движки - опция: faster-whisper (app/asr.py) и OPUS-MT на
+CTranslate2 (app/translate.py) регистрируются здесь же, но дефолт остаётся
+фейковым. Выбор движка - настройка (subtitle_asr_engine /
+subtitle_mt_engine) или поле запроса; неизвестный движок или недоступный
+пакет/модель - названный отказ, а не тихое «ничего не сделано».
 
 ffmpeg - внешний (downloader.find_ffmpeg, GPL не вшивается): без него
 распознавание честно отказывает, а перевод идёт - ему нужен только текст.
@@ -40,15 +42,20 @@ from .. import legal as legal_mod
 from .. import paths
 from .. import repo
 from .. import subtitles as subtitles_mod
-# Движки живут в чистом модуле логики (app/subtitles.py): app/api держит
-# только миксины фасада. Имена реэкспортируются - тесты и следующий этап
-# берут движки оттуда же, откуда воркер.
-from ..subtitles import (ASR_ENGINES, TRANSLATORS, FakeAsrEngine,
-                         FakeTranslator, SubtitleCancelled)
+from ..asr import FasterWhisperEngine
+# Движки живут в отдельных модулях (app/asr.py, app/translate.py), а чистый
+# модуль логики (app/subtitles.py) держит только интерфейсы и фейки: иначе
+# цикл импортов. Фасад читает реестры оттуда же, откуда воркер, и дополняет
+# их реальными движками ниже.
+from ..subtitles import (ASR_ENGINES, SUBTITLE_MODELS_DIR_NAME, TRANSLATORS,
+                         FakeAsrEngine, FakeTranslator, SubtitleCancelled)
+from ..translate import OpusMtTranslator
 
-# Папка весов моделей субтитров в профиле: человек кладёт их сам, сеть для
-# этого не нужна (как у моделей лиц). Пока моделей нет - движки фейковые.
-SUBTITLE_MODELS_DIR_NAME = "subtitle-models"
+# Реальные движки - опция, а не дефолт: имена в реестрах, но выбор остаётся
+# за настройкой (subtitle_asr_engine / subtitle_mt_engine) или запросом.
+ASR_ENGINES.setdefault(FasterWhisperEngine.name, FasterWhisperEngine)
+TRANSLATORS.setdefault(OpusMtTranslator.name, OpusMtTranslator)
+
 # Временная папка извлечённого аудио: удаляется по файлу, профиль не мусорит.
 SUBTITLE_WORK_DIR_NAME = "subtitle-work"
 
@@ -125,6 +132,22 @@ def _engine_name(request: dict, config: dict, key: str, default: str) -> str:
     """Имя движка: поле запроса главнее настройки, настройка - дефолта."""
     value = (request or {}).get("engine") or (config or {}).get(key) or default
     return str(value).strip().lower()
+
+
+def _engine_refusal(engine_cls) -> str | None:
+    """Причина отказа движка до очереди задания: пакет или модель не на месте.
+
+    Фейковые движки проверки не требуют - у них нет availability(). Реальный
+    движок проверяет себя сам (app/asr.py, app/translate.py) и возвращает
+    честный текст, а не бросает ImportError.
+    """
+    check = getattr(engine_cls, "availability", None)
+    if check is None:
+        return None
+    ready, reason = check()
+    if ready:
+        return None
+    return str(reason or "движок недоступен")
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -449,6 +472,9 @@ class SubtitlesMixin:
         if engine_cls is None:
             return {"ok": False, "engine": engine_name,
                     "error": f"неизвестный движок распознавания: {engine_name}"}
+        refusal = _engine_refusal(engine_cls)
+        if refusal:
+            return {"ok": False, "engine": engine_name, "error": refusal}
         if not _find_ffmpeg():
             return {"ok": False, "ffmpeg": False,
                     "error": "ffmpeg не найден: распознавание речи требует "
@@ -570,12 +596,15 @@ class SubtitlesMixin:
         if engine_name in ONLINE_ENGINES:
             return {"ok": False, "engine": engine_name, "online": True,
                     "error": f"онлайн-перевод не настроен: движок "
-                             f"{engine_name} требует сети и ключа - в этом "
-                             "шаге доступен только локальный fake"}
+                             f"{engine_name} требует сети и ключа - доступен "
+                             "только локальный перевод (fake/opus-mt)"}
         translator_cls = TRANSLATORS.get(engine_name)
         if translator_cls is None:
             return {"ok": False, "engine": engine_name,
                     "error": f"неизвестный движок перевода: {engine_name}"}
+        refusal = _engine_refusal(translator_cls)
+        if refusal:
+            return {"ok": False, "engine": engine_name, "error": refusal}
         conn = self.db.conn
         engine_version = str(getattr(translator_cls, "version", "0"))
         settings_hash = _settings_hash(config)
@@ -917,9 +946,13 @@ class SubtitlesMixin:
         try:
             audio = work / "audio.wav"
             _extract_audio(ffmpeg, path, audio, stop)
-            cues = engine_cls().transcribe(
-                audio, lang=job.get("lang"), stop=stop,
-                on_segment=lambda index, cue: self._subtitles_segment(totals))
+            try:
+                cues = engine_cls().transcribe(
+                    audio, lang=job.get("lang"), stop=stop,
+                    on_segment=lambda index, cue: self._subtitles_segment(
+                        totals))
+            except subtitles_mod.EngineUnavailable as exc:
+                raise SubtitleError(str(exc)) from exc
         finally:
             shutil.rmtree(work, ignore_errors=True)
         cues = subtitles_mod.normalize_cues(cues)
@@ -957,10 +990,13 @@ class SubtitlesMixin:
         if engine_cls is None:
             raise SubtitleError(
                 f"неизвестный движок перевода: {job.get('engine')}")
-        translated = engine_cls().translate(
-            cues, source_lang=job.get("source_lang"),
-            target_lang=job.get("lang"), stop=stop,
-            on_segment=lambda index, cue: self._subtitles_segment(totals))
+        try:
+            translated = engine_cls().translate(
+                cues, source_lang=job.get("source_lang"),
+                target_lang=job.get("lang"), stop=stop,
+                on_segment=lambda index, cue: self._subtitles_segment(totals))
+        except subtitles_mod.EngineUnavailable as exc:
+            raise SubtitleError(str(exc)) from exc
         translated = [cue for cue in translated
                       if str(cue.get("text") or "").strip()]
         if not translated:
