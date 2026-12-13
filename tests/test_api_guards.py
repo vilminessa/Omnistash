@@ -25,6 +25,8 @@ from app.mesh import client as mesh_client
 from app.mesh import fetch as mesh_fetch_mod
 from app.mesh import identity as mesh_identity
 from app.mesh import manifest as mesh_manifest
+from app.mesh import pacing as mesh_pacing
+from app.mesh import server as mesh_server
 from tests.test_add_flow import fixture_snapshot
 from tests.test_google_account import netscape_fixture
 from tests.test_gui import GuiCase, wait_until
@@ -460,6 +462,128 @@ class MeshFetchLimits(GuiCase):
             max_mb=0, rate_mbit=0)
         self.assertEqual(call["max_bytes"], 0)
         self.assertEqual(call["rate_bps"], 0)
+
+
+class MeshApplySettingsSnapshot(GuiCase):
+    """_mesh_apply: лимиты переноса - из одного снимка настроек.
+
+    settings_save параллельно очищает и заново заполняет общий кэш
+    (settings.reload_if_changed меняет тот же dict). Без снимка второй
+    лимит читался бы уже из пустого/нового кэша и мог стать 0 (= без
+    лимита) - сервер получил бы другие значения, чем в настройках.
+    """
+
+    def test_server_gets_the_snapshot_not_the_refilled_cache(self):
+        api = self.make_api()
+        port = 38600
+        live = {"mesh_enabled": False, "mesh_port": port,
+                "mesh_max_mb": 5, "mesh_rate_mbit": 16,
+                "mesh_upnp": False}
+        api._current_settings = lambda: live
+        api._mesh_port = port
+        api._server_limits = (1, 1)   # другие - сервер пересоздаётся
+        captured: dict = {}
+
+        class FakeServer:
+            running = False
+
+            def __init__(self, db, port, **kwargs):
+                captured.update(kwargs)
+
+            def start(self):
+                return port
+
+            def stop(self):
+                pass
+
+        real_mb = mesh_pacing.mb_to_bytes
+
+        def refill_cache(value):
+            # То же, что делает settings_save в соседнем потоке: clear + load.
+            live.clear()
+            live.update({"mesh_enabled": False, "mesh_port": port,
+                         "mesh_max_mb": 7, "mesh_rate_mbit": 24,
+                         "mesh_upnp": False})
+            return real_mb(value)
+
+        with mock.patch.object(mesh_server, "PeerServer", FakeServer), \
+                mock.patch.object(mesh_pacing, "mb_to_bytes",
+                                  side_effect=refill_cache):
+            api._mesh_apply()
+        self.assertEqual(captured["max_bytes"], 5 * 1024 * 1024)
+        self.assertEqual(captured["rate_bps"], 16 * 1_000_000 // 8)
+        self.assertEqual(api._server_limits, (5 * 1024 * 1024,
+                                             16 * 1_000_000 // 8))
+
+
+class MeshRequestReservation(GuiCase):
+    """Два одновременных запроса к участникам: резерв «идёт» - один."""
+
+    def test_concurrent_friend_fetch_reserves_once(self):
+        api = self.make_api()
+        api._current_settings = lambda: {
+            "mesh_enabled": True, "dest_dir": str(self.dir / "dest")}
+        real_stop = api._mesh_stop
+        entered, release = threading.Event(), threading.Event()
+        worker_release = threading.Event()
+        clears: list = []
+
+        class Hook:
+            """Замена Event: clear() задерживается - окно гонки видно."""
+
+            def clear(self):
+                clears.append(1)
+                entered.set()
+                release.wait(5)
+                real_stop.clear()
+
+            def is_set(self):
+                return real_stop.is_set()
+
+            def set(self):
+                real_stop.set()
+
+        api._mesh_stop = Hook()
+        self.addCleanup(setattr, api, "_mesh_stop", real_stop)
+        calls: list = []
+
+        def fake_restore(*args, **kwargs):
+            calls.append(1)
+            worker_release.wait(5)
+            return False
+
+        request = {"remote_id": "vid000000001", "origin": "ab" * 32,
+                   "addr": "127.0.0.1:9", "title": "Клип"}
+        results: list = []
+        first = threading.Thread(
+            target=lambda: results.append(api.catalog_restore_friend(request)))
+        second = threading.Thread(
+            target=lambda: results.append(api.catalog_restore_friend(request)))
+        # Подмена живёт до конца: воркер зовёт restore_friend из потока.
+        with mock.patch.object(mesh_fetch_mod, "restore_friend",
+                               side_effect=fake_restore):
+            try:
+                first.start()
+                self.assertTrue(entered.wait(2), "резерв не начался")
+                second.start()
+                # Старый код: второй тоже доходит до clear. Новый: ждёт
+                # замок и видит уже занятый резерв.
+                wait_for(lambda: len(clears) >= 2, timeout=1.0)
+                release.set()
+                second.join(5)
+                self.assertFalse(second.is_alive(), "второй запрос завис")
+            finally:
+                release.set()
+                worker_release.set()
+                first.join(10)
+                second.join(10)
+                if api._mesh_thread is not None:
+                    api._mesh_thread.join(10)
+        self.assertTrue(wait_for(lambda: not api._mesh.get("running")))
+        self.assertEqual(len(clears), 1, "второй запрос прошёл к clear()")
+        self.assertEqual(len(calls), 1, "запустилось два переноса")
+        self.assertEqual(len([r for r in results if r.get("ok")]), 1)
+        self.assertEqual(len([r for r in results if r.get("error")]), 1)
 
 
 if __name__ == "__main__":

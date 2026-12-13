@@ -28,7 +28,7 @@ class MeshCatalogMixin:
         """
         out: list[tuple[str, str | None]] = []
         seen: set[str] = set()
-        config = self._current_settings()
+        config = dict(self._current_settings())
         for entry in str(config.get("mesh_peers") or "") \
                 .replace(";", ",").split(","):
             entry = entry.strip()
@@ -62,7 +62,8 @@ class MeshCatalogMixin:
         применение LWW-зеркала (версии строк сравниваются только внутри
         одного узла) и журнал по каждому адресату.
         """
-        if not self._current_settings().get("mesh_enabled"):
+        config = dict(self._current_settings())
+        if not config.get("mesh_enabled"):
             return {"error": "Участие в mesh выключено в настройках "
                              "(секция Mesh)"}
         pairs = self._catalog_addresses()
@@ -162,8 +163,13 @@ class MeshCatalogMixin:
         if not storage:
             return {"error": error}
         config["mesh_peers"] = f"{addr}@{origin}"
-        self._mesh_stop.clear()
+        # Проверка и резерв - один захват: между ранней проверкой выше и
+        # этим блоком мог вклиниться второй запрос; без повтора оба
+        # стартовали бы и делили одно событие остановки.
         with self._lock:
+            if self._mesh.get("running"):
+                return {"error": "Запрос к участникам уже идёт"}
+            self._mesh_stop.clear()
             self._mesh = {"running": True, "video_id": row["id"],
                           "title": row.get("title") or "", "error": None,
                           "summary": None}
@@ -202,8 +208,12 @@ class MeshCatalogMixin:
             if self._mesh.get("running"):
                 return {"error": "Запрос к участникам уже идёт"}
         dest = str(config.get("dest_dir") or profile_dir())
-        self._mesh_stop.clear()
+        # Повтор проверки в том же захвате, что и резерв (см. catalog_restore):
+        # ранняя проверка выше - быстрый отказ, а не гарантия.
         with self._lock:
+            if self._mesh.get("running"):
+                return {"error": "Запрос к участникам уже идёт"}
+            self._mesh_stop.clear()
             self._mesh = {"running": True, "video_id": None, "title": title,
                           "error": None, "summary": None}
 

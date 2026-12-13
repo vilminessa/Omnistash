@@ -36,7 +36,10 @@ class MeshMixin:
         отдельное согласие (mesh_upnp): роутер или не найден, или отказал
         - остаёмся на LAN, причина пишется в журнал (никаких падений).
         """
-        config = self._current_settings()
+        # Снимок: settings_save параллельно очищает и заново заполняет
+        # общий кэш - без снимка лимит мог прочитаться уже пустым (0 =
+        # без лимита на перенос).
+        config = dict(self._current_settings())
         want = bool(config.get("mesh_enabled"))
         port = int(config.get("mesh_port") or 38574)
         limits = (mesh_pacing.mb_to_bytes(config.get("mesh_max_mb")),
@@ -211,11 +214,11 @@ class MeshMixin:
         with self._lock:
             if self._mesh.get("running"):
                 return {"error": "Запрос к участникам уже идёт"}
+            self._mesh_stop.clear()
             self._mesh = {"running": True, "video_id": None,
                           "title": f"сеть: {remote_id}", "error": None,
                           "summary": None}
-        self._mesh_stop.clear()
-        self._busy = True
+            self._busy = True
         dest = str(config.get("dest_dir") or profile_dir())
 
         def work() -> None:
@@ -415,7 +418,7 @@ class MeshMixin:
             announced = None
             for _ in range(6):
                 self._nick_dirty = False
-                config = self._current_settings()
+                config = dict(self._current_settings())
                 nick = mesh_dht.clean_nick(config.get("mesh_nick"))
                 if not mesh_dht.nick_ok(nick):
                     self._log(f"DHT: ник «{nick}» не объявляется: не "
@@ -464,9 +467,10 @@ class MeshMixin:
             # Страховка: ручные адреса (mesh_peers) - в таблицу контактов.
             # Если multicast/DHT не помогает (заблокированный hello и
             # т.п.), прямые запросы к известным адресам всё равно работают.
+            config = dict(self._current_settings())
             entries = [part.split("@", 1)[0].strip()
                        for part in
-                       str(self._current_settings().get("mesh_peers") or "")
+                       str(config.get("mesh_peers") or "")
                        .replace(";", ",").split(",") if part.strip()]
             if entries:
                 try:
