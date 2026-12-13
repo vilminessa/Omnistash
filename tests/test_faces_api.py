@@ -7,13 +7,16 @@
 
 import ast
 import json
+import os
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from app import faces, legal as legal_mod
 from app.http.context import http_call
-from tests.test_gui import GuiCase
+from tests.test_gui import GuiCase, wait_until
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,6 +35,50 @@ SCOPE_OF_FACES = {
     # выключение доступно и удалённо (sources)
     "faces_enable": "server_config", "faces_disable": "sources",
 }
+
+
+# ---------------------------------------------------------------------- #
+#  Подмены моделей: воркер гоняется без cv2 и без настоящих весов
+# ---------------------------------------------------------------------- #
+
+class _FakeImage:
+    """Замена ndarray: детекции нужна только форма кадра."""
+
+    def __init__(self, width, height):
+        self.shape = (height, width, 3)
+
+
+class _FakeDetector:
+    """Детектор-подмена: заданные строки YuNet на каждый кадр."""
+
+    def __init__(self, rows=None):
+        self.rows = rows or [_row(50, 50, 40, 40)]
+        self.calls = 0
+
+    def detect(self, image):
+        self.calls += 1
+        return list(self.rows)
+
+
+class _FakeEmbedder:
+    """Эмбеддер-подмена: один вектор на все лица."""
+
+    def __init__(self, vector=(1.0, 0.0)):
+        self.vector = list(vector)
+        self.calls = 0
+
+    def embed(self, image, row):
+        self.calls += 1
+        return list(self.vector)
+
+
+def _row(x, y, w, h, score=0.95):
+    """Строка в формате YuNet: x, y, w, h, 5 точек, score."""
+    values = [x, y, w, h]
+    for index in range(5):
+        values += [x + index + 1, y + index + 1]
+    values.append(score)
+    return values
 
 
 class FacesApiCase(GuiCase):
@@ -102,6 +149,57 @@ class FacesApiCase(GuiCase):
             (models / name).write_bytes(b"x")
         return models
 
+    def add_photo(self, name=None):
+        """Видео-строка фото и её файл kind='video' (как после скана).
+
+        media_kind='image': индексатор лиц читает файл как картинку и не
+        зовёт ffmpeg - тест воркера не зависит от внешнего ffmpeg.
+        """
+        self._n += 1
+        path = self.dir / (name or f"photo-{self._n}.jpg")
+        path.write_bytes(b"\xff\xd8\xff\xd9" + bytes([self._n]))
+        cursor = self.conn.execute(
+            "INSERT INTO videos (key, platform, remote_id, status, "
+            "media_kind, first_seen_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+            (f"local:p{self._n}", "local", f"p{self._n}", "downloaded",
+             "image", "t", "t"))
+        video_id = int(cursor.lastrowid)
+        stat = path.stat()
+        cursor = self.conn.execute(
+            "INSERT INTO files (video_id, kind, path, size, mtime) "
+            "VALUES (?,?,?,?,?)",
+            (video_id, "video", str(path), stat.st_size, stat.st_mtime))
+        return video_id, int(cursor.lastrowid), path
+
+    def enable_faces(self):
+        """Согласие + включение напрямую через app/legal.py (без окна)."""
+        self.add_models()
+        legal_mod.accept(biometrics=True)
+        legal_mod.set_faces_enabled(True)
+
+    def patch_models(self, detector=None, embedder=None):
+        """Подмены моделей и cv2-частей: FaceModels.load -> готовые фейки."""
+        detector = detector or _FakeDetector()
+        embedder = embedder or _FakeEmbedder()
+        loader = mock.patch(
+            "app.api.faces.faces_mod.FaceModels.load",
+            return_value=faces.FaceModels(detector, embedder))
+        loader_mock = loader.start()
+        self.addCleanup(loader.stop)
+        for target, value in (
+                ("app.faces._decode_image", _FakeImage(320, 240)),
+                ("app.faces._sharpness", 100.0)):
+            patcher = mock.patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return detector, embedder, loader_mock
+
+    def wait_faces(self, api, timeout=15.0):
+        """Дождаться конца прогона лиц и вернуть честный faces_status."""
+        wait_until(lambda: not api.faces_status()["running"],
+                   timeout=timeout, message="индексация лиц не завершилась")
+        return api.faces_status()
+
     def person(self, person_id):
         return self.conn.execute(
             "SELECT * FROM persons WHERE id=?", (person_id,)).fetchone()
@@ -126,8 +224,11 @@ class TestFacesStatus(FacesApiCase):
         self.assertIs(got["running"], False)
         self.assertIn("согласие", got["reason"],
                       "отказ не называет, чего не хватает")
-        self.assertIn("не построено", got["running_reason"])
-        self.assertIn("воркер", got["running_reason"])
+        self.assertIn("согласие", got["running_reason"],
+                      "запуск не назвал, что мешает")
+        self.assertEqual(got["progress"], {"done": 0, "total": 0, "path": "",
+                                           "frames": 0, "faces": 0})
+        self.assertIsNone(got["summary"])
 
     def test_status_shows_the_consent_date_and_the_switch(self):
         legal_mod.accept(biometrics=True)
@@ -140,8 +241,11 @@ class TestFacesStatus(FacesApiCase):
         self.add_models()
         enabled = self.api.faces_enable({})
         self.assertTrue(enabled["ok"], enabled)
-        self.assertIs(self.api.faces_status()["enabled"], True)
-        self.assertEqual(self.api.faces_status()["reason"], "")
+        status = self.api.faces_status()
+        self.assertIs(status["enabled"], True)
+        self.assertEqual(status["reason"], "")
+        self.assertEqual(status["running_reason"], "",
+                         "всё готово, а запуск всё ещё назван заблокированным")
 
     def test_model_presence_reads_the_profile_folder(self):
         models = self.dir / "profile" / faces.MODELS_DIR_NAME
@@ -300,6 +404,189 @@ class TestFacesConsent(FacesApiCase):
         self.assertEqual(self.count("faces"), 0)
         self.assertIs(self.api.faces_status()["enabled"], True,
                       "стирание данных изменило переключатель")
+
+
+class _BlockingDetector(_FakeDetector):
+    """Детектор, который держит первый кадр, пока тест не отпустит."""
+
+    def __init__(self):
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def detect(self, image):
+        if not self.entered.is_set():
+            self.entered.set()
+            self.release.wait(10)
+        return super().detect(image)
+
+
+class TestFacesIndexWorker(FacesApiCase):
+    """L2.2: воркер индексации лиц - кнопка, общий замок, честный прогресс."""
+
+    def test_start_without_consent_is_refused_by_name(self):
+        got = self.api.faces_index_start({})
+        self.assertIs(got["ok"], False)
+        self.assertIs(got.get("need_consent"), True)
+        self.assertIn("согласие", got["error"].lower())
+        self.assertIn("биометри", got["error"].lower())
+        self.assertIs(self.api.faces_status()["running"], False)
+        self.assertIs(self.api.poll(0)["busy"], False)
+
+    def test_start_without_enable_is_refused_by_name(self):
+        self.add_models()
+        legal_mod.accept(biometrics=True)
+        got = self.api.faces_index_start({})
+        self.assertIs(got["ok"], False)
+        self.assertIn("выключено", got["error"].lower())
+        self.assertIs(self.api.faces_status()["running"], False)
+
+    def test_start_without_models_is_refused_by_name(self):
+        legal_mod.accept(biometrics=True)
+        legal_mod.set_faces_enabled(True)
+        got = self.api.faces_index_start({})
+        self.assertIs(got["ok"], False)
+        self.assertIs(got.get("model_present"), False)
+        self.assertIn("модели", got["error"].lower())
+
+    def test_start_while_busy_is_refused_by_name(self):
+        self.enable_faces()
+        self.api._busy = True
+        self.addCleanup(setattr, self.api, "_busy", False)
+        got = self.api.faces_index_start({})
+        self.assertIs(got["ok"], False)
+        self.assertIn("занято", got["error"].lower())
+        self.assertIs(self.api.faces_status()["running"], False)
+
+    def test_repeat_run_skips_unchanged_files(self):
+        self.enable_faces()
+        self.add_photo()
+        self.add_photo()
+        _detector, _embedder, loader = self.patch_models()
+        self.assertTrue(self.api.faces_index_start({})["ok"])
+        status = self.wait_faces(self.api)
+        self.assertEqual(loader.call_count, 1,
+                         "модели загружены не один раз за прогон")
+        self.assertIn("проиндексировано 2", status["summary"])
+        self.assertEqual(self.count("face_files"), 2)
+        faces_before = self.count("faces")
+        self.assertEqual(faces_before, 2)
+        self.assertIs(self.api.poll(0)["busy"], False)
+
+        self.assertTrue(self.api.faces_index_start({})["ok"])
+        status = self.wait_faces(self.api)
+        self.assertIn("проиндексировано 0", status["summary"])
+        self.assertIn("пропущено 2", status["summary"])
+        self.assertEqual(self.count("faces"), faces_before,
+                         "повторный прогон удвоил лица")
+        self.assertEqual(loader.call_count, 2,
+                         "модели должны грузиться раз на прогон")
+
+    def test_changed_file_is_reindexed(self):
+        self.enable_faces()
+        _video, file_id, path = self.add_photo()
+        self.add_photo()
+        self.patch_models()
+        self.assertTrue(self.api.faces_index_start({})["ok"])
+        self.wait_faces(self.api)
+        first = self.conn.execute(
+            "SELECT size, mtime FROM face_files WHERE file_id=?",
+            (file_id,)).fetchone()
+        faces_before = self.count("faces")
+        time.sleep(0.01)
+        path.write_bytes(path.read_bytes() + b"changed")
+        os.utime(path, (time.time() + 5, time.time() + 5))
+        self.assertTrue(self.api.faces_index_start({})["ok"])
+        status = self.wait_faces(self.api)
+        self.assertIn("проиндексировано 1", status["summary"])
+        self.assertIn("пропущено 1", status["summary"])
+        again = self.conn.execute(
+            "SELECT size, mtime FROM face_files WHERE file_id=?",
+            (file_id,)).fetchone()
+        self.assertNotEqual(first["mtime"], again["mtime"])
+        self.assertEqual(again["size"], path.stat().st_size)
+        self.assertEqual(self.count("faces"), faces_before,
+                         "переиндексация добавила лиц вместо замены")
+
+    def test_running_progress_and_second_start(self):
+        self.enable_faces()
+        self.add_photo()
+        self.add_photo()
+        detector = _BlockingDetector()
+        self.patch_models(detector=detector)
+        self.addCleanup(detector.release.set)
+        self.assertTrue(self.api.faces_index_start({})["ok"])
+        self.assertTrue(detector.entered.wait(5), "воркер не дошёл до кадра")
+        status = self.api.faces_status()
+        self.assertIs(status["running"], True)
+        self.assertEqual(status["running_reason"], "")
+        self.assertEqual(status["progress"]["total"], 2)
+        self.assertEqual(status["progress"]["done"], 0)
+        self.assertIs(self.api.poll(0)["busy"], True)
+        second = self.api.faces_index_start({})
+        self.assertIs(second["ok"], False)
+        self.assertIn("уже идёт", second["error"])
+        detector.release.set()
+        status = self.wait_faces(self.api)
+        self.assertIs(status["running"], False)
+        self.assertEqual(status["progress"]["done"], 2)
+        self.assertIn("Готово", status["summary"])
+        self.assertIs(self.api.poll(0)["busy"], False)
+
+    def test_stop_leaves_files_whole_and_names_the_run(self):
+        self.enable_faces()
+        self.add_photo()
+        self.add_photo()
+        detector = _BlockingDetector()
+        self.patch_models(detector=detector)
+        self.addCleanup(detector.release.set)
+        self.assertTrue(self.api.faces_index_start({})["ok"])
+        self.assertTrue(detector.entered.wait(5), "воркер не дошёл до кадра")
+        self.assertTrue(self.api.faces_index_stop({})["ok"])
+        detector.release.set()
+        status = self.wait_faces(self.api)
+        self.assertIs(status["running"], False)
+        self.assertIn("Остановлено", status["summary"])
+        self.assertIs(self.api.poll(0)["busy"], False)
+        # Один файл успел целиком (кадр атомарен), второй не тронут:
+        # половины файла в базе быть не может.
+        self.assertEqual(self.count("face_files"), 1)
+        for row in self.conn.execute("SELECT file_id, faces FROM face_files"):
+            stored = self.conn.execute(
+                "SELECT COUNT(*) n FROM faces WHERE file_id=?",
+                (row["file_id"],)).fetchone()["n"]
+            self.assertEqual(stored, row["faces"],
+                             "запись кэша врёт о числе лиц файла")
+
+    def test_stop_when_idle_is_named(self):
+        got = self.api.faces_index_stop({})
+        self.assertIs(got["ok"], False)
+        self.assertIn("не идёт", got["error"])
+
+    def test_model_error_is_named_and_the_lock_is_released(self):
+        self.enable_faces()
+        self.add_photo()
+        with mock.patch(
+                "app.api.faces.faces_mod.FaceModels.load",
+                side_effect=faces.FaceModelError(
+                    "модели лиц не загрузились из профиля: тест")):
+            self.assertTrue(self.api.faces_index_start({})["ok"])
+            status = self.wait_faces(self.api)
+        self.assertIn("Ошибка", status["summary"])
+        self.assertIn("модели", status["summary"].lower())
+        self.assertIsNotNone(status["error"])
+        self.assertIs(self.api.poll(0)["busy"], False)
+
+    def test_ffmpeg_missing_is_named_per_file(self):
+        self.enable_faces()
+        self.add_video()  # .mp4: без ffmpeg кадры не извлечь
+        self.patch_models()
+        with mock.patch("app.faces_index.find_ffmpeg", return_value=None):
+            self.assertTrue(self.api.faces_index_start({})["ok"])
+            status = self.wait_faces(self.api)
+        self.assertIn("ошибок 1", status["summary"])
+        self.assertIn("ffmpeg", status["summary"].lower())
+        self.assertEqual(self.count("face_files"), 0)
 
 
 # Сеть в домене лиц запрещена: кадры извлекает внешний ffmpeg, лица считают

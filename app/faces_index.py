@@ -95,6 +95,31 @@ class IndexCancelled(Exception):
     """Прогон остановлен stop-событием: не ошибка, отчёт скажет «отменено»."""
 
 
+class StopSignal:
+    """stop-событие из нескольких причин: кнопка «Стоп» И закрытие окна.
+
+    index_files проверяет у stop только is_set(), поэтому адаптер сводит
+    события в один ответ: прогон останавливается и тогда, когда человек
+    закрыл приложение (app/api/core.py поднимает _closing), - поток не
+    должен дописывать в закрытую базу. set/clear правят только главное
+    событие: «Стоп» не должен взводить закрытие и наоборот.
+    """
+
+    def __init__(self, stop, *also) -> None:
+        self._stop = stop
+        self._also = [event for event in also if event is not None]
+
+    def is_set(self) -> bool:
+        return self._stop.is_set() or any(
+            event.is_set() for event in self._also)
+
+    def set(self) -> None:
+        self._stop.set()
+
+    def clear(self) -> None:
+        self._stop.clear()
+
+
 class Frame:
     """Извлечённый кадр: время в видео (None у фото) и файл на диске."""
 
@@ -651,6 +676,23 @@ def _index_one(conn, row, models, *, ffmpeg: str | None, stop, progress,
 # ---------------------------------------------------------------------- #
 #  Точка входа прогона
 # ---------------------------------------------------------------------- #
+
+def library_files(conn) -> list:
+    """Файлы библиотеки для индексации лиц: медиа видео и фото.
+
+    kind='video' - роль ГЛАВНОГО медиафайла записи: фото тоже лежит этой
+    строкой (см. app/indexer.py), а обложки/субтитры/сайдкары лицами не
+    индексируются. missing=0 - пропавший файл не открыть. media_kind
+    строки видео решает, что это: audio лицами не занимаемся вовсе, а
+    video/image идут (image индексируется без ffmpeg).
+    """
+    return conn.execute(
+        "SELECT f.id, f.video_id, f.path FROM files f "
+        "JOIN videos v ON v.id = f.video_id "
+        "WHERE f.missing = 0 AND f.kind = 'video' "
+        "AND v.media_kind IN ('video', 'image') "
+        "ORDER BY f.id").fetchall()
+
 
 def index_files(conn, files: Iterable, models: faces.FaceModels, *,
                 ffmpeg: str | None = None, stop=None,

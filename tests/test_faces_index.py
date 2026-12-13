@@ -117,7 +117,7 @@ class _DbCase(unittest.TestCase):
         self.work = self.root / "frames"
         self._files = 0
 
-    def add_file(self, path, kind="video"):
+    def add_file(self, path, kind="video", media_kind="video", missing=0):
         """Строка files (+ своё видео) для пути; файл создаётся заглушкой."""
         path = Path(path)
         if not path.exists():
@@ -125,15 +125,15 @@ class _DbCase(unittest.TestCase):
         self._files += 1
         cur = self.conn.execute(
             "INSERT INTO videos (key, platform, remote_id, status, "
-            "first_seen_at, updated_at) VALUES (?,?,?,?,?,?)",
+            "media_kind, first_seen_at, updated_at) VALUES (?,?,?,?,?,?,?)",
             (f"youtube:v{self._files}", "youtube", f"v{self._files}",
-             "downloaded", "t", "t"))
+             "downloaded", media_kind, "t", "t"))
         video_id = cur.lastrowid
         stat = path.stat()
         cur = self.conn.execute(
-            "INSERT INTO files (video_id, kind, path, size, mtime) "
-            "VALUES (?,?,?,?,?)",
-            (video_id, kind, str(path), stat.st_size, stat.st_mtime))
+            "INSERT INTO files (video_id, kind, path, size, mtime, missing) "
+            "VALUES (?,?,?,?,?,?)",
+            (video_id, kind, str(path), stat.st_size, stat.st_mtime, missing))
         return self.conn.execute(
             "SELECT id, video_id, path, size, mtime FROM files WHERE id=?",
             (cur.lastrowid,)).fetchone()
@@ -276,6 +276,39 @@ class TestDedupe(unittest.TestCase):
         self.assertEqual(len(kept), 1)
 
 
+class TestStopSignal(unittest.TestCase):
+    """StopSignal: «Стоп» и закрытие окна останавливают прогон одинаково."""
+
+    def test_either_event_stops(self):
+        main, closing = threading.Event(), threading.Event()
+        signal = faces_index.StopSignal(main, closing)
+        self.assertFalse(signal.is_set())
+        closing.set()
+        self.assertTrue(signal.is_set())
+        signal.clear()
+        self.assertTrue(signal.is_set(),
+                        "clear снял чужое событие закрытия окна")
+        main.set()
+        self.assertTrue(signal.is_set())
+        signal.clear()
+        self.assertTrue(signal.is_set(),
+                        "закрытие окна всё ещё держит остановку")
+        closing.clear()
+        self.assertFalse(signal.is_set())
+
+    def test_set_touches_only_the_main_event(self):
+        main, closing = threading.Event(), threading.Event()
+        signal = faces_index.StopSignal(main, closing)
+        signal.set()
+        self.assertTrue(main.is_set())
+        self.assertFalse(closing.is_set(),
+                         "«Стоп» взвёл событие закрытия приложения")
+
+    def test_none_is_ignored(self):
+        self.assertFalse(
+            faces_index.StopSignal(threading.Event(), None).is_set())
+
+
 # ---------------------------------------------------------------------- #
 #  Извлечение: план проходов и спаривание кадров с метками
 # ---------------------------------------------------------------------- #
@@ -351,6 +384,33 @@ class TestPairFrames(unittest.TestCase):
             (folder / "frame_00001.jpg").write_bytes(b"x")
             self.assertEqual(faces_index._pair_frames(folder, ""), [])
             self.assertFalse(folder.exists())
+
+
+# ---------------------------------------------------------------------- #
+#  Отбор файлов библиотеки для воркера лиц
+# ---------------------------------------------------------------------- #
+
+class TestLibraryFiles(_DbCase):
+    """library_files: медиа видео и фото, без аудио, обложек и пропавших."""
+
+    def test_selects_video_and_image_media_only(self):
+        video = self.add_file(self.root / "clip.mp4")
+        image = self.add_file(self.root / "photo.jpg", media_kind="image")
+        self.add_file(self.root / "song.mp3", media_kind="audio")
+        self.add_file(self.root / "gone.mp4", missing=1)
+        self.add_file(self.root / "cover.jpg", kind="thumbnail")
+        self.add_file(self.root / "subs.srt", kind="subtitle")
+
+        rows = faces_index.library_files(self.conn)
+        self.assertEqual([row["id"] for row in rows],
+                         [video["id"], image["id"]])
+        self.assertEqual([row["video_id"] for row in rows],
+                         [video["video_id"], image["video_id"]])
+        self.assertEqual([row["path"] for row in rows],
+                         [video["path"], image["path"]])
+
+    def test_empty_library_gives_an_empty_list(self):
+        self.assertEqual(faces_index.library_files(self.conn), [])
 
 
 # ---------------------------------------------------------------------- #

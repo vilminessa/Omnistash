@@ -4,13 +4,18 @@
 модуль не ходит в сеть и не отдаёт наружу пути файлов (кропы уходят
 только содержимым data-URI). Ф8: согласие на биометрию (biometrics_ok) и
 включение/выключение распознавания; включение - только у машины сервера,
-выключение и удаление данных доступны удалённо. Индексация - воркер: он
-не построен, и faces_status называет это честно, а не выдумывает прогон.
+выключение и удаление данных доступны удалённо. Индексация - фоновый
+воркер (faces_index_start/stop): прогресс отдаёт faces_status, тяжёлый
+замок общий с другими операциями (_busy), итог пишется в runs. Авто-
+старта после скана нет: биометрия запускается явным действием человека.
 """
 
 from __future__ import annotations
 
 import json
+import threading
+import time
+import traceback
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -20,6 +25,7 @@ from .. import faces_index
 from .. import i18n as i18n_mod
 from .. import legal as legal_mod
 from .. import platforms as platforms_mod
+from .. import repo
 from ..http import context as serve_context
 from ..paths import profile_dir
 
@@ -149,14 +155,16 @@ class FacesMixin:
     # ------------------------------------------------------------------ #
 
     def faces_status(self) -> dict:
-        """Состояние лицевого домена: согласие, включение, модели, счётчики.
+        """Состояние лицевого домена: согласие, включение, модели, прогон.
 
         enabled/consent - настоящие факты: переключатель и дата согласия
         лежат в app/legal.py (biometrics_ok пишется один раз явным
         действием, faces_enabled - только через faces_enable после него).
-        running false честно: воркера индексации пока нет, и
-        running_reason это называет. Отсутствие моделей или ffmpeg не
-        ошибка чтения - это поля статуса.
+        running и progress - живое состояние воркера индексации (он же
+        poll лицевого домена): done/total файлов, текущий путь, кадры и
+        найденные лица. running_reason называет, что мешает запуску, а
+        не молчит. Отсутствие моделей или ffmpeg не ошибка чтения - это
+        поля статуса.
         """
         model_present = not _missing_models()
         row = self.db.conn.execute(
@@ -175,6 +183,17 @@ class FacesMixin:
             reason = "распознавание лиц выключено"
         else:
             reason = ""
+        with self._lock:
+            state = dict(self._faces_state())
+        running = bool(state.get("running"))
+        if running:
+            running_reason = ""
+        elif reason:
+            running_reason = reason
+        elif not model_present:
+            running_reason = i18n_mod.t("faces.model_missing", "ru")
+        else:
+            running_reason = ""
         return {
             "ok": True,
             "enabled": enabled,
@@ -187,9 +206,16 @@ class FacesMixin:
                        "faces": int(row["faces"]),
                        "unassigned": int(row["unassigned"]),
                        "videos": int(row["videos"])},
-            "running": False,
+            "running": running,
             "reason": reason,
-            "running_reason": "не построено: воркер индексации лиц",
+            "running_reason": running_reason,
+            "progress": {"done": int(state.get("done") or 0),
+                         "total": int(state.get("total") or 0),
+                         "path": str(state.get("path") or ""),
+                         "frames": int(state.get("frames") or 0),
+                         "faces": int(state.get("faces") or 0)},
+            "summary": state.get("summary"),
+            "error": state.get("error"),
         }
 
     def faces_enable(self, request=None) -> dict:
@@ -245,6 +271,202 @@ class FacesMixin:
         return {"ok": True, "enabled": False,
                 "consent": bool(facts.get("biometrics_ok")),
                 "consent_at": str(facts.get("biometrics_ok") or "")}
+
+    # ------------------------------------------------------------------ #
+    #  Индексация: фоновый воркер по кнопке (не авто-старт после скана)
+    # ------------------------------------------------------------------ #
+
+    def _faces_state(self) -> dict:
+        """Живое состояние воркера лиц; создаётся лениво (вызывать под _lock).
+
+        Api не заводит поля в конструкторе окна: модуль сам заботится о
+        своих атрибутах, чтобы не менять app/gui.py ради одного домена.
+        """
+        state = getattr(self, "_faces", None)
+        if state is None:
+            state = {"running": False, "done": 0, "total": 0, "path": "",
+                     "frames": 0, "faces": 0, "summary": None, "error": None}
+            self._faces = state
+            self._faces_stop = threading.Event()
+            self._faces_thread: threading.Thread | None = None
+        return state
+
+    def faces_index_start(self, request=None) -> dict:
+        """Запустить индексацию лиц в фоне - явная кнопка, не авто-старт.
+
+        Почему кнопка: биометрия - особая категория, и тяжёлый прогон не
+        должен начинаться сам после каждого скана; человек решает, когда
+        грузить модели и считать лица. Гейты названы: без даты согласия
+        (biometrics_ok) и без включения отказ перечисляет, чего не
+        хватает; веса моделей проверяются ещё раз - их могли убрать после
+        faces_enable. Замок - общий self._busy (как у скана/переноса), а
+        не строки очереди: второй тяжёлый прогон поверх первого не идёт.
+        """
+        facts = legal_mod.state()
+        consent_at = str(facts.get("biometrics_ok") or "")
+        if not consent_at:
+            return {"ok": False, "need_consent": True, "consent": False,
+                    "error": i18n_mod.t("faces.denied.consent", "ru")}
+        if not facts.get("faces_enabled"):
+            return {"ok": False, "enabled": False,
+                    "error": "Распознавание лиц выключено: включите его "
+                             "(faces_enable) перед индексацией"}
+        if _missing_models():
+            return {"ok": False, "model_present": False,
+                    "error": i18n_mod.t("faces.model_missing", "ru")}
+        with self._lock:
+            state = self._faces_state()
+            if state.get("running"):
+                return {"ok": False, "error": "Индексация лиц уже идёт"}
+            if self._busy:
+                return {"ok": False, "busy": True,
+                        "error": "Занято: идёт другая тяжёлая операция - "
+                                 "дождитесь её конца"}
+            self._faces_stop.clear()
+            state.update({"running": True, "done": 0, "total": 0, "path": "",
+                          "frames": 0, "faces": 0, "summary": None,
+                          "error": None})
+            self._busy = True
+            self._status = "Индексация лиц…"
+            thread = threading.Thread(target=self._faces_index_worker,
+                                      name="omnistash-faces", daemon=True)
+            self._faces_thread = thread
+        self._log("Индексация лиц запущена")
+        try:
+            thread.start()
+        except RuntimeError as exc:  # поток не поднялся - честный отказ
+            with self._lock:
+                state.update({"running": False, "error": str(exc)})
+                self._busy = False
+                self._status = "Ошибка индексации лиц"
+            return {"ok": False, "error": f"поток не запустился: {exc}"}
+        return {"ok": True}
+
+    def faces_index_stop(self, request=None) -> dict:
+        """Попросить индексацию лиц остановиться между файлами/кадрами.
+
+        Текущий файл не пишется половиной: app/faces_index.py бросает
+        IndexCancelled до записи, а запись файла - одна транзакция.
+        """
+        with self._lock:
+            state = self._faces_state()
+            thread = self._faces_thread
+        if not state.get("running") or thread is None or not thread.is_alive():
+            return {"ok": False, "error": "Индексация лиц не идёт"}
+        self._faces_stop.set()
+        self._log("Индексация лиц остановлена пользователем")
+        return {"ok": True}
+
+    def _faces_progress(self, tick: dict) -> None:
+        """Тик воркера -> poll-снимок: done/total, путь, кадры и лица."""
+        with self._lock:
+            state = self._faces_state()
+            state.update({"done": int(tick.get("done") or 0),
+                          "total": int(tick.get("total") or 0),
+                          "path": str(tick.get("file") or ""),
+                          "frames": int(tick.get("frames") or 0),
+                          "faces": int(tick.get("faces") or 0)})
+            self._status = (f"Индексация лиц {state['done']}/"
+                            f"{state['total']}")
+
+    def _faces_report_text(self, report: dict) -> str:
+        """Короткий итог прогона строкой: файлы, лица, кадры, ошибки."""
+        parts = [f"файлов {report['files_total']}",
+                 f"проиндексировано {report['files_indexed']}",
+                 f"пропущено {report['files_skipped']}"]
+        if report["tracks"]:
+            parts.append(f"лиц {report['tracks']}")
+        if report["frames"]:
+            parts.append(f"кадров {report['frames']}")
+        if report["files_failed"]:
+            parts.append(f"ошибок {report['files_failed']}")
+        if report["ffmpeg"] is None:
+            parts.append("ffmpeg не найден: видео пропущено")
+        return ", ".join(parts)
+
+    def _faces_stats(self, report: dict) -> dict:
+        """Итоги index_files для журнала runs: числа и причины, без путей."""
+        return {
+            "files_total": report["files_total"],
+            "files_indexed": report["files_indexed"],
+            "files_skipped": report["files_skipped"],
+            "files_failed": report["files_failed"],
+            "frames": report["frames"], "faces": report["faces"],
+            "tracks": report["tracks"], "dedup": report["dedup"],
+            "model_changed": report["model_changed"],
+            "cancelled": report["cancelled"],
+            "ffmpeg": report["ffmpeg"],
+            "errors": [item["reason"] for item in report["errors"]],
+        }
+
+    def _faces_index_worker(self) -> None:
+        """Фон: отбор файлов, модели один раз, index_files, итог в runs.
+
+        Ошибки моделей и весов называются в summary (а не тонут в «лиц
+        нет»); ошибки ffmpeg по файлам собирает сам index_files и они
+        попадают в журнал. При закрытии Api прогон останавливается тем же
+        стоп-событием (faces_index.StopSignal) и журнал уже не пишется.
+        """
+        started = time.time()
+        run_id = 0
+        report: dict | None = None
+        error = ""
+        closing = getattr(self, "_closing", None)
+        stop = faces_index.StopSignal(self._faces_stop, closing)
+        try:
+            run_id = repo.start_run(self.db.conn, "faces")
+            rows = faces_index.library_files(self.db.conn)
+            with self._lock:
+                self._faces["total"] = len(rows)
+            if rows:
+                # Модели - один раз на прогон, не на файл: загрузка
+                # YuNet+SFace дороже самих кадров.
+                models = faces_mod.FaceModels.load(_models_dir())
+                report = faces_index.index_files(
+                    self.db.conn, rows, models, stop=stop,
+                    progress=self._faces_progress)
+        except faces_mod.FaceError as exc:
+            error = str(exc)
+        except Exception as exc:  # noqa: BLE001 - фон не должен молча умереть
+            error = f"{type(exc).__name__}: {exc}"
+            self._log("Индексация лиц упала: "
+                      + traceback.format_exc(limit=3))
+
+        if error:
+            summary = "Ошибка: " + error
+            status = "Ошибка индексации лиц"
+        elif report is None:
+            summary = "Нечего индексировать: подходящих файлов нет"
+            status = "Готово"
+        elif report["cancelled"]:
+            summary = "Остановлено: " + self._faces_report_text(report)
+            status = "Остановлено"
+        else:
+            summary = "Готово: " + self._faces_report_text(report)
+            status = "Готово"
+
+        with self._lock:
+            self._faces.update({"running": False, "path": "",
+                                "summary": summary,
+                                "error": error or None})
+            self._busy = False
+            self._status = status
+        if run_id and not (closing is not None and closing.is_set()):
+            try:
+                if error:
+                    stats: dict = {"error": error}
+                elif report is None:
+                    stats = {"files_total": 0, "cancelled": False}
+                else:
+                    stats = self._faces_stats(report)
+                stats["duration_s"] = round(time.time() - started, 3)
+                repo.finish_run(self.db.conn, run_id, stats)
+            except Exception as exc:  # noqa: BLE001 - журнал не роняет воркер
+                self._log(f"Журнал индексации лиц не закрыт: {exc}")
+        if report is not None:
+            for item in report["errors"][:5]:
+                self._log(f"Лица: {item['file']}: {item['reason']}")
+        self._log(summary)
 
     def people_list(self, request=None) -> dict:
         """Люди с числом лиц и флагом взрослости (обложку отдаёт кроп).
