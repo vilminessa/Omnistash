@@ -43,6 +43,11 @@ SYNC_MODES = ("full", "partial", "manual")
 # (видео/субтитры/обложка/сайдкар), а media_kind - чем является сама дорожка.
 MEDIA_KINDS = ("video", "audio", "image")
 
+# Виды и статусы заданий субтитров (S2, таблица subtitle_jobs): asr -
+# распознавание речи, mt - перевод; статусы - жизненный цикл задания.
+JOB_KINDS = ("asr", "mt")
+JOB_STATUSES = ("queued", "running", "done", "failed", "cancelled", "skipped")
+
 
 def _migrate_v1(conn: sqlite3.Connection) -> None:
     """Первая схема: каналы, видео, файлы, плейлисты, связи, запуски, поиск."""
@@ -1144,13 +1149,66 @@ def _migrate_v22(conn: sqlite3.Connection) -> None:
            END""")
 
 
+def _migrate_v23(conn: sqlite3.Connection) -> None:
+    """Задания субтитров (S2): ASR/перевод с кэшем по хешу исходника.
+
+    Задание - не очередь загрузки, а единица работы отдельного воркера
+    субтитров: какой исходник, каким движком и с какими настройками уже
+    обработан. UNIQUE-ключ и есть ключ кэша: одинаковый исходник, вид,
+    язык, движок, версия и настройки дают ровно одну строку - повторный
+    запрос возвращает готовый результат, а не плодит версии. source_hash -
+    sha256 исходника (инкрементальность по содержимому), settings_hash -
+    отпечаток настроек, engine_version - версия движка/модели.
+
+    Внешние ключи: удаление видео уносит задания (CASCADE - задание без
+    видео бессмысленно); удаление исходного или выходного файла только
+    отвязывает (SET NULL - история задания нужна дольше строки files).
+
+    source_lang у ASR может быть NULL (язык не задан). В UNIQUE SQLite
+    NULL-ы считаются разными, поэтому помощники repo нормализуют его в '' -
+    иначе идемпотентность держалась бы только на чтении.
+
+    Идемпотентность: IF NOT EXISTS - обрыв на середине лечится повтором.
+    """
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS subtitle_jobs (
+            id             INTEGER PRIMARY KEY,
+            video_id       INTEGER NOT NULL REFERENCES videos(id)
+                                   ON DELETE CASCADE,
+            source_file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+            output_file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+            kind           TEXT NOT NULL CHECK (kind IN ('asr','mt')),
+            lang           TEXT NOT NULL,
+            source_lang    TEXT,
+            engine         TEXT NOT NULL,
+            engine_version TEXT NOT NULL,
+            settings_hash  TEXT NOT NULL,
+            source_hash    TEXT NOT NULL,
+            status         TEXT NOT NULL DEFAULT 'queued'
+                           CHECK (status IN ('queued','running','done',
+                                             'failed','cancelled','skipped')),
+            error          TEXT,
+            created_at     TEXT NOT NULL,
+            updated_at     TEXT NOT NULL,
+            UNIQUE (source_hash, kind, lang, source_lang, engine,
+                    engine_version, settings_hash)
+        );
+        CREATE INDEX IF NOT EXISTS subtitle_jobs_video_idx
+            ON subtitle_jobs(video_id);
+        CREATE INDEX IF NOT EXISTS subtitle_jobs_output_idx
+            ON subtitle_jobs(output_file_id);
+        """
+    )
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
               _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
               _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16,
               _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20,
-              _migrate_v21, _migrate_v22)
+              _migrate_v21, _migrate_v22, _migrate_v23)
 
 
 class Database:

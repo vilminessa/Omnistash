@@ -23,7 +23,8 @@ from pathlib import Path
 from . import avatars
 from . import platforms as platforms_mod
 from . import storages as storages_mod
-from .db import MEDIA_KINDS, STATUSES, SYNC_MODES
+from .db import (JOB_KINDS, JOB_STATUSES, MEDIA_KINDS, STATUSES,
+                 SYNC_MODES)
 from .metadata import PLATFORM, local_key, video_key
 from .util import SIDECAR_SUFFIX, chunked, now_iso
 
@@ -2726,3 +2727,200 @@ def set_media_kind(conn: sqlite3.Connection, video_id: int,
     cur = conn.execute("UPDATE videos SET media_kind=? WHERE id=?",
                        (kind, int(video_id)))
     return int(cur.rowcount)
+
+
+# --------------------------------------------------------------------------- #
+#  Субтитры (S2): задания ASR/перевода и их кэш.
+# --------------------------------------------------------------------------- #
+
+# Активные и итоговые статусы задания: итог - всё, что не ждёт и не идёт.
+JOB_ACTIVE = ("queued", "running")
+JOB_FINISHED = tuple(status for status in JOB_STATUSES
+                     if status not in JOB_ACTIVE)
+# Итоги, при которых строку можно переиспользовать под новый запуск:
+# done - это готовый кэш, его повторный запрос возвращает как есть.
+JOB_RETRYABLE = ("failed", "cancelled", "skipped")
+
+
+def _job_source_lang(value) -> str:
+    """source_lang для UNIQUE-ключа: None -> ''.
+
+    SQLite считает NULL-ы в UNIQUE разными, поэтому «язык не задан» надо
+    хранить пустой строкой - иначе одно и то же ASR-задание вставилось бы
+    дважды, и идемпотентность держалась бы только на предварительном чтении.
+    """
+    return str(value or "").strip()
+
+
+def job_create(conn: sqlite3.Connection, video_id: int, *, kind: str,
+               lang: str, engine: str, engine_version: str,
+               settings_hash: str, source_hash: str,
+               source_lang: str | None = None,
+               source_file_id: int | None = None) -> dict:
+    """Задание субтитров: вернуть готовое/идущее или поставить в очередь.
+
+    Ключ идемпотентности - UNIQUE таблицы (исходник + вид + язык + движок
+    с версией + настройки): повторный запрос той же работы не плодит строк
+    и версий.
+
+      * queued/running/done - возвращаются как есть: работа уже стоит,
+        идёт или сделана;
+      * failed/cancelled/skipped - строка переиспользуется: снова queued,
+        error очищен, video_id и source_file_id освежены (запрос мог
+        прийти от другой копии того же исходника);
+      * строки нет - создаётся новая.
+
+    Возвращает строку задания целиком; статус говорит вызывающему, надо
+    ли запускать работу (queued), ждать (running) или брать кэш (done).
+    """
+    if kind not in JOB_KINDS:
+        raise ValueError(f"неизвестный вид задания {kind!r}")
+    source_lang = _job_source_lang(source_lang)
+    key = (source_hash, kind, str(lang), source_lang, engine,
+           engine_version, settings_hash)
+    now = now_iso()
+    row = conn.execute(
+        """SELECT * FROM subtitle_jobs
+            WHERE source_hash=? AND kind=? AND lang=? AND source_lang=?
+              AND engine=? AND engine_version=? AND settings_hash=?""",
+        key).fetchone()
+    if row:
+        if row["status"] not in JOB_RETRYABLE:
+            return dict(row)
+        conn.execute(
+            """UPDATE subtitle_jobs
+                  SET status='queued', error=NULL, video_id=?,
+                      source_file_id=?, updated_at=?
+                WHERE id=?""",
+            (int(video_id), source_file_id, now, row["id"]))
+        row = conn.execute("SELECT * FROM subtitle_jobs WHERE id=?",
+                           (row["id"],)).fetchone()
+        return dict(row)
+    cur = conn.execute(
+        """INSERT INTO subtitle_jobs
+               (video_id, source_file_id, kind, lang, source_lang, engine,
+                engine_version, settings_hash, source_hash, status,
+                created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,'queued',?,?)""",
+        (int(video_id), source_file_id, kind, str(lang), source_lang, engine,
+         engine_version, settings_hash, source_hash, now, now))
+    row = conn.execute("SELECT * FROM subtitle_jobs WHERE id=?",
+                       (cur.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def job_next(conn: sqlite3.Connection) -> dict | None:
+    """Взять очередное задание: самое старое queued -> running.
+
+    Захват условный: если между SELECT и UPDATE работу забрал другой
+    поток, rowcount=0 и вернётся None - воркер просто попробует снова.
+    Воркер субтитров один, так что это страховка, а не гонка на каждом шаге.
+    """
+    row = conn.execute(
+        """SELECT * FROM subtitle_jobs WHERE status='queued'
+            ORDER BY id LIMIT 1""").fetchone()
+    if not row:
+        return None
+    cur = conn.execute(
+        "UPDATE subtitle_jobs SET status='running', updated_at=? "
+        "WHERE id=? AND status='queued'", (now_iso(), row["id"]))
+    if not cur.rowcount:
+        return None
+    row = conn.execute("SELECT * FROM subtitle_jobs WHERE id=?",
+                       (row["id"],)).fetchone()
+    return dict(row)
+
+
+def job_finish(conn: sqlite3.Connection, job_id: int, status: str, *,
+               output_file_id: int | None = None,
+               error: str | None = None) -> dict | None:
+    """Завершить задание: done/failed/cancelled/skipped + файл/причина.
+
+    output_file_id - готовый сайдкар (для done), error - причина отказа
+    (обрезается, как videos.last_error: список заданий не должен раздуваться
+    от трассировки на килобайты).
+    """
+    if status not in JOB_FINISHED:
+        raise ValueError(f"неизвестный итог задания {status!r}")
+    text = (str(error).strip()[:500] if error else None) or None
+    conn.execute(
+        """UPDATE subtitle_jobs
+              SET status=?, output_file_id=?, error=?, updated_at=?
+            WHERE id=?""",
+        (status, output_file_id, text, now_iso(), int(job_id)))
+    row = conn.execute("SELECT * FROM subtitle_jobs WHERE id=?",
+                       (int(job_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def job_find_cache(conn: sqlite3.Connection, *, kind: str, lang: str,
+                   engine: str, engine_version: str,
+                   settings_hash: str, source_hash: str,
+                   source_lang: str | None = None) -> dict | None:
+    """Готовая работа с живым результатом: done И выходной файл на месте.
+
+    done в базе мало: выход могли удалить с диска руками или скан пометил
+    его missing - тогда кэш не отдаём, работу надо повторить. Возвращает
+    строку задания плюс output_path/output_size выходного файла.
+    """
+    row = conn.execute(
+        """SELECT j.*, f.path AS output_path, f.size AS output_size
+             FROM subtitle_jobs j
+             JOIN files f ON f.id = j.output_file_id
+            WHERE j.source_hash=? AND j.kind=? AND j.lang=?
+              AND j.source_lang=? AND j.engine=? AND j.engine_version=?
+              AND j.settings_hash=? AND j.status='done' AND f.missing=0
+            ORDER BY j.id DESC LIMIT 1""",
+        (source_hash, kind, str(lang), _job_source_lang(source_lang),
+         engine, engine_version, settings_hash)).fetchone()
+    if not row:
+        return None
+    # missing=0 - флаг скана; между сканами файл могли удалить руками.
+    if not row["output_path"] or not os.path.exists(row["output_path"]):
+        return None
+    return dict(row)
+
+
+def jobs_gc(conn: sqlite3.Connection, keep: int = 2) -> int:
+    """Удалить старые версии заданий, оставив по `keep` новейших на дорожку.
+
+    Настройку keep передаёт вызывающий: repo не читает схему настроек.
+    Группа версий - (video_id, kind, lang, source_lang): новый исходник,
+    движок или настройки создают новую строку, а старая уже никогда не
+    станет попаданием кэша. queued/running не трогаются никогда: это
+    запланированная или идущая работа. Выходные файлы не удаляются - их
+    судьба решается правилами files, а не историей заданий.
+
+    Возвращает число удалённых строк.
+    """
+    keep = max(0, int(keep))
+    rows = conn.execute(
+        """SELECT id, video_id, kind, lang, source_lang, status
+             FROM subtitle_jobs ORDER BY id DESC""").fetchall()
+    newest: dict[tuple, list[int]] = {}
+    survivors: set[int] = set()
+    for row in rows:
+        if row["status"] in JOB_ACTIVE:
+            survivors.add(row["id"])
+            continue
+        key = (row["video_id"], row["kind"], row["lang"],
+               row["source_lang"] or "")
+        bucket = newest.setdefault(key, [])
+        if len(bucket) < keep:
+            bucket.append(row["id"])
+    for bucket in newest.values():
+        survivors.update(bucket)
+    stale = [row["id"] for row in rows if row["id"] not in survivors]
+    for chunk in chunked(stale):
+        marks = ",".join("?" * len(chunk))
+        conn.execute(f"DELETE FROM subtitle_jobs WHERE id IN ({marks})", chunk)
+    return len(stale)
+
+
+def job_for_video(conn: sqlite3.Connection, video_id: int) -> list[dict]:
+    """Задания видео от старых к новым, с путём готового результата."""
+    return [dict(row) for row in conn.execute(
+        """SELECT j.*, f.path AS output_path
+             FROM subtitle_jobs j
+             LEFT JOIN files f ON f.id = j.output_file_id
+            WHERE j.video_id=? ORDER BY j.id""", (int(video_id),))]

@@ -165,9 +165,18 @@ List<PlatformInfo> visiblePlatforms(List<PlatformInfo> all,
   ];
 }
 
-/// Строка вкладок площадок - отдельный ряд канона `platform-tabs`
-/// (ui_src/index.html:50): каждая вкладка названа выбранной или нет,
-/// взрослая подписана нейтрально (без имени и домена, ` 18+`).
+/// Второй ряд окна: площадки чипсами под основным рядом вкладок (M3).
+///
+/// Состав и порядок - канон `renderPlatformTabs` (ui_src/app.js:5979-6016):
+/// площадки с контентом, не скрытые, взрослая - только при 18+ и флаге
+/// (фильтр `visiblePlatforms` выше). Ряд отдельный, а не TextButton в строке
+/// основной панели: один визуальный язык вкладок (M3, аудит UX). Взрослая
+/// площадка подписана нейтрально (`adultLabel` + ` 18+`) и несёт подсказку
+/// [adultTooltip]; отдельной дублирующей кнопки справа нет - вход в её панель
+/// один. Если взрослая не пришла в `platforms_list`, её чип всё равно стоит
+/// при [adultVisible]: иначе подтверждённый человек потерял бы панель. Гейт
+/// 18+ решает не этот ряд, а tabs.dart: чип существует только при дате
+/// подтверждения И флаге показа, а открывает панель тот же гейт оболочки.
 class PlatformTabsBar extends StatelessWidget {
   const PlatformTabsBar({
     super.key,
@@ -176,35 +185,99 @@ class PlatformTabsBar extends StatelessWidget {
     required this.onOpen,
     required this.adultLabel,
     required this.adultSuffix,
+    required this.adultVisible,
+    required this.adultActive,
+    required this.adultTooltip,
+    required this.onAdult,
   });
 
+  /// Видимые площадки (уже отфильтрованные `visiblePlatforms`), в порядке
+  /// ответа `platforms_list`.
   final List<PlatformInfo> platforms;
+
+  /// Открытая площадка: её чип назван выбранным. Пусто при открытой
+  /// взрослой - её выбор несёт [adultActive].
   final String activeId;
+
   final ValueChanged<PlatformInfo> onOpen;
+
+  /// Нейтральная подпись взрослой площадки (словарь `adult.site`): ни
+  /// имени, ни доменов.
   final String adultLabel;
+
+  /// Пометка возраста - канон `esc(name + " 18+")` (app.js:6016).
   final String adultSuffix;
+
+  /// Гейт 18+ пройден (дата подтверждения И флаг показа): чип взрослой
+  /// существует только тогда - один флаг его не открывает.
+  final bool adultVisible;
+
+  /// Открыта панель взрослой площадки.
+  final bool adultActive;
+
+  /// Подсказка чипа взрослой - словарь `adult.tab_note` (канон `title`).
+  final String adultTooltip;
+
+  /// Открыть панель взрослой, когда её нет в списке площадок.
+  final VoidCallback onAdult;
 
   @override
   Widget build(BuildContext context) {
-    if (platforms.isEmpty) return const SizedBox.shrink();
+    final bool hasAdult = platforms.any((PlatformInfo p) => p.adult);
+    if (platforms.isEmpty && !adultVisible) return const SizedBox.shrink();
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: <Widget>[
           for (final PlatformInfo platform in platforms)
-            Semantics(
-              selected: platform.id == activeId,
-              child: TextButton(
+            Padding(
+              padding: EdgeInsets.only(right: kMetrics.s2),
+              child: _chip(
                 key: ValueKey<String>('pf:${platform.id}'),
-                onPressed: () => onOpen(platform),
-                child: Text(platform.adult
+                label: platform.adult
                     ? '$adultLabel$adultSuffix'
-                    : platform.label),
+                    : platform.label,
+                selected:
+                    platform.adult ? adultActive : platform.id == activeId,
+                tooltip: platform.adult ? adultTooltip : '',
+                onPressed: () => onOpen(platform),
               ),
+            ),
+          if (adultVisible && !hasAdult)
+            _chip(
+              key: const ValueKey<String>('pf:adult'),
+              label: '$adultLabel$adultSuffix',
+              selected: adultActive,
+              tooltip: adultTooltip,
+              onPressed: onAdult,
             ),
         ],
       ),
     );
+  }
+
+  /// Чип вкладки: выбор читается по `selected` (эквивалент aria-selected
+  /// таба), подсказка - только у взрослой (канон `title`). Галочку выбора не
+  /// рисуем: это вкладка, а не фильтр.
+  Widget _chip({
+    required Key key,
+    required String label,
+    required bool selected,
+    required String tooltip,
+    required VoidCallback onPressed,
+  }) {
+    final Widget chip = ChoiceChip(
+      key: key,
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      // Ряд вторичный: компактная плотность держит высоту окна под главным
+      // рядом вкладок (малое окно + крупный текст не отнимается у панели).
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      onSelected: (_) => onPressed(),
+    );
+    return tooltip.isEmpty ? chip : Tooltip(message: tooltip, child: chip);
   }
 }
 

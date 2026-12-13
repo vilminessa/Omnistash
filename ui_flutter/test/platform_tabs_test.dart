@@ -224,4 +224,42 @@ void main() {
     expect(find.byType(CatalogView), findsOneWidget,
         reason: 'сегмент «Каталог» не построил каталог площадки');
   });
+
+  // -- M3: единый язык вкладок ----------------------------------------------
+
+  testWidgets('площадки - второй ряд под основными вкладками', (tester) async {
+    await tester.pumpWidget(OmnistashApp(facade: _facade()));
+    await _pump(tester);
+
+    expect(find.byType(PlatformTabsBar), findsOneWidget);
+    expect(
+        tester.getTopLeft(find.byType(PlatformTabsBar)).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(find.byType(TabBar)).dy),
+        reason: 'ряд площадок стоит не под основным рядом - вкладки смешаны '
+            'в одной строке');
+  });
+
+  testWidgets('открытая площадка: главный ряд без ложного selected, крошки',
+      (tester) async {
+    await _openYouTube(tester, _facade());
+
+    // TabBar всегда держит выбранный индекс - при открытой площадке он
+    // уступает нейтральному ряду: «Библиотека» не выглядит активной.
+    expect(find.byType(TabBar), findsNothing,
+        reason: 'главный ряд показывает ложный selected, пока открыта '
+            'панель площадки');
+    expect(find.text('Библиотека / YouTube'), findsOneWidget,
+        reason: 'крошки не называют путь до открытой площадки');
+
+    final ChoiceChip open = tester
+        .widget<ChoiceChip>(find.byKey(const ValueKey<String>('pf:youtube')));
+    expect(open.selected, isTrue,
+        reason: 'открытая площадка не названа выбранной в своём ряду');
+
+    // Возврат по подписи главного ряда: TabBar снова на месте, крошки ушли.
+    await tester.tap(find.byKey(const ValueKey<String>('main:Библиотека')));
+    await _pump(tester);
+    expect(find.byType(TabBar), findsOneWidget);
+    expect(find.text('Библиотека / YouTube'), findsNothing);
+  });
 }

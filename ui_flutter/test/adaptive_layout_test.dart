@@ -24,6 +24,7 @@ import 'package:omnistash_ui/embedded_player.dart';
 import 'package:omnistash_ui/faces_card.dart';
 import 'package:omnistash_ui/peers_card.dart';
 import 'package:omnistash_ui/player_screen.dart';
+import 'package:omnistash_ui/platform_tabs.dart';
 import 'package:omnistash_ui/queue_view.dart';
 import 'package:omnistash_ui/tabs.dart';
 import 'package:omnistash_ui/theme.dart';
@@ -693,6 +694,25 @@ void main() {
         expect(controller.index, 2, reason: 'TabBarView ушёл не на выбранную вкладку');
       });
     }
+
+    testWidgets('600x500 масштаб 2.0: ряд площадок в окне и достижим',
+        (tester) async {
+      setWindow(tester, textScale: 2.0);
+      final FakeFacade facade = FakeFacade(
+          total: 1,
+          pages: <List<Map<String, Object?>>>[
+            <Map<String, Object?>>[row(0)],
+          ]);
+      await pumpApp(tester, facade);
+
+      expect(find.byType(PlatformTabsBar), findsOneWidget,
+          reason: 'ряд площадок потерян на малом окне с крупным текстом');
+      // Ряд прокручивается, а не переполняет окно: чип достижим тапом.
+      final Finder chip = find.text('YouTube');
+      await tester.ensureVisible(chip);
+      expect(chip.hitTestable(), findsOneWidget,
+          reason: 'чип площадки недостижим на малом окне с крупным текстом');
+    });
 
     testWidgets('600x500 масштаб 2.0: полоса гейта 18+ не переполняется',
         (tester) async {

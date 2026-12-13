@@ -19,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/library_filter.dart' show kStatusLabels;
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/tiles.dart' show kViewListLabel;
 
 import 'fake_facade.dart';
 import 'harness.dart';
@@ -36,9 +37,19 @@ Future<void> search(WidgetTester tester, String text) async {
   await tester.pump();
 }
 
+/// Раскрыть панель фильтров: одна строка фильтров держит поиск, вид и кнопку
+/// «Фильтры (N) ▾», а статус/рейтинг/тип/теги живут в раскрываемой панели.
+Future<void> openFilters(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('filters-toggle')));
+  await tester.pump();
+}
+
 /// Открыть селект фильтра и выбрать подпись: меню - маршрут с анимацией,
 /// поэтому кадры фиксированные (pumpAndSettle не завершится с таймером poll).
+/// Шапка библиотеки прокручивается, поэтому цель сначала показывается.
 Future<void> pick(WidgetTester tester, Key select, String label) async {
+  await tester.ensureVisible(find.byKey(select));
+  await tester.pump();
   await tester.tap(find.byKey(select));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
@@ -137,6 +148,7 @@ void main() {
           <Map<String, Object?>>[row(0)],
         ]);
     await pumpLibrary(tester, facade);
+    await openFilters(tester);
 
     await pick(tester, const Key('filter-status'), '${kStatusLabels['downloaded']} (7)');
     expect(facade.listRequests.last['status'], 'downloaded',
@@ -164,18 +176,25 @@ void main() {
       <Map<String, Object?>>[row(0)],
     ]);
     await pumpLibrary(tester, facade);
+    await openFilters(tester);
 
     expect(facade.tagsRequests, contains(equals(<String, Object?>{'limit': 40})),
         reason: 'чипсы не спросили tags_popular с лимитом канона (app.js:6037)');
     expect(find.widgetWithText(ChoiceChip, 'lofi (4)'), findsOneWidget,
         reason: 'тег из ответа не показан подписью name (n) канона');
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'lofi (4)'));
+    final Finder tagChip = find.widgetWithText(ChoiceChip, 'lofi (4)');
+    await tester.ensureVisible(tagChip);
+    await tester.pump();
+    await tester.tap(tagChip);
     await pumpFrames(tester);
     expect(facade.listRequests.last['tag'], 'lofi',
         reason: 'выбранный тег не ушёл полем tag');
 
-    await tester.tap(find.widgetWithText(ChoiceChip, kLibTagsAll));
+    final Finder allChip = find.widgetWithText(ChoiceChip, kLibTagsAll);
+    await tester.ensureVisible(allChip);
+    await tester.pump();
+    await tester.tap(allChip);
     await pumpFrames(tester);
     expect(facade.listRequests.last['tag'], '',
         reason: 'чипс «все» не снял фильтр тега');
@@ -188,6 +207,7 @@ void main() {
       <Map<String, Object?>>[row(0)],
     ]);
     await pumpLibrary(tester, facade);
+    await openFilters(tester);
     await tester.tap(find.byKey(const Key('filter-status')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -221,7 +241,7 @@ void main() {
 
   // -- счётчики шапки (W6, паритет-1): канон renderStats ---------------------
 
-  testWidgets('шапка называет шесть счётчиков канона из poll.stats',
+  testWidgets('подвал называет три счётчика канона из poll.stats',
       (tester) async {
     final facade = FakeFacade(
         total: 1,
@@ -237,16 +257,22 @@ void main() {
     // неразрывным пробелом (toLocaleString("ru-RU")), объём - humanSize.
     expect(find.text('Всего 1\u00A0234'), findsOneWidget,
         reason: 'счётчик total не показан подписью канона');
-    expect(find.text('Скачано 10'), findsOneWidget,
-        reason: 'счётчик downloaded не показан');
     expect(find.text('В очереди 3'), findsOneWidget,
         reason: 'счётчик queued не показан');
-    expect(find.text('Плейлистов 4'), findsOneWidget,
-        reason: 'счётчик playlists не показан');
-    expect(find.text('Каналов 5'), findsOneWidget,
-        reason: 'счётчик channels не показан');
     expect(find.text('Объём 1.5 МиБ'), findsOneWidget,
         reason: 'объём не показан единицами humanSize канона');
+    // Остальные числа канона не потеряны: kStatsCounters держит их
+    // источник, а живут они в дереве (плейлисты, каналы) и очереди (скачано).
+    expect(kStatsCounters.map((({String label, String key}) c) => c.key),
+        <String>['total', 'downloaded', 'queued', 'playlists', 'channels',
+          'bytes'],
+        reason: 'источник счётчиков потерял числа канона renderStats');
+    expect(find.text('Скачано 10'), findsNothing,
+        reason: 'компактная строка подвала дублирует число очереди');
+    expect(find.text('Плейлистов 4'), findsNothing,
+        reason: 'компактная строка подвала дублирует число дерева');
+    expect(find.text('Каналов 5'), findsNothing,
+        reason: 'компактная строка подвала дублирует число дерева');
   });
 
   testWidgets('непрочитанный снимок stats назван, а не нулями',
@@ -260,15 +286,105 @@ void main() {
         reason: 'непрочитанное выдано нулевым счётчиком');
   });
 
-  testWidgets('отказ снимка stats назван текстом сервера', (tester) async {
+  testWidgets('отказ снимка stats назван каналом статуса', (tester) async {
     final facade = FakeFacade(total: 0, statsRefusal: 'нет права read');
     await pumpLibrary(tester, facade);
 
-    expect(
-        find.descendant(
-            of: find.byKey(const ValueKey<String>('head-stats')),
-            matching: find.text('нет права read')),
+    expect(find.textContaining('нет права read'), findsOneWidget,
+        reason: 'отказ poll не назван его текстом в канале статуса (§8)');
+    expect(find.text(kStatsUnread), findsOneWidget,
+        reason: 'непрочитанный снимок stats выдан за прочитанный');
+  });
+
+  // -- одна строка фильтров (S2 UX-аудита) ------------------------------------
+
+  testWidgets('поиск видим всегда, панель фильтров раскрывается кнопкой',
+      (tester) async {
+    final facade = FakeFacade(total: 1, pages: <List<Map<String, Object?>>>[
+      <Map<String, Object?>>[row(0)],
+    ]);
+    await pumpLibrary(tester, facade);
+
+    expect(find.byKey(const Key('library-search')), findsOneWidget,
+        reason: 'поиск скрылся вместе с панелью - он обязан быть видим всегда');
+    expect(find.byKey(const Key('filter-status')), findsNothing,
+        reason: 'панель фильтров раскрыта по умолчанию - строка должна быть одна');
+    expect(find.text(kViewListLabel), findsOneWidget,
+        reason: 'переключатель вида не в той же строке фильтров');
+
+    await openFilters(tester);
+    expect(find.byKey(const Key('filter-status')), findsOneWidget);
+    expect(find.byKey(const Key('filter-rating')), findsOneWidget);
+    expect(find.byKey(const Key('filter-media')), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, kLibTagsAll), findsOneWidget,
+        reason: 'чипсы тегов не в панели фильтров');
+
+    await tester.tap(find.byKey(const Key('filters-toggle')));
+    await tester.pump();
+    expect(find.byKey(const Key('filter-status')), findsNothing,
+        reason: 'повторное нажатие не свернуло панель');
+  });
+
+  testWidgets('активный фильтр - чипс «фильтр: значение» с крестиком',
+      (tester) async {
+    final facade = FakeFacade(
+        total: 1,
+        stats: statsFixture(byStatus: <String, Object?>{'downloaded': 7}),
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await pumpLibrary(tester, facade);
+    await openFilters(tester);
+
+    await pick(tester, const Key('filter-status'),
+        '${kStatusLabels['downloaded']} (7)');
+    expect(find.widgetWithText(InputChip, 'статус: ${kStatusLabels['downloaded']}'),
         findsOneWidget,
-        reason: 'отказ poll не назван его текстом в шапке (§8)');
+        reason: 'активный статус не показан чипсом «фильтр: значение»');
+    expect(find.text('Фильтры (1) ▴'), findsOneWidget,
+        reason: 'кнопка не считает активные фильтры');
+
+    // Крестик чипса снимает ровно один фильтр (глиф удаления - Icon чипа,
+    // его имя зависит от Material-версии SDK).
+    final Finder deleteIcon = find.descendant(
+        of: find.byType(InputChip), matching: find.byType(Icon)).first;
+    await tester.ensureVisible(deleteIcon);
+    await tester.pump();
+    await tester.tap(deleteIcon);
+    await pumpFrames(tester);
+    expect(facade.listRequests.last['status'], '',
+        reason: 'крестик чипса не снял статус из запроса');
+    expect(find.byType(InputChip), findsNothing);
+  });
+
+  testWidgets('«Сбросить» снимает все фильтры и поиск', (tester) async {
+    final facade = FakeFacade(
+        total: 1,
+        stats: statsFixture(byStatus: <String, Object?>{'downloaded': 7}),
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await pumpLibrary(tester, facade);
+    await search(tester, 'клип');
+    await openFilters(tester);
+    await pick(tester, const Key('filter-status'),
+        '${kStatusLabels['downloaded']} (7)');
+    await pick(tester, const Key('filter-rating'), 'рейтинг ≥ 3');
+    expect(find.byType(InputChip), findsNWidgets(2));
+
+    final Finder clear = find.byKey(const Key('clear-filters'));
+    await tester.ensureVisible(clear);
+    await tester.pump();
+    await tester.tap(clear);
+    await pumpFrames(tester);
+    expect(find.byType(InputChip), findsNothing,
+        reason: 'чипсы активных фильтров остались после сброса');
+    final Map<String, Object?> last = facade.listRequests.last;
+    expect(last['status'], '', reason: 'сброс не снял статус');
+    expect(last['rating_min'], isNull, reason: 'сброс не снял рейтинг');
+    expect(last['query'], '', reason: 'сброс не очистил поиск');
+    expect(tester.widget<TextField>(
+            find.byKey(const Key('library-search'))).controller!.text, '',
+        reason: 'поле поиска осталось с прежним текстом');
   });
 }

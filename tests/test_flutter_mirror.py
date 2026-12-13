@@ -134,6 +134,16 @@
     подпись, потерянный фильтр, снятый exclude_adult, чужой лимит тегов,
     разделитель разрядов не NBSP и подпись непрочитанного, обещающая пустоту,
     дают отказ с текстом.
+  * переработка библиотеки (S2+S3 UX-аудита): одна строка фильтров (поиск
+    всегда видим, панель статуса/рейтинга/типа/тегов раскрывается кнопкой,
+    вид и размер в той же строке, чипсы активных фильтров и сброс), три
+    главных счётчика компактной строкой подвала из kStatsCounters (остальные
+    числа - в дереве и очереди), один канал статуса из семи источников с
+    уровнем и сворачиваемым журналом без заглушек пустоты, пустые состояния
+    пула (добавление) и фильтра (сброс); спрятанный поиск, постоянно
+    раскрытая панель, потерянный чипс, сброс без очистки, урезанная строка
+    подвала, потерянный источник статуса, вернувшаяся заглушка и пул без
+    добавления названы отказом.
 """
 
 import pathlib
@@ -1455,10 +1465,42 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_toolbar_not_built_without_wave_is_named(self):
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
-        patched = _patch(bulk, "'переименование папки не построено: волна W3'",
-                         "'переименование папки не построено'")
+        patched = _patch(
+            bulk,
+            "const Map<String, String> kToolbarTargetsNotBuilt = <String, String>{};",
+            "const Map<String, String> kToolbarTargetsNotBuilt = <String, String>{\n"
+            "  'Переименовать…': 'переименование папки не построено',\n"
+            "};")
         problems = mirror.toolbar_problems(bulk_text=patched)
         self.assertTrue(any("не называет волну" in line for line in problems), problems)
+
+    def test_toolbar_collection_target_lost_is_named(self):
+        """Папочная цель канона живёт в CollectionBar: пропавшая подпись - дыра."""
+        tree = (mirror.LIB / "library_tree.dart").read_text(encoding="utf-8")
+        patched = _patch(tree,
+                         "const String kCollectionRenameLabel = 'Переименовать…';",
+                         "const String kCollectionRenameLabel = 'Переименовать';")
+        problems = mirror.toolbar_problems(tree_text=patched)
+        self.assertTrue(any("Переименовать…" in line and "не построена" in line
+                            for line in problems), problems)
+
+    def test_toolbar_collection_target_not_wired_is_named(self):
+        """Подпись объявлена, но CollectionBar её не строит - панель молчит."""
+        tree = (mirror.LIB / "library_tree.dart").read_text(encoding="utf-8")
+        patched = _patch(tree, "child: const Text(kCollectionDeleteLabel),",
+                         "child: const Text('Удалить'),")
+        problems = mirror.toolbar_problems(tree_text=patched)
+        self.assertTrue(any("CollectionBar её не строит" in line
+                            for line in problems), problems)
+
+    def test_toolbar_collection_scope_drift_is_named(self):
+        """Панель папки подписывает то же право sources, что data-need канона."""
+        tree = (mirror.LIB / "library_tree.dart").read_text(encoding="utf-8")
+        patched = _patch(tree, "const String kCollectionScope = 'sources';",
+                         "const String kCollectionScope = 'read';")
+        problems = mirror.toolbar_problems(tree_text=patched)
+        self.assertTrue(any("панель папки подписывает право" in line
+                            for line in problems), problems)
 
     def test_toolbar_scope_drift_is_named(self):
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
@@ -1543,6 +1585,16 @@ class FlutterMirrorTest(unittest.TestCase):
         problems = mirror.payload_problems(bulk_text=patched)
         self.assertTrue(any("без confirm" in line for line in problems), problems)
 
+    def test_no_settings_jump_without_tab_is_named(self):
+        """Вкладка «Настройки» построена: подпись обязана назвать её."""
+        bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
+        patched = _patch(
+            bulk,
+            "const String kNoSettingsJump = 'откройте вкладку «Настройки»';",
+            "const String kNoSettingsJump = 'выберите хранилище';")
+        problems = mirror.payload_problems(bulk_text=patched)
+        self.assertTrue(any("kNoSettingsJump" in line for line in problems), problems)
+
     def test_server_refusal_text_is_not_duplicated(self):
         """Клиент не выдумывает текст отказа бэка: он приходит из ответа."""
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
@@ -1601,7 +1653,7 @@ class FlutterMirrorTest(unittest.TestCase):
         """Право подписывается рядом с вызовом - иначе 403 придёт молча."""
         snippet = (
             "const String kAdultGateNotBuilt = 'не построен: волна W3';\n"
-            "const String kNoSettingsJump = 'не построен: волны W3';\n"
+            "const String kNoSettingsJump = 'откройте вкладку «Настройки»';\n"
             "const List<String> kMarkFieldKeys =\n"
             "    <String>['user_rating', 'user_tags', 'notes', 'watched'];\n"
             "if (res['adult_confirm'] == true) {\n"
@@ -2045,10 +2097,10 @@ class ServeMirrorTest(unittest.TestCase):
 
     def test_serve_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "addRow(_widgetBlock(entry,\n"
-                        "                ServeAccessCard(facade: widget.facade, onReload: "
-                        "widget.onReload)));",
-                        "rows.add(_widgetStub(entry));")
+                        "return _widgetBlock(entry,\n"
+                        "              ServeAccessCard(facade: widget.facade, onReload: "
+                        "widget.onReload));",
+                        "return _widgetStub(entry);")
         problems = mirror.serve_problems(settings_text=broken)
         self.assertTrue(any("не встраивает" in line for line in problems), problems)
 
@@ -2179,10 +2231,10 @@ class StoragesMirrorTest(unittest.TestCase):
 
     def test_storages_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "addRow(_widgetBlock(entry,\n"
-                        "                StoragesCard(facade: widget.facade, onReload: "
-                        "widget.onReload)));",
-                        "rows.add(_widgetStub(entry));")
+                        "return _widgetBlock(entry,\n"
+                        "              StoragesCard(facade: widget.facade, onReload: "
+                        "widget.onReload));",
+                        "return _widgetStub(entry);")
         problems = mirror.storages_problems(settings_text=broken)
         self.assertTrue(any("не встраивает" in line for line in problems), problems)
 
@@ -2291,9 +2343,9 @@ class FfmpegMirrorTest(unittest.TestCase):
 
     def test_ffmpeg_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "addRow(_widgetBlock(entry, FfmpegCard(facade: widget.facade,\n"
-                        "                actionLabel: entry['actionLabel'] as String)));",
-                        "rows.add(_widgetStub(entry));")
+                        "return _widgetBlock(entry, FfmpegCard(facade: widget.facade,\n"
+                        "              actionLabel: entry['actionLabel'] as String));",
+                        "return _widgetStub(entry);")
         problems = mirror.ffmpeg_problems(settings_text=broken)
         self.assertTrue(any("не встраивает FfmpegCard" in line for line in problems),
                         problems)
@@ -2457,8 +2509,8 @@ class AccountMirrorTest(unittest.TestCase):
 
     def test_account_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "addRow(_widgetBlock(entry, AccountCard(facade: widget.facade)));",
-                        "rows.add(_widgetStub(entry));")
+                        "return _widgetBlock(entry, AccountCard(facade: widget.facade));",
+                        "return _widgetStub(entry);")
         problems = mirror.account_problems(settings_text=broken)
         self.assertTrue(any("не встраивает AccountCard" in line for line in problems),
                         problems)
@@ -2602,10 +2654,10 @@ class RefreshMirrorTest(unittest.TestCase):
 
     def test_refresh_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "addRow(_widgetBlock(entry, RefreshMetaCard(facade: widget.facade,\n"
-                        "                actionLabel: entry['actionLabel'] "
-                        "as String)));",
-                        "rows.add(_widgetStub(entry));")
+                        "return _widgetBlock(entry, RefreshMetaCard(facade: widget.facade,\n"
+                        "              actionLabel: entry['actionLabel'] "
+                        "as String));",
+                        "return _widgetStub(entry);")
         problems = mirror.refresh_problems(settings_text=broken)
         self.assertTrue(any("не встраивает RefreshMetaCard" in line
                             for line in problems), problems)
@@ -2977,9 +3029,9 @@ class PeersMirrorTest(unittest.TestCase):
 
     def test_peers_wiring_missing_is_named(self):
         broken = _patch(self.settings,
-                        "            addRow(_widgetBlock(entry, PeersCard(facade: widget.facade,\n"
-                        "                actionLabel: entry['actionLabel'] as String)));",
-                        "            rows.add(_widgetStub(entry));")
+                        "return _widgetBlock(entry, PeersCard(facade: widget.facade,\n"
+                        "              actionLabel: entry['actionLabel'] as String));",
+                        "return _widgetStub(entry);")
         problems = mirror.peers_problems(settings_text=broken)
         self.assertTrue(any("не встраивает PeersCard" in line
                             for line in problems), problems)
@@ -3105,6 +3157,18 @@ class SyncMirrorTest(unittest.TestCase):
                         "const String kSourcesPending = 'Источников пока нет.';")
         problems = mirror.sync_problems(broken)
         self.assertTrue(any("обещает" in line for line in problems), problems)
+
+    def test_sync_queue_note_without_target_is_named(self):
+        """Остаток канона назван: цель sync_queue_new и отсутствие кнопки."""
+        broken = _patch(
+            self.view,
+            "    'Постановка новых в очередь не построена в этом клиенте: цель '\n"
+            "    'sync_queue_new есть на сервере (право queue).';",
+            "    'Постановка новых в очередь будет позже.';")
+        problems = mirror.sync_problems(broken)
+        self.assertTrue(any("sync_queue_new" in line for line in problems), problems)
+        self.assertTrue(any("кнопки в клиенте нет" in line for line in problems),
+                        problems)
 
     def test_tabs_embedding_missing_is_named(self):
         broken = _patch(self.tabs, "import 'sync_view.dart';", "")
@@ -3651,6 +3715,77 @@ class LibraryParityMirrorTest(unittest.TestCase):
         problems = mirror.library_parity_problems(view_text=broken)
         self.assertTrue(any("разделитель" in line or "kGroupSeparator" in line
                             for line in problems), problems)
+
+    # -- переработка библиотеки (S2+S3 UX-аудита) ---------------------------
+
+    def test_library_filter_row_without_search_is_named(self):
+        """Поиск спрятан из строки фильтров - он обязан быть видим всегда."""
+        broken = _patch(self._library(), "'library-search'",
+                        "'library-search-box'")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_filterRow" in line for line in problems), problems)
+
+    def test_library_filter_panel_left_open_is_named(self):
+        broken = _patch(self._library(),
+                        "if (_filtersOpen) _filterPanel(context),",
+                        "_filterPanel(context),")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_filtersOpen" in line for line in problems),
+                        problems)
+
+    def test_library_active_filter_chip_lost_is_named(self):
+        broken = _patch(
+            self._library(),
+            "if (_tag.isNotEmpty) ('$kFilterChipTag$_tag', () => _pickTag('')),",
+            "")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("kFilterChipTag" in line or "чипсом" in line
+                            for line in problems), problems)
+
+    def test_library_reset_without_search_is_named(self):
+        broken = _patch(self._library(), "      _searchText.text = '';\n", "")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_resetFilters" in line and "поиск" in line
+                            for line in problems), problems)
+
+    def test_library_footer_stat_lost_is_named(self):
+        broken = _patch(
+            self._library(),
+            "const List<String> kFooterStatKeys = <String>['total', 'queued', 'bytes'];",
+            "const List<String> kFooterStatKeys = <String>['total'];")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("подвала" in line for line in problems), problems)
+
+    def test_library_status_source_lost_is_named(self):
+        broken = _patch(
+            self._library(),
+            "      if (_statsError != null)\n"
+            "        (source: 'счётчики', text: _statsError!, "
+            "level: _StatusLevel.warning),\n",
+            "")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_statsError" in line for line in problems),
+                        problems)
+
+    def test_library_status_placeholder_returned_is_named(self):
+        broken = self._library() + "\nconst String kJournalEmpty = 'журнал пуст';\n"
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("журнал пуст" in line for line in problems),
+                        problems)
+
+    def test_library_empty_pool_without_add_is_named(self):
+        broken = _patch(
+            self._library(),
+            "key: const Key('empty-pool-add'),\n                onPressed: _openAdd,",
+            "key: const Key('empty-pool-add'),\n                onPressed: () {},")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("пустой пул" in line for line in problems), problems)
+
+    def test_library_unread_rows_claimed_empty_is_named(self):
+        broken = _patch(self._library(),
+                        "        _rowsRead = res[kRowsKey] is List;\n", "")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_loadFirst" in line for line in problems), problems)
 
 
 if __name__ == "__main__":

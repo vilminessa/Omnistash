@@ -48,12 +48,21 @@
 /// в режиме плитки скрывается - тот же канон `$("grid-head").hidden = grid`
 /// (app.js:2974-2985).
 ///
-/// Сортировка колонок построена на шаге W2 (ниже): порядок строк приходит от
-/// сервера через аргумент `order` - тот же, что `ensureRange` в ui_src/app.js, а
-/// при пустой колонке сервер держит `uploaded_at DESC`, как браузерный
-/// клиент с `order: null`. Табы - `tabs.dart` (шаг 2). Карточка строки -
-/// `video_card.dart` (шаг 3), диалог §3.8 с ловушкой Tab на границе
-/// focus-scope маршрута, Escape и возвратом фокуса на инициатора.
+/// Сортировка колонок - `kSortableColumns` (шаг W2): порядок строк приходит
+/// от сервера аргументом `order`, при пустой колонке сервер держит
+/// `uploaded_at DESC`, как браузерный клиент с `order: null`. Табы -
+/// `tabs.dart` (шаг 2). Карточка строки - `video_card.dart` (шаг 3), диалог
+/// §3.8 с ловушкой Tab на границе focus-scope маршрута, Escape и возвратом
+/// фокуса на инициатора.
+///
+/// UX-переработка (S2+S3): строка фильтров одна - поиск видим всегда, панель
+/// статуса/рейтинга/типа/тегов раскрывается кнопкой «Фильтры (N)», вид и
+/// размер плитки стоят рядом, активные фильтры названы чипсами с крестиком и
+/// «Сбросить». Шесть счётчиков шапки переехали в подвал компактной строкой
+/// «Всего · В очереди · Объём» из того же [kStatsCounters] (остальные числа
+/// живут в дереве и очереди). Семь источников отказа/ответа сведены в один
+/// канал статуса с уровнем и сворачиваемым журналом. Пустой пул ведёт к
+/// добавлению источника, пустой фильтр - к сбросу.
 
 library;
 
@@ -146,6 +155,44 @@ const String kLibTagsPending =
 /// (ui_src/app.js:3386-3392), а не пустое место.
 const String kLibraryNoMatches = 'Ничего не найдено.';
 const String kLibraryNoMatchesHint = 'Измените фильтр или запрос.';
+
+/// Сброс фильтров одной целью: у пустого результата кнопка возвращает
+/// полный список, у чипсов активных фильтров - снимает их все разом.
+const String kResetFiltersLabel = 'Сбросить фильтры';
+const String kFiltersResetLabel = 'Сбросить';
+
+/// Пустой пул: подпись и цель добавления источника (та же кнопка
+/// «Добавить», что у шапки) - пустой экран не выглядит ответом.
+const String kLibraryPoolEmpty =
+    'Библиотека пуста. Добавьте источник или папку-хранилище';
+
+/// Ответ списка без поля `rows`: молчание не читается пустой библиотекой
+/// (§8) - пустое состояние показывается только по прочитанному ответу.
+const String kRowsUnread =
+    'список не прочитан - ответ сервера без поля rows';
+
+/// Одна строка фильтров: поиск видим всегда, кнопка раскрывает панель со
+/// статусом/рейтингом/типом/тегами, вид и размер - в той же строке.
+const String kFiltersToggleLabel = 'Фильтры';
+const String kFiltersExpandGlyph = '▾';
+const String kFiltersCollapseGlyph = '▴';
+
+/// Чипсы активных фильтров: «фильтр: значение» и снятие одним крестиком.
+const String kFilterChipStatus = 'статус: ';
+const String kFilterChipRating = 'рейтинг: ';
+const String kFilterChipMedia = 'тип: ';
+const String kFilterChipTag = 'тег: ';
+
+/// Один канал статуса: кнопки журнала и разделитель сообщений.
+const String kJournalMoreLabel = 'Подробнее';
+const String kJournalLessLabel = 'Свернуть';
+const String kStatusSeparator = ' · ';
+
+/// Компактная строка подвала: три главных числа из [kStatsCounters].
+/// Остальные числа не потеряны - они живут в дереве (плейлисты, каналы) и
+/// очереди (скачано), а не дублируются шапкой.
+const List<String> kFooterStatKeys = <String>['total', 'queued', 'bytes'];
+const String kStatSeparator = '·';
 
 // -- счётчики шапки (W6, паритет-1): канон renderStats -------------------------
 // Канон - `renderStats` ui_src/app.js:1215-1231: шапка `#head-stats` из
@@ -283,8 +330,14 @@ bool sameSnapshot(Object? a, Object? b) {
   return a == b;
 }
 
-/// Строка состояния (полоса под шапкой): журнал дельтой от `poll`, последняя
-/// запись; пустой журнал называется, а не прячется.
+/// Уровень сообщения канала статуса: цвет и значок строки.
+enum _StatusLevel { info, warning, error }
+
+/// Сообщение канала: источник (для журнала «Подробнее»), текст и уровень.
+typedef _StatusEntry = ({String source, String text, _StatusLevel level});
+
+/// Экран библиотеки: строки из живого фасада, дерево областей, полоса
+/// медиатек, строка фильтров и один канал статуса с раскрываемым журналом.
 class LibraryHome extends StatefulWidget {
   const LibraryHome({
     super.key,
@@ -329,6 +382,10 @@ class LibraryHome extends StatefulWidget {
 class _LibraryHomeState extends State<LibraryHome> {
   List<Map<String, Object?>> _rows = const <Map<String, Object?>>[];
   int _total = 0;
+  /// Ответ списка назвал строки (поле `rows` или `total`): только тогда
+  /// пустой список - прочитанная пустота. Ответ без них не выдаётся пустой
+  /// библиотекой (§8) - подпись [kRowsUnread].
+  bool _rowsRead = false;
   /// Мультивыбор строк - тот же `state.selected` канона (`Set`, порядок
   /// вставки совпадает с `Array.from(state.selected)` в проводке целей -
   /// app.js:1467). Space на строке, чекбокс строки и галка «выбрать всё»
@@ -339,12 +396,17 @@ class _LibraryHomeState extends State<LibraryHome> {
 
   /// Журнал - отдельный лист: poll тикает каждые kPollIntervalMs, и строка
   /// журнала не должна перестраивать дерево и список (раньше каждый тик
-  /// делал setState всего экрана).
-  final ValueNotifier<String> _journalLine =
-      ValueNotifier<String>('журнал пуст');
+  /// делал setState всего экрана). Пустой журнал не называется - строки
+  /// «журнал пуст» нет (§8: заглушка не выдаётся за запись).
+  final ValueNotifier<String> _journalLine = ValueNotifier<String>('');
   String? _notice;
   bool _loading = true;
   Timer? _poll;
+
+  /// Панель фильтров и журнал свёрнуты по умолчанию: одна строка фильтров и
+  /// один канал статуса остаются видимыми без панелей (§3 UX-аудита).
+  bool _filtersOpen = false;
+  bool _journalOpen = false;
 
   /// Курсор журнала из ответа poll (канон `state.since = snap.log_cursor`,
   /// app.js:1038): следующий тик просит только новые записи, а не весь
@@ -758,6 +820,8 @@ class _LibraryHomeState extends State<LibraryHome> {
         // имеет смысла (id папок другого бэкенда увели бы список в пустоту).
         _scope = <String, Object?>{'type': 'pool'};
         _treeSnapshot.value = null;
+        // Строки прежнего сервера не прочитаны новым: пустота не выдумывается.
+        _rowsRead = false;
         // Курсор журнала принадлежит прежнему серверу: с нуля читается его журнал.
         _since = 0;
         // Скан прежнего сервера не имеет смысла: ход чужого прогона остался бы.
@@ -785,6 +849,9 @@ class _LibraryHomeState extends State<LibraryHome> {
         _tagsError = null;
         // Счётчики прежнего сервера не имеют смысла.
         _stats = null;
+        // Панели прежнего экрана не сохраняются: фильтры и журнал сброшены.
+        _filtersOpen = false;
+        _journalOpen = false;
       });
       _loadFirst();
       _loadAccess();
@@ -861,6 +928,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       setState(() {
         _rows = _rowsOf(res);
         _total = res[kTotalKey] is num ? (res[kTotalKey] as num).toInt() : _rows.length;
+        _rowsRead = res[kRowsKey] is List;
         _error = null;
         _loading = false;
       });
@@ -1207,6 +1275,30 @@ class _LibraryHomeState extends State<LibraryHome> {
     _applyFilters();
   }
 
+  /// Число активных фильтров панели (поиск не считается - он всегда видим):
+  /// это N кнопки «Фильтры (N)».
+  int get _activeFilterCount =>
+      (_status.isNotEmpty ? 1 : 0) +
+      (_ratingMin.isNotEmpty ? 1 : 0) +
+      (_mediaKind.isNotEmpty ? 1 : 0) +
+      (_tag.isNotEmpty ? 1 : 0);
+
+  /// Сброс всех фильтров экрана - крестик чипса снимает один, «Сбросить» и
+  /// «Сбросить фильтры» пустого результата - все вместе: поиск, статус,
+  /// рейтинг, тип и тег. Список перечитывается той же первой страницей.
+  void _resetFilters() {
+    _searchDebounce?.cancel();
+    setState(() {
+      _searchText.text = '';
+      _query = '';
+      _status = '';
+      _ratingMin = '';
+      _mediaKind = '';
+      _tag = '';
+    });
+    _applyFilters();
+  }
+
   /// Фильтр активен: подпись «Ничего не найдено» канона показывается только
   /// под фильтром, а не на пустой библиотеке (у неё своя подпись).
   bool get _filtersActive =>
@@ -1239,42 +1331,41 @@ class _LibraryHomeState extends State<LibraryHome> {
     };
   }
 
-  /// Шапка счётчиков: шесть значений канона из poll.stats. Непрочитанный
-  /// снимок назван, отказ сервера - его текстом; поля считаются только из
-  /// ответа, ноль не выдумывается (§8).
+  /// Компактная строка подвала: главные числа канона из poll.stats. Полный
+  /// список подписей остаётся [kStatsCounters] (сверка с renderStats), а
+  /// строка выбирает [kFooterStatKeys] - остальные числа живут в дереве и
+  /// очереди. Непрочитанный снимок назван; отказ сервера называется каналом
+  /// статуса, а не дублируется здесь. Поля считаются только из ответа, ноль
+  /// не выдумывается (§8).
   Widget _statsBar(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final Map<String, Object?>? stats = _stats;
-    final String? error = _statsError;
+    final List<Widget> parts = <Widget>[];
+    if (stats != null) {
+      for (final ({String label, String key}) counter in kStatsCounters) {
+        if (!kFooterStatKeys.contains(counter.key)) continue;
+        if (parts.isNotEmpty) {
+          parts.add(Text(kStatSeparator,
+              style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant)));
+        }
+        parts.add(_statText(context, counter.label, counter.key, stats));
+      }
+    }
     return Padding(
-      key: const ValueKey<String>('head-stats'),
+      key: const ValueKey<String>('footer-stats'),
       padding: EdgeInsets.symmetric(
           horizontal: kMetrics.s4, vertical: kMetrics.s1),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          if (stats == null)
-            Text(error ?? kStatsUnread,
-                style: theme.textTheme.bodySmall?.copyWith(
-                    color: error == null
-                        ? theme.colorScheme.onSurfaceVariant
-                        : theme.colorScheme.error))
-          else
-            Wrap(
+      child: stats == null
+          ? Text(kStatsUnread,
+              style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant))
+          : Wrap(
               spacing: kMetrics.s3,
               runSpacing: kMetrics.s1,
-              children: <Widget>[
-                for (final ({String label, String key}) counter
-                    in kStatsCounters)
-                  _statText(context, counter.label, counter.key, stats),
-              ],
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: parts,
             ),
-          if (stats != null && error != null)
-            Text(error,
-                style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.error)),
-        ],
-      ),
     );
   }
 
@@ -1303,6 +1394,119 @@ class _LibraryHomeState extends State<LibraryHome> {
     );
   }
 
+  /// Сообщения одного канала статуса: семь прежних источников сведены
+  /// сюда, каждый со своим уровнем и источником для журнала. Порядок
+  /// фиксирован (отказы, предупреждения, ответ действия) - строка не
+  /// «прыгает» между тиками.
+  List<_StatusEntry> _statusEntries() {
+    return <_StatusEntry>[
+      if (_error != null)
+        (source: 'список', text: 'Отказ: $_error', level: _StatusLevel.error),
+      if (_persistError != null)
+        (source: 'настройки', text: _persistError!, level: _StatusLevel.warning),
+      if (_thumbError != null)
+        (source: 'обложки', text: _thumbError!, level: _StatusLevel.warning),
+      if (_statsError != null)
+        (source: 'счётчики', text: _statsError!, level: _StatusLevel.warning),
+      if (_tagsError != null)
+        (source: 'теги', text: _tagsError!, level: _StatusLevel.warning),
+      if (_librariesError != null)
+        (source: 'медиатеки', text: _librariesError!, level: _StatusLevel.warning),
+      if (_notice != null)
+        (source: 'действие', text: _notice!, level: _StatusLevel.info),
+    ];
+  }
+
+  /// Уровень строки - самый строгий из сведённых сообщений.
+  _StatusLevel _statusLevelOf(List<_StatusEntry> entries) {
+    _StatusLevel level = _StatusLevel.info;
+    for (final _StatusEntry entry in entries) {
+      if (entry.level.index > level.index) level = entry.level;
+    }
+    return level;
+  }
+
+  /// Единственная строка статуса: все текущие сообщения одной строкой,
+  /// уровень читается значком и цветом, пусто - строки нет (заглушка
+  /// «действий пока не было» не показывается).
+  Widget _statusChannel(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final List<_StatusEntry> entries = _statusEntries();
+    if (entries.isEmpty) return const SizedBox.shrink();
+    final String text =
+        entries.map((_StatusEntry entry) => entry.text).join(kStatusSeparator);
+    final _StatusLevel level = _statusLevelOf(entries);
+    final (IconData icon, Color color) = switch (level) {
+      _StatusLevel.error => (Icons.error_outline, theme.colorScheme.error),
+      _StatusLevel.warning => (
+          Icons.warning_amber_rounded,
+          theme.colorScheme.tertiary
+        ),
+      _StatusLevel.info => (
+          Icons.info_outline,
+          theme.colorScheme.onSurfaceVariant
+        ),
+    };
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      label: 'состояние: $text',
+      child: Semantics(
+        excludeSemantics: true,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Icon(icon, size: kMetrics.s4, color: color),
+            SizedBox(width: kMetrics.s1),
+            Expanded(
+              child: Text(text,
+                  style: theme.textTheme.bodySmall?.copyWith(color: color)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Журнал «Подробнее»: все сообщения канала по источникам и последняя
+  /// запись журнала сервера (курсор poll). Свёрнут по умолчанию - он
+  /// раскрывается кнопкой, а не занимает место всегда.
+  Widget _journalPanel(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final List<_StatusEntry> entries = _statusEntries();
+    return Padding(
+      padding: EdgeInsets.symmetric(
+          horizontal: kMetrics.s4, vertical: kMetrics.s1),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (final _StatusEntry entry in entries)
+            Text('${entry.source}: ${entry.text}',
+                style: theme.textTheme.bodySmall),
+          // Журнал - лист: новый тик меняет только эту строку, не перестраивая
+          // список и дерево. Пустая строка не показывается: «журнал пуст»
+          // заглушкой не выдаётся (§8).
+          ValueListenableBuilder<String>(
+            valueListenable: _journalLine,
+            builder: (BuildContext context, String journal, Widget? _) =>
+                journal.isEmpty
+                    ? const SizedBox.shrink()
+                    : Semantics(
+                        liveRegion: true,
+                        container: true,
+                        label: 'журнал: $journal',
+                        child: Semantics(
+                          excludeSemantics: true,
+                          child: Text(journal,
+                              style: theme.textTheme.bodySmall),
+                        ),
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Полоса чипсов тегов (канон `#lib-tags`): ответ без поля и отказ названы,
   /// пустой список прячет полосу (канон `hidden = true`), иначе «все» и по
   /// чипсу на тег с числом строк.
@@ -1310,15 +1514,15 @@ class _LibraryHomeState extends State<LibraryHome> {
     final ThemeData theme = Theme.of(context);
     final List<Map<String, Object?>>? tags = _tags;
     if (tags == null) {
-      final String? error = _tagsError;
+      // Отказ тегов называет канал статуса (одно место) - здесь только
+      // ожидание; пустая полоса не притворяется ответом (§8).
+      if (_tagsError != null) return const SizedBox.shrink();
       return Padding(
         padding: EdgeInsets.symmetric(
             horizontal: kMetrics.s4, vertical: kMetrics.s1),
-        child: Text(error ?? kLibTagsPending,
+        child: Text(kLibTagsPending,
             style: theme.textTheme.bodySmall?.copyWith(
-                color: error == null
-                    ? theme.colorScheme.onSurfaceVariant
-                    : theme.colorScheme.error)),
+                color: theme.colorScheme.onSurfaceVariant)),
       );
     }
     if (tags.isEmpty) return const SizedBox.shrink();
@@ -1349,6 +1553,150 @@ class _LibraryHomeState extends State<LibraryHome> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Одна строка фильтров (S2): поиск видим всегда, кнопка раскрывает
+  /// панель со статусом/рейтингом/типом/тегами, вид и размер плитки - здесь
+  /// же. Прежние постоянные полосы прячутся в [_filterPanel].
+  Widget _filterRow(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+      child: Wrap(
+        spacing: kMetrics.s3,
+        runSpacing: kMetrics.s2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          SizedBox(
+            width: kSearchFieldWidth,
+            child: TextField(
+              key: const Key('library-search'),
+              controller: _searchText,
+              onChanged: _searchChanged,
+              decoration: const InputDecoration(
+                hintText: kSearchHint,
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          TextButton(
+            key: const Key('filters-toggle'),
+            onPressed: () => setState(() => _filtersOpen = !_filtersOpen),
+            child: Text('$kFiltersToggleLabel ($_activeFilterCount) '
+                '${_filtersOpen ? kFiltersCollapseGlyph : kFiltersExpandGlyph}'),
+          ),
+          viewToggle(context, _viewMode, (String mode) => _setViewMode(mode)),
+          sizeToggle(context, _tileSize, _viewMode == 'grid',
+              (String size) => _setTileSize(size)),
+        ],
+      ),
+    );
+  }
+
+  /// Раскрытая панель фильтров: прежние постоянные полосы - селекты статуса,
+  /// рейтинга и типа дорожки и чипсы тегов. Свёрнута, пока человек не
+  /// раскрыл её кнопкой строки фильтров.
+  Widget _filterPanel(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Wrap(
+            spacing: kMetrics.s3,
+            runSpacing: kMetrics.s2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Tooltip(
+                message: kStatusFilterTitle,
+                child: DropdownButton<String>(
+                  key: const Key('filter-status'),
+                  value: _status,
+                  isDense: true,
+                  items: <DropdownMenuItem<String>>[
+                    for (final MapEntry<String, String> option
+                        in _statusOptions().entries)
+                      DropdownMenuItem<String>(
+                          value: option.key, child: Text(option.value)),
+                  ],
+                  onChanged: _setStatus,
+                ),
+              ),
+              Tooltip(
+                message: kRatingFilterTitle,
+                child: DropdownButton<String>(
+                  key: const Key('filter-rating'),
+                  value: _ratingMin,
+                  isDense: true,
+                  items: <DropdownMenuItem<String>>[
+                    for (final MapEntry<String, String> option
+                        in kRatingFilterLabels.entries)
+                      DropdownMenuItem<String>(
+                          value: option.key, child: Text(option.value)),
+                  ],
+                  onChanged: _setRating,
+                ),
+              ),
+              Tooltip(
+                message: kMediaFilterTitle,
+                child: DropdownButton<String>(
+                  key: const Key('filter-media'),
+                  value: _mediaKind,
+                  isDense: true,
+                  items: <DropdownMenuItem<String>>[
+                    for (final MapEntry<String, String> option
+                        in kMediaFilterLabels.entries)
+                      DropdownMenuItem<String>(
+                          value: option.key, child: Text(option.value)),
+                  ],
+                  onChanged: _setMediaKind,
+                ),
+              ),
+            ],
+          ),
+          _tagChips(context),
+        ],
+      ),
+    );
+  }
+
+  /// Чипсы активных фильтров: «фильтр: значение» с крестиком снимает один,
+  /// «Сбросить» - все. Поиск чипсом не дублируется: его поле уже видно.
+  Widget _activeFilters(BuildContext context) {
+    final List<(String, VoidCallback)> entries = <(String, VoidCallback)>[
+      if (_status.isNotEmpty)
+        ('$kFilterChipStatus${kStatusLabels[_status] ?? _status}',
+            () => _setStatus('')),
+      if (_ratingMin.isNotEmpty)
+        ('$kFilterChipRating${kRatingFilterLabels[_ratingMin] ?? _ratingMin}',
+            () => _setRating('')),
+      if (_mediaKind.isNotEmpty)
+        ('$kFilterChipMedia${kMediaFilterLabels[_mediaKind] ?? _mediaKind}',
+            () => _setMediaKind('')),
+      if (_tag.isNotEmpty) ('$kFilterChipTag$_tag', () => _pickTag('')),
+    ];
+    if (entries.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+      child: Wrap(
+        spacing: kMetrics.s2,
+        runSpacing: kMetrics.s2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          for (final (String label, VoidCallback clear) in entries)
+            InputChip(
+              label: Text(label),
+              onDeleted: clear,
+              visualDensity: VisualDensity.compact,
+            ),
+          TextButton(
+            key: const Key('clear-filters'),
+            onPressed: _resetFilters,
+            child: const Text(kFiltersResetLabel),
+          ),
+        ],
       ),
     );
   }
@@ -1434,22 +1782,59 @@ class _LibraryHomeState extends State<LibraryHome> {
 
   /// Пустой результат под фильтром - подпись канона `paintGrid`
   /// (ui_src/app.js:3386-3392): «Ничего не найдено.» и совет изменить фильтр.
-  /// Показывается только когда фильтр активен: у пустой библиотеки и пустой
-  /// медиатеки свои подписи.
+  /// Кнопка сброса возвращает полный список (поиск и фильтры вместе), иначе
+  /// пустой экран не имеет пути назад. Показывается только когда фильтр
+  /// активен: у пустой библиотеки и пустой медиатеки свои подписи.
   Widget _noMatches(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return Center(
-      child: Padding(
-        padding: EdgeInsets.all(kMetrics.s4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(kLibraryNoMatches, style: theme.textTheme.bodyMedium),
-            SizedBox(height: kMetrics.s1),
-            Text(kLibraryNoMatchesHint,
-                style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant)),
-          ],
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.all(kMetrics.s4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(kLibraryNoMatches, style: theme.textTheme.bodyMedium),
+              SizedBox(height: kMetrics.s1),
+              Text(kLibraryNoMatchesHint,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant)),
+              SizedBox(height: kMetrics.s2),
+              TextButton(
+                key: const Key('reset-filters'),
+                onPressed: _resetFilters,
+                child: const Text(kResetFiltersLabel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Пустой пул: подпись и кнопка «Добавить» (тот же флоу, что у шапки) -
+  /// пустой экран не выглядит ответом, а путь к первому источнику виден.
+  Widget _emptyPool(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.all(kMetrics.s4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(kLibraryPoolEmpty,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium),
+              SizedBox(height: kMetrics.s2),
+              FilledButton(
+                key: const Key('empty-pool-add'),
+                onPressed: _openAdd,
+                child: const Text(kAddSourceLabel),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2013,6 +2398,10 @@ class _LibraryHomeState extends State<LibraryHome> {
         final String? refusal = _refusalOf(res);
         if (refusal != null) {
           setState(() => _error = refusal);
+          return;
+        }
+        if (res[kRowsKey] is! List) {
+          setState(() => _error = kRowsUnread);
           return;
         }
         final List<Map<String, Object?>> page = _rowsOf(res);
@@ -2733,122 +3122,28 @@ class _LibraryHomeState extends State<LibraryHome> {
                       const Spacer(),
                           // Цифры табличные (эквивалент --nums из :root): счётчик не
                           // «пляшет» при смене порядка и при выборе строк.
-                          Semantics(
-                            label: 'строк в индексе: $_total',
-                            child: Text('${_rows.length} из $_total',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                    fontFeatures: const <FontFeature>[
-                                      FontFeature.tabularFigures(),
-                                    ])),
-                          ),
+                          // Непрочитанный список счётчик не рисует: «0 из 0»
+                          // выдало бы молчание за пустую библиотеку (§8).
+                          if (_rowsRead)
+                            Semantics(
+                              label: 'строк в индексе: $_total',
+                              child: Text('${_rows.length} из $_total',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                      fontFeatures: const <FontFeature>[
+                                        FontFeature.tabularFigures(),
+                                      ])),
+                            ),
                     ],
                   ),
                 ),
-                // Счётчики шапки канона (`.head-stats`, index.html:21):
-                // снимок stats из poll - всего/скачано/очередь/плейлисты/
-                // каналы/объём.
-                _statsBar(context),
-                // Панель фильтров канона (`.toolbar`, ui_src/index.html:94-108):
-                // поиск, статус, рейтинг, тип дорожки. Каждый фильтр уходит в
+                // Одна строка фильтров (S2): поиск видим всегда, панель
+                // статуса/рейтинга/типа/тегов раскрывается кнопкой, вид и
+                // размер плитки - в той же строке. Каждый фильтр уходит в
                 // list_videos тем же аргументом (`_filterArgs`), как
                 // `ensureRange` app.js:3348-3356.
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
-                  child: Wrap(
-                    spacing: kMetrics.s3,
-                    runSpacing: kMetrics.s2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      SizedBox(
-                        width: kSearchFieldWidth,
-                        child: TextField(
-                          key: const Key('library-search'),
-                          controller: _searchText,
-                          onChanged: _searchChanged,
-                          decoration: const InputDecoration(
-                            hintText: kSearchHint,
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      Tooltip(
-                        message: kStatusFilterTitle,
-                        child: DropdownButton<String>(
-                          key: const Key('filter-status'),
-                          value: _status,
-                          isDense: true,
-                          items: <DropdownMenuItem<String>>[
-                            for (final MapEntry<String, String> option
-                                in _statusOptions().entries)
-                              DropdownMenuItem<String>(
-                                  value: option.key,
-                                  child: Text(option.value)),
-                          ],
-                          onChanged: _setStatus,
-                        ),
-                      ),
-                      Tooltip(
-                        message: kRatingFilterTitle,
-                        child: DropdownButton<String>(
-                          key: const Key('filter-rating'),
-                          value: _ratingMin,
-                          isDense: true,
-                          items: <DropdownMenuItem<String>>[
-                            for (final MapEntry<String, String> option
-                                in kRatingFilterLabels.entries)
-                              DropdownMenuItem<String>(
-                                  value: option.key,
-                                  child: Text(option.value)),
-                          ],
-                          onChanged: _setRating,
-                        ),
-                      ),
-                      Tooltip(
-                        message: kMediaFilterTitle,
-                        child: DropdownButton<String>(
-                          key: const Key('filter-media'),
-                          value: _mediaKind,
-                          isDense: true,
-                          items: <DropdownMenuItem<String>>[
-                            for (final MapEntry<String, String> option
-                                in kMediaFilterLabels.entries)
-                              DropdownMenuItem<String>(
-                                  value: option.key,
-                                  child: Text(option.value)),
-                          ],
-                          onChanged: _setMediaKind,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Чипсы тегов общей библиотеки (канон `#lib-tags`,
-                // index.html:136): «все» снимает тег, чипс ставит `tag`.
-                _tagChips(context),
-                // Ряд вида библиотеки канона (`#view-toggle` и `#size-toggle`,
-                // ui_src/index.html:109-124): в DOM он стоит перед панелью
-                // мультивыбора (109 < 173) - здесь тем же порядком. Активная цель
-                // - та, что соответствует настройке (`applyViewState`
-                // app.js:2974-2985), ряд размера скрыт в списке (`hidden = !grid`
-                // app.js:2979 - скрытый контрол не в Tab-обходе). Форма названа
-                // расхождением: канонный toolbar (`display:flex`, контролы
-                // `flex:0 0 auto`, app.css:595-606) не переносится - окно канона
-                // держит минимальную ширину 940, при которой ряд умещается; Flutter
-                // окно такой гарантии не имеет (тестовое 800 px), поэтому ряд
-                // переносится `Wrap` с тем же зазором --s-3, что toolbar.
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
-                  child: Wrap(
-                    spacing: kMetrics.s3,
-                    runSpacing: kMetrics.s3,
-                    children: [
-                      viewToggle(context, _viewMode, (String mode) => _setViewMode(mode)),
-                      sizeToggle(context, _tileSize, _viewMode == 'grid',
-                          (String size) => _setTileSize(size)),
-                    ],
-                  ),
-                ),
+                _filterRow(context),
+                if (_filtersOpen) _filterPanel(context),
+                _activeFilters(context),
                 // Панель мультивыбора канона (`sel-bar` index.html:173): в DOM она
                 // стоит перед шапкой колонок (173 < 218) - здесь тем же порядком,
                 // появляется только при nonzero выборе. Узлы целей регистрируются
@@ -2925,27 +3220,6 @@ class _LibraryHomeState extends State<LibraryHome> {
                       onRename: _renameCollection,
                       onDelete: _deleteCollection,
                     ),
-                  ),
-                if (_error != null)
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
-                    child: Text('Отказ: $_error',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.error)),
-                  ),
-                if (_persistError != null)
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
-                    child: Text(_persistError!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.error)),
-                  ),
-                if (_thumbError != null)
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
-                    child: Text(_thumbError!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.error)),
                   ),
               ],
             ),
@@ -3054,32 +3328,43 @@ class _LibraryHomeState extends State<LibraryHome> {
                 child: LayoutBuilder(
                   builder: (BuildContext context, BoxConstraints constraints) {
                     final double viewport = constraints.maxWidth;
-                    Widget rowsOrState() => _loading
-                        ? Center(
+                    Widget rowsOrState() {
+                      if (_loading) {
+                        return Center(
                             child: Text('загрузка списка…',
-                                style: theme.textTheme.bodySmall))
-                        : libraryEmpty
-                            ? _emptyLibrary(context)
-                            : (_rows.isEmpty && _filtersActive && _error == null
-                                ? _noMatches(context)
-                                : ListView.builder(
-                                controller: _listScroll,
-                                itemCount: _rows.length + (more ? 1 : 0),
-                                // Высота ряда - та же формула токенов, что в
-                                // каноне, но от масштабированного текста: окно
-                                // с TextScaler 2.0 растит текст, и фиксированный
-                                // ряд 34 обрезал бы подпись (зонд: 34 против
-                                // природных 36).
-                                itemExtent: rowHeight(MediaQuery.textScalerOf(context)
-                                    .scale(fontPxOf(context))),
-                                itemBuilder: (BuildContext context, int index) {
-                                  if (index >= _rows.length) return _moreCell(context);
-                                  // Breakpoint узкого экрана канона
-                                  // (`max-width: 900px`) сверяется с шириной
-                                  // окна, а не с шириной полотна строки.
-                                  return _buildRow(context, index, viewport);
-                                },
-                              ));
+                                style: theme.textTheme.bodySmall));
+                      }
+                      if (!_rowsRead && _error == null) {
+                        return Center(
+                            child: Text(kRowsUnread,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                    color:
+                                        theme.colorScheme.onSurfaceVariant)));
+                      }
+                      if (libraryEmpty) return _emptyLibrary(context);
+                      if (_rows.isEmpty && _error == null) {
+                        if (_filtersActive) return _noMatches(context);
+                        if (_scope['type'] == 'pool') return _emptyPool(context);
+                      }
+                      return ListView.builder(
+                        controller: _listScroll,
+                        itemCount: _rows.length + (more ? 1 : 0),
+                        // Высота ряда - та же формула токенов, что в
+                        // каноне, но от масштабированного текста: окно
+                        // с TextScaler 2.0 растит текст, и фиксированный
+                        // ряд 34 обрезал бы подпись (зонд: 34 против
+                        // природных 36).
+                        itemExtent: rowHeight(MediaQuery.textScalerOf(context)
+                            .scale(fontPxOf(context))),
+                        itemBuilder: (BuildContext context, int index) {
+                          if (index >= _rows.length) return _moreCell(context);
+                          // Breakpoint узкого экрана канона
+                          // (`max-width: 900px`) сверяется с шириной
+                          // окна, а не с шириной полотна строки.
+                          return _buildRow(context, index, viewport);
+                        },
+                      );
+                    }
                     // Шапка колонок рисуется только в списке: тот же канон
                     // `$("grid-head").hidden = grid` (app.js:2974-2985) - в
                     // режиме плитки колонок нет, шапка не имеет смысла.
@@ -3091,9 +3376,22 @@ class _LibraryHomeState extends State<LibraryHome> {
                       final bool narrow = viewport <= kGridNarrowPx;
                       final double contentWidth =
                           math.max(viewport, listMinWidth(widget.settings, narrow));
+                      // Шапка колонок не отнимает список силой: на сжатом
+                      // окне (полоса гейта 18+, крупный текст) она получает
+                      // не больше высоты области и прокручивается своей
+                      // прокруткой, а список сохраняет Expanded. Без капа
+                      // Column переполнялся, когда область списка сжималась
+                      // до нескольких пикселей (факт прогона
+                      // adaptive_layout_test: гейт 18+ при textScale 2.0).
                       final Widget body = Column(
                         children: <Widget>[
-                          _buildHeader(context, viewport),
+                          ConstrainedBox(
+                            constraints:
+                                BoxConstraints(maxHeight: constraints.maxHeight),
+                            child: SingleChildScrollView(
+                              child: _buildHeader(context, viewport),
+                            ),
+                          ),
                           Expanded(child: rowsOrState()),
                         ],
                       );
@@ -3109,8 +3407,12 @@ class _LibraryHomeState extends State<LibraryHome> {
                       );
                     }
                     return _loading ||
+                            (!_rowsRead && _error == null) ||
                             libraryEmpty ||
-                            (_rows.isEmpty && _filtersActive && _error == null)
+                            (_rows.isEmpty && _filtersActive && _error == null) ||
+                            (_rows.isEmpty &&
+                                _error == null &&
+                                _scope['type'] == 'pool')
                         ? rowsOrState()
                         : _buildTiles(context, viewport);
                   },
@@ -3121,56 +3423,33 @@ class _LibraryHomeState extends State<LibraryHome> {
           SingleChildScrollView(
             child: Column(
               children: <Widget>[
-                // Живый регион: эквивалент aria-live у панели журнала - статус
-                // меняется без фокуса и должен быть объявлен AT. Регион отдельным
-                // узлом (`container`), а подпись внутри исключена из семантики,
-                // иначе AT передаёт одно и то же дважды.
+                // Компактные счётчики канона переехали в подвал (S3):
+                // «Всего · В очереди · Объём» из kStatsCounters, остальные
+                // числа - в дереве и очереди.
+                _statsBar(context),
+                // Один канал статуса (S3): семь прежних источников одной
+                // строкой с уровнем; «Подробнее» раскрывает журнал.
                 Padding(
-                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
-                  child: Semantics(
-                    liveRegion: true,
-                    container: true,
-                    label: _notice == null
-                        ? 'ответ действия не назван'
-                        : 'ответ действия: $_notice',
-                    child: Semantics(
-                      excludeSemantics: true,
-                      child: Text(_notice ?? 'действий пока не было',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              color: _notice == null
-                                  ? theme.colorScheme.onSurfaceVariant
-                                  : theme.colorScheme.error)),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
+                  padding: EdgeInsets.symmetric(
+                      horizontal: kMetrics.s4, vertical: kMetrics.s2),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Expanded(
-                        // Журнал - лист: новый тик меняет только эту строку,
-                        // не перестраивая список и дерево.
-                        child: ValueListenableBuilder<String>(
-                          valueListenable: _journalLine,
-                          builder: (BuildContext context, String journal,
-                                  Widget? _) =>
-                              Semantics(
-                            liveRegion: true,
-                            container: true,
-                            label: 'состояние: $journal',
-                            child: Semantics(
-                              excludeSemantics: true,
-                              child: Text(journal,
-                                  style: theme.textTheme.bodySmall),
-                            ),
-                          ),
-                        ),
+                      Expanded(child: _statusChannel(context)),
+                      TextButton(
+                        key: const Key('journal-toggle'),
+                        onPressed: () =>
+                            setState(() => _journalOpen = !_journalOpen),
+                        child: Text(_journalOpen
+                            ? kJournalLessLabel
+                            : kJournalMoreLabel),
                       ),
                       // Нативная цель open_log канона (#log-open, index.html:499):
                       // файл журнала открывает само окно (native.dart), отказ
-                      // называется полосой ответа выше.
+                      // называется каналом статуса.
                       Tooltip(
-                        message: 'Открыть omnistash.log в ассоциированной программе',
+                        message:
+                            'Открыть omnistash.log в ассоциированной программе',
                         child: TextButton(
                           onPressed: _openLog,
                           child: const Text('Файл журнала'),
@@ -3179,6 +3458,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                     ],
                   ),
                 ),
+                if (_journalOpen) _journalPanel(context),
               ],
             ),
           ),

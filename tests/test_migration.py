@@ -1088,5 +1088,162 @@ class TestMigrationV22(unittest.TestCase):
             "PRAGMA integrity_check").fetchone()[0], "ok")
 
 
+class TestSubtitleJobsV23(unittest.TestCase):
+    """Миграция v23: таблица заданий субтитров на базе v22.
+
+    Шаг только добавляет таблицу - старая база после него обязана видеть
+    всё как раньше (строки videos/files целы, FTS отвечает, list_videos
+    работает). Плюс ограничения новой схемы: CHECK вида и статуса, UNIQUE
+    ключа кэша, FK-каскад видео и SET NULL файлов, индексы и безопасность
+    повтора шага.
+    """
+
+    COLUMNS = {"id", "video_id", "source_file_id", "output_file_id", "kind",
+               "lang", "source_lang", "engine", "engine_version",
+               "settings_hash", "source_hash", "status", "error",
+               "created_at", "updated_at"}
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "v22.db"
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        for step in db_mod.MIGRATIONS[:22]:       # база до шага v23
+            step(conn)
+        conn.execute("PRAGMA user_version = 22")
+        conn.execute(
+            "INSERT INTO videos (key, platform, remote_id, title, status, "
+            "first_seen_at, updated_at) VALUES "
+            "('youtube:old1','youtube','old1','Старое видео','downloaded',"
+            "'t','t')")
+        conn.execute(
+            "INSERT INTO files (video_id, kind, path, size) VALUES "
+            "(1,'video','D:\\\\lib\\\\old.mp4',10)")
+        conn.execute(
+            "INSERT INTO files (video_id, kind, path, size) VALUES "
+            "(1,'subtitle','D:\\\\lib\\\\old.ru.vtt',5)")
+        conn.commit()
+        conn.close()
+
+    def open_db(self):
+        database = db_mod.Database(self.path)
+        self.addCleanup(database.close)
+        return database
+
+    def add_job(self, conn, **overrides):
+        values = {
+            "video_id": 1,
+            "kind": "asr",
+            "lang": "ru",
+            "source_lang": "ru",
+            "engine": "faster-whisper",
+            "engine_version": "1.0",
+            "settings_hash": "settings",
+            "source_hash": "source",
+            "created_at": "t",
+            "updated_at": "t",
+        }
+        values.update(overrides)
+        columns = ", ".join(values)
+        marks = ", ".join("?" * len(values))
+        return conn.execute(
+            f"INSERT INTO subtitle_jobs ({columns}) VALUES ({marks})",
+            list(values.values()))
+
+    def test_table_columns_and_indexes_appear(self):
+        conn = self.open_db().conn
+        self.assertTrue(db_mod._table_exists(conn, "subtitle_jobs"))
+        self.assertEqual(db_mod._columns(conn, "subtitle_jobs"), self.COLUMNS)
+        names = {row["name"] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' "
+            "AND tbl_name='subtitle_jobs'")}
+        for index in ("subtitle_jobs_video_idx", "subtitle_jobs_output_idx"):
+            self.assertIn(index, names)
+        self.assertEqual(
+            int(conn.execute("PRAGMA user_version").fetchone()[0]),
+            len(db_mod.MIGRATIONS))
+
+    def test_old_base_sees_everything_as_before(self):
+        conn = self.open_db().conn
+        row = conn.execute(
+            "SELECT title, status FROM videos WHERE remote_id='old1'"
+        ).fetchone()
+        self.assertEqual(row["title"], "Старое видео")
+        self.assertEqual(row["status"], "downloaded")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM files").fetchone()["n"], 2)
+        # Прежний путь чтения списка работает, как до v23.
+        got = repo.list_videos(conn)
+        self.assertEqual(got["total"], 1)
+        self.assertEqual(got["rows"][0]["title"], "Старое видео")
+        # FTS пережил шаг.
+        hits = conn.execute(
+            "SELECT COUNT(*) n FROM videos_fts "
+            "WHERE videos_fts MATCH 'Старое'").fetchone()["n"]
+        self.assertEqual(hits, 1)
+
+    def test_defaults_and_checks(self):
+        conn = self.open_db().conn
+        self.add_job(conn)                       # source/output file не заданы
+        row = conn.execute("SELECT * FROM subtitle_jobs").fetchone()
+        self.assertEqual(row["status"], "queued")     # DEFAULT
+        self.assertIsNone(row["error"])
+        self.assertIsNone(row["source_file_id"])
+        self.assertIsNone(row["output_file_id"])
+        # CHECK вида задания: tts - не asr и не mt.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_job(conn, kind="tts", lang="en")
+        # CHECK статуса: промежуточного 'paused' в жизненном цикле нет.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_job(conn, status="paused", lang="en")
+        # NOT NULL: без языка задание бессмысленно.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_job(conn, lang=None)
+        # UNIQUE ключа кэша: та же работа второй строкой не заводится.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_job(conn)
+        # Другой язык - другая работа.
+        self.add_job(conn, lang="en")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM subtitle_jobs").fetchone()["n"], 2)
+
+    def test_foreign_keys(self):
+        conn = self.open_db().conn
+        # Задание без существующего видео не сохраняется.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_job(conn, video_id=999)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.add_job(conn, source_file_id=999)
+        self.add_job(conn, source_file_id=1, output_file_id=2)
+        # Удаление выходного файла только отвязывает результат (SET NULL).
+        conn.execute("DELETE FROM files WHERE id=2")
+        row = conn.execute(
+            "SELECT source_file_id, output_file_id FROM subtitle_jobs"
+        ).fetchone()
+        self.assertEqual(row["source_file_id"], 1)
+        self.assertIsNone(row["output_file_id"])
+        # Удаление исходника - то же самое для него.
+        conn.execute("DELETE FROM files WHERE id=1")
+        self.assertIsNone(conn.execute(
+            "SELECT source_file_id FROM subtitle_jobs").fetchone()[
+                "source_file_id"])
+        # Удаление видео уносит задание целиком (CASCADE).
+        conn.execute("DELETE FROM videos WHERE id=1")
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM subtitle_jobs").fetchone()["n"], 0)
+
+    def test_second_run_is_safe(self):
+        database = self.open_db()
+        conn = database.conn
+        self.add_job(conn)
+        db_mod._migrate_v23(conn)                # обрыв + повтор
+        self.assertTrue(db_mod._table_exists(conn, "subtitle_jobs"))
+        self.assertEqual(conn.execute(
+            "SELECT COUNT(*) n FROM subtitle_jobs").fetchone()["n"], 1,
+            "повтор шага не должен терять задания")
+
+
 if __name__ == "__main__":
     unittest.main()

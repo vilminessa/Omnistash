@@ -2,15 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/app.dart';
-import 'package:omnistash_ui/account_card.dart';
-import 'package:omnistash_ui/ffmpeg_card.dart';
 import 'package:omnistash_ui/library_view.dart';
-import 'package:omnistash_ui/peers_card.dart';
+import 'package:omnistash_ui/platform_tabs.dart';
 import 'package:omnistash_ui/queue_view.dart';
-import 'package:omnistash_ui/refresh_card.dart';
 import 'package:omnistash_ui/settings.dart';
-import 'package:omnistash_ui/serve_card.dart';
-import 'package:omnistash_ui/storages_card.dart';
 import 'package:omnistash_ui/sync_view.dart';
 import 'package:omnistash_ui/tabs.dart';
 
@@ -83,30 +78,15 @@ void main() {
 
     await tester.tap(find.text('Настройки'));
     await _pump(tester);
-    // Вкладка построена на W3 шаг 1: карточка настроек вместо заглушки;
-    // карточка доступа по HTTPS построена на W3b шаг 2, карточка хранилищ -
-    // на W3b шаг 3, установка ffmpeg - на W3b шаг 4, аккаунты Google и OAuth -
-    // на W3b шаг 5, метаданные с площадки - на W3b шаг 6, участники - на
-    // W3c шаг 1: заглушек transient-виджетов 0, остаточки диалога участников
-    // (SAS, каталоги, wormhole) названы капшонами с волной внутри карточки.
+    // Вкладка построена на W3 шаг 1: карточка настроек вместо заглушки.
+    // Карточки полей (доступ, хранилища, ffmpeg, аккаунты, метаданные,
+    // участники) живут внутри неё секциями (M2: одна открытая секция -
+    // навигация и проводка отдельных карточек сверяются settings_test и
+    // тестами карточек, а не рядом вкладок).
     expect(find.byType(SettingsHome), findsOneWidget,
         reason: 'вкладка настроек не построена: заглушка вместо карточки');
-    expect(find.byType(ServeAccessCard), findsOneWidget,
-        reason: 'карточка доступа по HTTPS не встроена: §5 и §7 не видны у сервера');
-    expect(find.byType(StoragesCard), findsOneWidget,
-        reason: 'карточка хранилищ не встроена: §8 (путь, доступность, отвязка) не видны');
-    expect(find.byType(FfmpegCard), findsOneWidget,
-        reason: 'карточка ffmpeg не встроена: §3.7 (качает человек по кнопке) не видна');
-    expect(find.byType(AccountCard), findsOneWidget,
-        reason: 'карточка аккаунтов не встроена: §2 (OAuth в браузере сервера, куки в запросе) не видны');
-    expect(find.byType(RefreshMetaCard), findsOneWidget,
-        reason: 'карточка метаданных не встроена: §8 (ход обхода из poll) не виден');
-    expect(find.byType(PeersCard), findsOneWidget,
-        reason: 'карточка участников не встроена: §4 (право mesh) и §8 (статусы) не видны');
     expect(find.textContaining('не построен'), findsNothing,
-        reason: 'заглушки transient-виджетов остались под построенными карточками: '
-            'остаточки диалога участников живут внутри карточки (видны при '
-            'открытии диалога), а не на вкладке');
+        reason: 'заглушки transient-виджетов остались под построенной карточкой');
 
     // Возврат на построенную вкладку: библиотека снова читает фасад.
     // Тап по подписи валидирован через TabBar: карточка настроек на активной
@@ -118,6 +98,22 @@ void main() {
         reason: 'возврат на вкладку библиотеки не показал список');
     expect(find.textContaining('не построен'), findsNothing,
         reason: 'заглушки рисуются поверх построенной библиотеки');
+  });
+
+  // -- M3: единый язык вкладок ----------------------------------------------
+
+  testWidgets('площадки не входят в основной ряд вкладок', (tester) async {
+    final facade = FakeFacade(total: 1, pages: <List<Map<String, Object?>>>[
+      <Map<String, Object?>>[row(0)],
+    ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await _pump(tester);
+
+    expect(find.byType(Tab), findsNWidgets(kTabLabels.length),
+        reason: 'вкладки площадок смешаны с основными в одном TabBar - '
+            'два языка вкладок в одном ряду (M3)');
+    expect(find.byType(PlatformTabsBar), findsOneWidget,
+        reason: 'ряд площадок не отрисован отдельно под основными вкладками');
   });
 
   // -- бейдж очереди (W6, паритет-1) ----------------------------------------

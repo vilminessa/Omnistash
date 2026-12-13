@@ -1,10 +1,11 @@
-/// Адаптивность экрана настроек и его карточек: окно 600x500 (самое узкое),
-/// 800x600, 900x700 и 1200x800 при масштабе текста 1.5 и 2.0. Проверяется то,
-/// что видит человек: строки полей и шапки карточек не переполняются (в тесте
-/// RenderFlex overflow - это провал, отдельного перехвата не нужно), длинные
-/// значения хранилищ, ключей и аккаунтов остаются видны, к последней секции
-/// можно доскроллить, Tab идёт сверху вниз, кольцо фокуса рисуется, а высокая
-/// контрастность и reduced motion не меняют раскладку.
+/// Адаптивность экрана настроек (master-detail, аудит M2) и его карточек:
+/// окно 600x500 (самое узкое - навигация выпадающим списком сверху), 800x600,
+/// 900x700 и 1200x800 при масштабе текста 1.5 и 2.0. Проверяется то, что видит
+/// человек: каждая секция открывается без переполнений (в тесте RenderFlex
+/// overflow - это провал, отдельного перехвата не нужно), длинные значения
+/// хранилищ, ключей и аккаунтов остаются видны, к последней секции можно
+/// доскроллить и выбрать её из списка, Tab не теряет фокус, кольцо фокуса
+/// рисуется, а высокая контрастность и reduced motion не меняют раскладку.
 library;
 
 import 'package:flutter/material.dart';
@@ -115,6 +116,63 @@ FakeFacade adaptiveFacade() => FakeFacade(
       },
     );
 
+/// Секции зеркала в порядке первого появления (hidden не считаются) - список
+/// для обхода формы, независимый от навигации карточки.
+List<String> schemaSections() {
+  final List<String> out = <String>[];
+  for (final Map<String, Object?> entry in kSettingsFields) {
+    if (entry['hidden'] == true) continue;
+    final String section = entry['section'] as String;
+    if (section.isEmpty || out.contains(section)) continue;
+    out.add(section);
+  }
+  return out;
+}
+
+String sectionTitle(String section) =>
+    kSettingsSectionTitles[section] ?? section;
+
+/// Открыть секцию в любой форме: на широком окне - пункт рельсы (редкие -
+/// после раскрытия группы), на узком - элемент выпадающего списка (пункт
+/// меню лежит в оверлее последним). Перед открытием списка поиск сужается до
+/// подписи секции: меню строит элементы лениво, и последние пункты длинного
+/// списка ещё не существуют, пока до них не прокрутили.
+Future<void> openSection(WidgetTester tester, String section) async {
+  final Finder dropdown =
+      find.byKey(const ValueKey<String>('settings-section-dropdown'));
+  if (dropdown.evaluate().isNotEmpty) {
+    await tester.enterText(
+        find.byKey(const ValueKey<String>('settings-search')),
+        sectionTitle(section));
+    await tester.pump();
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    final Finder item = find.text(sectionTitle(section)).last;
+    await tester.ensureVisible(item);
+    await tester.pump();
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    return;
+  }
+  final Finder item =
+      find.byKey(ValueKey<String>('settings-nav-$section'));
+  if (item.evaluate().isEmpty &&
+      kSettingsAdvancedSections.contains(section)) {
+    final Finder toggle =
+        find.byKey(const ValueKey<String>('settings-advanced'));
+    await tester.ensureVisible(toggle);
+    await tester.pump();
+    await tester.tap(toggle);
+    await tester.pump();
+  }
+  final Finder navItem =
+      find.byKey(ValueKey<String>('settings-nav-$section'));
+  await tester.ensureVisible(navItem);
+  await tester.pump();
+  await tester.tap(navItem);
+  await tester.pump();
+}
+
 /// Кадры без pumpAndSettle: у карточек живые опросы и таймеры хода.
 Future<void> _frames(WidgetTester tester) async {
   await tester.pump();
@@ -156,7 +214,8 @@ String _describe(Size size, double scale) =>
 void main() {
   for (final Size size in kAdaptiveSizes) {
     for (final double scale in kAdaptiveScales) {
-      testWidgets('экран настроек ${_describe(size, scale)}: без переполнений',
+      testWidgets(
+          'экран настроек ${_describe(size, scale)}: master-detail без переполнений',
           (tester) async {
         await pumpAdaptive(
             tester,
@@ -165,11 +224,28 @@ void main() {
                 settings: const <String, Object?>{'theme': 'coolors'}),
             size: size,
             scale: scale);
-        // Экран построен целиком: карточки кита, зеркала и переход «О программе».
+        // Форма раскладки: широкое окно - рельса навигации, узкое - список
+        // сверху; справа всегда одна прокручиваемая секция.
+        final bool wide = size.width >= kSettingsWideWidth;
+        expect(find.byKey(const ValueKey<String>('settings-nav-scroll')),
+            wide ? findsOneWidget : findsNothing);
+        expect(
+            find.byKey(const ValueKey<String>('settings-section-dropdown')),
+            wide ? findsNothing : findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('settings-detail-stack')),
+            findsOneWidget);
+        // Каждая секция зеркала открывается и её строки не переполняются.
+        for (final String section in schemaSections()) {
+          await openSection(tester, section);
+          expect(find.byKey(const ValueKey<String>('settings-detail-stack')),
+              findsOneWidget,
+              reason: 'секция $section не открылась');
+        }
+        // Лица и «О программе» - тоже пункты навигации.
+        await openSection(tester, kSettingsFacesSection);
+        await openSection(tester, kSettingsAboutSection);
         expect(find.byKey(const ValueKey<String>('open-about')),
             findsOneWidget);
-        expect(find.byType(StoragesCard), findsOneWidget);
-        expect(find.byType(AccountCard), findsOneWidget);
       });
     }
   }
@@ -247,11 +323,16 @@ void main() {
     expect(find.textContaining('App-Bound Encryption'), findsOneWidget);
   });
 
-  testWidgets('прокрутка: последняя секция достижима при 600x500 @2.0',
+  testWidgets('прокрутка: «О программе» достижимо при 600x500 @2.0',
       (tester) async {
-    await pumpAdaptive(
-        tester, SettingsHome(facade: adaptiveFacade()),
+    await pumpAdaptive(tester, SettingsHome(facade: adaptiveFacade()),
         size: const Size(600, 500), scale: 2.0);
+    // Узкое окно: пункт выбирается из выпадающего списка (поиск сужает его
+    // до одного пункта - длинный список на 500 px прокручивается).
+    await tester.enterText(
+        find.byKey(const ValueKey<String>('settings-search')), 'О программе');
+    await _frames(tester);
+    await openSection(tester, kSettingsAboutSection);
     final Finder about = find.byKey(const ValueKey<String>('open-about'));
     await tester.ensureVisible(about);
     await tester.pump();
@@ -261,47 +342,30 @@ void main() {
     // Подпись перехода не обрезана многоточием: на 2.0 она переносится.
     expect(
         tester
-            .renderObject<RenderParagraph>(
-                find.text('О программе и лицензии'))
+            .renderObject<RenderParagraph>(find.text('О программе и лицензии'))
             .didExceedMaxLines,
         isFalse);
   });
 
-  testWidgets('фокус: кольцо видно, Tab идёт сверху вниз при 600x500',
+  testWidgets('фокус: кольцо видно, Tab не теряет фокус при 600x500',
       (tester) async {
     await pumpAdaptive(tester, SettingsHome(facade: adaptiveFacade()),
         size: const Size(600, 500), scale: 1.0);
-    final ScrollableState scroll =
-        tester.state<ScrollableState>(find.byType(Scrollable).first);
-    double contentY() {
-      final BuildContext? ctx = FocusManager.instance.primaryFocus?.context;
-      if (ctx == null) return -1;
-      final RenderObject? ro = ctx.findRenderObject();
-      final Offset pos = ro is RenderBox && ro.hasSize
-          ? ro.localToGlobal(Offset.zero)
-          : Offset.zero;
-      return pos.dy + scroll.position.pixels;
-    }
-
-    final List<double> order = <double>[];
-    for (int i = 0; i < 10; i++) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-      order.add(contentY());
-    }
-    expect(order.every((double y) => y >= 0), isTrue,
-        reason: 'Tab не нашёл фокусируемого: $order');
-    for (int i = 1; i < order.length; i++) {
-      expect(order[i], greaterThanOrEqualTo(order[i - 1]),
-          reason: 'Tab вернулся назад по экрану: $order');
-    }
-
-    // Кольцо фокуса ряда «О программе»: тот же ключ, что у кита.
-    final Finder aboutLabel = find.text('О программе и лицензии');
-    Focus.of(tester.element(aboutLabel)).requestFocus();
+    // Кольцо фокуса поля поиска: тот же ключ, что у кита (узкое окно -
+    // рельсы навигации нет, фокус начинается с поиска).
+    final Finder search = find.byKey(const ValueKey<String>('settings-search'));
+    await tester.tap(search);
+    await tester.pump();
     await tester.pump();
     expect(find.byKey(const ValueKey<String>(kNeumorphicFocusRingKey)),
         findsOneWidget);
+    // Tab идёт вперёд и не теряет фокус в дереве экрана.
+    for (int i = 0; i < 8; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.context, isNotNull,
+          reason: 'Tab потерял фокус на шаге $i');
+    }
   });
 
   testWidgets('высокая контрастность и reduced motion не ломают раскладку',
@@ -312,7 +376,9 @@ void main() {
         scale: 2.0,
         highContrast: true,
         reduceMotion: true);
-    expect(find.byKey(const ValueKey<String>('open-about')),
+    expect(find.byKey(const ValueKey<String>('settings-section-dropdown')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('settings-detail-stack')),
         findsOneWidget);
   });
 }

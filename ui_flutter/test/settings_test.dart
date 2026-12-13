@@ -1,17 +1,22 @@
-/// Карточка настроек (W3 шаг 1): значения из снимка, проводка save_setting
-/// только при изменении, право подписано до запроса, отказ назван текстом
-/// сервера, hidden не рисуются, виджет-заглушки называют волну, секретные
-/// ключи читают признак «установлен» вместо значения. На шаге W3b карточка
-/// доступа по HTTPS построена (`serve_card.dart`) и заглушки не имеет -
-/// построенный виджет под заглушкой выглядел бы отсутствием; на шаге W3c
-/// карточка участников построена (`peers_card.dart`), заглушек 0.
+/// Карточка настроек (W3 шаг 1) в форме master-detail (аудит M2): навигация
+/// секций слева (на узком окне - выпадающий список сверху), справа одна
+/// открытая секция; поиск по подписям и ключам фильтрует навигацию и поля;
+/// редкие секции живут в группе «Дополнительно» и раскрыты, только если уже
+/// настроены или несут ошибку; хинт - одна строка с «i» на полный текст;
+/// длинный набор значений - выпадающий список, сегменты - только короткие;
+/// «Лица» и «О программе» - пункты навигации, а не хвост секции. Проводка
+/// save_setting прежняя: право подписано до запроса, значение пишется только
+/// при изменении, отказ назван текстом сервера, hidden не рисуются, секретные
+/// ключи читают признак «установлен» вместо значения.
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/access.dart';
+import 'package:omnistash_ui/about_screen.dart';
 import 'package:omnistash_ui/account_card.dart';
+import 'package:omnistash_ui/faces_card.dart';
 import 'package:omnistash_ui/ffmpeg_card.dart';
 import 'package:omnistash_ui/neumorphism.dart';
 import 'package:omnistash_ui/peers_card.dart';
@@ -40,30 +45,113 @@ Future<void> _pump(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 120));
 }
 
-/// `SegmentedButton<String>` - generic-виджет: `find.byType(SegmentedButton)`
-/// сравнивает runtimeType ровно (`SegmentedButton<dynamic>`) и не находит его;
-/// сверка идёт через predicate - тот же приём, что в tiles сьюте.
-Finder segments() => find.byWidgetPredicate(
-    (Widget widget) => widget is SegmentedButton<String>);
+/// Секции зеркала в порядке первого появления (hidden не считаются) - тот же
+/// обход, что у навигации карточки, но в тесте он независимый.
+List<String> schemaSections() {
+  final List<String> out = <String>[];
+  for (final Map<String, Object?> entry in kSettingsFields) {
+    if (entry['hidden'] == true) continue;
+    final String section = entry['section'] as String;
+    if (section.isEmpty || out.contains(section)) continue;
+    out.add(section);
+  }
+  return out;
+}
+
+List<Map<String, Object?>> fieldsOf(String section) => <Map<String, Object?>>[
+      for (final Map<String, Object?> entry in kSettingsFields)
+        if (entry['hidden'] != true && entry['section'] == section) entry,
+    ];
+
+Finder nav(String section) =>
+    find.byKey(ValueKey<String>('settings-nav-$section'));
+
+Finder field(String key) => find.byKey(ValueKey<String>('field-$key'));
+
+/// Контрол choice по ключу схемы: сегменты или выпадающий список.
+Finder choice(String key) => find.byWidgetPredicate((Widget widget) =>
+    (widget is SegmentedButton<String> &&
+        widget.key == ValueKey<String>('segments-$key')) ||
+    (widget is DropdownButton<String> &&
+        widget.key == ValueKey<String>('choice-$key')));
 
 /// Поля зеркала находим по ключу схемы (ValueKey `field-<key>`): карточки
 /// transient-виджетов (доступ, хранилища) добавляют свои TextField, и индекс
 /// съезжал бы молча - сверка по позиции была бы ложью.
 Finder mirrorFields() => find.byWidgetPredicate((Widget widget) =>
-    widget is NeumorphicTextField && widget.key is ValueKey<String> &&
+    widget is NeumorphicTextField &&
+    widget.key is ValueKey<String> &&
     (widget.key as ValueKey<String>).value.startsWith('field-'));
 
-Finder field(String key) => find.byKey(ValueKey<String>('field-$key'));
-
-/// Тап и ввод требуют видимости: карточка длиннее тестового окна 600 px,
-/// ensureVisible прокручивает Scrollable к контролу (иначе tap мимо кадра).
-Future<void> reveal(WidgetTester tester, Finder finder) async {
+/// Ввод в текстовое поле: явный фокус узла и кадр до текста - тестовый ввод
+/// подключается к полю только после того, как узел сфокусирован (факт
+/// прогона master-detail: без явного фокуса receiveAction уходил в никуда),
+/// затем текст и Enter - тот же путь, что у человека. Привязка тестовой
+/// клавиатуры сбрасывается: после Enter поле теряет фокус, а повторная
+/// установка того же EditableText соединение не открывает (факт прогона
+/// второго ввода).
+Future<void> submit(
+    WidgetTester tester, Finder finder, String text) async {
   await tester.ensureVisible(finder);
+  await tester.pump();
+  // Предыдущий ввод мог оставить фокус: сначала снимаем его, чтобы связь
+  // ввода закрылась и привязка тестовой клавиатуры сбросилась (факт прогона
+  // второго ввода), затем фокусируем поле явно.
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+  tester
+      .widget<TextField>(
+          find.descendant(of: finder, matching: find.byType(TextField)))
+      .focusNode!
+      .requestFocus();
+  await tester.pump();
+  await tester.enterText(finder, text);
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await _pump(tester);
+}
+
+/// Пункт навигации: на широком окне - строка рельсы, на узком - элемент
+/// выпадающего списка (он же текст в закрытом списке, поэтому берётся
+/// последний - пункт меню лежит в оверлее).
+Future<void> openSection(WidgetTester tester, String section) async {
+  final Finder dropdown =
+      find.byKey(const ValueKey<String>('settings-section-dropdown'));
+  if (dropdown.evaluate().isNotEmpty) {
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    final Finder item = find.text(sectionTitle(section)).last;
+    await tester.ensureVisible(item);
+    await tester.pump();
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    return;
+  }
+  if (nav(section).evaluate().isEmpty &&
+      kSettingsAdvancedSections.contains(section)) {
+    await openAdvanced(tester);
+  }
+  final Finder item = nav(section);
+  expect(item, findsOneWidget, reason: 'пункт навигации $section не найден');
+  await tester.ensureVisible(item);
+  await tester.pump();
+  await tester.tap(item);
   await tester.pump();
 }
 
+Future<void> openAdvanced(WidgetTester tester) async {
+  final Finder toggle =
+      find.byKey(const ValueKey<String>('settings-advanced'));
+  await tester.ensureVisible(toggle);
+  await tester.pump();
+  await tester.tap(toggle);
+  await tester.pump();
+}
+
+String sectionTitle(String section) =>
+    kSettingsSectionTitles[section] ?? section;
+
 void main() {
-  testWidgets('карточка: секции, контролы и заглушки виджетов',
+  testWidgets('навигация: секции зеркала по одной, группы, лица и о программе',
       (tester) async {
     final facade = FakeFacade();
     await tester.pumpWidget(MaterialApp(
@@ -71,32 +159,247 @@ void main() {
     ));
     await _pump(tester);
 
+    // Вступление - о том, что видит человек, без имён кода (аудит M2).
     expect(find.textContaining(kSettingsIntro), findsOneWidget);
-    // Порядок секций по зеркалу: «Загрузка» и «Внешний вид» встречаются
-    // дважды (схема не непрерывна), «Аккаунт Google» - поле куков и OAuth.
-    expect(find.text('Библиотека'), findsOneWidget);
-    expect(find.text('Загрузка'), findsNWidgets(2));
-    expect(find.text('Аккаунт Google'), findsNWidgets(2));
-    expect(find.text('Mesh'), findsOneWidget);
-    expect(find.text('Доступ по HTTPS'), findsOneWidget);
-    expect(find.text('Расписание'), findsOneWidget);
-    expect(find.text('Внешний вид'), findsNWidgets(2));
-    expect(find.text('Метаданные API'), findsOneWidget);
-    // Simple-поля из схемы: bool-флажки, choice-сегменты, text/int-поля.
-    // Числа измерены после добавления relay_* (1 bool + 3 int): было 20/15/22.
-    expect(find.byType(NeumorphicSwitch), findsNWidgets(21));
-    expect(segments(), findsNWidgets(15));
-    expect(mirrorFields(), findsNWidgets(25),
-        reason: 'Simple-поля зеркала не покрыты: карточка рисует не тот набор');
-    // Скрытые поля схемы не рисуются: подпись keep_sidecar не видна.
-    expect(find.text('Сохранять post.json рядом с файлом'), findsNothing);
-    // Каждый transient-виджет назван заглушкой с волной - молчания нет.
-    for (final key in kSettingsWidgetsNotBuilt.keys) {
-      expect(find.text(kSettingsWidgetsNotBuilt[key]!), findsOneWidget,
-          reason: 'заглушка виджета $key не показана: карточка выглядела бы полной');
+    expect(kSettingsIntro.contains('save_setting'), false,
+        reason: 'вступление называет техническое имя save_setting');
+    expect(kSettingsIntro.contains('server_config'), false,
+        reason: 'вступление называет техническое имя server_config');
+
+    // Группа «Основное»: обычные секции по одной строке навигации. Заголовок
+    // группы ищется в рельсе: слово «Основное» носит и метка хранилища.
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey<String>('settings-nav-scroll')),
+            matching: find.text(kSettingsMainGroup)),
+        findsOneWidget);
+    for (final String section in schemaSections()) {
+      if (kSettingsAdvancedSections.contains(section)) continue;
+      expect(nav(section), findsOneWidget,
+          reason: 'секция $section потеряна в навигации');
     }
-    expect(find.text(kFlutterAppliedNotes['language']!), findsOneWidget,
-        reason: 'язык: расхождение Dart-текстов не названо');
+    // Редкие секции не раскрыты: все значения по дефолтам, ошибок нет.
+    for (final String section in kSettingsAdvancedSections) {
+      expect(nav(section), findsNothing,
+          reason: 'редкая секция $section раскрыта без настройки и ошибки');
+    }
+    await openAdvanced(tester);
+    for (final String section in kSettingsAdvancedSections) {
+      expect(nav(section), findsOneWidget,
+          reason: 'после раскрытия группы $section не видна');
+    }
+    // Лица и «О программе» - пункты навигации вне формы настроек.
+    expect(nav(kSettingsFacesSection), findsOneWidget);
+    expect(nav(kSettingsAboutSection), findsOneWidget);
+  });
+
+  testWidgets('одна открытая секция: выбор меняет видимую страницу справа',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+
+    // Дефолт - первая секция аудита: Библиотека, её поля и карточки.
+    expect(find.byKey(const ValueKey<String>('settings-detail-stack')),
+        findsOneWidget);
+    expect(find.byType(StoragesCard), findsOneWidget);
+    final Finder colViews =
+        find.byKey(const ValueKey<String>('switch-col_views'));
+    await tester.ensureVisible(colViews);
+    await tester.pump();
+    expect(colViews.hitTestable(), findsOneWidget);
+
+    await openSection(tester, 'Загрузка');
+    final Finder delay = find.byKey(const ValueKey<String>('field-delay_ms'));
+    await tester.ensureVisible(delay);
+    await tester.pump();
+    expect(delay.hitTestable(), findsOneWidget);
+    // Страница Библиотеки осталась в дереве (состояние сохранено), но не
+    // видна: hit-test до неё не доходит.
+    expect(colViews.hitTestable(), findsNothing,
+        reason: 'скрытая секция осталась доступной: открыто больше одной');
+  });
+
+  testWidgets('каждое видимое поле зеркала на своей секции - свой контрол',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    bool advancedOpened = false;
+    for (final String section in schemaSections()) {
+      if (kSettingsAdvancedSections.contains(section) && !advancedOpened) {
+        await openAdvanced(tester);
+        advancedOpened = true;
+      }
+      await openSection(tester, section);
+      final Finder page =
+          find.byKey(ValueKey<String>('settings-page-$section'));
+      expect(page, findsOneWidget,
+          reason: 'страницы секции $section нет в master-detail');
+      final List<Map<String, Object?>> fields = fieldsOf(section);
+      expect(
+          find.descendant(of: page, matching: mirrorFields()),
+          findsNWidgets(fields
+              .where((Map<String, Object?> entry) =>
+                  entry['type'] == 'int' || entry['type'] == 'str')
+              .length),
+          reason: 'текстовых полей секции $section не столько, сколько в зеркале');
+      for (final Map<String, Object?> entry in fields) {
+        final String key = entry['key'] as String;
+        switch (entry['type'] as String) {
+          case 'bool':
+            expect(
+                find.descendant(
+                    of: page,
+                    matching: find.byKey(ValueKey<String>('switch-$key'))),
+                findsOneWidget,
+                reason: 'флажок $key не нарисован');
+          case 'int':
+          case 'str':
+            expect(find.descendant(of: page, matching: field(key)),
+                findsOneWidget,
+                reason: 'поле $key не нарисовано');
+          case 'choice':
+            expect(find.descendant(of: page, matching: choice(key)),
+                findsOneWidget,
+                reason: 'выбор $key не нарисован');
+        }
+      }
+    }
+  });
+
+  testWidgets('построенные карточки живут в своих секциях без заглушек',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    // Библиотека: хранилища и метаданные с площадки.
+    expect(find.byType(StoragesCard), findsOneWidget);
+    expect(find.byType(RefreshMetaCard), findsOneWidget);
+    // Загрузка: ffmpeg и подпись действия из схемы.
+    await openSection(tester, 'Загрузка');
+    expect(find.byType(FfmpegCard), findsOneWidget);
+    expect(find.text('Скачать ffmpeg'), findsOneWidget);
+    // Mesh: диалог участников.
+    await openSection(tester, 'Mesh');
+    expect(find.byType(PeersCard), findsOneWidget);
+    expect(find.text('Профиль и поиск участников…'), findsOneWidget);
+    // Доступ по HTTPS.
+    await openSection(tester, 'Доступ по HTTPS');
+    expect(find.byType(ServeAccessCard), findsOneWidget);
+    // Аккаунты Google.
+    await openSection(tester, 'Аккаунт Google');
+    expect(find.byType(AccountCard), findsOneWidget);
+    // Заглушек виджетов нет: все transient-поля схемы построены.
+    expect(kSettingsWidgetsNotBuilt.length, 0);
+    expect(kSettingsWidgetsBuilt.length, 6);
+  });
+
+  testWidgets('поиск: фильтрует навигацию и поля по подписям и ключам',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    final Finder search = find.byKey(const ValueKey<String>('settings-search'));
+    await tester.enterText(search, 'mesh');
+    await _pump(tester);
+    // Навигация сузилась до Mesh (ключи mesh_*), Библиотека ушла.
+    expect(nav('Mesh'), findsOneWidget);
+    expect(nav('Библиотека'), findsNothing);
+    // Запрос сужает и поля открытой секции: «Порт своего» есть только у
+    // mesh_port, остальные поля Mesh уходят.
+    await tester.enterText(search, 'Порт своего');
+    await _pump(tester);
+    await openSection(tester, 'Mesh');
+    expect(field('mesh_port'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('switch-mesh_enabled')),
+        findsNothing, reason: 'поле вне запроса осталось на экране');
+    // Очистка запроса возвращает все поля секции.
+    await tester.enterText(search, '');
+    await _pump(tester);
+    expect(find.byKey(const ValueKey<String>('switch-mesh_enabled')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('switch-relay_enabled')),
+        findsOneWidget);
+  });
+
+  testWidgets('поиск по подписи поля находит секцию', (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    await tester.enterText(
+        find.byKey(const ValueKey<String>('settings-search')), 'Порт своего');
+    await _pump(tester);
+    // «Порт своего mesh-сервера» - поле Mesh: текст набран в другом регистре
+    // и с пробелами, поиск по подписи не зависит от регистра.
+    expect(nav('Mesh'), findsOneWidget);
+    expect(nav('Библиотека'), findsNothing);
+  });
+
+  testWidgets('группа Дополнительно раскрыта у настроенной секции',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+          body: SettingsHome(
+              facade: facade,
+              settings: snapshot(extra: <String, Object?>{
+                'mesh_nick': 'Сосед',
+              }))),
+    ));
+    await _pump(tester);
+    expect(nav('Mesh'), findsOneWidget,
+        reason: 'настроенная секция спрятана в свёрнутой группе');
+  });
+
+  testWidgets('ошибка записи держит группу Дополнительно раскрытой',
+      (tester) async {
+    final facade = FakeFacade(
+      scopes: const <String>['read', 'watch', 'queue', 'server_config'],
+      persistError: 'сервер не принял значение',
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    await openAdvanced(tester);
+    await openSection(tester, 'Mesh');
+    await submit(tester, field('mesh_nick'), 'Сосед');
+    expect(find.textContaining('сервер не принял значение'), findsOneWidget);
+    // Попытка свернуть группу: ошибка не даёт спрятать её секцию.
+    await openAdvanced(tester);
+    expect(nav('Mesh'), findsOneWidget,
+        reason: 'секция с ошибкой спряталась в свёрнутой группе');
+  });
+
+  testWidgets('узкое окно: навигация выпадающим списком сверху',
+      (tester) async {
+    tester.view.physicalSize = const Size(600, 500);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    expect(find.byKey(const ValueKey<String>('settings-section-dropdown')),
+        findsOneWidget);
+    expect(nav('Библиотека'), findsNothing,
+        reason: 'на узком окне рельса навигации не рисуется');
+    await openSection(tester, 'Загрузка');
+    expect(field('delay_ms'), findsOneWidget,
+        reason: 'выбор из выпадающего списка не открыл секцию');
   });
 
   testWidgets('флажок пишет только изменённое значение и перечитывает снимок',
@@ -114,10 +417,9 @@ void main() {
     ));
     await _pump(tester);
 
-    // col_views - третий видимый bool-флажок зеркала (save_thumb,
-    // compute_hash, col_views).
-    final colSwitch = find.byType(NeumorphicSwitch).at(2);
-    await reveal(tester, colSwitch);
+    final Finder colSwitch =
+        find.byKey(const ValueKey<String>('switch-col_views'));
+    await tester.ensureVisible(colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
     expect(facade.savedSettings, <Map<String, Object?>>[
@@ -143,15 +445,16 @@ void main() {
     ));
     await _pump(tester);
 
-    final colSwitch = find.byType(NeumorphicSwitch).at(2);
-    await reveal(tester, colSwitch);
+    final Finder colSwitch =
+        find.byKey(const ValueKey<String>('switch-col_views'));
+    await tester.ensureVisible(colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
     expect(find.textContaining('не выдан скоуп server_config'), findsOneWidget,
         reason: 'отказ внутри 200 показан молча: человек не знает причину');
     expect(reloads, 0);
     // Значение остаётся прежним (отказ не «применён»).
-    final switchWidget = tester.widget<NeumorphicSwitch>(find.byType(NeumorphicSwitch).at(2));
+    final switchWidget = tester.widget<NeumorphicSwitch>(colSwitch);
     expect(switchWidget.value, false,
         reason: 'отказанный флажок остался включённым - отказ не показан');
   });
@@ -163,12 +466,14 @@ void main() {
       persistThrow: true,
     );
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
+      home: Scaffold(
+          body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
     ));
     await _pump(tester);
 
-    final colSwitch = find.byType(NeumorphicSwitch).at(2);
-    await reveal(tester, colSwitch);
+    final Finder colSwitch =
+        find.byKey(const ValueKey<String>('switch-col_views'));
+    await tester.ensureVisible(colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
     expect(find.textContaining('запись не прошла'), findsOneWidget,
@@ -180,12 +485,14 @@ void main() {
   testWidgets('право server_config подписывается до запроса', (tester) async {
     final facade = FakeFacade(scopes: const <String>['read', 'watch']);
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
+      home: Scaffold(
+          body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
     ));
     await _pump(tester);
 
-    final colSwitch = find.byType(NeumorphicSwitch).at(2);
-    await reveal(tester, colSwitch);
+    final Finder colSwitch =
+        find.byKey(const ValueKey<String>('switch-col_views'));
+    await tester.ensureVisible(colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
     expect(facade.calls.contains('save_setting'), false,
@@ -197,24 +504,68 @@ void main() {
   testWidgets('права не прочитаны: запись не отправляется, причина названа',
       (tester) async {
     final facade = FakeFacade(
-      accessRefusal: 'ключ доступа не принят - привязка не завершена');
+        accessRefusal: 'ключ доступа не принят - привязка не завершена');
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
+      home: Scaffold(
+          body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
     ));
     await _pump(tester);
 
-    final colSwitch = find.byType(NeumorphicSwitch).at(2);
-    await reveal(tester, colSwitch);
+    final Finder colSwitch =
+        find.byKey(const ValueKey<String>('switch-col_views'));
+    await tester.ensureVisible(colSwitch);
     await tester.tap(colSwitch);
     await _pump(tester);
     expect(facade.calls.contains('save_setting'), false);
     // Отказ whoami назван в каждой карточке, которая не имеет права:
-    // настроек, доступа и хранилищ - молча «не сохранено» не выглядит.
+    // настроек и хранилищ - молча «не сохранено» не выглядит.
     expect(find.textContaining('привязка не завершена'), findsAtLeastNWidgets(1),
-        reason: 'отказ whoami показан молча: человек не знает, что ключ не принят');
+        reason:
+            'отказ whoami показан молча: человек не знает, что ключ не принят');
   });
 
-  testWidgets('choice: сегмент выбран по снимку, повтор не пишет, выбор пишет',
+  testWidgets('choice: сегменты для коротких, выпадающий список для длинных',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    bool advancedOpened = false;
+    for (final String section in schemaSections()) {
+      if (kSettingsAdvancedSections.contains(section) && !advancedOpened) {
+        await openAdvanced(tester);
+        advancedOpened = true;
+      }
+      await openSection(tester, section);
+      for (final Map<String, Object?> entry in fieldsOf(section)) {
+        if (entry['type'] != 'choice') continue;
+        final List<List<String>> pairs =
+            (entry['choices'] as List).cast<List<String>>();
+        final bool compact = pairs.length <= 3 &&
+            pairs.every((List<String> pair) => pair[1].length <= 16);
+        final String key = entry['key'] as String;
+        expect(
+            find.byKey(ValueKey<String>(
+                '${compact ? 'segments' : 'choice'}-$key')),
+            findsOneWidget,
+            reason: 'форма выбора $key не та: короткие - сегменты, '
+                'длинный набор - выпадающий список (аудит M2)');
+      }
+    }
+    // Явные примеры аудита: тема, семейство шрифта и перекодировка - списки.
+    await openSection(tester, 'Внешний вид');
+    expect(find.byKey(const ValueKey<String>('choice-theme')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('choice-font_family')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('segments-language')),
+        findsOneWidget);
+    await openSection(tester, 'Загрузка');
+    expect(find.byKey(const ValueKey<String>('choice-transcode')),
+        findsOneWidget);
+  });
+
+  testWidgets('тема: выпадающий список пишет выбор, повтор не пишет',
       (tester) async {
     final facade = FakeFacade(scopes: const <String>[
       'read', 'watch', 'queue', 'server_config',
@@ -223,36 +574,64 @@ void main() {
       home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
     ));
     await _pump(tester);
-
-    // quality по умолчанию high - сегмент «Высокое» уже выбран.
-    expect(find.text('Высокое'), findsOneWidget);
-    await reveal(tester, find.text('Высокое'));
-    await tester.tap(find.text('Высокое'));
-    await _pump(tester);
-    expect(facade.savedSettings, isEmpty,
-        reason: 'повторный выбор того же значения пишет настройку молча');
-
-    await reveal(tester, find.text('Светлая'));
-    await tester.tap(find.text('Светлая'));
-    await _pump(tester);
+    await openSection(tester, 'Внешний вид');
+    final Finder theme = find.byKey(const ValueKey<String>('choice-theme'));
+    await tester.tap(theme);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Светлая').last);
+    await tester.pumpAndSettle();
     expect(facade.savedSettings, <Map<String, Object?>>[
       <String, Object?>{'key': 'theme', 'value': 'light'},
     ], reason: 'выбор темы не проведён проводкой {key, value}');
-    final themeButton = tester.widget<SegmentedButton<String>>(segments().at(12));
-    expect(themeButton.selected.contains('light'), true,
-        reason: 'выбранная тема не отражена в сегменте после записи');
+    expect(tester.widget<DropdownButton<String>>(theme).value, 'light',
+        reason: 'выбранная тема не отражена в списке после записи');
+    // Повтор того же значения настройку не пишет (канон app.js).
+    await tester.tap(theme);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Светлая').last);
+    await tester.pumpAndSettle();
+    expect(facade.savedSettings.length, 1,
+        reason: 'повторный выбор того же значения пишет настройку молча');
+  });
+
+  testWidgets('сегменты: выбор пишет, повтор не пишет', (tester) async {
+    final facade = FakeFacade(scopes: const <String>[
+      'read', 'watch', 'queue', 'server_config',
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
+    ));
+    await _pump(tester);
+    // view_mode - 2 коротких значения: сегменты. Сегмент прокручивается в
+    // кадр: тап по невидимому контролу попадает мимо.
+    final Finder tile = find.text('Плитка с превью');
+    await tester.ensureVisible(tile);
+    await tester.pump();
+    await tester.tap(tile);
+    await _pump(tester);
+    expect(facade.savedSettings, <Map<String, Object?>>[
+      <String, Object?>{'key': 'view_mode', 'value': 'grid'},
+    ]);
+    await tester.tap(tile);
+    await _pump(tester);
+    expect(facade.savedSettings.length, 1,
+        reason: 'повторный выбор того же значения пишет настройку молча');
   });
 
   testWidgets('битое значение choice возвращается дефолтом (не серый экран)',
       (tester) async {
     final facade = FakeFacade();
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot(theme: 'klingon'))),
+      home: Scaffold(
+          body: SettingsHome(facade: facade, settings: snapshot(theme: 'klingon'))),
     ));
     await _pump(tester);
-    final themeButton = tester.widget<SegmentedButton<String>>(segments().at(12));
-    expect(themeButton.selected, <String>{'dark'},
-        reason: 'битая тема selected не нормализована дефолтом');
+    await openSection(tester, 'Внешний вид');
+    final DropdownButton<String> theme =
+        tester.widget<DropdownButton<String>>(
+            find.byKey(const ValueKey<String>('choice-theme')));
+    expect(theme.value, 'dark',
+        reason: 'битая тема не нормализована дефолтом схемы');
   });
 
   testWidgets('int: Enter пишет значение, пустое поле названо причиной',
@@ -264,28 +643,17 @@ void main() {
       home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
     ));
     await _pump(tester);
+    await openSection(tester, 'Загрузка');
 
-    final delayField = field('delay_ms');
-    await reveal(tester, delayField);
-    await tester.enterText(delayField, '1000');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await _pump(tester);
+    final Finder delayField = field('delay_ms');
+    await submit(tester, delayField, '1000');
     expect(facade.savedSettings, <Map<String, Object?>>[
       <String, Object?>{'key': 'delay_ms', 'value': 1000},
     ], reason: 'int-проводка не та, что канон {key, value}');
 
-    await reveal(tester, delayField);
-    // Enter снимает фокус с поля (канон TextField): второй ввод начинается
-    // с явного фокуса, иначе тестовый ввод не переподключается.
-    tester
-        .widget<TextField>(find.descendant(
-            of: delayField, matching: find.byType(TextField)))
-        .focusNode!
-        .requestFocus();
-    await tester.pump();
-    await tester.enterText(delayField, 'не число');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await _pump(tester);
+    // Enter снимает фокус с поля (канон TextField): submit снова фокусирует
+    // узел до ввода, иначе тестовый ввод не переподключается.
+    await submit(tester, delayField, 'не число');
     expect(find.textContaining('запись не отправляется'), findsOneWidget,
         reason: 'битый int показан молча: запись ушла бы выдуманным значением');
     expect(facade.savedSettings.length, 1,
@@ -301,18 +669,14 @@ void main() {
       home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
     ));
     await _pump(tester);
+    await openSection(tester, 'Загрузка');
 
-    final nick = field('mesh_nick');
-    await reveal(tester, nick);
-    await tester.enterText(nick, 'Сосед');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await _pump(tester);
+    final Finder template = field('output_template');
+    await submit(tester, template, 'новый шаблон [%(id)s]');
     expect(facade.savedSettings, <Map<String, Object?>>[
-      <String, Object?>{'key': 'mesh_nick', 'value': 'Сосед'},
+      <String, Object?>{'key': 'output_template', 'value': 'новый шаблон [%(id)s]'},
     ]);
-    await tester.enterText(nick, 'Сосед');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await _pump(tester);
+    await submit(tester, template, 'новый шаблон [%(id)s]');
     expect(facade.savedSettings.length, 1,
         reason: 'повтор того же текста пишет настройку молча');
   });
@@ -329,88 +693,88 @@ void main() {
       )),
     ));
     await _pump(tester);
+    await openSection(tester, 'Загрузка');
 
     expect(find.textContaining('значение сейчас установлен'), findsOneWidget,
         reason: 'признак bot_token_set не прочитан вместо значения');
-    final secretField = field('bot_token');
-    await reveal(tester, secretField);
-    final widget = tester.widget<TextField>(
+    final Finder secretField = field('bot_token');
+    await tester.ensureVisible(secretField);
+    final TextField widget = tester.widget<TextField>(
         find.descendant(of: secretField, matching: find.byType(TextField)));
     expect(widget.obscureText, true,
         reason: 'вписанный секрет виден текстом - его не надо светить');
-    await tester.enterText(secretField, 'web.gvs+token');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await _pump(tester);
+    await submit(tester, secretField, 'web.gvs+token');
     expect(facade.savedSettings, <Map<String, Object?>>[
       <String, Object?>{'key': 'bot_token', 'value': 'web.gvs+token'},
     ], reason: 'вписанный секрет не проведён save_setting');
   });
 
-  testWidgets('заглушки виджетов называют волну и цели, а не пустоту',
-      (tester) async {
+  testWidgets('хинт: одна строка, полный текст открывает «i»', (tester) async {
     final facade = FakeFacade();
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot())),
     ));
     await _pump(tester);
-    for (final text in kSettingsWidgetsNotBuilt.values) {
-      expect(RegExp('волна W\\d').hasMatch(text), true,
-          reason: 'заглушка виджета не называет волну: когда карточка появится');
-    }
-    expect(find.byType(ServeAccessCard), findsOneWidget,
-        reason: 'карточка доступа не встроена в карточку настроек (§5, §7)');
-    expect(find.byType(StoragesCard), findsOneWidget,
-        reason: 'карточка хранилищ не встроена в карточку настроек (§8)');
-    expect(find.byType(FfmpegCard), findsOneWidget,
-        reason: 'карточка ffmpeg не встроена в карточку настроек (§3.7)');
-    expect(find.byType(AccountCard), findsOneWidget,
-        reason: 'карточка аккаунтов не встроена в карточку настроек (§2)');
-    expect(find.byType(RefreshMetaCard), findsOneWidget,
-        reason: 'карточка метаданных не встроена в карточку настроек (§8)');
-    expect(find.byType(PeersCard), findsOneWidget,
-        reason: 'карточка участников не встроена в карточку настроек (§4, §8)');
-    expect(find.textContaining('serve_pair_begin'), findsNothing,
-        reason: 'заглушка доступа осталась под построенной карточкой: §5 не виден');
-    expect(find.textContaining('storage_enable'), findsNothing,
-        reason: 'заглушка хранилищ осталась под построенной карточкой: §8 не виден');
-    expect(find.textContaining('ffmpeg_start'), findsNothing,
-        reason: 'заглушка ffmpeg осталась под построенной карточкой: §3.7 не виден');
-    expect(find.textContaining('account_import'), findsNothing,
-        reason: 'заглушка аккаунтов осталась под построенной карточкой: §2 не виден');
-    expect(find.textContaining('refresh_meta_start'), findsNothing,
-        reason: 'заглушка метаданных осталась под построенной карточкой: §8 не виден');
-    expect(find.textContaining('peer_profile'), findsNothing,
-        reason: 'заглушка участников осталась под построенной карточкой: §4 не виден');
-    expect(kSettingsWidgetsBuilt.contains('_serve_access'), true,
-        reason: 'построенный виджет доступа не назван в списке построенных');
-    expect(kSettingsWidgetsBuilt.contains('_storages'), true,
-        reason: 'построенный виджет хранилищ не назван в списке построенных');
-    expect(kSettingsWidgetsBuilt.contains('_ffmpeg'), true,
-        reason: 'построенный виджет ffmpeg не назван в списке построенных');
-    expect(kSettingsWidgetsBuilt.contains('_google_account'), true,
-        reason: 'построенный виджет аккаунтов не назван в списке построенных');
-    expect(kSettingsWidgetsBuilt.contains('_refresh_meta'), true,
-        reason: 'построенный виджет метаданных не назван в списке построенных');
-    expect(kSettingsWidgetsBuilt.contains('_peers'), true,
-        reason: 'построенный виджет участников не назван в списке построенных');
-    expect(kSettingsWidgetsNotBuilt.length, 0,
-        reason: 'заглушек виджетов не 0: построенный виджет имеет заглушку');
+    final Map<String, Object?> entry = kSettingsFields.firstWhere(
+        (Map<String, Object?> e) => e['key'] == 'sidecar_mode');
+    final String hint = entry['hint'] as String;
+    final Finder info =
+        find.byKey(const ValueKey<String>('hint-info-sidecar_mode'));
+    await tester.ensureVisible(info);
+    await tester.pump();
+    // Строка хинта одна: полный текст не разлит абзацем по секции.
+    final Text line = tester.widget<Text>(find.text(hint));
+    expect(line.maxLines, 1, reason: 'хинт занимает больше одной строки');
+    expect(line.overflow, TextOverflow.ellipsis);
+    await tester.tap(info);
+    await tester.pumpAndSettle();
+    expect(
+        find.descendant(of: find.byType(Dialog), matching: find.text(hint)),
+        findsOneWidget,
+        reason: '«i» не открыл полный текст подсказки');
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('семантика: флажок назван подписью поля', (tester) async {
     final handle = tester.ensureSemantics();
     final facade = FakeFacade();
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SettingsHome(facade: facade,
-          settings: snapshot(colViews: false))),
+      home: Scaffold(
+          body: SettingsHome(facade: facade, settings: snapshot(colViews: false))),
     ));
     await _pump(tester);
-    await reveal(tester, find.byType(NeumorphicSwitch).at(2));
-    final flags = tester.getSemantics(find.byType(NeumorphicSwitch).at(2)).flagsCollection;
+    final Finder colSwitch =
+        find.byKey(const ValueKey<String>('switch-col_views'));
+    await tester.ensureVisible(colSwitch);
+    final flags =
+        tester.getSemantics(colSwitch).flagsCollection;
     expect(flags.isToggled.toBoolOrNull(), false,
         reason: 'флажок col_views=false не назван toggled=false - Narrator '
             'прочитал бы галку включённой');
     handle.dispose();
+  });
+
+  testWidgets('лица и о программе - пункты навигации, не хвост секции',
+      (tester) async {
+    final facade = FakeFacade();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SettingsHome(
+          facade: facade, settings: snapshot(), version: '1.2.3')),
+    ));
+    await _pump(tester);
+    await openSection(tester, kSettingsFacesSection);
+    expect(find.byType(FacesCard), findsOneWidget,
+        reason: '«Лица» не открыли карточку лиц');
+    await openSection(tester, kSettingsAboutSection);
+    final Finder about = find.byKey(const ValueKey<String>('open-about'));
+    expect(about, findsOneWidget);
+    await tester.tap(about);
+    await tester.pumpAndSettle();
+    expect(find.byType(AboutScreen), findsOneWidget,
+        reason: '«О программе» не открыло экран о программе');
+    expect(find.textContaining('1.2.3'), findsOneWidget,
+        reason: 'версия из get_initial не доехала до экрана');
   });
 
   testWidgets('включение mesh без AUP: диалог правил, отказ не включает',
@@ -420,6 +784,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot()))));
     await _pump(tester);
+    await openAdvanced(tester);
+    await openSection(tester, 'Mesh');
     final Finder mesh = find.byKey(const ValueKey<String>('switch-mesh_enabled'));
     await tester.ensureVisible(mesh);
     await tester.tap(mesh);
@@ -432,8 +798,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<NeumorphicSwitch>(mesh).value, false,
         reason: 'отказ правил должен оставить переключатель выключенным');
-    expect(facade.savedSettings.any(
-            (Map<String, Object?> row) => row['key'] == 'mesh_enabled'), false,
+    expect(
+        facade.savedSettings.any(
+            (Map<String, Object?> row) => row['key'] == 'mesh_enabled'),
+        false,
         reason: 'mesh_enabled записан, хотя человек отказался от правил');
   });
 
@@ -444,6 +812,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot()))));
     await _pump(tester);
+    await openAdvanced(tester);
+    await openSection(tester, 'Mesh');
     final Finder mesh = find.byKey(const ValueKey<String>('switch-mesh_enabled'));
     await tester.ensureVisible(mesh);
     await tester.tap(mesh);
@@ -470,6 +840,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: SettingsHome(facade: facade, settings: snapshot()))));
     await _pump(tester);
+    await openAdvanced(tester);
+    await openSection(tester, 'Mesh');
     final Finder mesh = find.byKey(const ValueKey<String>('switch-mesh_enabled'));
     await tester.ensureVisible(mesh);
     await tester.tap(mesh);
@@ -479,8 +851,10 @@ void main() {
     expect(find.text(kMeshConfirmTitle), findsOneWidget);
     await tester.tap(find.text(kLegalDecline));
     await tester.pumpAndSettle();
-    expect(facade.savedSettings.any(
-            (Map<String, Object?> row) => row['key'] == 'mesh_enabled'), false);
+    expect(
+        facade.savedSettings.any(
+            (Map<String, Object?> row) => row['key'] == 'mesh_enabled'),
+        false);
     expect(facade.legalRequests, isEmpty,
         reason: 'уже принятый AUP не переписывается');
   });

@@ -11,7 +11,7 @@ import 'package:omnistash_ui/library_tree.dart'
 import 'package:omnistash_ui/migrate_dialog.dart' show kMigrateTitle;
 
 void main() {
-  testWidgets('панель целей: канонный порядок sel-bar; не построенные названы с волной',
+  testWidgets('панель целей: канонный порядок sel-bar; папочные цели - в панели папки',
       (tester) async {
     final facade = FakeFacade(total: 2, pages: <List<Map<String, Object?>>>[
       <Map<String, Object?>>[row(0), row(1)],
@@ -44,15 +44,18 @@ void main() {
         reason: 'построенная цель «Перенести…» не нарисована целью панели');
     expect(find.textContaining('Перенести…: '), findsNothing,
         reason: 'построенная цель не должна оставаться в списке не-построенных');
-    expect(find.textContaining('Убрать из папки: '), findsOneWidget);
-    expect(find.textContaining('Переименовать…: '), findsOneWidget);
-    expect(find.textContaining('Удалить папку: '), findsOneWidget);
-    expect(find.textContaining('волна W3'), findsNWidgets(3),
-        reason: 'не каждая не построенная цель названа волной');
+    // Папочные цели канона (hidden до области коллекции) живут в панели
+    // папки CollectionBar (library_tree.dart): полоса выделения их не
+    // повторяет и не называет не построенными.
+    expect(find.textContaining('Убрать из папки'), findsNothing);
+    expect(find.textContaining('Переименовать…'), findsNothing);
+    expect(find.textContaining('Удалить папку'), findsNothing);
+    expect(find.textContaining('волна W'), findsNothing,
+        reason: 'в полосе осталось устаревшее «не построено» с волной');
     // Подпись панели: в этом SDK узел Semantics merge'ит подписи plain-Text
-    // детей (ряд целей и названные не-построенные цели) в одну label -
-    // точный канонный `aria-label="Действия над выбранными"` отдельным узлом
-    // не читается (факт прогона теста: bySemanticsLabel точной строки дал 0).
+    // детей (ряд целей) в одну label - точный канонный
+    // `aria-label="Действия над выбранными"` отдельным узлом не читается
+    // (факт прогона теста: bySemanticsLabel точной строки дал 0).
     // Сверка partial-regex: AT объявляет панель по подписи плюс содержимое -
     // расхождение формы названо (грид-роли и отдельные toolbar-узлы - W3).
     expect(find.bySemanticsLabel(RegExp('Действия над выбранными')),
@@ -140,8 +143,9 @@ void main() {
 
     expect(find.textContaining('Не выбрано хранилище - добавьте папку в настройках'),
         findsOneWidget, reason: 'отказ без хранилища не назван канонным текстом (app.js:1565)');
-    expect(find.textContaining('переход к настройкам не построен'), findsOneWidget,
-        reason: 'канонный switchTab("settings") (app.js:1566) не построен и не назван');
+    expect(find.textContaining('откройте вкладку «Настройки»'), findsOneWidget,
+        reason: 'канонный switchTab("settings") (app.js:1566) не назван: '
+            'переход не проведён, но вкладка построена и названа');
     expect(facade.bulkRequests, isEmpty, reason: 'цель отправлена без хранилища');
   });
 

@@ -967,5 +967,187 @@ class TestCatalogList(RepoCase):
         self.assertEqual(rows["ccc000000003"]["own"], 0)
 
 
+class TestSubtitleJobs(RepoCase):
+    """S2: задания субтитров - идемпотентность, кэш, GC и каскады."""
+
+    def setUp(self):
+        super().setUp()
+        folder = Path(self._tmp.name)
+        self.video_id, _ = repo.upsert_video(self.conn, {
+            "platform": "youtube", "remote_id": "vid000000001",
+            "title": "С субтитрами"})
+        self.source = folder / "video.mp4"
+        self.source.write_bytes(b"video")
+        self.output = folder / "video.ru.asr.v1.vtt"
+        self.output.write_text("WEBVTT\n", encoding="utf-8")
+        repo.record_file(self.conn, self.video_id, str(self.source), "video",
+                         size=5, mtime=1.0)
+        repo.record_file(self.conn, self.video_id, str(self.output),
+                         "subtitle", size=6, mtime=1.0)
+        ids = {row["path"]: row["id"] for row in self.conn.execute(
+            "SELECT id, path FROM files")}
+        self.source_id = ids[str(self.source)]
+        self.output_id = ids[str(self.output)]
+
+    def key(self, **overrides):
+        values = dict(kind="asr", lang="ru", engine="faster-whisper",
+                      engine_version="1.0", settings_hash="s1",
+                      source_hash="h1", source_lang=None)
+        values.update(overrides)
+        return values
+
+    def create(self, **overrides):
+        return repo.job_create(self.conn, self.video_id,
+                               source_file_id=self.source_id,
+                               **self.key(**overrides))
+
+    def count(self):
+        return self.conn.execute(
+            "SELECT COUNT(*) n FROM subtitle_jobs").fetchone()["n"]
+
+    def test_create_is_idempotent(self):
+        first = self.create()
+        self.assertEqual(first["status"], "queued")
+        self.assertEqual(first["source_lang"], "",
+                         "None нормализуется в '': NULL в UNIQUE не равен NULL")
+        second = self.create()
+        self.assertEqual(second["id"], first["id"])
+        self.assertEqual(self.count(), 1)
+
+    def test_key_parts_separate_jobs(self):
+        ids = {self.create()["id"], self.create(lang="en")["id"],
+               self.create(source_lang="ru")["id"],
+               self.create(source_hash="h2")["id"],
+               self.create(settings_hash="s2")["id"]}
+        self.assertEqual(len(ids), 5)
+        self.assertEqual(self.count(), 5)
+
+    def test_create_returns_done_and_running_as_is(self):
+        job = self.create()
+        repo.job_finish(self.conn, job["id"], "done",
+                        output_file_id=self.output_id)
+        again = self.create()
+        self.assertEqual((again["id"], again["status"]),
+                         (job["id"], "done"))
+        # running - тоже как есть: работа уже идёт, второй раз не ставим.
+        second = self.create(source_hash="h2")
+        claimed = repo.job_next(self.conn)
+        self.assertEqual(claimed["id"], second["id"])
+        self.assertEqual(self.create(source_hash="h2")["status"], "running")
+
+    def test_create_requeues_failed(self):
+        job = self.create()
+        repo.job_finish(self.conn, job["id"], "failed", error="движок упал")
+        again = self.create()
+        self.assertEqual(again["id"], job["id"])
+        self.assertEqual(again["status"], "queued")
+        self.assertIsNone(again["error"])
+        self.assertEqual(self.count(), 1)
+
+    def test_next_claims_oldest(self):
+        first = self.create(source_hash="h1")
+        second = self.create(source_hash="h2")
+        got = repo.job_next(self.conn)
+        self.assertEqual(got["id"], first["id"])
+        self.assertEqual(got["status"], "running")
+        self.assertEqual(repo.job_next(self.conn)["id"], second["id"])
+        self.assertIsNone(repo.job_next(self.conn))
+
+    def test_finish(self):
+        job = self.create()
+        done = repo.job_finish(self.conn, job["id"], "done",
+                              output_file_id=self.output_id)
+        self.assertEqual(done["status"], "done")
+        self.assertEqual(done["output_file_id"], self.output_id)
+        with self.assertRaises(ValueError):
+            repo.job_finish(self.conn, job["id"], "running")
+        failed = repo.job_finish(self.conn, job["id"], "failed",
+                                error="x" * 1000)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(len(failed["error"]), 500, "причина обрезается")
+        self.assertIsNone(repo.job_finish(self.conn, 999, "skipped"))
+
+    def test_find_cache(self):
+        job = self.create()
+        self.assertIsNone(repo.job_find_cache(self.conn, **self.key()),
+                          "queued - не кэш")
+        repo.job_finish(self.conn, job["id"], "done",
+                        output_file_id=self.output_id)
+        hit = repo.job_find_cache(self.conn, **self.key())
+        self.assertEqual(hit["id"], job["id"])
+        self.assertEqual(hit["output_path"], str(self.output))
+        self.assertEqual(hit["output_size"], 6)
+        # Скан пометил файл missing - результата больше нет.
+        self.conn.execute("UPDATE files SET missing=1 WHERE id=?",
+                          (self.output_id,))
+        self.assertIsNone(repo.job_find_cache(self.conn, **self.key()))
+        # missing=0, но файл удалили руками между сканами.
+        self.conn.execute("UPDATE files SET missing=0 WHERE id=?",
+                          (self.output_id,))
+        self.output.unlink()
+        self.assertIsNone(repo.job_find_cache(self.conn, **self.key()))
+        self.output.write_text("WEBVTT\n", encoding="utf-8")
+        # failed - тоже не кэш.
+        repo.job_finish(self.conn, job["id"], "failed")
+        self.assertIsNone(repo.job_find_cache(self.conn, **self.key()))
+        # Другой ключ не находит чужую работу.
+        repo.job_finish(self.conn, job["id"], "done",
+                        output_file_id=self.output_id)
+        self.assertIsNone(repo.job_find_cache(
+            self.conn, **self.key(source_hash="h2")))
+
+    def test_gc_keeps_newest_versions(self):
+        jobs = []
+        for index in range(4):
+            job = self.create(source_hash=f"h{index}")
+            repo.job_finish(self.conn, job["id"], "done")
+            jobs.append(job)
+        running = self.create(source_hash="h-running")
+        self.assertEqual(repo.job_next(self.conn)["id"], running["id"])
+        # keep=2: две новейшие версии, а running не трогается никогда.
+        self.assertEqual(repo.jobs_gc(self.conn, keep=2), 2)
+        left = {row["id"] for row in self.conn.execute(
+            "SELECT id FROM subtitle_jobs")}
+        self.assertEqual(left, {jobs[2]["id"], jobs[3]["id"], running["id"]})
+        # keep=0: вся история уходит, активная работа остаётся.
+        self.assertEqual(repo.jobs_gc(self.conn, keep=0), 2)
+        self.assertEqual({row["id"] for row in self.conn.execute(
+            "SELECT id FROM subtitle_jobs")}, {running["id"]})
+
+    def test_foreign_key_cascades(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            repo.job_create(self.conn, 999, source_file_id=None,
+                            **self.key())
+        job = self.create()
+        repo.job_finish(self.conn, job["id"], "done",
+                        output_file_id=self.output_id)
+        # Файлы только отвязываются: история задания остаётся.
+        self.conn.execute("DELETE FROM files WHERE id=?", (self.output_id,))
+        row = self.conn.execute(
+            "SELECT output_file_id FROM subtitle_jobs WHERE id=?",
+            (job["id"],)).fetchone()
+        self.assertIsNone(row["output_file_id"])
+        self.conn.execute("DELETE FROM files WHERE id=?", (self.source_id,))
+        row = self.conn.execute(
+            "SELECT source_file_id FROM subtitle_jobs WHERE id=?",
+            (job["id"],)).fetchone()
+        self.assertIsNone(row["source_file_id"])
+        # Видео уносит своё задание каскадом.
+        self.conn.execute("DELETE FROM videos WHERE id=?", (self.video_id,))
+        self.assertEqual(self.count(), 0)
+
+    def test_for_video(self):
+        first = self.create(source_hash="h1")
+        second = self.create(source_hash="h2")
+        repo.job_finish(self.conn, second["id"], "done",
+                        output_file_id=self.output_id)
+        rows = repo.job_for_video(self.conn, self.video_id)
+        self.assertEqual([row["id"] for row in rows],
+                         [first["id"], second["id"]])
+        self.assertIsNone(rows[0]["output_path"])
+        self.assertEqual(rows[1]["output_path"], str(self.output))
+        self.assertEqual(repo.job_for_video(self.conn, 999), [])
+
+
 if __name__ == "__main__":
     unittest.main()

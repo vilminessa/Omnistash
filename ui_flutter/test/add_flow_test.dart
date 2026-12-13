@@ -48,6 +48,26 @@ Future<void> enterUrl(WidgetTester tester, String url) async {
   await pumpFrames(tester);
 }
 
+/// Подмена с целью `mesh_request_video`: общий FakeFacade держит mesh-цели
+/// карточки (по id), а запрос по ссылке из add-flow - своя цель; тест ловит
+/// её проводку здесь, не трогая общий файл подмены.
+class MeshFacade extends FakeFacade {
+  final List<Map<String, Object?>> meshUrlRequests = <Map<String, Object?>>[];
+  String? meshUrlRefusal;
+
+  @override
+  Future<Map<String, Object?>> call(String name, Object? arg) async {
+    if (name == 'mesh_request_video') {
+      meshUrlRequests.add(Map<String, Object?>.from(arg! as Map));
+      if (meshUrlRefusal != null) {
+        return <String, Object?>{'error': meshUrlRefusal!};
+      }
+      return <String, Object?>{'ok': true, 'remote_id': 'abc'};
+    }
+    return super.call(name, arg);
+  }
+}
+
 void main() {
   testWidgets('форма называет режимы, хранилище и аккаунт канона',
       (tester) async {
@@ -269,6 +289,42 @@ void main() {
     expect(find.text('Нет сети'), findsOneWidget);
     expect(find.text(kAddSite), findsNothing);
     expect(find.text(kAddMesh), findsNothing);
+  });
+
+  testWidgets('«Запросить у участников сети» проводит mesh_request_video {url}',
+      (tester) async {
+    final facade = MeshFacade();
+    await openAddFlow(tester, facade,
+        access: Access(scopes: <String>['read', 'queue', 'mesh']));
+    facade.addFlowState =
+        addFlowError(error: 'Площадка блокирует запрос', kind: 'blocked');
+    await pumpFrames(tester);
+
+    expect(find.text(kAddMesh), findsOneWidget);
+    await tester.tap(find.text(kAddMesh));
+    await pumpFrames(tester);
+
+    expect(facade.meshUrlRequests.single,
+        <String, Object?>{'url': 'https://youtube.com/playlist?list=PL1'},
+        reason: 'запрос по ссылке ушёл не той формой, что app.js:5708');
+    expect(find.textContaining('Запрос участникам запущен'), findsOneWidget,
+        reason: 'успех запроса не назван (тост канона app.js:5711)');
+  });
+
+  testWidgets('без права mesh запрос у участников не уходит, отказ назван',
+      (tester) async {
+    final facade = MeshFacade();
+    await openAddFlow(tester, facade);
+    facade.addFlowState = addFlowError(kind: 'blocked');
+    await pumpFrames(tester);
+
+    await tester.tap(find.text(kAddMesh));
+    await pumpFrames(tester);
+
+    expect(facade.meshUrlRequests, isEmpty,
+        reason: 'mesh_request_video ушёл без подписанного права mesh (§4)');
+    expect(find.textContaining(kScopeDeniedText), findsOneWidget,
+        reason: 'отказ по праву не назван текстом i18n');
   });
 
   testWidgets('гейт 18+: adult_confirm спрашивает и повторяет add_start',

@@ -100,11 +100,13 @@ const String kSyncColRemoved = 'Убрано';
 const String kSyncColQueued = 'В очередь';
 const String kSyncColError = 'Ошибка';
 
-/// Кнопка «Поставить новые в очередь» не построена: называет волну и цель,
-/// а не прячет остаток канона молча (index.html:280, `sync_queue_new`).
+/// Кнопка «Поставить новые в очередь» (index.html:280): цель
+/// `sync_queue_new` есть на сервере (app/api/queue_sync.py, право queue),
+/// но кнопки в панели Flutter ещё нет. Подпись называет это, а не прячет
+/// остаток канона молча.
 const String kSyncQueueNotBuilt =
-    'Постановка новых в очередь не построена: волна W6 дальше (цель '
-    'sync_queue_new).';
+    'Постановка новых в очередь не построена в этом клиенте: цель '
+    'sync_queue_new есть на сервере (право queue).';
 
 /// Журнал запусков (index.html:290-297).
 const String kRunsTitle = 'Журнал запусков';

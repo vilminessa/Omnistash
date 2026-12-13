@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/platform_tabs.dart';
 import 'package:omnistash_ui/settings.dart';
 import 'package:omnistash_ui/tabs.dart';
 
@@ -38,13 +39,15 @@ Future<void> _pump(WidgetTester tester) async {
 }
 
 FakeFacade _facade({Map<String, Object?> settings = const <String, Object?>{},
-    List<String>? scopes}) =>
+    List<String>? scopes,
+    List<Map<String, Object?>> platforms = kFakePlatforms}) =>
     FakeFacade(
       total: 1,
       pages: <List<Map<String, Object?>>>[
         <Map<String, Object?>>[row(0)],
       ],
       settingsExtra: settings,
+      platformRows: platforms,
       // Взрослая вкладка показывает/скрывает флаг под server_config
       // (app/http/scopes.py: adult_tab_show/hide), подтверждение - под queue.
       scopes: scopes ?? <String>[...kFakeScopes, 'server_config'],
@@ -194,5 +197,52 @@ void main() {
     expect(find.text(kScopeDeniedText), findsWidgets,
         reason: 'отказ по праву не назван текстом');
     expect(find.text(_adultTab), findsNothing);
+  });
+
+  // -- M3: единый язык вкладок ----------------------------------------------
+
+  testWidgets('взрослая - чип общего ряда с «18+» и подсказкой, без дубля',
+      (tester) async {
+    final facade = _facade(settings: <String, Object?>{'show_adult_tab': true})
+      ..adultOk = '2026-01-02T03:04:05';
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await _pump(tester);
+
+    expect(
+        find.descendant(
+            of: find.byType(PlatformTabsBar), matching: find.text(_adultTab)),
+        findsOneWidget,
+        reason: 'вход во взрослую панель не в общем ряду площадок или '
+            'продублирован отдельной кнопкой справа');
+    expect(find.byTooltip(kAdultNote), findsOneWidget,
+        reason: 'подсказка чипа взрослой площадки не названа');
+
+    // Панель открывает тот же чип, крошки называют путь.
+    await tester.tap(find.text(_adultTab));
+    await _pump(tester);
+    expect(find.text('Библиотека / Взрослая площадка'), findsOneWidget,
+        reason: 'крошки не называют открытую взрослую панель');
+  });
+
+  testWidgets('взрослая площадка из списка - один нейтральный чип',
+      (tester) async {
+    final facade = _facade(
+      settings: <String, Object?>{'show_adult_tab': true},
+      platforms: <Map<String, Object?>>[
+        ...kFakePlatforms,
+        <String, Object?>{
+          'id': 'adultone', 'label': 'Взрослая X', 'adult': true,
+          'count': 3, 'hidden': false, 'catalog': false, 'channels': false,
+        },
+      ],
+    )..adultOk = '2026-01-02T03:04:05';
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await _pump(tester);
+
+    expect(find.text(_adultTab), findsOneWidget,
+        reason: 'взрослая площадка списка и вход гейта дали два одинаковых чипа');
+    expect(find.text('Взрослая X'), findsNothing,
+        reason: 'чип назвал имя взрослой площадки - подпись обязана быть '
+            'нейтральной (i18n adult.site)');
   });
 }

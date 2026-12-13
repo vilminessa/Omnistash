@@ -18,6 +18,12 @@ import 'package:omnistash_ui/player_screen.dart';
 import 'package:omnistash_ui/theme.dart';
 import 'package:omnistash_ui/video_card.dart';
 
+/// Раскрыть журнал канала статуса: «Подробнее» в подвале.
+Future<void> showJournal(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('journal-toggle')));
+  await tester.pump();
+}
+
 void main() {
   testWidgets('строки из фасада показаны с подписью статуса', (tester) async {
     final facade = FakeFacade(total: 3, pages: <List<Map<String, Object?>>>[
@@ -175,12 +181,13 @@ void main() {
         reason: 'Semantics.selected не выставлен - AT не скажет «выбрано»');
     expect(rowFlags.isButton, true,
         reason: 'строка не активна как кнопка - с AT одиночное действие потеряно');
-    final liveLabel = 'состояние: мок: запись журнала';
+    await showJournal(tester);
+    final liveLabel = 'журнал: мок: запись журнала';
     expect(find.bySemanticsLabel(liveLabel), findsOneWidget,
-        reason: 'регион состояния не назван текстом журнала - AT не объявит изменение');
+        reason: 'журнал не назван текстом записи - AT не объявит изменение');
     final liveFlags = tester.getSemantics(find.bySemanticsLabel(liveLabel)).flagsCollection;
     expect(liveFlags.isLiveRegion, true,
-        reason: 'полоса состояния не живый регион (эквивалент aria-live у журнала)');
+        reason: 'журнал не живый регион (эквивалент aria-live)');
     handle.dispose();
   });
 
@@ -458,10 +465,90 @@ void main() {
     await tester.pumpWidget(OmnistashApp(facade: facade));
     await pumpFrames(tester);
 
-    await tester.tap(find.text(kAddSourceLabel));
+    // Кнопка toolbar, а не одноимённая цель пустого пула в списке.
+    await tester.tap(find.descendant(
+        of: find.byTooltip(kAddSourceTip),
+        matching: find.text(kAddSourceLabel)));
     await pumpFrames(tester);
     expect(find.byType(AddSourceDialog), findsOneWidget,
         reason: 'кнопка «Добавить» не открыла диалог флоу');
+  });
+
+  testWidgets('пустой пул: подпись и кнопка добавления источника',
+      (tester) async {
+    final facade = FakeFacade(total: 0);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    expect(find.text(kLibraryPoolEmpty), findsOneWidget,
+        reason: 'пустой пул не назван подписью - пустое место выглядит ответом');
+    await tester.tap(find.byKey(const Key('empty-pool-add')));
+    await pumpFrames(tester);
+    expect(find.byType(AddSourceDialog), findsOneWidget,
+        reason: 'кнопка пустого пула не открыла флоу добавления');
+  });
+
+  testWidgets('пустой фильтр: «Ничего не найдено» и сброс', (tester) async {
+    final facade = FakeFacade(total: 0);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    await tester.enterText(
+        find.byKey(const Key('library-search')), 'нет такого');
+    await tester.pump(const Duration(milliseconds: kSearchDebounceMs));
+    await tester.pump();
+
+    expect(find.text(kLibraryNoMatches), findsOneWidget,
+        reason: 'пустой результат фильтра не назван подписью канона');
+    final Finder reset = find.byKey(const Key('reset-filters'));
+    await tester.ensureVisible(reset);
+    await tester.pump();
+    await tester.tap(reset);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: kSearchDebounceMs));
+
+    expect(find.text(kLibraryNoMatches), findsNothing,
+        reason: 'сброс фильтров не вернул полный список');
+    expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('library-search')))
+            .controller!
+            .text,
+        '',
+        reason: 'поле поиска не очищено сбросом');
+    expect(facade.listRequests.last['query'], '');
+  });
+
+  testWidgets('ответ без rows назван непрочитанным, а не пустой библиотекой',
+      (tester) async {
+    final facade = FakeFacade(total: 0, listNoRows: true);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    expect(find.text(kRowsUnread), findsOneWidget,
+        reason: 'ответ без rows не назван - пустота выдана за прочитанную');
+    expect(find.text(kLibraryPoolEmpty), findsNothing,
+        reason: 'непрочитанный список показан пустым пулом (§8)');
+  });
+
+  testWidgets('один канал статуса: журнал раскрывается, заглушек пустоты нет',
+      (tester) async {
+    final facade = FakeFacade(total: 0, logs: <String>['строка журнала']);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    expect(find.text('действий пока не было'), findsNothing,
+        reason: 'заглушка пустого ответа вернулась в подвал');
+    expect(find.text('журнал пуст'), findsNothing,
+        reason: 'заглушка пустого журнала вернулась в подвал');
+    expect(find.text('строка журнала'), findsNothing,
+        reason: 'журнал показан до раскрытия - панель не сворачивается');
+    await showJournal(tester);
+    expect(find.text('строка журнала'), findsOneWidget,
+        reason: '«Подробнее» не раскрыло журнал');
+    await tester.tap(find.byKey(const Key('journal-toggle')));
+    await tester.pump();
+    expect(find.text('строка журнала'), findsNothing,
+        reason: '«Свернуть» не свернуло журнал');
   });
 
   testWidgets('неизменившийся снимок poll не перестраивает дерево и список',
@@ -478,6 +565,7 @@ void main() {
     );
     await tester.pumpWidget(OmnistashApp(facade: facade));
     await pumpFrames(tester);
+    await showJournal(tester);
 
     final LibraryTree treeBefore =
         tester.widget<LibraryTree>(find.byType(LibraryTree));
@@ -511,6 +599,7 @@ void main() {
         ]);
     await tester.pumpWidget(OmnistashApp(facade: facade));
     await pumpFrames(tester);
+    await showJournal(tester);
 
     final LibraryTree treeBefore =
         tester.widget<LibraryTree>(find.byType(LibraryTree));

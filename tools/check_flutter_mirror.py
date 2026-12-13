@@ -3414,12 +3414,21 @@ def sync_problems(view_text: str | None = None,
                 problems.append(f"sync_view.dart: {name} обещает {empty!r} - "
                                 "молчание прочиталось бы пустым списком")
 
-    # Капшон непостроенной постановки в очередь называет волну.
-    if not re.search(r"волна W\d",
-                     dart_text_constant(view_text, "kSyncQueueNotBuilt",
-                                        "sync_view.dart")):
-        problems.append("sync_view.dart: kSyncQueueNotBuilt не называет волну - "
-                        "человек не знает, когда кнопка появится")
+    # Остаток канона назван честно: цель есть на сервере (право queue), а
+    # кнопки в клиенте нет - подпись не прячет это и не обещает волну.
+    queue_note = dart_text_constant(view_text, "kSyncQueueNotBuilt", "sync_view.dart")
+    if "sync_queue_new" not in queue_note:
+        problems.append("sync_view.dart: kSyncQueueNotBuilt не называет цель "
+                        "sync_queue_new - остаток канона спрятан")
+    if scopes.scope_for("sync_queue_new") != "queue":
+        problems.append("app/http/scopes.py: sync_queue_new не под queue - "
+                        "подпись обещает серверную цель без права")
+    elif "queue" not in queue_note:
+        problems.append("sync_view.dart: kSyncQueueNotBuilt не называет право "
+                        "queue серверной цели")
+    if "не построена" not in queue_note:
+        problems.append("sync_view.dart: kSyncQueueNotBuilt не говорит, что "
+                        "кнопки в клиенте нет - человек ищет её молча")
 
     # Встройка в табы: вкладка не заглушка.
     if "import 'sync_view.dart'" not in tabs:
@@ -4404,6 +4413,20 @@ LIBRARY_FILTER_TEXTS = {
     "kLibTagsAll": "все",
 }
 
+# Подписи переработки библиотеки (S2+S3 UX-аудита): у строки фильтров,
+# чипсов активных фильтров и пустых состояний нет строки браузерного канона -
+# они построены по отчёту аудита, и каждая константа названа здесь, а не
+# выдумана молча (§8).
+LIBRARY_UX_TEXTS = {
+    "kFiltersToggleLabel": "Фильтры",
+    "kFiltersResetLabel": "Сбросить",
+    "kResetFiltersLabel": "Сбросить фильтры",
+    "kLibraryPoolEmpty": "Библиотека пуста. Добавьте источник или папку-хранилище",
+    "kJournalMoreLabel": "Подробнее",
+    "kJournalLessLabel": "Свернуть",
+    "kRowsUnread": "список не прочитан - ответ сервера без поля rows",
+}
+
 
 def js_library_search_debounce(js: str) -> int:
     """Задержка debounce поиска #search в каноне (app.js:7168-7171)."""
@@ -4484,9 +4507,16 @@ def library_parity_problems(view_text: str | None = None,
     rating_min/tag/media_kind уходят в КАЖДЫЙ запрос страницы (первая,
     догрузка, перечитывание) вместе с exclude_adult: true; подписи селектов -
     option канона index.html; чипсы тегов - tags_popular {limit: 40} и подпись
-    name (n); счётчики шапки - шесть подписей renderStats из полей repo.stats;
+    name (n); шесть подписей шапки - renderStats из полей repo.stats;
     бейдж очереди читает stats.queued и скрыт при нуле; непрочитанное названо,
     а не выдано нулями.
+
+    S2+S3 UX-аудита: одна строка фильтров (поиск всегда видим, панель
+    статуса/рейтинга/типа/тегов под кнопкой, вид и размер рядом, чипсы
+    активных фильтров и сброс), три главных счётчика компактной строкой
+    подвала из того же kStatsCounters (остальные числа - в дереве и очереди),
+    один канал статуса из семи источников с уровнем и сворачиваемым журналом
+    без заглушек пустоты и пустые состояния пула/фильтра с целью дальше.
     """
     view = (view_text if view_text is not None
             else LIBRARY_FILE.read_text(encoding="utf-8"))
@@ -4670,6 +4700,119 @@ def library_parity_problems(view_text: str | None = None,
     if "res['stats']" not in journal:
         problems.append("library_view.dart: _pollJournal не читает снимок "
                         "stats - счётчики статусов не обновились бы")
+
+    # -- S2+S3 UX-аудита: одна строка фильтров, счётчики в подвале, один
+    # канал статуса и пустые состояния -----------------------------------------
+    for name, needle in LIBRARY_UX_TEXTS.items():
+        if dart_text_constant(view, name, "library_view.dart") != needle:
+            problems.append(f"library_view.dart: {name} != названную подпись "
+                            f"UX-аудита ({needle!r}) - клиент выдумал текст (§8)")
+    row_body = _dart_body(view, "_filterRow", "library_view.dart")
+    for needle, reason in (
+        ("'library-search'", "поиска нет в строке фильтров - он обязан быть "
+                             "видим всегда"),
+        ("'filters-toggle'", "кнопки «Фильтры» нет в строке фильтров"),
+        ("_activeFilterCount", "кнопка не считает активные фильтры"),
+        ("viewToggle(", "переключатель вида не в строке фильтров"),
+        ("sizeToggle(", "переключатель размера не в строке фильтров"),
+    ):
+        if needle not in row_body:
+            problems.append(f"library_view.dart: _filterRow - {reason}")
+    if not re.search(r"if \(_filtersOpen\)\s*_filterPanel\(", view):
+        problems.append("library_view.dart: панель фильтров не раскрывается по "
+                        "_filtersOpen - постоянные полосы остались бы в шапке")
+    panel = _dart_body(view, "_filterPanel", "library_view.dart")
+    for needle, reason in (
+        ("'filter-status'", "селект статуса не в панели"),
+        ("'filter-rating'", "селект рейтинга не в панели"),
+        ("'filter-media'", "селект типа дорожки не в панели"),
+        ("_tagChips(", "чипсы тегов не в панели"),
+    ):
+        if needle not in panel:
+            problems.append(f"library_view.dart: _filterPanel - {reason}")
+    chips = _dart_body(view, "_activeFilters", "library_view.dart")
+    for needle, reason in (
+        ("kFilterChipStatus", "активный статус не назван чипсом"),
+        ("kFilterChipRating", "активный рейтинг не назван чипсом"),
+        ("kFilterChipMedia", "активный тип не назван чипсом"),
+        ("kFilterChipTag", "активный тег не назван чипсом"),
+        ("kFiltersResetLabel", "кнопки «Сбросить» нет"),
+        ("_resetFilters", "«Сбросить» не сбрасывает фильтры"),
+    ):
+        if needle not in chips:
+            problems.append(f"library_view.dart: _activeFilters - {reason}")
+    reset = _dart_body(view, "_resetFilters", "library_view.dart")
+    for needle, reason in (
+        ("_searchText.text = ''", "поиск не очищается"),
+        ("_query = ''", "запрос не сбрасывается"),
+        ("_status = ''", "статус не сбрасывается"),
+        ("_ratingMin = ''", "рейтинг не сбрасывается"),
+        ("_mediaKind = ''", "тип дорожки не сбрасывается"),
+        ("_tag = ''", "тег не сбрасывается"),
+        ("_applyFilters()", "список не перечитывается"),
+    ):
+        if needle not in reset:
+            problems.append(f"library_view.dart: _resetFilters - {reason}")
+
+    # Счётчики шапки - компактной строкой подвала, источник тот же.
+    footer_keys = dart_string_list(view, "kFooterStatKeys", "library_view.dart")
+    counter_keys = [key for _label, key in counters]
+    if footer_keys != ["total", "queued", "bytes"]:
+        problems.append(f"library_view.dart: строка подвала {footer_keys} != "
+                        "(Всего · В очереди · Объём) - аудит назвал три "
+                        "главных числа")
+    outside = sorted(set(footer_keys) - set(counter_keys))
+    if outside:
+        problems.append(f"library_view.dart: строка подвала читает {outside} "
+                        "вне kStatsCounters - подпись числа выдумана")
+    stats_body = _dart_body(view, "_statsBar", "library_view.dart")
+    if "kStatsCounters" not in stats_body or "kFooterStatKeys" not in stats_body:
+        problems.append("library_view.dart: _statsBar не выбирает счётчики из "
+                        "kStatsCounters по kFooterStatKeys - подписи не из "
+                        "источника канона")
+
+    # Один канал статуса: семь прежних источников, уровень, сворачиваемый
+    # журнал; заглушки пустоты не возвращаются.
+    entries = _dart_body(view, "_statusEntries", "library_view.dart")
+    for field in ("_error", "_persistError", "_thumbError", "_statsError",
+                  "_tagsError", "_librariesError", "_notice"):
+        if field not in entries:
+            problems.append(f"library_view.dart: канал статуса не сводит "
+                            f"{field} - сообщение потерялось бы")
+    if "_StatusLevel" not in entries:
+        problems.append("library_view.dart: сообщения канала без уровня - "
+                        "отказ не отличить от ответа")
+    if "'journal-toggle'" not in view or "_journalOpen" not in view:
+        problems.append("library_view.dart: журнал не сворачиваемый - "
+                        "«Подробнее» не раскрывает его")
+    for placeholder in ("действий пока не было", "журнал пуст"):
+        if placeholder in _strip_comments(view):
+            problems.append(f"library_view.dart: заглушка {placeholder!r} "
+                            "вернулась - пустое выдаётся за сообщение (§8)")
+
+    # Пустые состояния: пул ведёт к добавлению, пустой фильтр - к сбросу.
+    empty_pool = _dart_body(view, "_emptyPool", "library_view.dart")
+    if "kLibraryPoolEmpty" not in empty_pool:
+        problems.append("library_view.dart: пустой пул не назван подписью - "
+                        "пустое место выглядит ответом")
+    if "_openAdd" not in empty_pool:
+        problems.append("library_view.dart: пустой пул без кнопки добавления - "
+                        "нет пути к первому источнику")
+    no_matches = _dart_body(view, "_noMatches", "library_view.dart")
+    if "kResetFiltersLabel" not in no_matches or "_resetFilters" not in no_matches:
+        problems.append("library_view.dart: пустой фильтр без сброса - "
+                        "«Ничего не найдено» не имеет пути назад")
+
+    # Непрочитанное не выдаётся пустым: пустые состояния показываются только
+    # по ответу, где строки действительно названы.
+    first_body = _dart_body(view, "_loadFirst", "library_view.dart")
+    if "_rowsRead" not in first_body:
+        problems.append("library_view.dart: _loadFirst не отличает ответ без rows "
+                        "от пустого списка - молчание станет пустой библиотекой (§8)")
+    state_body = _dart_body(view, "rowsOrState", "library_view.dart")
+    if "kRowsUnread" not in state_body or "_rowsRead" not in state_body:
+        problems.append("library_view.dart: ответ без rows не назван до пустых "
+                        "состояний - пустота выдана за прочитанную (§8)")
     return problems
 
 
@@ -6728,16 +6871,32 @@ def js_sel_bar_targets(html_text: str | None = None) -> list[tuple[str, str]]:
     return targets
 
 
-def toolbar_problems(bulk_text: str | None = None, html_text: str | None = None) -> list[str]:
+# Канонные цели `sel-bar`, которые канон скрывает до области коллекции
+# (`hidden` у sel-collect-remove/rename/delete, index.html:182-185,199-200):
+# их дом - панель папки `CollectionBar` (library_tree.dart), а не полоса
+# выделения. Подпись канона -> (файл, константа подписи).
+SEL_BAR_COLLECTION_TARGETS: dict[str, tuple[str, str]] = {
+    "Убрать из папки": ("library_tree.dart", "kCollectionRemoveLabel"),
+    "Переименовать…": ("library_tree.dart", "kCollectionRenameLabel"),
+    "Удалить папку": ("library_tree.dart", "kCollectionDeleteLabel"),
+}
+
+
+def toolbar_problems(bulk_text: str | None = None, html_text: str | None = None,
+                     tree_text: str | None = None) -> list[str]:
     """Построенные цели панели сверены с канонным рядом `sel-bar`.
 
     Порядок построенных - тот же DOM (без пропущенных); право цели - тот же
     `data-need` (для «Операции…» права смешиваются внутри диалога и полоса её
     не гасит - канонный комментарий index.html); каждая не построенная цель
     обязана быть названа с волной, иначе полоса выглядит полной молча.
+    Папочные цели канона живут в панели папки (`CollectionBar`): страж
+    находит их подпись и встройку там, а не только отсутствие в полосе.
     """
     bulk = (bulk_text if bulk_text is not None
             else (LIB / "bulk_bar.dart").read_text(encoding="utf-8"))
+    tree = (tree_text if tree_text is not None
+            else (LIB / "library_tree.dart").read_text(encoding="utf-8"))
     targets = js_sel_bar_targets(html_text)
     canon_labels = [label for label, _need in targets]
     need_map = dict(targets)
@@ -6752,7 +6911,38 @@ def toolbar_problems(bulk_text: str | None = None, html_text: str | None = None)
     unknown = sorted(set(built) - set(canon_labels))
     if unknown:
         problems.append(f"панель шлёт цели {unknown}, которых нет в каноне sel-bar")
-    unnamed = sorted(set(canon_labels) - set(built) - set(not_built))
+    # Папочные цели: подпись обязана быть в CollectionBar, а не только в
+    # комментарии. NotBuilt с волной - законная альтернатива.
+    collection_bar = re.search(r"\nclass CollectionBar\b[\s\S]*?\n}\n", tree)
+    home_built: set[str] = set()
+    for label, (file_name, const_name) in SEL_BAR_COLLECTION_TARGETS.items():
+        if label not in canon_labels:
+            problems.append(f"домашняя цель {label!r} не найдена в каноне sel-bar - "
+                            "карта целей устарела")
+            continue
+        if label in not_built:
+            continue
+        found = dart_text_constant(tree, const_name, file_name)
+        if found != label:
+            problems.append(f"цель канона {label!r} не построена и не названа: "
+                            f"{file_name} {const_name} = {found!r} - полоса "
+                            "выглядит полной, а кнопки отсутствуют молча")
+            continue
+        if collection_bar is None or const_name not in collection_bar.group(0):
+            problems.append(f"цель {label!r}: {const_name} объявлена, но "
+                            "CollectionBar её не строит - панель папки выглядит "
+                            "полной молча")
+            continue
+        home_built.add(label)
+    if home_built:
+        declared_scope = dart_text_constant(tree, "kCollectionScope", "library_tree.dart")
+        for need in sorted({need_map.get(label, "") for label in home_built} - {""}):
+            if declared_scope != need:
+                problems.append(f"панель папки подписывает право {declared_scope!r}, "
+                                f"канон требует {need!r} для целей "
+                                f"{sorted(home_built)} - кнопка пройдёт с отказом, "
+                                "который клиент не предсказал")
+    unnamed = sorted(set(canon_labels) - set(built) - set(not_built) - home_built)
     if unnamed:
         problems.append(f"цели канона {unnamed} не построены и не названы: полоса "
                         "выглядит полной, а кнопки отсутствуют молча")
@@ -6940,8 +7130,11 @@ def payload_problems(bulk_text: str | None = None, library_text: str | None = No
     if "switchTab(\"settings\")" not in js:
         problems.append("канонный переход на настройки после отказа без хранилища "
                         "не найден в app.js - сверка потеряла источник")
-    if "не построен" not in jump_note or not re.search(r"волны W\d", jump_note):
-        problems.append("kNoSettingsJump не называет заглушку и волну W3")
+    # Вкладка «Настройки» построена: подпись обязана назвать её (переадресации
+    # из библиотеки ещё нет - LibraryHome не получает перехода), а не волну.
+    if "Настройки" not in jump_note:
+        problems.append("kNoSettingsJump не называет вкладку «Настройки» - "
+                        "человек не знает, куда идти за хранилищем")
     whitelist = set(re.findall(r'if "([a-z_]+)" in fields', repo_src))
     marks = _dart_named_list(bulk, "kMarkFieldKeys", "bulk_bar.dart")
     if sorted(marks) != sorted(whitelist):

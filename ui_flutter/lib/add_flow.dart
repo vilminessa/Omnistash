@@ -28,8 +28,9 @@
 ///   * переход «К очереди» из диалога не построен: вкладка «Очередь» есть,
 ///     но переключение табов принадлежит tabs.dart, а не этому файлу - это
 ///     названо клиентской подписью, а не спрятано;
-///   * «Запросить у участников сети» (mesh_request_video) не построен и
-///     назван волной; «Открыть на площадке» открывает тот же адрес нативно
+///   * «Запросить у участников сети» проводит `mesh_request_video {url}` под
+///     правом mesh - тот же поиск файла у людей, что `mesh_fetch_video` по id
+///     в карточке строки; «Открыть на площадке» открывает тот же адрес нативно
 ///     (open_url - нативная цель, по HTTP её нет).
 library;
 
@@ -185,9 +186,6 @@ const String kAddErrorTitle = 'Не получилось';
 const String kAddErrorUnknown = 'Неизвестная ошибка';
 const String kAddRetry = 'Попробовать снова';
 const String kAddMesh = 'Запросить у участников сети';
-const String kAddMeshNotBuilt =
-    'запрос у участников сети не построен: волна W6 дальше (цель '
-    'mesh_request_video)';
 const String kAddSite = 'Открыть на площадке';
 
 // -- гейт 18+ (app.js:5644-5661, legalDialog app.js:4787-4808) -----------------
@@ -760,6 +758,35 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     if (failure != null) _notify(failure);
   }
 
+  /// «Запросить у участников сети» - `mesh_request_video {url}` под правом
+  /// mesh (app/api/mesh.py; канон app.js:5704-5712): файл ищется у людей,
+  /// когда площадка недоступна. Запрос идёт фоном, ответ - подпись диалога.
+  Future<void> _meshRequest() async {
+    if (!_gate('mesh')) return;
+    final String url = '${_flow?['url'] ?? _url.text}'.trim();
+    if (url.isEmpty) {
+      _notify(kAddNoUrl);
+      return;
+    }
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+        'mesh_request_video',
+        <String, Object?>{'url': url},
+      );
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        _notify(refusal);
+        return;
+      }
+      // Тост канона (app.js:5711): ход запроса виден в журнале.
+      _notify('Запрос участникам запущен - ход в журнале');
+    } on ApiFailure catch (failure) {
+      _notify(failure.reason);
+    } catch (error) {
+      _notify('$error');
+    }
+  }
+
   /// Пикер фазы D: enqueue выбранных строк в выбранное хранилище (та же цель
   /// и право queue, что у панели выделения).
   Future<void> _enqueuePicked() async {
@@ -1246,7 +1273,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           if (mesh)
             OutlinedButton(
               focusNode: trap.node('mesh'),
-              onPressed: () => _notify(kAddMeshNotBuilt),
+              onPressed: _meshRequest,
               child: const Text(kAddMesh),
             ),
           if (site)

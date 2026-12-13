@@ -44,7 +44,7 @@ import 'about_screen.dart';
 import 'access.dart';
 import 'account_card.dart';
 import 'api_client.dart';
-import 'dialog_trap.dart' show DialogScaffold, DialogTrap, dialogHint;
+import 'dialog_trap.dart' show DialogScaffold, DialogTrap;
 import 'faces_card.dart';
 import 'ffmpeg_card.dart';
 import 'i18n.dart';
@@ -60,12 +60,91 @@ import 'theme.dart';
 /// Право записи настроек (app/http/scopes.py: SCOPE_OF save_setting).
 const String kSettingsScope = 'server_config';
 
-/// Подписи карточки канона.
+/// Подписи карточки канона. Вступление говорит о том, что видит человек:
+/// изменения уходят на сервер сразу, без технических имён целей и прав
+/// (аудит M2: save_setting/server_config - имена кода, не экрана).
 const String kSettingsTitle = 'Настройки';
 const String kSettingsIntro =
-    'Карточка настроек сервера: окно на этой машине пишет настройки через '
-    'save_setting (право server_config), сервер решает право и границы. '
-    'Значение пишется только при изменении; отказ называется текстом сервера.';
+    'Изменения сохраняются сразу на сервере этой машины. Значение пишется '
+    'только при изменении; отказ сервера называется его текстом.';
+
+/// Аудит M2: настройки - master-detail. Слева навигация секций, справа одна
+/// открытая секция; на узком окне навигация - выпадающий список сверху.
+const String kSettingsSearchHint = 'Поиск по настройкам';
+const String kSettingsNoMatches = 'Ничего не найдено: измените запрос';
+const String kSettingsHintInfo = 'Полный текст подсказки';
+const String kSettingsMainGroup = 'Основное';
+const String kSettingsAdvancedGroup = 'Дополнительно';
+
+/// Редкие секции: в группе «Дополнительно» они раскрыты, только если уже
+/// настроены (значение отличается от дефолта схемы) или несут ошибку записи;
+/// иначе группа свёрнута и открывается человеком.
+const Set<String> kSettingsAdvancedSections = <String>{
+  'Mesh', 'Доступ по HTTPS', 'Расписание', 'Метаданные API', 'Аккаунт Google',
+};
+
+/// Синтетические пункты навигации: у них нет полей схемы - карточка лиц
+/// (legal.json, app/legal.py) и экран «О программе» живут вне формы.
+const String kSettingsFacesSection = 'faces';
+const String kSettingsAboutSection = 'about';
+
+/// Подписи навигации, отличающиеся от имени секции схемы (только
+/// представление: ключи зеркала не меняются).
+const Map<String, String> kSettingsSectionTitles = <String, String>{
+  'Аккаунт Google': 'Аккаунты',
+  kSettingsFacesSection: 'Лица',
+  kSettingsAboutSection: 'О программе',
+};
+
+/// Порядок навигации по аудиту M2: обычное - сверху, редкое - под
+/// «Дополнительно», вне формы - лица и «О программе». Секция схемы, которой
+/// здесь нет, дописывается в конец своей группы, а не пропадает молча.
+const List<String> kSettingsNavOrder = <String>[
+  'Библиотека', 'Внешний вид', 'Загрузка',
+  'Mesh', 'Доступ по HTTPS', 'Расписание', 'Метаданные API', 'Аккаунт Google',
+];
+
+/// Порог master-detail: уже - навигация выпадающим списком сверху (аудит M2:
+/// узкое окно). 720 - ширина, при которой рельсу навигации хватает места, а
+/// форма поля не сжимается в столбик.
+const double kSettingsWideWidth = 720;
+
+/// Ширина колонки формы на широком окне: строка поля не растягивается на
+/// весь экран (аудит M2).
+const double kSettingsFormWidth = 760;
+
+/// Секции зеркала в порядке первого появления (hidden не считаются): список
+/// навигации, независимый от порядка полей.
+List<String> _schemaSections() {
+  final List<String> out = <String>[];
+  for (final entry in kSettingsFields) {
+    if (entry['hidden'] == true) continue;
+    final String section = entry['section'] as String;
+    if (section.isEmpty || out.contains(section)) continue;
+    out.add(section);
+  }
+  return out;
+}
+
+/// Секции в порядке аудита M2 плюс всё, чего в нём ещё нет (новая секция
+/// схемы не пропадает из навигации молча).
+List<String> _orderedSchemaSections() {
+  final List<String> sections = _schemaSections();
+  return <String>[
+    for (final String section in kSettingsNavOrder)
+      if (sections.contains(section)) section,
+    for (final String section in sections)
+      if (!kSettingsNavOrder.contains(section)) section,
+  ];
+}
+
+/// Порядок страниц master-detail: секции навигации, затем лица и «О
+/// программе». По нему же раскладываются страницы правой колонки.
+List<String> settingsPageOrder() => <String>[
+      ..._orderedSchemaSections(),
+      kSettingsFacesSection,
+      kSettingsAboutSection,
+    ];
 
 /// Юр-гейт включения mesh (канон ui_src/app.js:4977-5018): включать
 /// участие можно только после явного согласия с правилами.
@@ -758,7 +837,7 @@ String choiceValue(Map<String, Object?> entry, Map<String, Object?> settings,
 }
 
 bool boolValue(Map<String, Object?> entry, Map<String, Object?> settings,
-    Map<String, Object?> overrides) =>
+        Map<String, Object?> overrides) =>
     fieldValue(entry, settings, overrides) == true;
 
 int intValue(Map<String, Object?> entry, Map<String, Object?> settings,
@@ -812,10 +891,25 @@ class _SettingsHomeState extends State<SettingsHome> {
   final Map<String, TextEditingController> _editors =
       <String, TextEditingController>{};
 
+  /// Поиск и выбор секции (master-detail): запрос фильтрует навигацию и поля
+  /// открытой секции; null-выбор - ещё не выбран, показывается первая секция.
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+  String? _selected;
+  /// Явное раскрытие группы «Дополнительно»; null - решает состояние
+  /// (настроено / ошибка), заданное человеком перекрывает его.
+  bool? _advancedOpen;
+
   @override
   void initState() {
     super.initState();
     _readAccess();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   @override
@@ -831,6 +925,63 @@ class _SettingsHomeState extends State<SettingsHome> {
       _accessProblem = access.refusal;
     });
   }
+
+  /// Секции зеркала в порядке первого появления: hidden-поля не рисуются и
+  /// секцию не заводят. Порядок навигации задаёт [kSettingsNavOrder] -
+  /// порядок полей зеркала для чтения не меняется.
+  /// Видимые поля одной секции в порядке зеркала: повторяющаяся секция
+  /// («Загрузка», «Внешний вид») - одна страница, а не две.
+  List<Map<String, Object?>> _fieldsOf(String section) => <Map<String, Object?>>[
+        for (final entry in kSettingsFields)
+          if (entry['hidden'] != true && entry['section'] == section) entry,
+      ];
+
+  String _titleOf(String section) =>
+      kSettingsSectionTitles[section] ?? section;
+
+  /// Пункт навигации: подпись секции, подпись поля или ключ схемы
+  /// (поиск «по подписям и ключам»).
+  bool _matches(Map<String, Object?> entry) {
+    final String query = _query.toLowerCase();
+    final String label = '${entry['label'] ?? ''}'.toLowerCase();
+    final String key = '${entry['key'] ?? ''}'.toLowerCase();
+    return label.contains(query) || key.contains(query);
+  }
+
+  bool _sectionMatches(String section) {
+    if (_query.isEmpty) return true;
+    if (_titleOf(section).toLowerCase().contains(_query.toLowerCase())) {
+      return true;
+    }
+    if (section == kSettingsFacesSection || section == kSettingsAboutSection) {
+      return false;
+    }
+    return _fieldsOf(section).any(_matches);
+  }
+
+  /// Секция уже настроена: значение снимка/правки отличается от дефолта
+  /// схемы (секрет - признаком `*_set`, значение бэкенд не отдаёт).
+  bool _sectionConfigured(String section) {
+    for (final entry in _fieldsOf(section)) {
+      final String key = entry['key'] as String;
+      if (widget.settings['${key}_set'] == true) return true;
+      if (fieldValue(entry, widget.settings, _overrides) != entry['default']) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Секция несёт ошибку записи: отказ поля назван и виден в секции.
+  bool _sectionHasError(String section) {
+    final Set<String> keys = _fieldsOf(section)
+        .map((entry) => entry['key'] as String)
+        .toSet();
+    return _refusals.keys.any(keys.contains);
+  }
+
+  bool get _advancedAutoOpen => kSettingsAdvancedSections.any(
+      (section) => _sectionConfigured(section) || _sectionHasError(section));
 
   TextEditingController _editor(Map<String, Object?> entry) {
     final key = entry['key'] as String;
@@ -1004,16 +1155,39 @@ class _SettingsHomeState extends State<SettingsHome> {
     ), inlineLabel: true);
   }
 
+  /// Форма выбора (аудит M2): сегменты - только 2-3 коротких подписи; длинный
+  /// набор (тема, семейство шрифта, перекодировка, привязка, права) - выпадающий
+  /// список. Порог подписи 16 знаков: короче строка помещается в сегмент даже
+  /// на узком окне с крупным текстом.
+  static bool _segmentsFit(List<List<String>> pairs) =>
+      pairs.length <= 3 && pairs.every((pair) => pair[1].length <= 16);
+
   Widget _choiceField(Map<String, Object?> entry) {
     final pairs = (entry['choices'] as List).cast<List<String>>();
     final selected = choiceValue(entry, widget.settings, _overrides);
     final key = entry['key'] as String;
     final note = kFlutterAppliedNotes[key];
-    // Сегменты выбора остаются Material: группа кита рассчитана на короткие
-    // подписи табов, а подписи choice длинные - Row кита не переносится и
-    // переполняет строку (DESIGN-NEUMORPHISM §4.8). Внутри секции контрол
-    // плоский: тень несёт только карточка секции.
-    final control = SegmentedButton<String>(
+    final Widget control = _segmentsFit(pairs)
+        ? _segmentChoice(entry, pairs, selected)
+        : _dropdownChoice(entry, pairs, selected);
+    if (note == null) return _fieldBlock(entry, control);
+    return _fieldBlock(entry, Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        control,
+        SizedBox(height: kMetrics.s2),
+        Text(note, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    ));
+  }
+
+  /// Короткий набор: сегменты Material (Row кита не переносится, а группа
+  /// сегментов - короткие подписи табов, DESIGN-NEUMORPHISM §4.8). Внутри
+  /// секции контрол плоский: тень несёт только карточка секции.
+  Widget _segmentChoice(Map<String, Object?> entry, List<List<String>> pairs,
+      String selected) {
+    return SegmentedButton<String>(
+      key: ValueKey<String>('segments-${entry['key']}'),
       showSelectedIcon: false,
       segments: <ButtonSegment<String>>[
         for (final pair in pairs)
@@ -1026,15 +1200,39 @@ class _SettingsHomeState extends State<SettingsHome> {
         if (next.length == 1 && next.first != selected) _save(entry, next.first);
       },
     );
-    if (note == null) return _fieldBlock(entry, control);
-    return _fieldBlock(entry, Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        control,
-        SizedBox(height: kMetrics.s2),
-        Text(note, style: Theme.of(context).textTheme.bodySmall),
-      ],
-    ));
+  }
+
+  /// Длинный набор: выпадающий список в вдавленной поверхности кита - та же
+  /// форма записи (только при изменении), но подпись не растягивает строку.
+  Widget _dropdownChoice(Map<String, Object?> entry, List<List<String>> pairs,
+      String selected) {
+    return NeumorphicSurface(
+      depth: NeumorphicDepth.inset,
+      radius: BorderRadius.circular(kMetrics.r2),
+      padding: EdgeInsets.symmetric(
+          horizontal: kMetrics.s3, vertical: kMetrics.s1),
+      border: BorderSide(color: Theme.of(context).colorScheme.outline),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          key: ValueKey<String>('choice-${entry['key']}'),
+          value: selected,
+          isExpanded: true,
+          isDense: true,
+          focusColor: Colors.transparent,
+          items: <DropdownMenuItem<String>>[
+            for (final pair in pairs)
+              DropdownMenuItem<String>(
+                value: pair[0],
+                child: Text(pair[1],
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (String? next) {
+            if (next != null && next != selected) _save(entry, next);
+          },
+        ),
+      ),
+    );
   }
 
   Widget _textField(Map<String, Object?> entry, {bool numeric = false}) {
@@ -1091,18 +1289,38 @@ class _SettingsHomeState extends State<SettingsHome> {
     ));
   }
 
+  /// Хинт одной строкой: полный текст не теряется - его открывает «i»
+  /// (аудит M2: длинная подсказка не растягивает каждое поле на экране).
+  Widget _hintLine(Map<String, Object?> entry) {
+    final Object? hint = entry['hint'];
+    if (hint is! String || hint.isEmpty) return const SizedBox.shrink();
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall),
+        ),
+        SizedBox(width: kMetrics.s1),
+        _HintInfo(
+          key: ValueKey<String>('hint-info-${entry['key']}'),
+          label: entry['label'] as String,
+          hint: hint,
+        ),
+      ],
+    );
+  }
+
   /// Заголовок построенного transient-виджета: подпись поля из зеркала и
   /// подсказка схемы - тот же канон `renderField` (label + field-hint над
   /// контролем), молча «без имени поле» не рисуется.
   Widget _widgetHeading(Map<String, Object?> entry) {
-    final Object? hint = entry['hint'];
     final List<Widget> parts = <Widget>[
       Text(entry['label'] as String, style: Theme.of(context).textTheme.titleMedium),
       SizedBox(height: kMetrics.s2),
+      _hintLine(entry),
     ];
-    if (hint is String && hint.isNotEmpty) {
-      parts.add(dialogHint(context, hint));
-    }
     return Padding(
       padding: EdgeInsets.only(top: kMetrics.s3),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: parts),
@@ -1144,7 +1362,7 @@ class _SettingsHomeState extends State<SettingsHome> {
       control,
       if (hint is String && hint.isNotEmpty) ...<Widget>[
         SizedBox(height: kMetrics.s2),
-        Text(hint, style: Theme.of(context).textTheme.bodySmall),
+        _hintLine(entry),
       ],
       if (refusal != null) ...<Widget>[
         SizedBox(height: kMetrics.s2),
@@ -1192,139 +1410,462 @@ class _SettingsHomeState extends State<SettingsHome> {
         : theme.colorScheme.surfaceContainerLowest;
   }
 
+  /// Один ряд открытой секции: тот же разбор типа поля, что был у полного
+  /// списка, - карточки виджетов по ключу, простые контролы по типу.
+  Widget _fieldRow(Map<String, Object?> entry) {
+    switch (entry['type'] as String) {
+      case 'bool':
+        return _boolField(entry);
+      case 'choice':
+        return _choiceField(entry);
+      case 'int':
+        return _textField(entry, numeric: true);
+      case 'str':
+        return _textField(entry);
+      case 'serve':
+        // Карточка доступа по HTTPS построена на шаге W3b шаг 2
+        // (serve_card.dart): состояние слушателя, согласие, ключи и код
+        // привязки (§5, §7).
+        if (entry['key'] == '_serve_access') {
+          return _widgetBlock(entry,
+              ServeAccessCard(facade: widget.facade, onReload: widget.onReload));
+        }
+        return _widgetStub(entry);
+      case 'storages':
+        // Карточка хранилищ построена на шаге W3b шаг 3
+        // (storages_card.dart): путь текстом, доступность решает сервер (§8).
+        if (entry['key'] == '_storages') {
+          return _widgetBlock(entry,
+              StoragesCard(facade: widget.facade, onReload: widget.onReload));
+        }
+        return _widgetStub(entry);
+      case 'action':
+        // Установка ffmpeg построена на шаге W3b шаг 4 (ffmpeg_card.dart):
+        // состояние из poll, качает человек по кнопке (GPL не вшиваем).
+        // Метаданные с площадки построены на шаге W3b шаг 6
+        // (refresh_card.dart): ход из poll полем refresh, цели под sources.
+        if (entry['key'] == '_ffmpeg') {
+          return _widgetBlock(entry, FfmpegCard(facade: widget.facade,
+              actionLabel: entry['actionLabel'] as String));
+        } else if (entry['key'] == '_refresh_meta') {
+          return _widgetBlock(entry, RefreshMetaCard(facade: widget.facade,
+              actionLabel: entry['actionLabel'] as String));
+        } else if (entry['key'] == '_peers') {
+          // Диалог «Участники» построен на шаге W3c шаг 1 (peers_card.dart):
+          // профиль, ник, отпечаток, устройства и поиск по нику - тот же
+          // канон оверлея; остаточки (SAS, каталоги, wormhole) названы с
+          // волной внутри карточки, их цели здесь не проводятся (§8).
+          return _widgetBlock(entry, PeersCard(facade: widget.facade,
+              actionLabel: entry['actionLabel'] as String));
+        }
+        return _widgetStub(entry);
+      case 'account':
+        // Карточка аккаунтов Google и OAuth построена на шаге W3b шаг 5
+        // (account_card.dart): список из poll, OAuth в браузере машины
+        // сервера, куки содержимым в запросе - окон входа нет (§2).
+        if (entry['key'] == '_google_account') {
+          return _widgetBlock(entry, AccountCard(facade: widget.facade));
+        }
+        return _widgetStub(entry);
+      default:
+        // Тип, которого карточка не понимает, не рисуется молча: он
+        // назван, и страж зеркала не пропустит расхождение со схемой.
+        return _fieldBlock(entry, Text('тип поля не поддерживается '
+            'карточкой: ${entry['type']} - названо, не промолчано'));
+    }
+  }
+
+  /// Значок пункта навигации: узнаваемая секция, остальные - общий.
+  static const Map<String, IconData> _sectionIcons = <String, IconData>{
+    'Библиотека': Icons.video_library_outlined,
+    'Внешний вид': Icons.palette_outlined,
+    'Загрузка': Icons.download_outlined,
+    'Mesh': Icons.hub_outlined,
+    'Доступ по HTTPS': Icons.lock_outline,
+    'Расписание': Icons.schedule_outlined,
+    'Метаданные API': Icons.api_outlined,
+    'Аккаунт Google': Icons.account_circle_outlined,
+    kSettingsFacesSection: Icons.face_outlined,
+    kSettingsAboutSection: Icons.info_outline,
+  };
+
+  IconData _sectionIcon(String section) =>
+      _sectionIcons[section] ?? Icons.settings_outlined;
+
+  Widget _navItem(BuildContext context, String section, String? selected) {
+    return _SettingsAction(
+      key: ValueKey<String>('settings-nav-$section'),
+      icon: _sectionIcon(section),
+      label: _titleOf(section),
+      selected: section == selected,
+      onPressed: () => setState(() => _selected = section),
+    );
+  }
+
+  /// Заголовок группы: не цель, а имя списка (нажимается только
+  /// «Дополнительно» - она раскрывается).
+  Widget _groupHeader(BuildContext context, String title) {
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          kMetrics.s3, kMetrics.s3, kMetrics.s3, kMetrics.s1),
+      child: Semantics(
+        header: true,
+        child: Text(title,
+            style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700)),
+      ),
+    );
+  }
+
+  Widget _advancedHeader(BuildContext context, {required bool open}) {
+    return _SettingsAction(
+      key: const ValueKey<String>('settings-advanced'),
+      icon: open ? Icons.expand_less : Icons.expand_more,
+      label: kSettingsAdvancedGroup,
+      onPressed: () => setState(() {
+        if (open) {
+          // Свёрнутая группа не оставляет открытой свою секцию: выбор
+          // возвращается к первой обычной.
+          final String? current = _selected;
+          if (current != null &&
+              kSettingsAdvancedSections.contains(current)) {
+            _selected = null;
+          }
+        }
+        _advancedOpen = !open;
+      }),
+    );
+  }
+
+  Widget _searchField(BuildContext context) {
+    return NeumorphicTextField(
+      key: const ValueKey<String>('settings-search'),
+      controller: _search,
+      hint: kSettingsSearchHint,
+      semanticLabel: kSettingsSearchHint,
+      onChanged: (String value) => setState(() => _query = value.trim()),
+    );
+  }
+
+  /// Левая колонка широкого окна: поиск и навигация секций.
+  Widget _navigationPanel(BuildContext context,
+      {required List<String> matches,
+      required String? selected,
+      required bool advancedOpen}) {
+    final List<String> ordered = _orderedSchemaSections();
+    final List<String> main = <String>[
+      for (final String section in ordered)
+        if (!kSettingsAdvancedSections.contains(section)) section,
+    ];
+    final List<String> advanced = <String>[
+      for (final String section in ordered)
+        if (kSettingsAdvancedSections.contains(section)) section,
+    ];
+    final List<String> outside = <String>[
+      kSettingsFacesSection, kSettingsAboutSection,
+    ];
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          kMetrics.s5, 0, kMetrics.s3, kMetrics.s5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _searchField(context),
+          SizedBox(height: kMetrics.s3),
+          Expanded(
+            child: SingleChildScrollView(
+              key: const ValueKey<String>('settings-nav-scroll'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (main.any(matches.contains)) ...<Widget>[
+                    _groupHeader(context, kSettingsMainGroup),
+                    for (final String section in main)
+                      if (matches.contains(section))
+                        _navItem(context, section, selected),
+                  ],
+                  if (advanced.any(matches.contains)) ...<Widget>[
+                    _advancedHeader(context, open: advancedOpen),
+                    if (advancedOpen)
+                      for (final String section in advanced)
+                        if (matches.contains(section))
+                          _navItem(context, section, selected),
+                  ],
+                  SizedBox(height: kMetrics.s3),
+                  Divider(color: Theme.of(context).colorScheme.outlineVariant),
+                  for (final String section in outside)
+                    if (matches.contains(section))
+                      _navItem(context, section, selected),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Узкое окно: навигация - выпадающий список сверху (аудит M2). Группы
+  /// остаются именами-разделителями в списке; «Дополнительно» здесь не
+  /// сворачивается - сам список и есть свёрнутое состояние навигации.
+  Widget _narrowNavigation(BuildContext context,
+      {required List<String> matches, required String? selected}) {
+    final ThemeData theme = Theme.of(context);
+    final List<String> ordered = _orderedSchemaSections();
+    final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[];
+    bool advancedHeader = false;
+    if (_query.isEmpty) {
+      items.add(const DropdownMenuItem<String>(
+        enabled: false,
+        value: '__group_main__',
+        child: Text(kSettingsMainGroup),
+      ));
+    }
+    for (final String section in ordered) {
+      if (!matches.contains(section)) continue;
+      final bool advanced = kSettingsAdvancedSections.contains(section);
+      if (advanced && _query.isEmpty && !advancedHeader) {
+        items.add(const DropdownMenuItem<String>(
+          enabled: false,
+          value: '__group_advanced__',
+          child: Text(kSettingsAdvancedGroup),
+        ));
+        advancedHeader = true;
+      }
+      items.add(DropdownMenuItem<String>(
+        value: section,
+        child: Text(_titleOf(section),
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+      ));
+    }
+    for (final String section in <String>[
+      kSettingsFacesSection, kSettingsAboutSection,
+    ]) {
+      if (!matches.contains(section)) continue;
+      items.add(DropdownMenuItem<String>(
+        value: section,
+        child: Text(_titleOf(section),
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+      ));
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          kMetrics.s5, 0, kMetrics.s5, kMetrics.s2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _searchField(context),
+          SizedBox(height: kMetrics.s2),
+          NeumorphicSurface(
+            depth: NeumorphicDepth.inset,
+            radius: BorderRadius.circular(kMetrics.r2),
+            padding: EdgeInsets.symmetric(horizontal: kMetrics.s3),
+            border: BorderSide(color: theme.colorScheme.outline),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                key: const ValueKey<String>('settings-section-dropdown'),
+                value: selected,
+                isExpanded: true,
+                isDense: true,
+                focusColor: Colors.transparent,
+                hint: Text(kSettingsNoMatches,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                items: items,
+                onChanged: (String? next) {
+                  if (next == null) return;
+                  setState(() => _selected = next);
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Одна страница правой колонки: повторяющаяся секция схемы («Загрузка»,
+  /// «Внешний вид») - одна страница, поля в порядке зеркала. [header] кладётся
+  /// первой строкой прокрутки - на узком окне шапка живёт здесь, чтобы
+  /// навигация сверху не спорила с ней за высоту.
+  Widget _detailPage(BuildContext context, String? section,
+      {Widget? header}) {
+    final ThemeData theme = Theme.of(context);
+    final Widget card;
+    if (section == null) {
+      card = _SettingsSection(title: kSettingsTitle, children: <Widget>[
+        Text(kSettingsNoMatches, style: theme.textTheme.bodyMedium),
+      ]);
+    } else if (section == kSettingsFacesSection) {
+      card = _SettingsSection(
+        title: _titleOf(section),
+        children: <Widget>[FacesCard(facade: widget.facade)],
+      );
+    } else if (section == kSettingsAboutSection) {
+      card = _SettingsSection(
+        title: _titleOf(section),
+        children: <Widget>[_aboutRow(context)],
+      );
+    } else {
+      final List<Widget> rows = <Widget>[];
+      final bool titleMatch = _query.isNotEmpty &&
+          _titleOf(section).toLowerCase().contains(_query.toLowerCase());
+      for (final entry in _fieldsOf(section)) {
+        if (_query.isNotEmpty && !titleMatch && !_matches(entry)) continue;
+        if (rows.isNotEmpty) {
+          rows.add(Divider(
+              height: kMetrics.s2, color: theme.colorScheme.outlineVariant));
+        }
+        rows.add(_fieldRow(entry));
+      }
+      if (rows.isEmpty) {
+        rows.add(Text(kSettingsNoMatches, style: theme.textTheme.bodyMedium));
+      }
+      card = _SettingsSection(title: _titleOf(section), children: rows);
+    }
+    return SingleChildScrollView(
+      key: ValueKey<String>('settings-detail-scroll-${section ?? 'none'}'),
+      padding: EdgeInsets.fromLTRB(
+          kMetrics.s5, 0, kMetrics.s5, kMetrics.s5),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: kSettingsFormWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              if (header != null) ...<Widget>[
+                header,
+                SizedBox(height: kMetrics.s4),
+              ],
+              card,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Скрытая страница держит состояние формы, но не участвует в фокусе,
+  /// семантике и анимациях: показана ровно одна секция, остальные ждут.
+  Widget _stackPage(BuildContext context, String section,
+      {required bool visible, Widget? header}) {
+    return Visibility(
+      visible: visible,
+      // Размер и состояние сохранены: переключение секций не теряет
+      // введённое и не пересоздаёт карточки (как было до master-detail,
+      // когда все секции жили на одной странице).
+      maintainState: true,
+      maintainAnimation: true,
+      maintainSize: true,
+      child: TickerMode(
+        enabled: visible,
+        child: KeyedSubtree(
+          key: ValueKey<String>('settings-page-$section'),
+          child: _detailPage(context, section, header: visible ? header : null),
+        ),
+      ),
+    );
+  }
+
+  /// Правая колонка: одна открытая секция из [settingsPageOrder]. Скрытые
+  /// страницы остаются в дереве (состояние полей и карточек не теряется при
+  /// переключении), но не видны, не фокусируются и не читаются AT.
+  Widget _detailStack(BuildContext context, String? selected,
+      {Widget? header}) {
+    final List<String> pages = settingsPageOrder();
+    final int index = selected == null ? -1 : pages.indexOf(selected);
+    return Stack(
+      key: const ValueKey<String>('settings-detail-stack'),
+      fit: StackFit.expand,
+      children: <Widget>[
+        if (selected == null) _detailPage(context, null, header: header),
+        for (int i = 0; i < pages.length; i++)
+          _stackPage(context, pages[i],
+              visible: i == index, header: header),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final List<Widget> sections = <Widget>[];
-    List<Widget> rows = <Widget>[];
-    String? section;
-
-    // Секция закрывается на смене имени: порядок полей зеркала не меняется,
-    // а повторяющиеся секции остаются двумя карточками, как были двумя
-    // заголовками.
-    void flush() {
-      if (section == null || rows.isEmpty) return;
-      sections.add(_SettingsSection(title: section, children: rows));
-      rows = <Widget>[];
-    }
-
-    // Ряд внутри секции плоский: разделитель --line, а не ещё одна тень.
-    void addRow(Widget row) {
-      if (rows.isNotEmpty) {
-        rows.add(Divider(height: kMetrics.s2, color: scheme.outlineVariant));
-      }
-      rows.add(row);
-    }
-
-    for (final entry in kSettingsFields) {
-      if (entry['hidden'] == true) continue;
-      final entrySection = entry['section'] as String;
-      if (entrySection != section) {
-        flush();
-        section = entrySection;
-      }
-      switch (entry['type'] as String) {
-        case 'bool':
-          addRow(_boolField(entry));
-        case 'choice':
-          addRow(_choiceField(entry));
-        case 'int':
-          addRow(_textField(entry, numeric: true));
-        case 'str':
-          addRow(_textField(entry));
-        case 'serve':
-          // Карточка доступа по HTTPS построена на шаге W3b шаг 2
-          // (serve_card.dart): состояние слушателя, согласие, ключи и код
-          // привязки (§5, §7).
-          if (entry['key'] == '_serve_access') {
-            addRow(_widgetBlock(entry,
-                ServeAccessCard(facade: widget.facade, onReload: widget.onReload)));
-          } else {
-            addRow(_widgetStub(entry));
-          }
-          break;
-        case 'storages':
-          // Карточка хранилищ построена на шаге W3b шаг 3
-          // (storages_card.dart): путь текстом, доступность решает сервер (§8).
-          if (entry['key'] == '_storages') {
-            addRow(_widgetBlock(entry,
-                StoragesCard(facade: widget.facade, onReload: widget.onReload)));
-          } else {
-            addRow(_widgetStub(entry));
-          }
-          break;
-        case 'action':
-          // Установка ffmpeg построена на шаге W3b шаг 4 (ffmpeg_card.dart):
-          // состояние из poll, качает человек по кнопке (GPL не вшиваем).
-          // Метаданные с площадки построены на шаге W3b шаг 6
-          // (refresh_card.dart): ход из poll полем refresh, цели под sources.
-          if (entry['key'] == '_ffmpeg') {
-            addRow(_widgetBlock(entry, FfmpegCard(facade: widget.facade,
-                actionLabel: entry['actionLabel'] as String)));
-          } else if (entry['key'] == '_refresh_meta') {
-            addRow(_widgetBlock(entry, RefreshMetaCard(facade: widget.facade,
-                actionLabel: entry['actionLabel'] as String)));
-          } else if (entry['key'] == '_peers') {
-            // Диалог «Участники» построен на шаге W3c шаг 1 (peers_card.dart):
-            // профиль, ник, отпечаток, устройства и поиск по нику - тот же
-            // канон оверлея; остаточки (SAS, каталоги, wormhole) названы с
-            // волной внутри карточки, их цели здесь не проводятся (§8).
-            addRow(_widgetBlock(entry, PeersCard(facade: widget.facade,
-                actionLabel: entry['actionLabel'] as String)));
-          } else {
-            addRow(_widgetStub(entry));
-          }
-          break;
-        case 'account':
-          // Карточка аккаунтов Google и OAuth построена на шаге W3b шаг 5
-          // (account_card.dart): список из poll, OAuth в браузере машины
-          // сервера, куки содержимым в запросе - окон входа нет (§2).
-          if (entry['key'] == '_google_account') {
-            addRow(_widgetBlock(entry, AccountCard(facade: widget.facade)));
-          } else {
-            addRow(_widgetStub(entry));
-          }
-          break;
-        default:
-          // Тип, которого карточка не понимает, не рисуется молча: он
-          // назван, и страж зеркала не пропустит расхождение со схемой.
-          addRow(_fieldBlock(entry, Text('тип поля не поддерживается '
-              'карточкой: ${entry['type']} - названо, не промолчано')));
-      }
-    }
-    flush();
-    // Лица (Ф8) - отдельная секция после зеркала: согласие на биометрию и
-    // переключатель живут в legal.json, а не в форме настроек (app/legal.py),
-    // поэтому поля схемы у неё нет; карточка сама читает состояние и ничего
-    // не включает без явного нажатия.
-    sections.add(_SettingsSection(
-      title: t(context, (AppLocalizations l10n) => l10n.facesTitle,
-          kFacesTitle),
-      children: <Widget>[FacesCard(facade: widget.facade)],
-    ));
-    sections.add(_SettingsSection(
-      title: t(context,
-          (AppLocalizations l10n) => l10n.aboutTitle, 'О программе'),
-      children: <Widget>[_aboutRow(context)],
-    ));
+    final List<String> navigation = settingsPageOrder();
+    final List<String> matches = <String>[
+      for (final String section in navigation)
+        if (_sectionMatches(section)) section,
+    ];
+    // Выбранная секция отфильтрована запросом - открывается первая пара;
+    // очистка запроса возвращает прежний выбор.
+    final String? selected = _selected != null && matches.contains(_selected)
+        ? _selected
+        : (matches.isEmpty ? null : matches.first);
+    final bool hasError = kSettingsAdvancedSections.any(_sectionHasError);
+    final bool advancedSelected =
+        selected != null && kSettingsAdvancedSections.contains(selected);
+    // Поиск, попавший в редкую секцию, раскрывает группу: иначе найденный
+    // пункт остался бы спрятанным под свёрнутым заголовком.
+    final bool advancedFound = _query.isNotEmpty &&
+        kSettingsAdvancedSections.any(matches.contains);
+    final bool advancedOpen = advancedSelected ||
+        hasError ||
+        advancedFound ||
+        (_advancedOpen ?? _advancedAutoOpen);
     return ColoredBox(
       color: _planeColor(context),
-      child: SingleChildScrollView(
-        padding: EdgeInsets.all(kMetrics.s5),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(kSettingsTitle, style: theme.textTheme.headlineMedium),
-            SizedBox(height: kMetrics.s3),
-            Text(kSettingsIntro, style: theme.textTheme.bodyMedium),
-            SizedBox(height: kMetrics.s4),
-            for (int index = 0; index < sections.length; index++) ...<Widget>[
-              if (index > 0) SizedBox(height: kMetrics.s4),
-              sections[index],
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final bool wide = constraints.maxWidth >= kSettingsWideWidth;
+          final double navWidth =
+              (constraints.maxWidth * 0.3).clamp(220.0, 320.0).toDouble();
+          final Widget header = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(kSettingsTitle, style: theme.textTheme.headlineMedium),
+              SizedBox(height: kMetrics.s2),
+              Text(kSettingsIntro, style: theme.textTheme.bodyMedium),
             ],
-          ],
-        ),
+          );
+          if (wide) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      kMetrics.s5, kMetrics.s5, kMetrics.s5, kMetrics.s3),
+                  child: header,
+                ),
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      SizedBox(
+                        width: navWidth,
+                        child: _navigationPanel(context,
+                            matches: matches,
+                            selected: selected,
+                            advancedOpen: advancedOpen),
+                      ),
+                      Expanded(child: _detailStack(context, selected)),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          }
+          // Узкое окно: список сверху, шапка - первой строкой прокрутки
+          // секции: на 600x500 с масштабом 2.0 шапка и навигация вместе уже
+          // не влезали в высоту.
+          return Column(
+            children: <Widget>[
+              _narrowNavigation(context, matches: matches, selected: selected),
+              Expanded(
+                child: _detailStack(context, selected, header: header),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1381,19 +1922,23 @@ class _SettingsSection extends StatelessWidget {
 
 /// Плоский ряд-действие внутри секции: hover --surface-2, pressed --widget,
 /// фокус - кольцо --focus, клавиатура Enter/Space, disabled не фокусируется.
+/// selected - выбранный пункт навигации: заливка и семантика selected, не
+/// только тон (аудит M2: master-detail).
 class _SettingsAction extends StatefulWidget {
   const _SettingsAction({
     super.key,
     required this.onPressed,
-    required this.icon,
+    this.icon,
     required this.label,
     this.trailing,
+    this.selected = false,
   });
 
   final VoidCallback? onPressed;
-  final IconData icon;
+  final IconData? icon;
   final String label;
   final IconData? trailing;
+  final bool selected;
 
   @override
   State<_SettingsAction> createState() => _SettingsActionState();
@@ -1436,19 +1981,23 @@ class _SettingsActionState extends State<_SettingsAction> {
       padding: EdgeInsets.symmetric(
           horizontal: kMetrics.s3, vertical: kMetrics.s3),
       decoration: BoxDecoration(
-        color: _pressed
+        color: widget.selected
             ? scheme.surfaceContainerHighest
-            : _hovered
-                ? scheme.surfaceContainerLow
-                : Colors.transparent,
+            : _pressed
+                ? scheme.surfaceContainerHighest
+                : _hovered
+                    ? scheme.surfaceContainerLow
+                    : Colors.transparent,
         borderRadius: BorderRadius.circular(kMetrics.r2),
       ),
       child: Row(
         children: <Widget>[
-          Icon(widget.icon,
-              size: kMetrics.s5,
-              color: enabled ? scheme.onSurface : scheme.onSurfaceVariant),
-          SizedBox(width: kMetrics.s3),
+          if (widget.icon != null) ...<Widget>[
+            Icon(widget.icon,
+                size: kMetrics.s5,
+                color: enabled ? scheme.onSurface : scheme.onSurfaceVariant),
+            SizedBox(width: kMetrics.s3),
+          ],
           Expanded(
             // Подпись переносится, а не обрезается многоточием: на узком
             // окне с крупным текстом (600 px, масштаб 2.0) однострочный
@@ -1467,6 +2016,7 @@ class _SettingsActionState extends State<_SettingsAction> {
     return Semantics(
       button: true,
       enabled: enabled,
+      selected: widget.selected ? true : null,
       child: Focus(
         canRequestFocus: enabled,
         onFocusChange: _setFocused,
@@ -1525,4 +2075,78 @@ Widget _settingsFocusRing(BuildContext context, Widget child,
     ),
     child: child,
   );
+}
+
+/// «i» хинта: полный текст подсказки открывается диалогом (аудит M2: хинт -
+/// одна строка, полный текст по «i»). Цель kMetrics.targetMin, фокус - то же
+/// кольцо, Enter/Space равны нажатию; имя у иконки обязательно.
+class _HintInfo extends StatefulWidget {
+  const _HintInfo({super.key, required this.label, required this.hint});
+
+  final String label;
+  final String hint;
+
+  @override
+  State<_HintInfo> createState() => _HintInfoState();
+}
+
+class _HintInfoState extends State<_HintInfo> {
+  bool _focused = false;
+
+  Future<void> _open() async {
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => DialogScaffold(
+        title: widget.label,
+        exitName: 'close',
+        body: (BuildContext context, DialogTrap trap) => <Widget>[
+          Text(widget.hint, style: Theme.of(context).textTheme.bodyMedium),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: kSettingsHintInfo,
+      child: Tooltip(
+        message: kSettingsHintInfo,
+        excludeFromSemantics: true,
+        child: Focus(
+          canRequestFocus: true,
+          onFocusChange: (bool focused) => setState(() => _focused = focused),
+          onKeyEvent: (FocusNode node, KeyEvent event) {
+            if (event is! KeyDownEvent) return KeyEventResult.ignored;
+            final LogicalKeyboardKey key = event.logicalKey;
+            if (key != LogicalKeyboardKey.enter &&
+                key != LogicalKeyboardKey.space) {
+              return KeyEventResult.ignored;
+            }
+            _open();
+            return KeyEventResult.handled;
+          },
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: _open,
+              child: _settingsFocusRing(
+                context,
+                SizedBox(
+                  width: kMetrics.targetMin,
+                  height: kMetrics.targetMin,
+                  child: Icon(Icons.info_outline,
+                      size: kMetrics.s4, color: scheme.onSurfaceVariant),
+                ),
+                focused: _focused,
+                radius: kMetrics.rFull,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -23,6 +23,13 @@
 /// (app.js:276-298). Гейты 18+ контентных входов (добавление, каталог
 /// площадки, массовая группа) этой вкладкой не ослабляются.
 ///
+/// M3 (аудит UX, единый язык вкладок): основные четыре вкладки - прежний
+/// ряд, площадки - вторым рядом чипсами под ним; взрослая площадка - чип в
+/// том же ряду с «18+» и подсказкой, отдельной дублирующей кнопки нет. Пока
+/// открыта панель площадки, основной ряд не называет ни одну вкладку
+/// выбранной (TabBar не рисуется - он всегда держит индекс), а над
+/// контентом стоят крошки «Библиотека / <площадка>» («где я»).
+///
 /// Заглушки называют, какой экран не построен и на какой волне он ложится,
 /// а не показывают пустой контент: «журнал пуст» или «очередь пуста» без
 /// сервера было бы ложью, и здесь их нет. Все четыре вкладки построены
@@ -447,11 +454,25 @@ class _OmnistashTabsState extends State<OmnistashTabs>
 
   /// Переход на вкладку настроек: заметки очереди ведут к карточкам
   /// ffmpeg/аккаунтов, которые живут там (канон открывает оверлей/вкладку).
-  void _openSettings() {
+  void _openSettings() => _goMainTab('Настройки');
+
+  /// Возврат на основную вкладку из панели площадки: панель закрывается, и
+  /// выбранной становится именно названная вкладка (M3: пока открыта
+  /// площадка, основной ряд не держит ложного selected).
+  void _goMainTab(String label) {
     setState(() {
       _adultOpen = false;
       _platformOpen = '';
-      _tabs.index = kTabLabels.indexOf('Настройки');
+      _tabs.index = kTabLabels.indexOf(label);
+    });
+  }
+
+  /// Открыть панель взрослой площадки из её чипа: гейт уже решён оболочкой
+  /// (adultVisible - дата И флаг), здесь только вид.
+  void _openAdult() {
+    setState(() {
+      _adultOpen = true;
+      _platformOpen = '';
     });
   }
 
@@ -488,6 +509,119 @@ class _OmnistashTabsState extends State<OmnistashTabs>
               fontSize: kMetrics.fsCap,
               fontWeight: FontWeight.w700,
               color: roleColor(themeId, 'on-accent'))),
+    );
+  }
+
+  /// Основной ряд вкладок окна (M3).
+  ///
+  /// Обычно - прежний TabBar четырёх вкладок. Пока открыта панель площадки,
+  /// TabBar не рисуется: он всегда держит выбранный индекс, и «Библиотека»
+  /// выглядела бы активной, хотя показана площадка, - ложный selected
+  /// («где я»). Ряд остаётся целями возврата, но без выбора: те же подписи
+  /// тем же [Tab].
+  Widget _mainTabsRow(BuildContext context, {required bool platformOpen}) {
+    if (!platformOpen) {
+      return TabBar(
+        controller: _tabs,
+        // Один ряд канона (tablist) не переносится: ряд прокручивается.
+        isScrollable: true,
+        tabAlignment: TabAlignment.start,
+        tabs: <Widget>[
+          for (final String label in kTabLabels)
+            Tab(child: _tabContent(context, label)),
+        ],
+      );
+    }
+    final ThemeData theme = Theme.of(context);
+    // Тот же вид подписей, что у TabBar (высота Tab и стиль текста), но без
+    // индикатора и цвета выбора: ряд - цели возврата, а не выбранный таб.
+    final TextStyle style = (theme.textTheme.titleSmall ?? const TextStyle())
+        .copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: <Widget>[
+          for (final String label in kTabLabels)
+            InkWell(
+              key: ValueKey<String>('main:$label'),
+              onTap: () => _goMainTab(label),
+              child: DefaultTextStyle(
+                style: style,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+                  child: Tab(child: _tabContent(context, label)),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Второй ряд окна - площадки (M3): отдельный ряд под основными вкладками.
+  ///
+  /// Непрочитанное и отказ называются здесь же, а не выдаются пустым рядом
+  /// (§8): ошибка - текстом, ожидание - только пока показать ещё нечего.
+  /// Взрослая площадка живёт в этом же ряду чипом с «18+» и подсказкой;
+  /// отдельной кнопки справа нет (M3), но гейт не ослаблен: чип существует
+  /// только при adultVisible (дата И флаг), а панель открывает тот же гейт
+  /// оболочки.
+  Widget _platformTabsRow(BuildContext context, List<PlatformInfo> visible) {
+    final ThemeData theme = Theme.of(context);
+    final List<Widget> rows = <Widget>[];
+    if (_platformsError != null) {
+      rows.add(Padding(
+        padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+        child: Text(_platformsError!,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.error)),
+      ));
+    }
+    if (visible.isNotEmpty || widget.adultVisible) {
+      rows.add(Padding(
+        padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+        child: PlatformTabsBar(
+          platforms: visible,
+          activeId: _adultOpen ? '' : _platformOpen,
+          onOpen: _openPlatform,
+          adultLabel:
+              t(context, (l10n) => l10n.adultSite, kAdultTabLabel),
+          adultSuffix: kAdultTabSuffix,
+          adultVisible: widget.adultVisible,
+          adultActive: _adultOpen,
+          adultTooltip:
+              t(context, (l10n) => l10n.adultTabNote, kAdultNote),
+          onAdult: _openAdult,
+        ),
+      ));
+    } else if (_platformsError == null && _platformsWaiting) {
+      rows.add(Padding(
+        padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+        child: Text(kPlatformsPending, style: theme.textTheme.bodySmall),
+      ));
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: rows,
+    );
+  }
+
+  /// Крошки «Библиотека / <площадка>» над контентом: где я, когда открыта
+  /// панель площадки (M3). Подпись площадки - та же, что у её чипа; взрослая
+  /// названа нейтрально, без имени и доменов.
+  Widget _breadcrumbs(BuildContext context, String label) {
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.symmetric(
+          horizontal: kMetrics.s4, vertical: kMetrics.s1),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          '${tabLabel(context, 'Библиотека')} / $label',
+          style: theme.textTheme.bodySmall,
+        ),
+      ),
     );
   }
 
@@ -543,6 +677,16 @@ class _OmnistashTabsState extends State<OmnistashTabs>
         adultVisible: widget.adultVisible);
     final PlatformInfo? openPlatform =
         _platformById(visible, _platformOpen);
+    final String adultLabel =
+        t(context, (l10n) => l10n.adultSite, kAdultTabLabel);
+    // Что названо открытым: панель взрослой или площадка. Эффективное
+    // состояние - по факту показа, а не по stale id: площадка, исчезнувшая
+    // из ответа, не держит основной ряд без выбора.
+    final bool platformOpen =
+        (_adultOpen && widget.adultVisible) || openPlatform != null;
+    final String? openLabel = _adultOpen && widget.adultVisible
+        ? adultLabel
+        : openPlatform?.label;
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: Column(
@@ -587,86 +731,19 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                 ),
               ),
             ),
-          Row(
-            children: <Widget>[
-              Expanded(
-                flex: 3,
-                child: TabBar(
-                  controller: _tabs,
-                  // Один ряд канона (tablist) не переносится: платформенные
-                  // вкладки живут рядом с основной панелью, как
-                  // span#platform-tabs в ui_src/index.html:50 - ряд прокручивается.
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  onTap: (_) {
-                    // Основная панель снова активна: панель площадки и
-                    // взрослая закрываются (канон switchTab).
-                    if (_adultOpen || _platformOpen.isNotEmpty) {
-                      setState(() {
-                        _adultOpen = false;
-                        _platformOpen = '';
-                      });
-                    }
-                  },
-                  tabs: <Widget>[
-                    for (final String label in kTabLabels)
-                      Tab(child: _tabContent(context, label)),
-                  ],
-                ),
-              ),
-              // Вкладки реально пришедших площадок (platforms_list): тот же
-              // ряд, что span#platform-tabs канона. Непрочитанное названо,
-              // только пока ждём ответ; пустой ряд не выдаётся за «площадок
-              // нет» (§8), а отказ прав уже называет библиотека.
-              if (_platformsError != null)
-                Flexible(
-                  child: Padding(
-                    padding: EdgeInsets.only(left: kMetrics.s2),
-                    child: Text(_platformsError!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.error)),
-                  ),
-                )
-              else if (visible.isNotEmpty)
-                Flexible(
-                  child: PlatformTabsBar(
-                    platforms: visible,
-                    activeId: _adultOpen ? '' : _platformOpen,
-                    onOpen: _openPlatform,
-                    adultLabel:
-                        t(context, (l10n) => l10n.adultSite, kAdultTabLabel),
-                    adultSuffix: kAdultTabSuffix,
-                  ),
-                )
-              else if (_platformsWaiting)
-                Flexible(
-                  child: Padding(
-                    padding: EdgeInsets.only(left: kMetrics.s2),
-                    child: Text(kPlatformsPending,
-                        style: theme.textTheme.bodySmall),
-                  ),
-                ),
-              // Вкладка площадки - отдельная строка канона (platform-tabs),
-              // не часть основной панели TabBar: кнопка названа табом.
-              // Если взрослая площадка уже пришла в списке, её вкладка есть
-              // в полосе выше - второй одинаковой подписи нет.
-              if (widget.adultVisible && !visible.any((PlatformInfo p) => p.adult))
-                Padding(
-                  padding: EdgeInsets.only(right: kMetrics.s2),
-                  child: TextButton(
-                    onPressed: () => setState(() => _adultOpen = true),
-                    child: Text('${t(context, (l10n) => l10n.adultSite,
-                        kAdultTabLabel)}$kAdultTabSuffix'),
-                  ),
-                ),
-            ],
-          ),
+          // M3: один язык вкладок - основные четыре одним рядом, площадки
+          // вторым рядом чипсами под ним (канон держит их в одной строке
+          // tablist, ui_src/index.html:50; расхождение раскладки названо в
+          // шапке файла). Панель площадки открыта - основной ряд не выбирает.
+          _mainTabsRow(context, platformOpen: platformOpen),
+          _platformTabsRow(context, visible),
+          if (openLabel != null) _breadcrumbs(context, openLabel),
           Expanded(
             child: _adultOpen && widget.adultVisible
                 ? AdultSitePanel(
                     facade: widget.facade,
                     platform: _adultPlatformOf(visible),
-                    label: t(context, (l10n) => l10n.adultSite, kAdultTabLabel),
+                    label: adultLabel,
                     note: t(context, (l10n) => l10n.adultTabNote, kAdultNote),
                     confirmedAt: widget.adultConfirmedAt,
                     hideLabel: kAdultHideLabel,
