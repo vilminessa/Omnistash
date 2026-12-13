@@ -103,51 +103,51 @@
 ```css
 :root {
   /* поверхность */
-  --bg:        #0c1622;  /* фон окна */
-  --surface:   #111d2c;  /* панели, toolbar, футер */
-  --surface-2: #16263a;  /* карточка, строка hover, active-сегмент */
-  --widget:    #1b2f47;  /* input, select, track, chip */
-  --hover:     #16263a;  /* фон наведённой строки/плитки */
-  --selected:  #1b2f47;  /* фон выбранной строки (отличается от hover) */
+  --bg:        #010736;  /* фон окна */
+  --surface:   #0d1c42;  /* панели, toolbar, футер */
+  --surface-2: #172a58;  /* карточка, строка hover, active-сегмент */
+  --widget:    #22396f;  /* input, select, track, chip */
+  --hover:     #172a58;  /* фон наведённой строки/плитки */
+  --selected:  #22396f;  /* фон выбранной строки (отличается от hover) */
 
   /* границы */
-  --line:        #45617f;  /* декоративный разделитель (2.65:1 к surface) */
-  --line-strong: #5b799b;  /* граница контрола (3.76:1 к surface, 3.01 к widget) */
+  --line:        #5d6e8f;  /* декоративный разделитель (3.24:1 к surface) */
+  --line-strong: #8892a2;  /* граница контрола (5.29:1 к surface, 3.55 к widget) */
 
   /* текст */
-  --text:   #dcdedd;   /* 13.47:1 к bg, 12.57 к surface */
-  --muted:  #96a3b0;   /* 6.60 к surface, 7.08 к bg, 5.29 к widget */
-  --on-accent: #04140d;/* 5.06:1 на --accent */
-  --on-scrim:  #dcdedd;/* 14.77:1 на --scrim (значок на обложке) */
-  --on-warn:   #241500;/* 10.07:1 на --warn (подпись на подложке состояния) */
+  --text:   #fcf1d0;   /* 17.17:1 к bg, 14.77 к surface, 9.90 к widget */
+  --muted:  #a9aeb1;   /* 8.64 к bg, 4.98 к widget */
+  --on-accent: #010736;/* 17.17:1 на --accent */
+  --on-scrim:  #fcf1d0;/* 17.17:1 на --scrim (значок на обложке) */
+  --on-warn:   #010736;/* 10.98:1 на --warn (подпись на подложке состояния) */
 
   /* акцент */
-  --accent:    #628d7c; /* 4.55:1 к surface */
-  --accent-2:  #7fb3a0; /* hover акцент: 7.97:1 с --on-accent */
-  --accent-dim:#33506c; /* подложка «акцент размытый» */
+  --accent:    #fcf1d0; /* 14.77:1 к surface */
+  --accent-2:  #d8d4c3; /* hover акцент: 11.19:1 с --on-accent */
+  --accent-dim:#22396f; /* подложка «акцент размытый» */
 
   /* фокус и состояния */
-  --focus:      #ffc766; /* кольцо: 11.01 surface / 11.80 bg / 8.82 widget */
+  --focus:      #b5b7b5; /* кольцо: 8.25 surface / 5.53 widget */
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus); /* две полосы, C40 */
-  --ok:    #46c079; /* 7.87 к bg, 7.34 к surface */
-  --warn:  #ffb454; /* 10.32 к bg */
-  --err:   #ea6a63; /* 5.84 к bg, 5.45 к surface */
-  --info:  #6bb6e8; /* 8.22 к bg, 7.67 к surface */
-  --ok-line:    #2f6b4a;
-  --warn-line:  #7a5321;
-  --err-line:   #7c332e;
-  --info-line:  #2b5a7d;
+  --ok:    #46c079; /* 8.37 к bg, 7.19 к surface */
+  --warn:  #ffb454; /* 10.98 к bg */
+  --err:   #ea6a63; /* 6.21 к bg, 5.34 к surface */
+  --info:  #6bb6e8; /* 8.74 к bg, 7.51 к surface */
+  --ok-line:    #21635f;
+  --warn-line:  #716058;
+  --err-line:   #6c4356;
+  --info-line:  #335d89;
 
   /* служебные поверхности */
-  --log-bg:   #070d15; /* 8.77:1 с --log-text */
-  --log-text: #a8b6c4;
-  --scrim:    #040910; /* solid подложка значков на обложке (14.77 с --text) */
+  --log-bg:   #010736; /* 8.64:1 с --log-text */
+  --log-text: #a9aeb1;
+  --scrim:    #010736; /* solid подложка значков на обложке (17.17 с --text) */
   /* композитные токены (не hex): строки box-shadow с var()-ссылками;
       --focus-ring объявлен выше, в блоке фокуса */
-  --shadow:   0 18px 50px rgba(0, 0, 0, .45); /* overlay/диалог */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .35);   /* всплывающий блок */
-  --shadow-2: 0 2px 8px rgba(0, 0, 0, .35);   /* toast */
-  --veil:     rgba(4, 9, 16, .62);            /* фон под диалогом */
+  --shadow:   0 18px 50px rgba(1, 7, 54, .55); /* overlay/диалог */
+  --shadow-1: 0 1px 2px rgba(1, 7, 54, .45);   /* всплывающий блок */
+  --shadow-2: 0 2px 8px rgba(1, 7, 54, .45);   /* toast */
+  --veil:     rgba(1, 7, 54, .68);             /* фон под диалогом */
 }
 ```
 
@@ -155,39 +155,39 @@
 
 ```css
 body[data-theme="light"] {
-  --bg:        #eef1f5;
-  --surface:   #ffffff;
-  --surface-2: #f6f8fa;
-  --widget:    #e6ebf1;
-  --hover:     #f6f8fa;   /* текст --text = 14.67:1 */
-  --selected:  #d8e2ea;   /* текст --text = 11.89:1 */
-  --line:        #899fb5; /* декоративный: 2.73 к surface */
-  --line-strong: #6f869d; /* контрол: 3.77 surface, 3.14 widget, 3.33 bg */
-  --text:   #1c2430;
-  --muted:  #576472;      /* 6.05 surface, 5.34 bg, 5.05 widget */
-  --on-accent: #ffffff;   /* 4.94:1 на --accent */
-  --on-scrim:  #ffffff;   /* scrim остаётся тёмным: подпись светлая */
+  --bg:        #f4f0eb;
+  --surface:   #fcfaf9;
+  --surface-2: #e9d9d6;
+  --widget:    #e3ccca;
+  --hover:     #e9d9d6;   /* текст --text = 11.74:1 */
+  --selected:  #e3ccca;   /* текст --text = 10.52:1 */
+  --line:        #aeadb8; /* декоративный: 2.13 к surface */
+  --line-strong: #3b3b5e; /* контрол: 10.23 surface, 6.97 widget, 9.38 bg */
+  --text:   #1a1d46;
+  --muted:  #525776;      /* 6.20 bg, 4.61 widget */
+  --on-accent: #f4f0eb;   /* 9.38:1 на --accent */
+  --on-scrim:  #f4f0eb;   /* scrim остаётся тёмным: подпись светлая */
   --on-warn:   #ffffff;   /* --warn тёмный: подпись на подложке светлая */
-  --accent:    #2f7d67;
-  --accent-2:  #24634f;   /* hover: 7.06:1 с --on-accent — hover виден */
-  --accent-dim:#c7ded6;
-  --focus:      #8a5a00;  /* 5.93 surface, 5.23 bg, 4.94 widget */
+  --accent:    #3b3b5e;   /* роза #d5b0b0 к фону - 1.75:1: акцентом быть не может */
+  --accent-2:  #2a2c52;   /* hover: 11.71:1 к bg — hover виден */
+  --accent-dim:#cfcdd1;
+  --focus:      #5d5571; /* 6.72 surface, 4.58 widget, 6.16 bg */
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus);
-  --ok:    #0f6b3d; /* 5.81 к bg, 6.58 к surface */
-  --warn:  #8a5a00; /* 5.23 к bg (было 3.35 — исправлено) */
-  --err:   #b02e24; /* 5.68 к bg, 6.44 к surface */
-  --info:  #155a94; /* 6.34 к bg, 7.19 к surface */
-  --ok-line:    #9fc7b3;
-  --warn-line:  #d3b585;
-  --err-line:   #d3a09a;
-  --info-line:  #9dc0dd;
-  --log-bg:   #141b24; /* журнал остаётся тёмным терминалом и в светлой теме */
-  --log-text: #c9d4de;
-  --scrim:    #040910;
-  --shadow:   0 18px 50px rgba(28, 36, 48, .22);
-  --shadow-1: 0 1px 2px rgba(28, 36, 48, .12);
-  --shadow-2: 0 2px 8px rgba(28, 36, 48, .14);
-  --veil:     rgba(28, 36, 48, .45);
+  --ok:    #0f6b3d; /* 5.80 к bg, 6.32 к surface */
+  --warn:  #8a5a00; /* 5.22 к bg */
+  --err:   #b02e24; /* 5.67 к bg, 6.19 к surface */
+  --info:  #155a94; /* 6.33 к bg, 6.91 к surface */
+  --ok-line:    #94b399;
+  --warn-line:  #c4ab8b;
+  --err-line:   #dc9d90;
+  --info-line:  #92abc5;
+  --log-bg:   #1a1d46; /* журнал остаётся тёмным терминалом и в светлой теме */
+  --log-text: #f4f0eb;
+  --scrim:    #1a1d46;
+  --shadow:   0 18px 50px rgba(26, 29, 70, .22);
+  --shadow-1: 0 1px 2px rgba(26, 29, 70, .12);
+  --shadow-2: 0 2px 8px rgba(26, 29, 70, .14);
+  --veil:     rgba(26, 29, 70, .45);
 }
 ```
 

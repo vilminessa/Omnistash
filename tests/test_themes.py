@@ -57,6 +57,12 @@ def _js_object(text: str, name: str) -> dict:
 class TestThemesRegistry(unittest.TestCase):
     """Реестр тем: набор переменных, читаемость, поведение на битом значении."""
 
+    # Палитры (colorhunt), из которых собраны тёмная и светлая темы. Ключевые
+    # роли обязаны быть именно этими цветами - остальные выведены смешением
+    # в OKLab (soft_mix), а не вбиты «на глаз».
+    DARK_PALETTE = ("#010736", "#0d1c42", "#22396f", "#fcf1d0")
+    LIGHT_PALETTE = ("#f4f0eb", "#d5b0b0", "#3b3b5e", "#1a1d46")
+
     def test_palette_vars_complete(self):
         for item in themes.themes():
             missing = [var for var in themes.PALETTE_VARS
@@ -107,6 +113,38 @@ class TestThemesRegistry(unittest.TestCase):
                              f"тема {item['id']} нечитаема: {themes.check(item)}")
             self.assertTrue(themes.readable(item["id"]))
 
+    def test_dark_and_light_take_the_new_palettes(self):
+        """Ключевые роли тёмной и светлой - цвета новых палитр, не прежние."""
+        dark = themes.css_vars("dark")
+        for role, value in (("--bg", self.DARK_PALETTE[0]),
+                            ("--surface", self.DARK_PALETTE[1]),
+                            ("--widget", self.DARK_PALETTE[2]),
+                            ("--text", self.DARK_PALETTE[3]),
+                            ("--accent", self.DARK_PALETTE[3])):
+            self.assertEqual(dark[role], value, f"dark: {role}")
+        light = themes.css_vars("light")
+        for role, value in (("--bg", self.LIGHT_PALETTE[0]),
+                            ("--text", self.LIGHT_PALETTE[3]),
+                            ("--line-strong", self.LIGHT_PALETTE[2]),
+                            ("--accent", self.LIGHT_PALETTE[2])):
+            self.assertEqual(light[role], value, f"light: {role}")
+        # Акцент светлой выбран по контрасту: роза к фону - 1.75:1 (ниже 3.0),
+        # а #3b3b5e держит порог значимой графики.
+        self.assertLess(themes.contrast_ratio(self.LIGHT_PALETTE[1],
+                                             self.LIGHT_PALETTE[0]), 3.0)
+        self.assertGreaterEqual(themes.contrast_ratio(light["--accent"],
+                                                      light["--bg"]), 3.0)
+
+    def test_dark_and_light_contrast_gates_are_green(self):
+        """Каждая пара CONTRAST_PAIRS у тёмной и светлой держит свой порог."""
+        for theme_id in ("dark", "light"):
+            vars_ = themes.css_vars(theme_id)
+            for fg, bg, floor in themes.CONTRAST_PAIRS:
+                ratio = themes.contrast_ratio(vars_[fg], vars_[bg])
+                self.assertGreaterEqual(
+                    ratio, floor,
+                    f"{theme_id}: {fg} на {bg} = {ratio:.2f} ниже {floor}")
+
     def test_ids_labels_and_order(self):
         self.assertEqual(themes.ids(),
                          tuple(item["id"] for item in themes.themes()))
@@ -138,12 +176,12 @@ class TestThemesRegistry(unittest.TestCase):
         self.assertIn("--muted отсутствует", themes.vars_problems(missing))
 
         invisible = {"id": "x", "vars": {**themes.css_vars("dark"),
-                                         "--text": "#0c1622"}}
+                                         "--text": "#010736"}}
         self.assertTrue(themes.contrast_problems(invisible),
                         "подпись цвета подложки должна быть нечитаемой")
 
         thin = {"id": "x", "vars": {**themes.css_vars("dark"),
-                                    "--accent": "#1a2634"}}
+                                    "--accent": "#0d1c42"}}
         self.assertTrue(themes.contrast_problems(thin),
                         "акцент ниже порога контраста должен быть отмечен")
 
@@ -271,11 +309,11 @@ class TestNeumorphism(unittest.TestCase):
 
     def test_soft_mix_matches_the_measured_values(self):
         """§2.3: формула воспроизводит измеренные значения спецификации."""
-        self.assertEqual(themes.soft_mix("#111d2c", "#dcdedd", 0.10), "#222d3c")
-        self.assertEqual(themes.soft_mix("#111d2c", "#040910", 0.50), "#09131e")
-        self.assertEqual(themes.soft_mix("#eef1f5", "#899fb5", 0.18), "#dbe2e9")
-        self.assertEqual(themes.soft_mix("#111d2c", "#dcdedd", 0), "#111d2c")
-        self.assertEqual(themes.soft_mix("#111d2c", "#dcdedd", 1), "#dcdedd")
+        self.assertEqual(themes.soft_mix("#0d1c42", "#fcf1d0", 0.10), "#202f50")
+        self.assertEqual(themes.soft_mix("#0d1c42", "#010736", 0.50), "#05123c")
+        self.assertEqual(themes.soft_mix("#f4f0eb", "#aeadb8", 0.18), "#e7e4e2")
+        self.assertEqual(themes.soft_mix("#0d1c42", "#fcf1d0", 0), "#0d1c42")
+        self.assertEqual(themes.soft_mix("#0d1c42", "#fcf1d0", 1), "#fcf1d0")
 
     def test_plane_carries_text_and_controls(self):
         """Подпись, метаданные, фокус и граница контрола проверены на плоскости."""

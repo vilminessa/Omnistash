@@ -95,7 +95,9 @@ void main() {
     expect(contrastRatio(role('coolors', 'accent'), role('coolors', 'bg')),
         greaterThanOrEqualTo(3.0),
         reason: 'red на cream не держит порог значимой графики (SC 1.4.11)');
-    expect(contrastRatio(role('coolors', 'accent'), role('dark', 'bg')),
+    // Причина светлой темы - red на navy самой палитры бренда (--scrim,
+    // #003049), а не на подложке другой темы: измерено 2.22.
+    expect(contrastRatio(role('coolors', 'accent'), role('coolors', 'scrim')),
         lessThan(3.0),
         reason: 'red на navy выдерживает 3.0 - причина светлой темы названа неверно');
     expect(themeLabel('coolors'), kThemeLabels['coolors'],
