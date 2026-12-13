@@ -40,8 +40,9 @@
     маршрутным правом (media.py), нативные цели (open_folder/open_file/open_url)
     не вызываются по HTTP; списки статусов по действиям - guard-ы канона и
     словарь статусов (CHECK videos и STATUS_LABELS); блоки карточки
-    (detailThumbHtml, detailMarksHtml, raw_json) названы волной; поля карточки
-    читаются только из `repo.video_detail`, метки аудио - из `app/audio.py`;
+    (detailThumbHtml, detailMarksHtml, raw_json) построены или названы волной;
+    поля карточки читаются только из `repo.video_detail`, метки аудио - из
+    `app/audio.py`;
   * `GET /whoami` и `GET /watch/<id>` - один путь на трёх сторонах (Dart,
     ui_src/app.js, app/http/server.py); тексты отказа - значения `app/i18n.py`;
   * грид и группа (шаг W2 4): ячейки строки - полный `LIST_COLS` (ключ,
@@ -966,14 +967,18 @@ class FlutterMirrorTest(unittest.TestCase):
             self.assertRegex(text, r"волна W\d|нативная цель",
                              f"действие {label} не называет волну или нативную цель")
 
-    def test_card_blocks_not_built_name_the_wave(self):
-        """Блоки карточки канона (обложка, пометки, raw_json) названы волной."""
+    def test_card_blocks_are_built_or_name_the_wave(self):
+        """Блоки карточки канона (обложка, пометки, raw_json) построены или названы волной."""
         card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
+        built = mirror.dart_string_list(card, "kCardBlocksBuilt", "video_card.dart")
         blocks = mirror._dart_map(card, "kCardBlocksNotBuilt")
         js_text = (SRC / "ui_src" / "app.js").read_text(encoding="utf-8")
         for name in ("detailThumbHtml", "detailMarksHtml", "raw_json"):
             self.assertIn(name, js_text, f"в app.js нет блока карточки {name}")
-            self.assertIn(name, blocks, f"карточка Flutter не называет блок {name}")
+            self.assertIn(name, set(built) | set(blocks),
+                          f"карточка Flutter не строит и не называет блок {name}")
+        self.assertEqual(set(built) & set(blocks), set(),
+                         "блок назван построенным и непостроенным одновременно")
         for name, text in blocks.items():
             self.assertRegex(text, r"волна W\d", f"блок {name} не называет волну")
 
@@ -1082,8 +1087,12 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertTrue(any("не рисует и не называет" in line for line in problems),
                         f"исчезнувшее поле канона не названо: {problems}")
         # Текст без волны - молчание о том, когда блок появится.
-        broken2 = _patch(card, "'raw_json': 'полные метаданные площадки показаны: волна W6",
-                         "'raw_json': 'полные метаданные площадки показаны: когда-нибудь")
+        broken2 = _patch(
+            card,
+            "const Map<String, String> kCardBlocksNotBuilt = <String, String>{};",
+            "const Map<String, String> kCardBlocksNotBuilt = <String, String>{\n"
+            "  'raw_json': 'полные метаданные площадки показаны: когда-нибудь',\n"
+            "};")
         problems2 = mirror.card_problems(broken2)
         self.assertTrue(any("не называет волну" in line for line in problems2),
                         f"блок без волны не назван: {problems2}")
@@ -1125,11 +1134,29 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_card_block_without_wave_is_named(self):
         card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
-        broken = _patch(card, "'raw_json': 'полные метаданные площадки показаны: волна W6",
-                        "'raw_json': 'полные метаданные площадки показаны")
+        broken = _patch(
+            card,
+            "const Map<String, String> kCardBlocksNotBuilt = <String, String>{};",
+            "const Map<String, String> kCardBlocksNotBuilt = <String, String>{\n"
+            "  'raw_json': 'полные метаданные площадки показаны',\n"
+            "};")
         problems = mirror.card_problems(broken)
         self.assertTrue(any("блок raw_json не называет волну" in line for line in problems),
                         f"блок карточки без волны не назван: {problems}")
+
+    def test_card_block_built_and_not_built_is_named(self):
+        """Блок в обеих картах - противоречие: страж называет его, а не молчит."""
+        card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
+        broken = _patch(
+            card,
+            "const Map<String, String> kCardBlocksNotBuilt = <String, String>{};",
+            "const Map<String, String> kCardBlocksNotBuilt = <String, String>{\n"
+            "  'raw_json': 'полные метаданные площадки показаны: волна W6',\n"
+            "};")
+        problems = mirror.card_problems(broken)
+        self.assertTrue(any("raw_json" in line and "одновременно" in line
+                            for line in problems),
+                        f"противоречие карт блоков не названо: {problems}")
 
     def test_card_status_drift_and_invented_status_are_named(self):
         card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
@@ -1229,11 +1256,20 @@ class FlutterMirrorTest(unittest.TestCase):
         фрагмент фразы и отказывала на целой карточке - найдено фактом прогона.
         """
         card = (mirror.LIB / "video_card.dart").read_text(encoding="utf-8")
-        blocks = mirror._dart_map(card, "kCardBlocksNotBuilt")
+        # Карты остатков пусты (все блоки и поля openDetail построены),
+        # поэтому многострочный остаток вписывается в ассет той же формы,
+        # что пишет карточка.
+        multiline = _patch(
+            card,
+            "const Map<String, String> kCardBlocksNotBuilt = <String, String>{};",
+            "const Map<String, String> kCardBlocksNotBuilt = <String, String>{\n"
+            "  'detailThumbHtml': 'обложка строки не построена: волна W6 '\n"
+            "      '(get_thumb и пропорция)',\n"
+            "};")
+        blocks = mirror._dart_map(multiline, "kCardBlocksNotBuilt")
         self.assertIn("get_thumb", blocks["detailThumbHtml"],
                       "второй литерал текста блока не присоединён - сверка читает огрызок")
-        # Карта полей пуста (все поля openDetail построены), поэтому склейка
-        # литералов проверяется на ассете той же формы, что пишет карточка.
+        # Вторая половина - на сниппете: карта полей тоже пуста.
         snippet = ("const Map<String, String> kCardFieldsNotBuilt = "
                    "<String, String>{\n"
                    "  'Mesh': 'состояние mesh-запроса не построено: волна W3 '\n"
@@ -1660,9 +1696,11 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_grid_header_hidden_drift_is_named(self):
         lib = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        # Текущая форма - ранний возврат плитки; ломаем её на противоположную,
-        # чтобы шапка строилась и в плитке.
-        patched = _patch(lib, "if (_viewMode == 'grid')", "if (false)")
+        # Текущая форма - ветка списка под `!= 'grid'`; ломаем её на
+        # всегда-истину, чтобы шапка строилась и в плитке. Подмена на
+        # `== 'grid'` прошла бы вхолостую: страж принимает обе канонные
+        # формы (ветку списка и ранний возврат плитки).
+        patched = _patch(lib, "if (_viewMode != 'grid')", "if (true)")
         problems = mirror.tiles_problems(library_text=patched)
         self.assertTrue(any("шапка колонок" in line for line in problems), problems)
 

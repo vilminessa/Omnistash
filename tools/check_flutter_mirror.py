@@ -616,8 +616,7 @@ ADULT_TEXT_KEYS = {
 # спрашивает 18+ из контентных сценариев (add/catalog/bulk) - в оболочке это
 # единственный вход в гейт, подписи минимальные и нейтральные. Названы, а не
 # молча (§8).
-ADULT_CLIENT_ONLY = ("kAdultTabSuffix", "kAdultConfirmLabel", "kAdultHideLabel",
-                     "kAdultScreenNotBuilt")
+ADULT_CLIENT_ONLY = ("kAdultTabSuffix", "kAdultConfirmLabel", "kAdultHideLabel")
 
 # Константы права: имя сверяется со SCOPE_OF бэкенда.
 ADULT_SCOPE_NAMES = ("kAdultReadScope", "kAdultAcceptScope", "kAdultConfigScope")
@@ -1385,19 +1384,31 @@ def card_problems(card_text: str | None = None) -> list[str]:
             problems.append(f"действие {label} не называет волну или нативную цель: "
                             "отсутствующая кнопка без причины")
     # Блоки карточки, кроме ряда действий: обложка, редактор пометок, raw_json.
+    # Блок либо построен (kCardBlocksBuilt), либо назван остатком с волной
+    # (kCardBlocksNotBuilt) - обе карты читаются, чтобы «построен» и
+    # «не построен» не числились одновременно.
     js_blocks = [name for name in ("detailThumbHtml", "detailMarksHtml", "raw_json")
                  if name in js_text]
     if len(js_blocks) != 3:
         problems.append(f"в ui_src/app.js не найдены блоки карточки {js_blocks} - "
                         "сверка состава карточки потеряла источник")
+    blocks_built = set(dart_string_list(card, "kCardBlocksBuilt", "video_card.dart"))
     blocks = _dart_map(card, "kCardBlocksNotBuilt")
-    missing_blocks = sorted(set(js_blocks) - set(blocks))
+    missing_blocks = sorted(set(js_blocks) - blocks_built - set(blocks))
     if missing_blocks:
         problems.append(f"карточка Flutter не строит и не называет блоки {missing_blocks} - "
                         "часть карточки канона отсутствует молча")
+    both_blocks = sorted(blocks_built & set(blocks))
+    if both_blocks:
+        problems.append(f"блоки {both_blocks} названы построенными (kCardBlocksBuilt) и "
+                        "непостроенными (kCardBlocksNotBuilt) одновременно - "
+                        "состояние карточки противоречит само себе")
     extra_blocks = sorted(set(blocks) - set(js_blocks))
     if extra_blocks:
         problems.append(f"kCardBlocksNotBuilt держит имена вне канона: {extra_blocks}")
+    extra_built = sorted(blocks_built - set(js_blocks))
+    if extra_built:
+        problems.append(f"kCardBlocksBuilt держит имена вне канона: {extra_built}")
     for name, text in blocks.items():
         if not re.search(r"волна W\d", text):
             problems.append(f"блок {name} не называет волну: человек не знает, "
