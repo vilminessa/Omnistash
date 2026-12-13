@@ -255,6 +255,44 @@ class TestGates(SubtitlesApiCase):
         self.wait_subs()
 
 
+class TestEngineSelection(SubtitlesApiCase):
+    """Реальные движки - опция: реестр знает имена, дефолт остаётся fake."""
+
+    def test_registry_has_real_engines_and_fake_stays_default(self):
+        self.assertIn("faster-whisper", sub_api.ASR_ENGINES)
+        self.assertIn("opus-mt", sub_api.TRANSLATORS)
+        self.assertIs(sub_api.ASR_ENGINES["fake"], sub_api.FakeAsrEngine)
+        self.assertEqual(sub_api.DEFAULT_ASR_ENGINE, "fake")
+        self.assertEqual(sub_api.DEFAULT_MT_ENGINE, "fake")
+
+    def test_asr_engine_without_package_is_refused_by_name(self):
+        video_id, _file_id, _path = self.add_video()
+        self.patch_ffmpeg()
+        with mock.patch("app.asr._installed", return_value=False):
+            got = self.api.subtitle_generate_start(
+                {"ids": [video_id], "lang": "ru", "engine": "faster-whisper"})
+        self.assertIs(got["ok"], False, got)
+        self.assertEqual(got["engine"], "faster-whisper")
+        self.assertIn("faster-whisper", got["error"])
+        self.assertIn("MIT", got["error"])
+        self.assertEqual(self.count("subtitle_jobs"), 0,
+                         "недоступный движок всё равно поставил задание")
+
+    def test_mt_engine_without_packages_is_refused_by_name(self):
+        video_id, _file_id, _path = self.add_video()
+        file_id, _track = self.add_subtitle(video_id,
+                                           name="movie.en.asr.v1.vtt")
+        with mock.patch("app.translate._installed", return_value=False):
+            got = self.api.subtitle_translate_start(
+                {"file_ids": [file_id], "lang": "ru", "engine": "opus-mt"})
+        self.assertIs(got["ok"], False, got)
+        self.assertEqual(got["engine"], "opus-mt")
+        for name in ("ctranslate2", "sentencepiece", "huggingface_hub"):
+            self.assertIn(name, got["error"])
+        self.assertEqual(self.count("subtitle_jobs"), 0,
+                         "недоступный движок всё равно поставил задание")
+
+
 class TestGenerateWorker(SubtitlesApiCase):
     def test_sidecar_is_written_and_the_job_is_done(self):
         video_id, _file_id, _path = self.add_video()
