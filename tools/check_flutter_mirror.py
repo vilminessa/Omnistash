@@ -3693,8 +3693,8 @@ TREE_DELETE_FRAGMENTS = {
 # счётчик и непрочитанные медиатеки - честные подписи §8.
 TREE_CLIENT_ONLY = {
     "kTreeLibrariesLabel", "kTreeNoLibraries", "kTreeLibraryIcon",
-    "kChipsAria", "kChipsAll", "kLibrariesUnread", "kLibrariesRefusedPrefix",
-    "kChipsCreate", "kChipsEdit",
+    "kLibraryCreateLabel", "kLibraryEditLabel", "kActionsAria",
+    "kLibrariesUnread", "kLibrariesRefusedPrefix",
     "kCollectionCountPending", "kCollectionAddSelected",
     "kCollectionCreateAccept", "kCollectionRenameAccept",
     "kCollectionCreatedPrefix", "kCollectionRenamedPrefix",
@@ -3952,9 +3952,9 @@ def tree_problems(tree_text: str | None = None,
     if "LibraryTree(" not in view:
         problems.append("library_view.dart не строит LibraryTree - области "
                         "библиотеки не видны")
-    if "CollectionBar(" not in view:
-        problems.append("library_view.dart не строит CollectionBar - операции "
-                        "папки не видны")
+    if "LibraryActionBar(" not in view:
+        problems.append("library_view.dart не строит LibraryActionBar - операции "
+                        "папки и выделения не видны")
     if "kTreeKey" not in _dart_body(view, "_pollJournal", "library_view.dart"):
         problems.append("library_view.dart: poll не читает дерево (kTreeKey) - "
                         "снимок poll.tree потерян")
@@ -4002,13 +4002,13 @@ def tree_problems(tree_text: str | None = None,
     # проводят канонные запросы (index.html:210-213, app.js:2908-2956,
     # 7305-7308). Право подписывает хозяин экрана до вызова.
     for needle, reason in (
-        ("onDownloadAll: _downloadFolder",
+        ("onDownloadFolder: _downloadFolder",
          "«Скачать всё» панели папки не встроена - цель мертва"),
-        ("onBulk: _openFolderBulk",
+        ("onBulkFolder: _openFolderBulk",
          "«Операции…» панели папки не встроена - цель мертва"),
-        ("onCollect: _collectFolder",
+        ("onCollectFolder: _collectFolder",
          "«В коллекцию…» панели папки не встроена - цель мертва"),
-        ("onCollect: _collectSelected",
+        ("onCollectSelected: _collectSelected",
          "«В коллекцию…» панели выделения не встроена - цель мертва"),
         ("CollectionPickDialog(", "диалог выбора папки не строится"),
     ):
@@ -4031,28 +4031,30 @@ def tree_problems(tree_text: str | None = None,
         if needle not in collect_body:
             problems.append(f"library_view.dart: _collectAdd - {reason} ({needle})")
 
-    # Полоса медиатек: источник - libraries_list домена libraries под правом
-    # read; отказ назван текстом; чипсы и дерево ведут одну область, а пустая
-    # медиатека называет фильтр, а не показывает пустой экран.
-    if "LibraryChips(" not in view:
-        problems.append("library_view.dart не строит LibraryChips - полоса "
-                        "медиатек не видна")
+    # Медиатеки: источник - libraries_list домена libraries под правом read;
+    # отказ назван в группе дерева; «+ медиатека» и правка текущей живут в
+    # заголовке группы (M1 убрал отдельную полосу чипсов), а пустая медиатека
+    # называет фильтр, а не показывает пустой экран.
     if "call('libraries_list'" not in view:
-        problems.append("library_view.dart не читает libraries_list - чипсы "
-                        "медиатек не имеют источника (app/api/libraries.py)")
+        problems.append("library_view.dart не читает libraries_list - группа "
+                        "медиатек не имеет источника (app/api/libraries.py)")
     libraries_api = (ROOT / "app" / "api" / "libraries.py").read_text(encoding="utf-8")
     if "def libraries_list(" not in libraries_api:
         problems.append("app/api/libraries.py не имеет libraries_list - сверка "
-                        "полосы медиатек потеряла источник")
+                        "медиатек потеряла источник")
     if scopes.scope_for("libraries_list") != "read":
-        problems.append("libraries_list не под правом read - полоса медиатек "
+        problems.append("libraries_list не под правом read - группа медиатек "
                         "читала бы список без подписанного права")
-    if "unread: _librariesError" not in view:
-        problems.append("library_view.dart не передаёт отказ библиотек в "
-                        "LibraryChips - непрочитанное выглядело бы пустой полосой")
+    if "librariesUnread: _librariesError" not in view:
+        problems.append("library_view.dart не передаёт отказ библиотек в дерево - "
+                        "непрочитанное выглядело бы пустой группой")
+    if "onCreateLibrary: () => _openLibraryEditor()" not in view:
+        problems.append("library_view.dart не ведёт «+ медиатека» к редактору")
+    if "onEditLibrary: (Map<String, Object?> library) =>" not in view:
+        problems.append("library_view.dart не ведёт правку медиатеки к редактору")
     if "onScope: _selectScope" not in view:
-        problems.append("library_view.dart не ведёт чипсы той же областью, что "
-                        "дерево - полоса и дерево разошлись бы")
+        problems.append("library_view.dart не ведёт дерево областью экрана - "
+                        "выбор узла не менял бы список")
     try:
         empty_body = _dart_body(view, "_emptyLibrary", "library_view.dart")
     except AssertionError:
@@ -4360,16 +4362,15 @@ def library_filter_problems(filter_text: str | None = None,
             problems.append(f"library_filter.dart: диалог удаления не держит "
                             f"{needle} - N или галка подтверждения потеряны")
 
-    # Экран: полоса ведёт редактор, сохранение перечитывает список и открывает
-    # медиатеку, удаление возвращает пул.
-    chips_start = tree.find("class LibraryChips")
-    chips = tree[chips_start:] if chips_start >= 0 else ""
-    for needle in ("onPressed: onCreate",
-                   "onPressed: () => onEdit(selected)",
-                   "kChipsCreate", "kChipsEdit"):
-        if needle not in chips:
-            problems.append(f"library_tree.dart: полоса чипсов не держит "
-                            f"{needle} - редактор не открыть")
+    # Экран: заголовок группы медиатек ведёт редактор (M1: прежней полосы
+    # чипсов нет), сохранение перечитывает список и открывает медиатеку,
+    # удаление возвращает пул.
+    tree_build = _dart_body(tree, "build", "library_tree.dart")
+    for needle in ("onCreateLibrary", "onEditLibrary",
+                   "kLibraryCreateLabel", "kLibraryEditLabel"):
+        if needle not in tree_build:
+            problems.append(f"library_tree.dart: заголовок группы медиатек не "
+                            f"держит {needle} - редактор не открыть")
     editor = _dart_body(view, "_openLibraryEditor", "library_view.dart")
     for needle, reason in (
         ("LibraryFilterDialog(", "редактор не встроен"),
@@ -4380,10 +4381,10 @@ def library_filter_problems(filter_text: str | None = None,
     ):
         if needle not in editor:
             problems.append(f"library_view.dart: _openLibraryEditor - {reason}")
-    for needle in ("onCreate: () => _openLibraryEditor()",
-                   "onEdit: (Map<String, Object?> library) =>"):
+    for needle in ("onCreateLibrary: () => _openLibraryEditor()",
+                   "onEditLibrary: (Map<String, Object?> library) =>"):
         if needle not in view:
-            problems.append(f"library_view.dart: полоса не передаёт {needle} "
+            problems.append(f"library_view.dart: дерево не передаёт {needle} "
                             "редактору")
 
     # Константы без пары в таблицах сверки - выдуманный текст (§8).
@@ -4517,6 +4518,11 @@ def library_parity_problems(view_text: str | None = None,
     подвала из того же kStatsCounters (остальные числа - в дереве и очереди),
     один канал статуса из семи источников с уровнем и сворачиваемым журналом
     без заглушек пустоты и пустые состояния пула/фильтра с целью дальше.
+
+    M1 UX-аудита: порог узкого окна - канонный max-width, рейл дерева назван,
+    крошки области читают её имя, toolbar держит плотный набор целей, отдельной
+    полосы скана нет (ход - в строке статуса), LibraryActionBar - одна панель
+    с одним селектом хранилища и кнопками папки/выделения.
     """
     view = (view_text if view_text is not None
             else LIBRARY_FILE.read_text(encoding="utf-8"))
@@ -4813,6 +4819,57 @@ def library_parity_problems(view_text: str | None = None,
     if "kRowsUnread" not in state_body or "_rowsRead" not in state_body:
         problems.append("library_view.dart: ответ без rows не назван до пустых "
                         "состояний - пустота выдана за прочитанную (§8)")
+
+    # -- M1 UX-аудита: рейл дерева, крошки, одна нижняя панель, плотный toolbar
+    narrow_js = re.search(r"\(max-width:\s*(\d+)px\)", js)
+    narrow_rail = re.search(r"const double kLibraryNarrowWidth = (\d+);", view)
+    if not narrow_rail:
+        problems.append("library_view.dart: нет kLibraryNarrowWidth - порог "
+                        "узкого окна дерева не назван")
+    elif narrow_js and narrow_rail.group(1) != narrow_js.group(1):
+        problems.append(f"kLibraryNarrowWidth {narrow_rail.group(1)} != канонный "
+                        f"max-width {narrow_js.group(1)}px: рейл дерева "
+                        "переключается на другой ширине")
+    if "kTreeRailWidth" not in view:
+        problems.append("library_view.dart: рейл дерева не называет ширину "
+                        "(kTreeRailWidth)")
+    crumb = _dart_body(view, "_breadcrumb", "library_view.dart")
+    for needle, reason in (
+        ("kCrumbRoot", "корень крошки не назван"),
+        ("kCrumbFolderOpen", "область папки не названа крошкой"),
+        ("_scopeName()", "имя области не читается из снимка дерева"),
+    ):
+        if needle not in crumb:
+            problems.append(f"library_view.dart: _breadcrumb - {reason}")
+    toolbar = _dart_body(view, "_toolbar", "library_view.dart")
+    for needle in ("kAddSourceLabel", "kRescanLabel", "kVerifyButton",
+                   "kRepackToolbarLabel", "kDedupeToolbarLabel",
+                   "kMigrateToolbarLabel", "MenuAnchor("):
+        if needle not in toolbar:
+            problems.append(f"library_view.dart: _toolbar не держит {needle} - "
+                            "плотный ряд канонных целей потерян")
+    if "ScanBar(" in view:
+        problems.append("library_view.dart: отдельная полоса скана вернулась - "
+                        "ход принадлежит строке статуса (M1)")
+    entries_body = _dart_body(view, "_statusEntries", "library_view.dart")
+    if "scanStatusText(_scan)" not in entries_body:
+        problems.append("library_view.dart: ход скана не в строке статуса")
+    tree = TREE_FILE.read_text(encoding="utf-8")
+    bar_match = re.search(r"\nclass LibraryActionBar\b[\s\S]*?\n}\n", tree)
+    if not bar_match:
+        problems.append("library_tree.dart: нет LibraryActionBar - панели "
+                        "выделения и папки не сведены")
+    else:
+        bar = bar_match.group(0)
+        selects = len(re.findall(r"DropdownButton<String>", bar))
+        if selects != 1:
+            problems.append(f"LibraryActionBar держит {selects} селекта(ов) "
+                            "хранилища - M1 требует один")
+        for needle in ("Key('action-storage')", "sel-download",
+                       "folder-download-all"):
+            if needle not in bar:
+                problems.append(f"LibraryActionBar не держит {needle} - кнопки "
+                                "папки/выделения потеряны")
     return problems
 
 
@@ -6890,8 +6947,8 @@ def toolbar_problems(bulk_text: str | None = None, html_text: str | None = None,
     `data-need` (для «Операции…» права смешиваются внутри диалога и полоса её
     не гасит - канонный комментарий index.html); каждая не построенная цель
     обязана быть названа с волной, иначе полоса выглядит полной молча.
-    Папочные цели канона живут в панели папки (`CollectionBar`): страж
-    находит их подпись и встройку там, а не только отсутствие в полосе.
+    Папочные цели канона живут в нижней панели действий (`LibraryActionBar`):
+    страж находит их подпись и встройку там, а не только отсутствие в полосе.
     """
     bulk = (bulk_text if bulk_text is not None
             else (LIB / "bulk_bar.dart").read_text(encoding="utf-8"))
@@ -6911,9 +6968,9 @@ def toolbar_problems(bulk_text: str | None = None, html_text: str | None = None,
     unknown = sorted(set(built) - set(canon_labels))
     if unknown:
         problems.append(f"панель шлёт цели {unknown}, которых нет в каноне sel-bar")
-    # Папочные цели: подпись обязана быть в CollectionBar, а не только в
+    # Папочные цели: подпись обязана быть в LibraryActionBar, а не только в
     # комментарии. NotBuilt с волной - законная альтернатива.
-    collection_bar = re.search(r"\nclass CollectionBar\b[\s\S]*?\n}\n", tree)
+    collection_bar = re.search(r"\nclass LibraryActionBar\b[\s\S]*?\n}\n", tree)
     home_built: set[str] = set()
     for label, (file_name, const_name) in SEL_BAR_COLLECTION_TARGETS.items():
         if label not in canon_labels:

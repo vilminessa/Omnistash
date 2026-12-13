@@ -594,7 +594,7 @@ class FlutterMirrorTest(unittest.TestCase):
         problems = mirror.tree_problems(broken)
         self.assertTrue(any("reason" in line for line in problems), problems)
         # Строка libraries_list: поле, которого нет в libraries_list.
-        broken = _patch(tree, "row['total']", "row['reason']")
+        broken = _patch(tree, "row?['total']", "row?['reason']")
         problems = mirror.tree_problems(broken)
         self.assertTrue(any("reason" in line for line in problems), problems)
 
@@ -641,16 +641,18 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertTrue(any("_reloadLoadedPages" in line and "scope" in line
                             for line in problems), problems)
 
-    def test_tree_chips_lost_is_named(self):
+    def test_tree_library_actions_lost_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        broken = _patch(view, "LibraryChips(", "SizedBox(")
+        broken = _patch(view, "onCreateLibrary: () => _openLibraryEditor(),",
+                        "onCreateLibrary: () {},")
         problems = mirror.tree_problems(view_text=broken)
-        self.assertTrue(any("LibraryChips" in line for line in problems),
+        self.assertTrue(any("редактор" in line for line in problems),
                         problems)
 
     def test_tree_chips_unread_silenced_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        broken = _patch(view, "unread: _librariesError,", "unread: null,")
+        broken = _patch(view, "librariesUnread: _librariesError,",
+                        "librariesUnread: null,")
         problems = mirror.tree_problems(view_text=broken)
         self.assertTrue(any("непрочитанное" in line for line in problems),
                         problems)
@@ -666,7 +668,8 @@ class FlutterMirrorTest(unittest.TestCase):
     def test_folder_collect_lost_is_named(self):
         """Цель «В коллекцию…» панели папки не встроена - мёртвая кнопка."""
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        broken = _patch(view, "onCollect: _collectFolder,", "onCollect: () {},")
+        broken = _patch(view, "onCollectFolder: _collectFolder,",
+                        "onCollectFolder: () {},")
         problems = mirror.tree_problems(view_text=broken)
         self.assertTrue(any("В коллекцию" in line for line in problems), problems)
 
@@ -756,9 +759,10 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_library_filter_chips_wiring_lost_is_named(self):
         tree = mirror.TREE_FILE.read_text(encoding="utf-8")
-        broken = _patch(tree, "onPressed: onCreate,", "onPressed: () {},")
+        broken = _patch(tree, "onCreateLibrary", "onCreate")
         problems = mirror.library_filter_problems(tree_text=broken)
-        self.assertTrue(any("onCreate" in line for line in problems), problems)
+        self.assertTrue(any("onCreateLibrary" in line for line in problems),
+                        problems)
 
     def test_library_filter_invented_label_is_named(self):
         text = mirror.FILTER_FILE.read_text(encoding="utf-8")
@@ -3786,6 +3790,30 @@ class LibraryParityMirrorTest(unittest.TestCase):
                         "        _rowsRead = res[kRowsKey] is List;\n", "")
         problems = mirror.library_parity_problems(view_text=broken)
         self.assertTrue(any("_loadFirst" in line for line in problems), problems)
+
+    # -- переработка библиотеки (M1 UX-аудита) ------------------------------
+
+    def test_library_narrow_width_drift_is_named(self):
+        """Порог рейла не равен канонному max-width - дерево переключается рано."""
+        broken = _patch(self._library(),
+                        "const double kLibraryNarrowWidth = 900;",
+                        "const double kLibraryNarrowWidth = 800;")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("kLibraryNarrowWidth" in line for line in problems),
+                        problems)
+
+    def test_library_toolbar_menu_target_lost_is_named(self):
+        broken = _patch(self._library(),
+                        "child: const Text(kDedupeToolbarLabel),",
+                        "child: const Text('x'),")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_toolbar" in line for line in problems), problems)
+
+    def test_library_breadcrumb_folder_lost_is_named(self):
+        broken = _patch(self._library(), "kCrumbFolderOpen", "kCrumbRoot")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_breadcrumb" in line for line in problems),
+                        problems)
 
 
 if __name__ == "__main__":

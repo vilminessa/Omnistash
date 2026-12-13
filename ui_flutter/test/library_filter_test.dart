@@ -10,7 +10,8 @@ import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/bulk_bar.dart' show kAcceptLabel;
 import 'package:omnistash_ui/library_filter.dart';
-import 'package:omnistash_ui/library_tree.dart' show LibraryTree, kChipsCreate, kChipsEdit;
+import 'package:omnistash_ui/library_tree.dart'
+    show LibraryTree, kLibraryCreateLabel, kLibraryEditLabel;
 
 import 'fake_facade.dart';
 import 'harness.dart';
@@ -43,6 +44,10 @@ Map<String, Object?> library(int id, String name,
     };
 
 Future<void> pumpLibrary(WidgetTester tester, FakeFacade facade) async {
+  // Широкое окно: дерево - постоянный рейл, его цели видны без гамбургера.
+  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(OmnistashApp(facade: facade));
   await pumpFrames(tester);
 }
@@ -55,22 +60,20 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
   await pumpFrames(tester);
 }
 
-/// Открыть редактор новой медиатеки из полосы чипсов.
+/// Открыть редактор новой медиатеки из заголовка группы медиатек дерева.
 Future<void> openCreate(WidgetTester tester) async {
-  await tapVisible(tester, find.text(kChipsCreate));
+  await tapVisible(tester, find.byTooltip(kLibraryCreateLabel));
 }
 
-/// Узел дерева по подписи: полоса чипсов называет медиатеку тем же именем
-/// (счётчик приходит только из libraries_list), и find.text был бы
-/// неоднозначен.
+/// Узел дерева по подписи.
 Finder treeNode(String label) =>
     find.descendant(of: find.byType(LibraryTree), matching: find.text(label));
 
 /// Открыть редактор выбранной медиатеки: область выбирается в дереве, затем
-/// «Редактировать» на полосе.
+/// «Редактировать» в заголовке группы.
 Future<void> openEdit(WidgetTester tester) async {
   await tapVisible(tester, treeNode('Медиатека В'));
-  await tapVisible(tester, find.text(kChipsEdit));
+  await tapVisible(tester, find.byTooltip(kLibraryEditLabel));
 }
 
 Finder chip(String label) => find.widgetWithText(FilterChip, label);
@@ -358,12 +361,12 @@ void main() {
         libraries: <Map<String, Object?>>[library(5, 'Медиатека В', total: 9)]);
     await pumpLibrary(tester, facade);
 
-    expect(find.text(kChipsCreate), findsOneWidget);
-    expect(find.text(kChipsEdit), findsNothing,
+    expect(find.byTooltip(kLibraryCreateLabel), findsOneWidget);
+    expect(find.byTooltip(kLibraryEditLabel), findsNothing,
         reason: '«Редактировать» видна вне выбранной медиатеки');
 
     await tapVisible(tester, treeNode('Медиатека В'));
-    expect(find.text(kChipsEdit), findsOneWidget,
+    expect(find.byTooltip(kLibraryEditLabel), findsOneWidget,
         reason: '«Редактировать» не появилась у выбранной медиатеки');
   });
 }

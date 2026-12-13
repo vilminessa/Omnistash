@@ -422,7 +422,11 @@ void main() {
         reason: 'одиночный клик по плитке не открыл карточку '
             '(тот же канон bindGridItems app.js:3400-3414 для .tile)');
 
-    await tester.tap(find.byType(IconButton).first);
+    await tester.tap(find
+        .descendant(
+            of: find.byType(VideoCardDialog),
+            matching: find.byType(IconButton))
+        .first);
     await pumpFrames(tester);
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'выход карточки не закрыл диалог');

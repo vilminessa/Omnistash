@@ -70,9 +70,29 @@ Map<String, Object?> library(int id, String name,
       'error': ?error,
     };
 
-Future<void> pumpLibrary(WidgetTester tester, FakeFacade facade) async {
+Future<void> pumpLibrary(WidgetTester tester, FakeFacade facade,
+    {bool expandGroups = true}) async {
+  // Широкое окно: дерево - постоянный рейл (M1), а не выезжающая панель
+  // узкого окна, и все группы видны без гамбургера.
+  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(OmnistashApp(facade: facade));
   await pumpFrames(tester);
+  if (!expandGroups) return;
+  // Группы по умолчанию свёрнуты, кроме текущей области: тест раскрывает
+  // нужные ему группы тем же кликом, что человек.
+  for (final String group in <String>[
+    kTreeChannelsLabel,
+    kTreePlaylistsLabel,
+    kTreeCollectionsLabel,
+  ]) {
+    final Finder finder = find.text(group);
+    if (finder.evaluate().isEmpty) continue;
+    await tester.tap(finder);
+    await tester.pump();
+    await tester.pump(motionDuration(MotionName.medium));
+  }
 }
 
 /// Тап по цели в прокручиваемой шапке: дерево и панель папки живут в верхней
@@ -86,6 +106,11 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 }
 
 Future<void> openCollection(WidgetTester tester) async {
+  // Группа папок могла остаться свёрнутой (например, оверлей первого
+  // запуска перекрыл первичное раскрытие) - раскрываем её тем же кликом.
+  if (find.text('Папка А').evaluate().isEmpty) {
+    await tapVisible(tester, find.text(kTreeCollectionsLabel));
+  }
   await tapVisible(tester, find.text('Папка А'));
 }
 
@@ -345,6 +370,31 @@ void main() {
         reason: 'строка не вернулась после раскрытия группы');
   });
 
+  testWidgets('по умолчанию открыта только группа текущей области',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade, expandGroups: false);
+
+    // Область пула не живёт ни в одной группе - открыты «Медиатеки»,
+    // остальные группы свёрнуты (M1: дерево не занимает весь экран).
+    expect(find.text('Медиатека В'), findsOneWidget,
+        reason: 'группа медиатек не открыта по умолчанию');
+    expect(find.text('Канал А'), findsNothing,
+        reason: 'группа каналов открыта, хотя область - пул');
+    expect(find.text('Плейлист Б'), findsNothing,
+        reason: 'группа плейлистов открыта, хотя область - пул');
+    expect(find.text('Папка А'), findsNothing,
+        reason: 'группа папок открыта, хотя область - пул');
+
+    // Переход в папку открывает её группу (снимок области меняется).
+    await tester.tap(find.text(kTreeCollectionsLabel));
+    await tester.pump();
+    await tester.pump(motionDuration(MotionName.medium));
+    await tapVisible(tester, find.text('Папка А'));
+    expect(find.text('Папка А'), findsWidgets,
+        reason: 'выбранная папка потерялась из дерева после смены области');
+  });
+
   testWidgets('reduced motion сворачивает группу в одном кадре',
       (tester) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -358,8 +408,12 @@ void main() {
 
     expect(find.text('Канал А'), findsNothing,
         reason: 'при reduced motion группа не свернулась сразу');
-    expect(tester.binding.transientCallbackCount, 0,
-        reason: 'при reduced motion осталась анимация высоты');
+    final AnimatedRotation rotation = tester.widget<AnimatedRotation>(
+        find.descendant(
+            of: find.byKey(const ValueKey<String>('tree-group-channels')),
+            matching: find.byType(AnimatedRotation)));
+    expect(rotation.duration, Duration.zero,
+        reason: 'при reduced motion осталась анимация поворота шеврона');
   });
 
   testWidgets('заголовок группы называет раскрытие семантикой',
@@ -397,9 +451,9 @@ void main() {
     final facade = FakeFacade(tree: treeFixture(), total: 0);
     await pumpLibrary(tester, facade);
 
-    // Панель, по секции на группу и «+» коллекций: тень держат они, а не
-    // строки.
-    expect(find.byType(NeumorphicSurface), findsNWidgets(6));
+    // Панель, по секции на группу и «+» коллекций/медиатек: тень держат они,
+    // а не строки.
+    expect(find.byType(NeumorphicSurface), findsNWidgets(7));
     for (final String key in <String>[
       'tree-pool:', 'tree-channel:2', 'tree-playlist:3',
     ]) {
@@ -530,7 +584,7 @@ void main() {
         reason: 'заголовок панели не повторяет updateCollectionBar канона');
     expect(
         find.descendant(
-            of: find.byType(CollectionBar),
+            of: find.byType(LibraryActionBar),
             matching: find.byType(NeumorphicSurface)),
         findsOneWidget,
         reason: 'панель папки осталась плоской Material-полосой');
@@ -708,48 +762,27 @@ void main() {
         reason: 'отказ по праву не назван текстом i18n http.scope');
   });
 
-  // -- полоса медиатек (Б6b): чипсы из libraries_list ------------------------
+  // -- заголовок группы медиатек (M1): цели вместо полосы чипсов --------------
 
-  testWidgets('чипсы медиатек рисуются из libraries_list со счётчиками',
+  testWidgets('заголовок группы медиатек держит «+ медиатека» и правку текущей',
       (tester) async {
-    final facade = FakeFacade(tree: treeFixture(), total: 0,
-        libraries: <Map<String, Object?>>[
-          library(6, 'Фильмы', total: 12),
-          library(7, 'Музыка', total: 3),
-        ]);
-    await pumpLibrary(tester, facade);
-
-    expect(find.widgetWithText(ChoiceChip, 'Фильмы · 12'), findsOneWidget,
-        reason: 'чипс медиатеки не назван счётчиком из libraries_list total');
-    expect(find.widgetWithText(ChoiceChip, 'Музыка · 3'), findsOneWidget);
-    expect(find.widgetWithText(ChoiceChip, kChipsAll), findsOneWidget,
-        reason: 'чипса «Все» нет - фильтр медиатеки не снять быстро');
-  });
-
-  testWidgets('выбор чипса открывает медиатеку и подсвечивает узел дерева',
-      (tester) async {
-    final handle = tester.ensureSemantics();
     final facade = FakeFacade(tree: treeFixture(), total: 0,
         libraries: <Map<String, Object?>>[
           library(5, 'Медиатека В', total: 9),
         ]);
     await pumpLibrary(tester, facade);
 
-    await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Медиатека В · 9'));
+    expect(find.byTooltip(kLibraryCreateLabel), findsOneWidget,
+        reason: '«+ медиатека» не переехала в заголовок группы');
+    expect(find.byTooltip(kLibraryEditLabel), findsNothing,
+        reason: '«Редактировать» видна вне выбранной медиатеки');
 
-    expect(facade.scopeRequests.last,
-        <String, Object?>{'type': 'library', 'id': 5},
-        reason: 'чипс не отправил scope медиатеки в list_videos');
-    final flags = tester
-        .getSemantics(find.bySemanticsLabel('Медиатека В, 9'))
-        .flagsCollection;
-    expect(flags.isSelected.toBoolOrNull(), true,
-        reason: 'узел дерева не подсвечен после выбора чипса - '
-            'полоса и дерево разошлись');
-    handle.dispose();
+    await tapVisible(tester, treeNode('Медиатека В'));
+    expect(find.byTooltip(kLibraryEditLabel), findsOneWidget,
+        reason: '«Редактировать» не появилась у выбранной медиатеки');
   });
 
-  testWidgets('выбор медиатеки в дереве подсвечивает чипс', (tester) async {
+  testWidgets('выбор медиатеки в дереве открывает её область', (tester) async {
     final facade = FakeFacade(tree: treeFixture(), total: 0,
         libraries: <Map<String, Object?>>[
           library(5, 'Медиатека В', total: 9),
@@ -758,21 +791,24 @@ void main() {
 
     await tapVisible(tester, treeNode('Медиатека В'));
 
-    final ChoiceChip chip = tester.widget<ChoiceChip>(
-        find.widgetWithText(ChoiceChip, 'Медиатека В · 9'));
-    expect(chip.selected, true,
-        reason: 'чипс не подсвечен после выбора медиатеки в дереве');
+    expect(facade.scopeRequests.last,
+        <String, Object?>{'type': 'library', 'id': 5},
+        reason: 'узел медиатеки не отправил scope в list_videos');
+    expect(find.text('Библиотека / Медиатека В'), findsOneWidget,
+        reason: 'хлебная крошка не назвала открытую медиатеку');
   });
 
-  testWidgets('чипс «Все» возвращает область пула', (tester) async {
+  testWidgets('узел пула возвращает область и крошку', (tester) async {
     final facade = FakeFacade(tree: treeFixture(), total: 0);
     await pumpLibrary(tester, facade);
     await tapVisible(tester, treeNode('Медиатека В'));
 
-    await tapVisible(tester, find.widgetWithText(ChoiceChip, kChipsAll));
+    await tapVisible(tester, find.text(kTreePoolLabel));
 
     expect(facade.scopeRequests.last, <String, Object?>{'type': 'pool'},
-        reason: '«Все» не снял фильтр медиатеки');
+        reason: 'узел пула не вернул область пула');
+    expect(find.text('Библиотека / Пул'), findsOneWidget,
+        reason: 'крошка не вернулась к пулу');
   });
 
   testWidgets('пустая медиатека называет фильтр, а не пустой экран',

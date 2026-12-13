@@ -6,9 +6,10 @@ import 'package:omnistash_ui/repack_dialog.dart';
 import 'fake_facade.dart';
 import 'harness.dart';
 
-/// Открыть диалог переупаковки канонной кнопкой toolbar.
+/// Открыть диалог переупаковки из меню «⋯» toolbar.
 Future<void> openRepack(WidgetTester tester) async {
-  await tester.ensureVisible(find.text(kRepackToolbarLabel));
+  await tester.tap(find.byKey(const Key('library-menu')));
+  await tester.pump();
   await tester.tap(find.text(kRepackToolbarLabel));
   await pumpFrames(tester);
 }
