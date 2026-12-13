@@ -212,7 +212,7 @@ const Set<String> kSettingsWidgetsBuilt = <String>{
 const Map<String, String> kSettingsWidgetsNotBuilt = <String, String>{};
 
 /// Зеркало схемы - порядок, ключи и формы те же, что FIELDS в
-/// app/settings_schema.py (72 поля; hidden и transient помечены флагами).
+/// app/settings_schema.py (78 полей; hidden и transient помечены флагами).
 const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>[
   <String, Object?>{
     'key': '_storages', 'type': 'storages', 'section': 'Библиотека',
@@ -301,35 +301,47 @@ const List<Map<String, Object?>> kSettingsFields = <Map<String, Object?>>[
     'default': 'medium',
   },
   <String, Object?>{
+    'key': 'col_media', 'type': 'bool', 'section': 'Библиотека',
+    'label': 'Колонка «Тип»',
+    'hint': 'Тип дорожки строки: видео или аудио.',
+    'default': false,
+  },
+  <String, Object?>{
+    'key': 'col_size', 'type': 'bool', 'section': 'Библиотека',
+    'label': 'Колонка «Размер»',
+    'hint': 'Размер файла строки на диске.',
+    'default': false,
+  },
+  <String, Object?>{
     'key': 'col_views', 'type': 'bool', 'section': 'Библиотека',
     'label': 'Колонка «Просмотры»',
     'hint': 'Видимость колонок списка; лишние можно выключить здесь.',
-    'default': true,
+    'default': false,
   },
   <String, Object?>{
     'key': 'col_likes', 'type': 'bool', 'section': 'Библиотека',
     'label': 'Колонка «Лайки»',
     'hint': 'Счётчик площадки на момент последнего синка.',
-    'default': true,
+    'default': false,
   },
   <String, Object?>{
     'key': 'col_comments', 'type': 'bool', 'section': 'Библиотека',
     'label': 'Колонка «Комменты»',
     'hint': 'Счётчик площадки на момент последнего синка.',
-    'default': true,
+    'default': false,
   },
   <String, Object?>{
     'key': 'col_sync', 'type': 'bool', 'section': 'Библиотека',
     'label': 'Колонка «Синк»',
     'hint': 'Когда данные строки последний раз обновлялись с площадки.',
-    'default': true,
+    'default': false,
   },
   <String, Object?>{
     'key': 'col_tags', 'type': 'bool', 'section': 'Библиотека',
     'label': 'Колонка «Теги»',
     'hint': 'Жанры/теги площадки у строки; локальные пометки — в карточке '
         'видео.',
-    'default': true,
+    'default': false,
   },
   <String, Object?>{
     'key': 'show_audio', 'type': 'bool', 'section': 'Библиотека',

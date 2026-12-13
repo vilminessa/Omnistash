@@ -3219,17 +3219,20 @@
    * ------------------------------------------------------------------ */
 
   // w: [широкий экран, узкий (<900px)]; sortable - ключ сортировки в бэке;
-  // setting - настройка, выключающая колонку (кроме «Название»).
+  // setting - настройка, выключающая колонку. У основных колонок (Статус,
+  // Название, Канал, Время, Дата) её нет: их не скрыть.
   var LIST_COLS = [
     { key: "check", label: "", w: [26, 26] },
     { key: "status", label: "Статус", w: [116, 104], sortable: "status" },
-    { key: "media", label: "Тип", w: [70, 58], sortable: "media_kind" },
+    { key: "media", label: "Тип", w: [70, 58], sortable: "media_kind",
+      setting: "col_media" },
     { key: "title", label: "Название",
       w: ["minmax(180px, 1fr)", "minmax(140px, 1fr)"], sortable: "title" },
     { key: "channel", label: "Канал", w: [190, 130], sortable: "channel" },
     { key: "duration", label: "Время", w: [72, 64], sortable: "duration" },
     { key: "date", label: "Дата", w: [100, 88], sortable: "date" },
-    { key: "size", label: "Размер", w: [92, 78], sortable: "size" },
+    { key: "size", label: "Размер", w: [92, 78], sortable: "size",
+      setting: "col_size" },
     { key: "views", label: "Просмотры", w: [86, 74],
       sortable: "views", setting: "col_views" },
     { key: "likes", label: "Лайки", w: [70, 62],
@@ -7903,8 +7906,10 @@
       default_storage_id: "st_preview1",
       default_sync_mode: "partial", sidecar_mode: "embed", compute_hash: true,
       sync_depth: "full",
-      col_views: true, col_likes: true, col_comments: true, col_sync: true,
-      col_tags: true,
+      // Колонки списка: по умолчанию включены только основные, остальные -
+      // по гейтам col_* (та же схема, что app/settings_schema.py).
+      col_media: false, col_size: false, col_views: false, col_likes: false,
+      col_comments: false, col_sync: false, col_tags: false,
       show_audio: true,          // E0: по умолчанию включена
       sort_col: "", sort_dir: "desc",
       tabs_hidden: "",
@@ -8369,25 +8374,33 @@
               "большой библиотеке - скан станет быстрее, но опознавание " +
               "перемещений отключится.",
         default: true },
+      { key: "col_media", type: "bool", section: "Библиотека",
+        label: "Колонка «Тип»",
+        hint: "Тип дорожки строки: видео или аудио.",
+        default: false },
+      { key: "col_size", type: "bool", section: "Библиотека",
+        label: "Колонка «Размер»",
+        hint: "Размер файла строки на диске.",
+        default: false },
       { key: "col_views", type: "bool", section: "Библиотека",
         label: "Колонка «Просмотры»",
         hint: "Видимость колонок списка; лишние можно выключить здесь.",
-        default: true },
+        default: false },
       { key: "col_likes", type: "bool", section: "Библиотека",
         label: "Колонка «Лайки»",
-        hint: "Счётчик площадки на момент последнего синка.", default: true },
+        hint: "Счётчик площадки на момент последнего синка.", default: false },
       { key: "col_comments", type: "bool", section: "Библиотека",
         label: "Колонка «Комменты»",
-        hint: "Счётчик площадки на момент последнего синка.", default: true },
+        hint: "Счётчик площадки на момент последнего синка.", default: false },
       { key: "col_sync", type: "bool", section: "Библиотека",
         label: "Колонка «Синк»",
         hint: "Когда данные в последний раз обновлялись с площадки.",
-        default: true },
+        default: false },
       { key: "col_tags", type: "bool", section: "Библиотека",
         label: "Колонка «Теги»",
         hint: "Жанры/теги площадки у строки (например, у видео взрослой " +
               "площадки); локальные пометки - в карточке видео.",
-        default: true },
+        default: false },
       { key: "show_audio", type: "bool", section: "Библиотека",
         label: "Показывать аудио",
         hint: "Аудио-файлы (mp3, m4a, aac, opus, ogg, flac, wav) в " +

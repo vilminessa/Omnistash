@@ -31,9 +31,19 @@ class TestCoerce(unittest.TestCase):
         self.assertEqual(settings_schema.coerce("sync_depth", "мусор"), "full")
         self.assertEqual(settings_schema.defaults()["sync_depth"], "full")
 
-    def test_column_visibility_defaults_on(self):
-        for key in ("col_views", "col_likes", "col_comments", "col_sync"):
-            self.assertTrue(settings_schema.defaults()[key], key)
+    def test_column_visibility_defaults_off(self):
+        # По умолчанию видны только основные колонки (Статус, Название,
+        # Канал, Время, Дата): гейты остальных колонок выключены.
+        for key in ("col_media", "col_size", "col_views", "col_likes",
+                    "col_comments", "col_sync", "col_tags"):
+            self.assertIs(settings_schema.defaults()[key], False, key)
+
+    def test_column_gates_are_bool_settings(self):
+        for key in ("col_media", "col_size", "col_views", "col_likes",
+                    "col_comments", "col_sync", "col_tags"):
+            field = settings_schema.field(key)
+            self.assertEqual(field["type"], "bool", key)
+            self.assertEqual(field["section"], "Библиотека", key)
 
     def test_keep_sidecar_hidden_but_supported(self):
         # Старый флаг ушёл из карточки, но остался в схеме: чужие

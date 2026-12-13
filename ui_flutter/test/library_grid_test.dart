@@ -5,6 +5,21 @@ import 'package:flutter/material.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/video_card.dart';
 
+/// Гейты необязательных колонок схемы (app/settings_schema.py): основные
+/// (Статус, Название, Канал, Время, Дата) гейтов не имеют, эти семь
+/// выключены по умолчанию - дефолт UX-переработки L1.
+const Map<String, Object?> kColumnsOff = <String, Object?>{
+  'col_media': false, 'col_size': false, 'col_views': false,
+  'col_likes': false, 'col_comments': false, 'col_tags': false,
+  'col_sync': false,
+};
+
+/// Шапка колонок: подпись ищется только в ней (та же подпись есть у чекбокса
+/// поповера «Колонки…» - сверка по всему экрану была бы двусмысленной).
+Finder headerText(String label) => find.descendant(
+    of: find.byKey(const ValueKey<String>('library-head-plane')),
+    matching: find.text(label));
+
 void main() {
   testWidgets('сортировка: новая колонка - desc, та же - разворот, '
       'первая страница перезагружается', (tester) async {
@@ -156,7 +171,15 @@ void main() {
    * ------------------------------------------------------------------ */
 
   testWidgets('ячейки строки - канонные формы значений (rowHtml)', (tester) async {
-    final facade = FakeFacade(total: 2, pages: <List<Map<String, Object?>>>[
+    // Все необязательные колонки включены: тест сверяет формы значений
+    // каждой ячейки, а не дефолтный набор (его проверяет тест ниже).
+    const Map<String, Object?> allColumns = <String, Object?>{
+      'col_media': true, 'col_size': true, 'col_views': true,
+      'col_likes': true, 'col_comments': true, 'col_tags': true,
+      'col_sync': true,
+    };
+    final facade = FakeFacade(total: 2, settingsExtra: allColumns,
+        pages: <List<Map<String, Object?>>>[
       <Map<String, Object?>>[
         row(3, size: 1572864, viewCount: 1234567, likeCount: 42, commentCount: 7,
             platformTags: <String>['lofi', 'live', 'remix', 'extra'],
@@ -256,4 +279,158 @@ void main() {
     handle.dispose();
   });
 
+  /* ------------------------------------------------------------------ *
+   *  UX-переработка L1: колонки и пресеты
+   * ------------------------------------------------------------------ */
+
+  testWidgets('колонки по умолчанию: основные видны, остальные по гейтам',
+      (tester) async {
+    final facade = FakeFacade(total: 1, settingsExtra: kColumnsOff,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    for (final String label in <String>[
+      'Статус', 'Название', 'Канал', 'Время', 'Дата',
+    ]) {
+      expect(headerText(label), findsOneWidget,
+          reason: 'основная колонка $label пропала из шапки');
+    }
+    for (final String label in <String>[
+      'Тип', 'Размер', 'Просмотры', 'Лайки', 'Комменты', 'Теги', 'Синк',
+    ]) {
+      expect(headerText(label), findsNothing,
+          reason: 'колонка $label нарисована при выключенном гейте: '
+              'кнопка сортировки раздувает Tab-обход');
+    }
+  });
+
+  testWidgets('поповер «Колонки…»: переключение пишет save_setting и сразу '
+      'меняет шапку', (tester) async {
+    final facade = FakeFacade(
+        total: 1,
+        scopes: const <String>['read', 'watch', 'queue', 'server_config'],
+        settingsExtra: kColumnsOff,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    await tester.tap(find.byKey(const Key('columns-button')));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const Key('column-preset-main')))
+            .selected,
+        true,
+        reason: 'набор из одних основных не помечен пресетом «Основные»');
+
+    await tester.tap(find.byKey(const Key('column-toggle-views')));
+    await tester.pumpAndSettle();
+    expect(facade.savedSettings, <Map<String, Object?>>[
+      <String, Object?>{'key': 'col_views', 'value': true},
+    ], reason: 'переключение колонки не сохранено канонной формой {key, value}');
+    expect(headerText('Просмотры'), findsOneWidget,
+        reason: 'шапка не отреагировала на включённую колонку сразу');
+
+    await tester.tap(find.byKey(const Key('column-toggle-views')));
+    await tester.pumpAndSettle();
+    expect(facade.savedSettings.last,
+        <String, Object?>{'key': 'col_views', 'value': false});
+    expect(headerText('Просмотры'), findsNothing,
+        reason: 'выключенная колонка осталась в шапке');
+  });
+
+  testWidgets('пресеты колонок: «Полные» включает все, ручной набор - «Свои», '
+      '«Основные» выключает', (tester) async {
+    final facade = FakeFacade(
+        total: 1,
+        scopes: const <String>['read', 'watch', 'queue', 'server_config'],
+        settingsExtra: kColumnsOff,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const Key('columns-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('column-preset-full')));
+    await tester.pumpAndSettle();
+    expect(facade.savedSettings.length, 7,
+        reason: '«Полные» должны включить все семь гейтов');
+    for (final Map<String, Object?> entry in facade.savedSettings) {
+      expect(entry['value'], true, reason: '${entry['key']} не включён');
+    }
+    expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const Key('column-preset-full')))
+            .selected,
+        true);
+    expect(headerText('Синк'), findsOneWidget,
+        reason: 'полный набор не доехал до шапки');
+
+    // Ручное выключение одной колонки - набор больше не «Полные».
+    // Строка «Синк» - последняя в прокручиваемом меню: сначала прокрутить
+    // её в кадр и дать кадру разложить, иначе тап уходит мимо.
+    final Finder syncToggle = find.byKey(const Key('column-toggle-sync'));
+    await tester.ensureVisible(syncToggle);
+    await tester.pumpAndSettle();
+    expect(syncToggle.hitTestable(), findsOneWidget,
+        reason: 'строка «Синк» не доехала в видимую часть меню');
+    await tester.tap(syncToggle);
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const Key('column-preset-custom')))
+            .selected,
+        true,
+        reason: 'ручной набор не помечен пресетом «Свои»');
+    expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const Key('column-preset-full')))
+            .selected,
+        false);
+
+    // Пресеты - в начале меню: после прокрутки к «Синк» их надо вернуть
+    // в кадр, иначе тап уходит мимо (меню остаётся прокрученным).
+    final Finder mainPreset = find.byKey(const Key('column-preset-main'));
+    await tester.ensureVisible(mainPreset);
+    await tester.pumpAndSettle();
+    await tester.tap(mainPreset);
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<ChoiceChip>(mainPreset).selected,
+        true);
+    expect(headerText('Синк'), findsNothing,
+        reason: '«Основные» не выключили необязательные колонки');
+  });
+
+  testWidgets('отказ сохранения колонок назван текстом сервера, колонка '
+      'применена к списку', (tester) async {
+    final facade = FakeFacade(
+        total: 1,
+        scopes: const <String>['read', 'watch', 'queue', 'server_config'],
+        persistError: 'не выдан скоуп server_config',
+        settingsExtra: kColumnsOff,
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const Key('columns-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('column-toggle-views')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('колонки применены к списку, но не сохранены'),
+        findsOneWidget,
+        reason: 'отказ сохранения колонок скрыт: экран выглядел сохранённым');
+    expect(find.textContaining('не выдан скоуп server_config'), findsOneWidget,
+        reason: 'причина отказа не названа текстом сервера');
+    expect(headerText('Просмотры'), findsOneWidget,
+        reason: 'отказ сохранения не должен отменять применённый набор');
+  });
 }
