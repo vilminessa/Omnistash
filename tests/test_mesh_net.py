@@ -336,12 +336,32 @@ class TestServerAccept(MeshNetCase):
                         f"отдача должна прерваться по таймауту: {logs}")
 
     def test_slow_reader_is_not_cut(self):
-        """Медленный, но ЧИТАЮЩИЙ клиент не режется idle-таймаутом."""
+        """Медленный, но ЧИТАЮЩИЙ клиент не режется ОБЩИМ дедлайном.
+
+        FILE_SEND_TIMEOUT - бюджет ОДНОЙ записи в сокет, а не всей отдачи:
+        пока читатель двигает окно, соединение живёт. Проверка детер-
+        минированная: на время отдачи общий дедлайн запроса
+        (REQUEST_TIMEOUT) подменяется крошечным. Заголовки к этому моменту
+        уже прочитаны, приём запроса не задет; если отдача где-то возьмёт
+        общий дедлайн вместо своего бюджета - перенос оборвётся, а он
+        гарантированно дольше подмены (1 МиБ идёт по 16 КиБ на recv с
+        паузой 20 мс). Узкий бюджет записи тут не годится: под нагрузкой
+        одна запись 256 КиБ занимала 1.008 с, и тест ловил планировщик,
+        а не сервер.
+        """
         import time
         holder = self.seed_holder()
         whole = b"x" * (1024 * 1024)
         holder["path"].write_bytes(whole)
-        with mock.patch.object(server, "FILE_SEND_TIMEOUT", 1.0):
+        short_deadline = 0.5
+        original = server._Handler._send_file
+
+        def send_under_short_deadline(handler_self, remote_id, query=""):
+            with mock.patch.object(server, "REQUEST_TIMEOUT", short_deadline):
+                return original(handler_self, remote_id, query)
+
+        with mock.patch.object(server._Handler, "_send_file",
+                               send_under_short_deadline):
             tls = self._tls()
             try:
                 tls.settimeout(10)
@@ -351,14 +371,22 @@ class TestServerAccept(MeshNetCase):
                 while b"\r\n\r\n" not in data:
                     data += tls.recv(4096)
                 _head, _sep, body = data.partition(b"\r\n\r\n")
+                started = time.monotonic()
                 while len(body) < len(whole):
                     piece = tls.recv(65536)
                     if not piece:
                         break
                     body += piece
                     time.sleep(0.02)      # читаем медленно, но регулярно
+                elapsed = time.monotonic() - started
                 self.assertEqual(len(body), len(whole),
                                  "честная медленная отдача оборвалась")
+                # Смысл проверки: перенос ДОЛЬШЕ подменённого общего
+                # дедлайна - значит его держит только бюджет записи.
+                self.assertGreater(
+                    elapsed, short_deadline,
+                    "перенос короче подменённого дедлайна - проверка "
+                    "ничего не доказала бы")
             finally:
                 tls.close()
 
@@ -461,49 +489,6 @@ class TestClient(MeshNetCase):
         picked = client.pick_digest([("a", good), ("b", also)],
                                     banned={"sha256:" + "aa" * 32})
         self.assertIsNone(picked)
-
-    def test_pick_digest_counts_keys_not_addresses(self):
-        """Один узел с трёх адресов - один голос; ничья не зависит от
-        порядка ответов."""
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import \
-            Ed25519PrivateKey
-        key_a, key_b = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
-        a = signed_manifest(key_a, "vid000000001", "sha256:" + "aa" * 32)
-        b = signed_manifest(key_b, "vid000000001", "sha256:" + "bb" * 32)
-        pairs = [("addr1", a), ("addr2", a), ("addr3", b)]
-        first = client.pick_digest(pairs)
-        self.assertEqual(first, client.pick_digest(list(reversed(pairs))),
-                         "порядок адресов не должен решать ничью")
-        self.assertEqual(first, "sha256:" + "aa" * 32,
-                         "ничья - детерминированно меньший хеш")
-        # Два РАЗНЫХ ключа за bb перевешивают один голос aa.
-        extra = signed_manifest(Ed25519PrivateKey.generate(),
-                                "vid000000001", "sha256:" + "bb" * 32)
-        self.assertEqual(client.pick_digest([("a", a), ("b", b), ("c", extra)]),
-                         "sha256:" + "bb" * 32)
-
-    def test_manifest_for_other_file_rejected(self):
-        """Чужой подписанный манифест под нашим id не принимается."""
-        foreign = manifest.build("vid000000002", "sha256:" + "aa" * 32, 5)
-
-        class FakeConn:
-            mesh_identity = foreign["pubkey"]
-
-            def close(self):
-                pass
-
-        class FakeResponse:
-            status = 200
-
-            def read(self, size=-1):
-                return json.dumps(foreign).encode("utf-8")
-
-        with mock.patch.object(client, "_request",
-                               return_value=(FakeConn(), FakeResponse())):
-            pairs = client.collect_manifests("vid000000001", ["127.0.0.1:1"])
-        self.assertEqual(pairs, [],
-                         "манифест о vid000000002 не должен пройти как ответ "
-                         "на запрос vid000000001")
 
     def test_pick_digest_counts_keys_not_addresses(self):
         """Один узел с трёх адресов - один голос; ничья не зависит от
