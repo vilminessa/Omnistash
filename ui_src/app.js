@@ -357,9 +357,10 @@
     "account_forget", "account_import", "oauth_forget", "oauth_start",
     "oauth_status",
     // server_config: настройки программы и установка инструментов
-    "adult_tab_hide", "adult_tab_show", "faces_enable", "ffmpeg_start",
-    "ffmpeg_stop", "rotate_log_file", "save_setting",
-    "subtitle_models_start", "subtitle_models_stop", "wormhole_setup",
+    "adult_tab_hide", "adult_tab_show", "faces_enable", "faces_models_start",
+    "faces_models_stop", "ffmpeg_start", "ffmpeg_stop", "rotate_log_file",
+    "save_setting", "subtitle_models_start", "subtitle_models_stop",
+    "wormhole_setup",
     // S6: состояние доступа, ключи и привязка. serve_pair_begin и
     // serve_consent_accept решает только человек у сервера (WINDOW_ONLY):
     // процесс сервера или HTTP с loopback этой машины и server_config;
@@ -464,7 +465,8 @@
     "oauth_status": "accounts",
     // server_config
     "adult_tab_hide": "server_config", "adult_tab_show": "server_config",
-    "faces_enable": "server_config", "ffmpeg_start": "server_config",
+    "faces_enable": "server_config", "faces_models_start": "server_config",
+    "faces_models_stop": "server_config", "ffmpeg_start": "server_config",
     "ffmpeg_stop": "server_config",
     "rotate_log_file": "server_config", "subtitle_models_start": "server_config",
     "subtitle_models_stop": "server_config",

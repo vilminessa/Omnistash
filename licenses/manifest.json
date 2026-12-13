@@ -1,8 +1,44 @@
 {
  "tool": "сбор текстов лицензий бандла (шаг LC2), запущен вручную",
  "note": "тексты кладутся байт-в-байт из источника и закрепляются по sha256 по LF-байтам репозитория (.gitattributes: licenses/**, vendor и канонический текст - eol=lf); из сети взято только то, чего нет в установленном дистрибутиве; в рантайме и в CI ничего не скачивается",
- "collected": "2026-11-05",
+ "collected": "2026-12-13",
  "entries": [
+  {
+   "component": "OpenCV YuNet",
+   "package": "opencv_zoo face_detection_yunet",
+   "version": "face_detection_yunet_2023mar.onnx (пин размера и sha256 - app/faces_models.py)",
+   "license": "MIT",
+   "source": {
+    "kind": "upstream по URL",
+    "detail": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/LICENSE",
+    "fetched": "2026-12-13"
+   },
+   "files": [
+    {
+     "path": "licenses/opencv-yunet/LICENSE",
+     "bytes": 1085,
+     "sha256": "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958"
+    }
+   ]
+  },
+  {
+   "component": "OpenCV SFace",
+   "package": "opencv_zoo face_recognition_sface",
+   "version": "face_recognition_sface_2021dec.onnx (пин размера и sha256 - app/faces_models.py)",
+   "license": "Apache-2.0",
+   "source": {
+    "kind": "upstream по URL",
+    "detail": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_recognition_sface/LICENSE",
+    "fetched": "2026-12-13"
+   },
+   "files": [
+    {
+     "path": "licenses/opencv-sface/LICENSE",
+     "bytes": 11358,
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+   ]
+  },
   {
    "component": "OpenSSL",
    "package": "OpenSSL",
