@@ -340,28 +340,39 @@ class _ProblemView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Semantics(
-              liveRegion: true,
-              child: Text(problem, textAlign: TextAlign.center),
+    // Отказ с крупным текстом может быть выше окна (факт
+    // adaptive_layout_test: 600x500 при масштабе 2.0): тело прокручивается,
+    // а браузерный выход остаётся достижимым. В обычном окне - по центру.
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) =>
+          SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(problem, textAlign: TextAlign.center),
+                  ),
+                  if (fallbackFailure != null) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Text(fallbackFailure!, textAlign: TextAlign.center,
+                        style: text.bodySmall),
+                  ],
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    key: const ValueKey<String>('embedded-open-browser'),
+                    onPressed: onOpenInBrowser,
+                    child: const Text('Открыть в браузере'),
+                  ),
+                ],
+              ),
             ),
-            if (fallbackFailure != null) ...<Widget>[
-              const SizedBox(height: 12),
-              Text(fallbackFailure!, textAlign: TextAlign.center,
-                  style: text.bodySmall),
-            ],
-            const SizedBox(height: 16),
-            FilledButton(
-              key: const ValueKey<String>('embedded-open-browser'),
-              onPressed: onOpenInBrowser,
-              child: const Text('Открыть в браузере'),
-            ),
-          ],
+          ),
         ),
       ),
     );

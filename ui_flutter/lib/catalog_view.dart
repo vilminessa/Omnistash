@@ -1277,8 +1277,12 @@ class _CatalogViewState extends State<CatalogView> {
       ended: _ended,
       partial: _partial,
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    // Одна прокручиваемая поверхность: шапка каталога (поиск, фильтры,
+    // чипсы, ход) идёт в том же списке, что карточки. Колонка с Expanded
+    // переполнялась, когда шапка с крупным текстом выше окна (факт
+    // adaptive_layout_test: 600x500 при масштабе 2.0 - 287 px снизу), а
+    // длинный список остаётся достижимым и в маленьком окне.
+    return ListView(
       children: <Widget>[
         if (_notice.isNotEmpty)
           Padding(
@@ -1371,34 +1375,30 @@ class _CatalogViewState extends State<CatalogView> {
           child: Text(caption, style: theme.textTheme.bodySmall),
         ),
         if (_error.isNotEmpty) _noticeCard(context),
-        Expanded(
-          child: _items == null
-              ? Padding(
-                  padding: EdgeInsets.all(kMetrics.s3),
-                  child: _muted(context, kCatalogStatusPending),
-                )
-              : ListView(
-                  children: <Widget>[
-                    if (items.isEmpty && !_loading && _error.isEmpty)
-                      Padding(
-                        padding: EdgeInsets.all(kMetrics.s3),
-                        child: _muted(context, kCatalogCardsEmpty),
-                      ),
-                    for (final Map<String, Object?> item in items)
-                      _card(context, item),
-                    if (_moreVisible)
-                      Padding(
-                        padding: EdgeInsets.all(kMetrics.s2),
-                        child: Center(
-                          child: OutlinedButton(
-                            onPressed: _more,
-                            child: Text(_moreText),
-                          ),
-                        ),
-                      ),
-                  ],
+        if (_items == null)
+          Padding(
+            padding: EdgeInsets.all(kMetrics.s3),
+            child: _muted(context, kCatalogStatusPending),
+          )
+        else ...<Widget>[
+          if (items.isEmpty && !_loading && _error.isEmpty)
+            Padding(
+              padding: EdgeInsets.all(kMetrics.s3),
+              child: _muted(context, kCatalogCardsEmpty),
+            ),
+          for (final Map<String, Object?> item in items)
+            _card(context, item),
+          if (_moreVisible)
+            Padding(
+              padding: EdgeInsets.all(kMetrics.s2),
+              child: Center(
+                child: OutlinedButton(
+                  onPressed: _more,
+                  child: Text(_moreText),
                 ),
-        ),
+              ),
+            ),
+        ],
       ],
     );
   }
