@@ -4217,9 +4217,17 @@ def tree_problems(tree_text: str | None = None,
             problems.append(f"library_view.dart: {body_name} не проводит "
                             f"{target} - кнопка ничего не сделала бы")
         if target == "collection_edit":
-            got = set(re.findall(r"'(add|remove)'", body))
-            if "'id': id" in body:
-                got.add("id")
+            # Тело связи собирают два входа: явные строки/папка (_collectAdd)
+            # и группа (_collectGroup, add_group + контекст list) - сервер
+            # читает ключи обоих, сверка тоже.
+            chunks = [body,
+                      _dart_body(view, "_collectGroup", "library_view.dart")]
+            got = set()
+            for chunk in chunks:
+                got |= set(re.findall(
+                    r"'(add|remove|add_group|list)'", chunk))
+                if "'id': id" in chunk or "'id': target.id" in chunk:
+                    got.add("id")
         else:
             got = _dart_map_after(body, target)
         expected = server_keys.get(target, set())
@@ -4236,7 +4244,8 @@ def tree_problems(tree_text: str | None = None,
 
     # Scope области уходит в КАЖДЫЙ запрос списка (включая чтение строк
     # папки для явного списка id целей связей).
-    for body_name in ("_loadFirst", "_loadMore", "_reloadLoadedPages", "_folderRowIds"):
+    for body_name in ("_loadFirst", "_loadMore", "_reloadLoadedPages",
+                      "_folderRowIds", "_groupRowIds"):
         if "'scope': _scope" not in _dart_body(view, body_name,
                                               "library_view.dart"):
             problems.append(f"library_view.dart: {body_name} не шлёт scope - "
@@ -4318,15 +4327,23 @@ def tree_problems(tree_text: str | None = None,
                             "выкачка папки ушла бы без цели или хранилища")
     collect_body = _dart_body(view, "_collectAdd", "library_view.dart")
     for needle, reason in (
-        ("'collections_list'", "список папок не читается"),
-        ("'collection_create'", "новая папка не создаётся"),
         ("'collection_edit'", "строки не добавляются в папку"),
         ("'add': ids", "collection_edit не шлёт add"),
         ("kCollectionNoSelection", "пустой выбор не назван причиной"),
-        ("unread: unread", "непрочитанный список папок не доходит до диалога"),
     ):
         if needle not in collect_body:
             problems.append(f"library_view.dart: _collectAdd - {reason} ({needle})")
+    # Выбор папки общий для трёх входов (выделение, папка, группа): список,
+    # создание и непрочитанное живут там, а не в _collectAdd.
+    pick_body = _dart_body(view, "_pickCollectionTarget", "library_view.dart")
+    for needle, reason in (
+        ("'collections_list'", "список папок не читается"),
+        ("'collection_create'", "новая папка не создаётся"),
+        ("unread: unread", "непрочитанный список папок не доходит до диалога"),
+    ):
+        if needle not in pick_body:
+            problems.append(
+                f"library_view.dart: _pickCollectionTarget - {reason} ({needle})")
 
     # Медиатеки: источник - libraries_list домена libraries под правом read;
     # отказ назван в группе дерева; «+ медиатека» и правка текущей живут в
@@ -5209,11 +5226,13 @@ def library_parity_problems(view_text: str | None = None,
 # -- группировка музыкальной медиатеки (L1.1, упрощённо) -----------------------
 
 GROUP_FILE = LIB / "group_headers.dart"
+GROUP_API = ROOT / "app" / "api" / "library.py"
 
 # Подписи группировки не имеют строки браузерного канона этой ревизии (канон
 # группировку не рисует): каждая константа названа здесь, а не выдумана молча
 # (§8). «показано X из Y» - честность объёма: группа видит только загруженные
-# строки, COUNT по меткам сервер не отдаёт.
+# строки, COUNT по меткам сервер не отдаёт. Действия группы (L1.5) тоже
+# клиентские, кроме «В коллекцию…» - она сверяется с каноном панели.
 GROUP_CLIENT_ONLY = {
     "kGroupNoTags": "без тегов",
     "kGroupNoAlbum": "без альбома",
@@ -5222,6 +5241,11 @@ GROUP_CLIENT_ONLY = {
     "kGroupLoadedPrefix": "показано ",
     "kGroupLoadedMiddle": " из ",
     "kGroupLoadedSuffix": " строк - группы собраны по загруженному",
+    "kGroupSelectLabel": "выбрать группу",
+    "kGroupActionsLabel": "действия группы",
+    "kGroupPartialPrefix": "≥ ",
+    "kGroupSelectedPrefix": "Выбрано строк группы: ",
+    "kGroupRowsSuffix": " строк группы",
 }
 
 
@@ -5240,7 +5264,8 @@ def repo_audio_tag_keys(repo_src: str | None = None) -> list[str]:
 
 def group_problems(group_text: str | None = None,
                    view_text: str | None = None,
-                   repo_src: str | None = None) -> list[str]:
+                   repo_src: str | None = None,
+                   api_src: str | None = None) -> list[str]:
     """Группировка музыкальной медиатеки сверена с сервером и честной подписью.
 
     Ключи группировки Dart равны repo.AUDIO_TAG_KEYS, и каждая метка реально
@@ -5249,6 +5274,12 @@ def group_problems(group_text: str | None = None,
     не выдуманным артистом; подпись объёма различает показанное X и всего Y
     (группа видит только загруженное); переключатель живёт в строке фильтров и
     скрыт в плитке; группировка не уходит аргументом в запрос списка.
+
+    L1.5: заголовок группы несёт оба действия («выбрать группу», «В
+    коллекцию…»), недогруженная группа подписана «≥ N», а состав группы для
+    папки разрешает СЕРВЕР (`collection_edit add_group` + контекст списка ->
+    repo.group_ids): клиент не угадывает его по загруженной странице, взрослые
+    строки в группу не входят, а пропавшие строки не считаются связями.
     """
     group = (group_text if group_text is not None
              else GROUP_FILE.read_text(encoding="utf-8"))
@@ -5256,6 +5287,8 @@ def group_problems(group_text: str | None = None,
             else LIBRARY_FILE.read_text(encoding="utf-8"))
     repo_text = (repo_src if repo_src is not None
                  else REPO.read_text(encoding="utf-8"))
+    api_text = (api_src if api_src is not None
+                else GROUP_API.read_text(encoding="utf-8"))
     problems: list[str] = []
     tag_keys = repo_audio_tag_keys(repo_text)
     dart_keys = dart_string_list(group, "kGroupTagKeys", "group_headers.dart")
@@ -5311,12 +5344,104 @@ def group_problems(group_text: str | None = None,
         ("groupLoadedLabel(_rows.length, _total)",
          "подпись объёма не передаёт загруженное X и полное Y"),
         ("_buildRow(", "строки группы - не те же строки списка"),
+        ("onSelect:", "заголовок не ведёт выбор группы"),
+        ("onCollect:", "заголовок не ведёт «В коллекцию…»"),
+        ("partial: more", "заголовок не получает частичность списка"),
     ):
         if needle not in grouped:
             problems.append(f"library_view.dart: _groupedRows - {reason}")
     if "group_by" in view:
         problems.append("library_view.dart: группировка ушла аргументом запроса - "
                         "сервер такого параметра не читает (это презентация строк)")
+
+    # -- L1.5: действия заголовка группы и серверный резолв её состава --------
+    bulk_text = (LIB / "bulk_bar.dart").read_text(encoding="utf-8")
+    if dart_text_constant(group, "kGroupCollectLabel",
+                          "group_headers.dart") != dart_text_constant(
+                              bulk_text, "kCollectLabel", "bulk_bar.dart"):
+        problems.append("group_headers.dart: kGroupCollectLabel != kCollectLabel "
+                        "панели - две подписи одной цели расходятся")
+    for needle, reason in (
+        ("PopupMenuButton<MusicGroupAction>", "меню действий группы не построено"),
+        ("kGroupSelectLabel", "подпись «выбрать группу» не стоит в меню"),
+        ("kGroupCollectLabel", "подпись «В коллекцию…» не стоит в меню"),
+        ("required this.partial", "недогруженная группа не подписана partial"),
+        ("partial ? kGroupPartialPrefix",
+         "счётчик не различает неполное число от полного"),
+        ("'level': level.name", "уровень группы не уходит серверу"),
+        ("'artist': artist", "артист не уходит серверу"),
+        ("'album': album", "альбом не уходит серверу"),
+    ):
+        if needle not in group:
+            problems.append(f"group_headers.dart: {reason}")
+    # Пункты меню ведут свои обработчики: выбор - onSelect, коллекция -
+    # onCollect (по одной подписи канона мало - пункт мог стать вторым).
+    if not re.search(r"if \(action == MusicGroupAction\.select\) \{\s*"
+                     r"onSelect\(\);", group):
+        problems.append("group_headers.dart: пункт «выбрать группу» не ведёт "
+                        "onSelect - действие мертво")
+    if not re.search(r"\} else \{\s*onCollect\(\);", group):
+        problems.append("group_headers.dart: пункт «В коллекцию…» не ведёт "
+                        "onCollect - действие мертво")
+
+    group_rows = _dart_body(view, "_groupRowIds", "library_view.dart")
+    for needle, reason in (
+        ("rowInGroup(", "строки группы сверяются не метками группировки"),
+        ("'exclude_adult': true", "гейт 18+ не держится при чтении группы"),
+        ("_filterArgs()", "фильтры экрана не применяются к группе"),
+        ("offset += page.length", "страницы группы не листаются"),
+        ("total is num && offset >= total.toInt()",
+         "чтение не останавливается на total"),
+    ):
+        if needle not in group_rows:
+            problems.append(f"library_view.dart: _groupRowIds - {reason}")
+
+    collect = _dart_body(view, "_collectGroup", "library_view.dart")
+    for needle, reason in (
+        ("_signedForCollection()", "право sources не подписано до запроса"),
+        ("'collection_edit'", "группа не идёт целью collection_edit"),
+        ("MusicGroupRef(level, artist, album).toJson()",
+         "группа не передана сырыми метками"),
+        ("'list':", "контекст списка не передан"),
+        ("'scope': _scope", "область списка не передана"),
+        ("'exclude_adult': true", "гейт 18+ не держится"),
+        ("'group_total'", "состав группы из ответа не назван"),
+    ):
+        if needle not in collect:
+            problems.append(f"library_view.dart: _collectGroup - {reason}")
+
+    edit = _py_block(api_text, "collection_edit")
+    for needle, reason in (
+        ('request.get("add_group")', "сервер не читает add_group"),
+        ('request.get("list")', "сервер не читает контекст списка"),
+        ("repo.group_ids(", "сервер не разрешает id группы"),
+        ("self._list_kwargs(list_request)",
+         "резолв теряет разбор фильтров списка"),
+        ('result["group_total"]', "ответ не называет состав группы"),
+        ("self._existing_video_ids(", "пропавшие строки не отсеиваются"),
+    ):
+        if needle not in edit:
+            problems.append(f"app/api/library.py: collection_edit - {reason}")
+
+    resolved = _py_block(repo_text, "group_ids")
+    # id - не метка: остальные поля строки обязаны быть из AUDIO_TAG_KEYS.
+    tag_reads = set(re.findall(r'row\.get\("([a-z_]+)"\)', resolved)) - {"id"}
+    invented = sorted(tag_reads - set(tag_keys))
+    if invented:
+        problems.append(f"app/repo.py: group_ids сверяет поля {invented} вне "
+                        f"AUDIO_TAG_KEYS - группа не тех меток")
+    for needle, reason in (
+        ("list_videos(", "резолв не читает тот же список"),
+        ('list_kwargs["exclude_adult"] = True',
+         "группа может принести взрослые строки без гейта 18+"),
+        ('row.get("artist")', "артист не сверяется"),
+        ('row.get("album")', "альбом не сверяется"),
+        ("offset += len(rows)", "страницы резолва не листаются"),
+        ("offset >= total", "резолв не останавливается на total"),
+        ("seen", "повтор строк между страницами не схлопывается"),
+    ):
+        if needle not in resolved:
+            problems.append(f"app/repo.py: group_ids - {reason}")
     return problems
 
 
@@ -9540,7 +9665,11 @@ def main(argv: list[str]) -> int:
           f"{dart_text_constant(TREE_FILE.read_text(encoding='utf-8'), 'kCollectionScope', 'library_tree.dart')}, "
           "непрочитанное дерево названо (не пустые группы); музыкальная "
           "группировка: метки строки сверены с AUDIO_TAG_KEYS app/repo.py, "
-          "сериалы не группируются, объём подписан «показано X из Y»; "
+          "сериалы не группируются, объём подписан «показано X из Y», "
+          "недогруженная группа - «N+», действия заголовка (выбор группы, "
+          "«В коллекцию…») сверены, состав группы для папки разрешает сервер "
+          "(collection_edit add_group -> repo.group_ids) с гейтом 18+ и без "
+          "пропавших строк; "
           "флоу добавления и "
           f"скан (W6): текстов канона {len(ADD_JS_TEXTS)} + i18n "
           f"{len(ADD_I18N_TEXTS)}, целей добавления {len(ADD_TARGETS)} под queue "

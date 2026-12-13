@@ -512,6 +512,101 @@ class TestListVideosAudioTags(RepoCase):
         self.assertEqual(row["album"], "Ромашка")
 
 
+class TestGroupIds(RepoCase):
+    """L1.5: серверный резолв группы «артист/альбом» поверх list_videos.
+
+    Группа может быть шире загруженной окном страницы: id читаются страницами
+    до total, метки сверяются тем же правилом, что группировка окна
+    (group_headers.dart), а взрослые строки не входят даже без флага.
+    """
+
+    def _track(self, name, artist=None, album=None, track=None,
+               platform="youtube"):
+        vid, _ = repo.upsert_video(self.conn, {
+            "platform": platform, "remote_id": f"vid-{name}",
+            "key": f"{platform}:vid-{name}", "title": name})
+        meta = {"media": "audio"}
+        if artist is not None:
+            meta["artist"] = artist
+        if album is not None:
+            meta["album"] = album
+        if track is not None:
+            meta["track"] = track
+        repo.record_file(self.conn, vid, f"D:/lib/{name}.mp3", "video",
+                         size=10, mtime=1.0, format_json=json.dumps(meta))
+        return vid
+
+    def _links(self, cid):
+        return self.conn.execute(
+            "SELECT COUNT(*) n FROM collection_items WHERE collection_id=?",
+            (cid,)).fetchone()["n"]
+
+    def test_artist_group_reads_all_pages(self):
+        ids = [self._track(f"Т{i}", artist="Меломан",
+                           album="A" if i % 2 else "B") for i in range(5)]
+        got = repo.group_ids(
+            self.conn, group={"level": "artist", "artist": "Меломан"}, page=2)
+        self.assertEqual(sorted(got["ids"]), sorted(ids),
+                         "группа артиста потеряла строки между страницами")
+        self.assertEqual(got["total"], 5)
+
+    def test_album_group_is_narrower_than_artist(self):
+        romashka = self._track("Р", artist="Меломан", album="Ромашка")
+        oduvanchik = self._track("О", artist="Меломан", album="Одуванчик")
+        self.assertEqual(
+            repo.group_ids(self.conn,
+                           group={"level": "album", "artist": "Меломан",
+                                  "album": "Ромашка"})["ids"],
+            [romashka])
+        self.assertEqual(
+            sorted(repo.group_ids(
+                self.conn, group={"level": "artist", "artist": "Меломан"})["ids"]),
+            sorted([romashka, oduvanchik]))
+
+    def test_missing_tag_is_null_not_the_label(self):
+        bare = self._track("Без меток")
+        tagged = self._track("С меткой", artist="Меломан")
+        got = repo.group_ids(self.conn,
+                             group={"level": "artist", "artist": None})
+        self.assertEqual(got["ids"], [bare],
+                         "группа без метки смешалась с артистом")
+        self.assertNotIn(tagged, got["ids"])
+
+    def test_spaces_are_not_part_of_the_name(self):
+        vid = self._track("Пробелы", artist="  Меломан ")
+        self.assertEqual(
+            repo.group_ids(self.conn,
+                           group={"level": "artist", "artist": "Меломан"})["ids"],
+            [vid])
+
+    def test_adult_rows_stay_out_even_without_the_flag(self):
+        ok = self._track("Обычное", artist="Меломан")
+        self._track("Взрослое", artist="Меломан", platform="pornhub")
+        got = repo.group_ids(self.conn,
+                             group={"level": "artist", "artist": "Меломан"},
+                             exclude_adult=False, platform="pornhub")
+        self.assertEqual(got["ids"], [ok],
+                         "группа обошла гейт 18+ параметром запроса")
+
+    def test_bad_level_is_named(self):
+        with self.assertRaises(ValueError):
+            repo.group_ids(self.conn, group={"level": "track", "artist": "X"})
+
+    def test_group_rows_become_exactly_n_links_and_repeat_is_idempotent(self):
+        ids = [self._track(f"Т{i}", artist="Меломан", album="Ромашка")
+               for i in range(4)]
+        cid = repo.collection_create(self.conn, "Папка")
+        resolved = repo.group_ids(
+            self.conn, group={"level": "album", "artist": "Меломан",
+                              "album": "Ромашка"})["ids"]
+        self.assertEqual(repo.collection_add(self.conn, cid, resolved), 4)
+        self.assertEqual(self._links(cid), len(ids),
+                         "N строк группы != N связей collection_items")
+        # Повтор идемпотентен: те же строки не дают новых связей.
+        self.assertEqual(repo.collection_add(self.conn, cid, resolved), 0)
+        self.assertEqual(self._links(cid), len(ids))
+
+
 class TestAdultExclude(RepoCase):
     """P2: взрослые площадки скрыты из ОБЩЕГО списка (только своей вкладкой)."""
 

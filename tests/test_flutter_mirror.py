@@ -711,8 +711,8 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_folder_collect_edit_without_add_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        broken = _patch(view, "{'id': target, 'add': ids}",
-                        "{'id': target, 'ids': ids}")
+        broken = _patch(view, "{'id': target.id, 'add': ids}",
+                        "{'id': target.id, 'ids': ids}")
         problems = mirror.tree_problems(view_text=broken)
         self.assertTrue(any("_collectAdd" in line and "add" in line
                             for line in problems), problems)
@@ -3945,6 +3945,75 @@ class GroupMirrorTest(unittest.TestCase):
         broken = _patch(self.view, "'group-toggle'", "'group-switch'")
         problems = mirror.group_problems(view_text=broken)
         self.assertTrue(any("переключател" in line for line in problems),
+                        problems)
+
+    def test_group_header_action_lost_is_named(self):
+        """Пункт «выбрать группу» с другой подписью: меню теряет действие."""
+        broken = _patch(self.group,
+                        "kGroupSelectLabel = 'выбрать группу'",
+                        "kGroupSelectLabel = 'выбрать'")
+        problems = mirror.group_problems(group_text=broken)
+        self.assertTrue(any("kGroupSelectLabel" in line for line in problems),
+                        problems)
+
+    def test_group_menu_action_not_wired_is_named(self):
+        broken = _patch(self.group,
+                        "if (action == MusicGroupAction.select) {",
+                        "if (action == MusicGroupAction.collect) {")
+        problems = mirror.group_problems(group_text=broken)
+        self.assertTrue(any("выбрать группу" in line for line in problems),
+                        problems)
+
+    def test_partial_group_mark_lost_is_named(self):
+        """Недогруженная группа без «N+» выдавала бы загруженное за полное."""
+        broken = _patch(
+            self.group,
+            "'${partial ? kGroupPartialPrefix : ''}${pluralTracks(count)}'",
+            "pluralTracks(count)")
+        problems = mirror.group_problems(group_text=broken)
+        self.assertTrue(any("неполное число" in line for line in problems),
+                        problems)
+
+    def test_group_collect_without_server_resolution_is_named(self):
+        """Группа ушла явным списком вместо add_group - окно угадало состав."""
+        broken = _patch(self.view,
+                        "'add_group': MusicGroupRef(level, artist, album).toJson(),",
+                        "'add': <int>[],")
+        problems = mirror.group_problems(view_text=broken)
+        self.assertTrue(any("сырыми метками" in line for line in problems),
+                        problems)
+
+    def test_group_collect_without_adult_gate_is_named(self):
+        broken = _patch(
+            self.view,
+            "        'scope': _scope,\n"
+            "        'exclude_adult': true,\n"
+            "        ..._filterArgs(),",
+            "        'scope': _scope,\n"
+            "        ..._filterArgs(),")
+        problems = mirror.group_problems(view_text=broken)
+        self.assertTrue(any("18+" in line for line in problems), problems)
+
+    def test_group_server_resolution_lost_is_named(self):
+        api = mirror.GROUP_API.read_text(encoding="utf-8")
+        broken = _patch(api, 'group = request.get("add_group")',
+                        'group = request.get("group")')
+        problems = mirror.group_problems(api_src=broken)
+        self.assertTrue(any("add_group" in line for line in problems), problems)
+
+    def test_group_adult_gate_in_repo_lost_is_named(self):
+        repo_text = mirror.REPO.read_text(encoding="utf-8")
+        broken = _patch(repo_text, 'list_kwargs["exclude_adult"] = True',
+                        'list_kwargs["exclude_adult"] = False')
+        problems = mirror.group_problems(repo_src=broken)
+        self.assertTrue(any("18+" in line for line in problems), problems)
+
+    def test_group_paging_lost_is_named(self):
+        """Без листания группа шире страницы осталась бы неполной."""
+        repo_text = mirror.REPO.read_text(encoding="utf-8")
+        broken = _patch(repo_text, "offset += len(rows)", "offset += size")
+        problems = mirror.group_problems(repo_src=broken)
+        self.assertTrue(any("не листаются" in line for line in problems),
                         problems)
 
 

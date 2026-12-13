@@ -1970,6 +1970,77 @@ def list_videos(conn: sqlite3.Connection, *, scope: dict | None = None,
     return {"total": int(total), "rows": rows}
 
 
+# Размер страницы серверного разрешения группы (L1.5): тот же предел, что
+# list_videos даёт HTTP-слой, - резолв читает список теми же страницами.
+GROUP_PAGE = 500
+
+
+def _group_tag(value) -> str | None:
+    """Метка строки для сверки группы: пусто и не строка - метки нет.
+
+    Та же нормализация, что groupTagOf в ui_flutter/lib/group_headers.dart:
+    пробелы вокруг имени не часть имени, отсутствие метки - null, а не
+    подпись окна «без тегов» (её на сервер не шлют).
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def group_ids(conn: sqlite3.Connection, *, group: dict,
+              page: int = GROUP_PAGE, **list_kwargs) -> dict:
+    """Все id группы «артист/альбом» в области и фильтрах списка (L1.5).
+
+    group: {"level": "artist"|"album", "artist": str|null, "album": str|null}
+    - уровень артиста альбом не смотрит, уровень альбома требует обе метки;
+    null - метки нет (строка попадёт в группу «без тегов»/«без альбома»).
+
+    Страницы того же list_videos читаются до total: группа может быть шире
+    загруженной окном страницы, и её состав решает сервер, а не окно. Строки
+    сверяются эффективными метками строки (artist/album из format_json,
+    которые кладёт list_videos) - тем же правилом, что группировка окна.
+
+    Взрослые строки в группу не входят: площадка общего списка скрыта, как
+    и в окне (exclude_adult), даже если клиент прислал false - гейт 18+ не
+    обходится параметром. Явный platform снят по той же причине: взрослая
+    площадка открывается своей вкладкой с подтверждением, а не группой.
+    """
+    level = str((group or {}).get("level") or "").strip().lower()
+    if level not in ("artist", "album"):
+        raise ValueError("Нужен уровень группы: artist или album")
+    artist = _group_tag((group or {}).get("artist"))
+    album = _group_tag((group or {}).get("album"))
+    list_kwargs.pop("platform", None)
+    list_kwargs["exclude_adult"] = True
+    # Порядок не важен составу группы, а стабильный дефолт не теряет строки
+    # между страницами; пейджинг запроса резолв задаёт сам.
+    for key in ("offset", "limit", "order"):
+        list_kwargs.pop(key, None)
+    list_kwargs["order"] = None
+    size = max(1, int(page))
+    ids: list[int] = []
+    seen: set[int] = set()
+    offset = 0
+    while True:
+        result = list_videos(conn, **list_kwargs, offset=offset, limit=size)
+        rows = result.get("rows") or []
+        total = result.get("total")
+        for row in rows:
+            if _group_tag(row.get("artist")) != artist:
+                continue
+            if level == "album" and _group_tag(row.get("album")) != album:
+                continue
+            vid = row.get("id")
+            if isinstance(vid, int) and vid not in seen:
+                seen.add(vid)
+                ids.append(vid)
+        offset += len(rows)
+        if not rows or not isinstance(total, int) or offset >= total:
+            break
+    return {"ok": True, "ids": ids, "total": len(ids)}
+
+
 def video_detail(conn: sqlite3.Connection, video_id: int) -> dict | None:
     """Карточка видео: колонки + файлы + плейлисты + разобранный raw_json."""
     row = conn.execute(

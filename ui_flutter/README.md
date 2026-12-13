@@ -2755,3 +2755,68 @@ Ctrl+. - снять выделение; Ctrl+L - фокус на список; F
 `python tools/check_flutter_mirror.py` - exit 0;
 `python -m unittest tests.test_flutter_mirror` - Ran 418, OK;
 `python -m unittest tests.test_repo` - Ran 73, OK.
+
+**Коллекции поверх групп (L1.5) (14.12.2026):**
+
+Заголовок группы получил действия «выбрать группу» и «В коллекцию…». Группа
+может быть шире загруженной страницы, поэтому её состав для папки разрешает
+СЕРВЕР, а не окно: выбран путь «параметр `add_group` у существующей цели
+`collection_edit`» - новая HTTP-цель потребовала бы строки в каноническом
+`ui_src/app.js` (зеркало `HTTP_SCOPE_OF` сверяется точно), а отдельный список
+id ещё и оставлял бы гонку между чтением и записью. `collection_edit` уже
+живёт под правом `sources`, и связь встаёт одной операцией.
+
+- `app/repo.py` - `group_ids(scope, фильтры, group)` листает тот же
+  `list_videos` страницами до `total` и сверяет эффективные метки строки
+  (`artist`/`album` из `format_json`, нормализация как `groupTagOf` окна:
+  пробелы не часть имени, `null` - метки нет); уровень артиста альбом не
+  смотрит. Взрослые строки не входят никогда: `exclude_adult` включается
+  принудительно и `platform` снимается - гейт 18+ не обходится параметром
+  запроса (взрослая площадка открывается своей вкладкой с подтверждением).
+- `app/api/library.py` - разбор запроса списка вынесен в `_list_kwargs`
+  (тот же для `list_videos` и резолва группы), `collection_edit` читает
+  `add_group {level, artist, album}` + `list {scope, фильтры}`, зовёт
+  `repo.group_ids` и отвечает `group_total` рядом с `added`; повтор
+  идемпотентен (уникальный ключ пары). `_existing_video_ids` отсеивает
+  пропавшие строки до вставки: FK `collection_items.video_id -> videos.id`
+  не дал бы вставить удалённую, а сводка считала бы её связью.
+- `ui_flutter/lib/group_headers.dart` - заголовок держит меню действий
+  (`PopupMenuButton<MusicGroupAction>`), счётчик при недогруженном списке
+  подписан «≥ N» (`kGroupPartialPrefix`): число из загруженного не выдаётся
+  полным. `MusicGroupRef` шлёт СЫРЫЕ метки (`null` вместо подписи «без
+  тегов»), `rowInGroup` сверяет строку тем же правилом, что группировка;
+  ключи свёрнутых групп - по сырым меткам (артист «без тегов» не
+  сталкивается с группой без метки).
+- `ui_flutter/lib/library_view.dart` - «выбрать группу» читает страницы
+  `list_videos` до `total` (тот же приём, что `_folderRowIds` папки) и
+  выбирает всю группу; «В коллекцию…» идёт через `_signedForCollection`
+  (право `sources` подписано до запроса), общий диалог выбора папки
+  `_pickCollectionTarget` (выделение/папка/группа не расходятся), а сводка
+  называет добавленное и состав группы («Добавлено в папку: N из M строк
+  группы»).
+- `ui_flutter/test/fake_facade.dart` - `groupIds` подменяет серверный резолв
+  (тест даёт больше id, чем загружено), `collection_edit` отвечает
+  `group_total`.
+- `ui_flutter/test/library_groups_test.dart` - +5 проверок (10: «≥ N» у
+  недогруженной группы, оба пункта меню, выбор всех страниц группы,
+  частичная группа -> `add_group` с сырыми метками, scope и `exclude_adult`,
+  отказ без права `sources`).
+- `tools/check_flutter_mirror.py` / `tests/test_flutter_mirror.py` -
+  `group_problems` сверяет подписи действий, меню и его обработчики, «≥ N»,
+  пейджинг `_groupRowIds`, контракт `_collectGroup` -> `collection_edit`
+  (`add_group`/`list`/`group_total`), гейт 18+ и листание в `repo.group_ids`;
+  `GroupMirrorTest` +8 негативных подмен (потерянный пункт, мёртвое
+  действие, снятый «≥», `add` вместо `add_group`, снятый гейт 18+ у клиента
+  и сервера, потерянное листание, сервер без `add_group`).
+- `tests/test_repo.py` - `TestGroupIds` (7): все страницы группы, альбом
+  уже артиста, `null` не смешивается с подписью, пробелы, взрослые строки
+  без флага, кривой уровень назван, N строк -> N связей и повтор
+  идемпотентен. `tests/test_api_guards.py` - `GroupCollectionGuards` (3):
+  `add_group` через Api, контекст списка обязателен, пропавшая строка не
+  считается.
+
+Меры прогона: `flutter analyze` - No issues found; полный `flutter test` через
+`python tools/run_capped.py --cmd "flutter test" --max-mem-mb 4096
+--workdir ui_flutter` - 712 проверок зелёные, peak 2706 MB под потолком 4096;
+`python tools/check_flutter_mirror.py` - exit 0;
+`python -m unittest tests.test_flutter_mirror tests.test_repo` - Ran 512, OK.
