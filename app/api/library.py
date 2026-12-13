@@ -9,38 +9,42 @@ from __future__ import annotations
 import os
 
 from .. import repo
+from ..util import chunked
 
 
 class LibraryMixin:
     """Библиотека: список, карточка, метки и папки."""
 
+    def _list_kwargs(self, request: dict) -> dict:
+        """Аргументы repo.list_videos из запроса окна - один разбор на список
+        и серверный резолв группы (collection_edit add_group): группа видит
+        ровно те строки, что нарисованы в окне."""
+        config = self._current_settings()
+        return {
+            "scope": request.get("scope") or {"type": "pool"},
+            "status": request.get("status") or None,
+            "query": request.get("query") or "",
+            "rating_min": request.get("rating_min") or None,
+            "order": request.get("order") or None,
+            "tag": request.get("tag") or "",
+            "platform": request.get("platform") or "",
+            "exclude_adult": bool(request.get("exclude_adult")),
+            # E0: настройка «Показывать аудио» выключена - общий список только
+            # для видео; явный фильтр окна «только аудио/видео» важнее настройки
+            # (ветвление в repo.list_videos).
+            "media_kind": (str(request.get("media_kind") or "") or None),
+            "exclude_audio": not bool(config.get("show_audio", True)),
+            "person_ids": request.get("person_ids") or None,
+            "person_mode": str(request.get("person_mode") or "any"),
+            "offset": int(request.get("offset") or 0),
+            "limit": min(int(request.get("limit") or 200), 500),
+        }
+
     def list_videos(self, request=None) -> dict:
         """Страница таблицы библиотеки (виртуализация на стороне окна)."""
         request = request or {}
-        scope = request.get("scope") or {"type": "pool"}
-        config = self._current_settings()
-        # E0: настройка «Показывать аудио» выключена - общий список только
-        # для видео; явный фильтр окна «только аудио/видео» важнее настройки
-        # (ветвление в repo.list_videos).
         try:
-            return repo.list_videos(
-                self.db.conn,
-                scope=scope,
-                status=request.get("status") or None,
-                query=request.get("query") or "",
-                rating_min=request.get("rating_min") or None,
-                order=request.get("order") or None,
-                tag=request.get("tag") or "",
-                platform=request.get("platform") or "",
-                exclude_adult=bool(request.get("exclude_adult")),
-                media_kind=(str(request.get("media_kind") or "")
-                            or None),
-                exclude_audio=not bool(config.get("show_audio", True)),
-                person_ids=request.get("person_ids") or None,
-                person_mode=str(request.get("person_mode") or "any"),
-                offset=int(request.get("offset") or 0),
-                limit=min(int(request.get("limit") or 200), 500),
-            )
+            return repo.list_videos(self.db.conn, **self._list_kwargs(request))
         except Exception as exc:  # noqa: BLE001 - окно должно увидеть ошибку
             self._log(f"Ошибка списка: {exc}")
             return {"total": 0, "rows": [], "error": str(exc)}
@@ -109,8 +113,37 @@ class LibraryMixin:
                   "(строки видео нетронуты)")
         return {"ok": True}
 
+    def _existing_video_ids(self, ids: list[int]) -> list[int]:
+        """Только строки, которые ещё в индексе, в исходном порядке.
+
+        Группа могла устареть между разрешением и записью связи: удалённая
+        строка не должна ни ронять вставку (FK collection_items.video_id ->
+        videos.id), ни считаться связью в сводке.
+        """
+        ordered: list[int] = []
+        seen: set[int] = set()
+        for value in ids:
+            if value not in seen:
+                seen.add(value)
+                ordered.append(value)
+        present: list[int] = []
+        for chunk in chunked(ordered):
+            marks = ",".join("?" * len(chunk))
+            found = {int(row["id"]) for row in self.db.conn.execute(
+                f"SELECT id FROM videos WHERE id IN ({marks})", chunk)}
+            present.extend(value for value in chunk if value in found)
+        return present
+
     def collection_edit(self, request=None) -> dict:
-        """Добавить/убрать строки: {id, add: [видео], remove: [видео]}."""
+        """Добавить/убрать строки: {id, add: [видео], remove: [видео]}.
+
+        add_group: {level: artist|album, artist, album} - группа вместо
+        списка: её id разрешает СЕРВЕР (repo.group_ids) по контексту списка
+        `list` (scope и фильтры окна), потому что загруженная страница может
+        быть уже группы. Ответ называет group_total - сколько строк было в
+        группе на момент разрешения; повтор идемпотентен (added=0 - связи
+        уже стоят). Пропавшие строки не считаются (_existing_video_ids).
+        """
         request = request or {}
         try:
             cid = int(request.get("id") or 0)
@@ -121,10 +154,31 @@ class LibraryMixin:
                              "нужны целые числа"}
         if not cid:
             return {"error": "Не указана коллекция"}
+        group = request.get("add_group")
+        group_total = None
+        if group is not None:
+            if not isinstance(group, dict):
+                return {"error": "add_group: нужна группа "
+                                 "{level, artist, album}"}
+            list_request = request.get("list")
+            if not isinstance(list_request, dict):
+                return {"error": "add_group: нужен контекст списка list "
+                                 "(scope и фильтры окна)"}
+            try:
+                resolved = repo.group_ids(self.db.conn, group=group,
+                                          **self._list_kwargs(list_request))
+            except (TypeError, ValueError) as exc:
+                return {"error": f"Группа не разрешена: {exc}"}
+            add.extend(resolved["ids"])
+            group_total = resolved["total"]
+        add = self._existing_video_ids(add)
         added = repo.collection_add(self.db.conn, cid, add) if add else 0
         removed = repo.collection_remove(self.db.conn, cid, remove) \
             if remove else 0
-        return {"ok": True, "added": added, "removed": removed}
+        result = {"ok": True, "added": added, "removed": removed}
+        if group_total is not None:
+            result["group_total"] = group_total
+        return result
 
     def _video_file(self, video_id: int) -> tuple:
         """(путь к файлу дорожки, причина отказа). Путь - строго из индекса.

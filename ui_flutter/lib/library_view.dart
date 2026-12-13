@@ -2722,6 +2722,26 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
     final Access? access = _signedForCollection();
     if (access == null) return;
+    final ({int id, String name})? target = await _pickCollectionTarget(access);
+    if (target == null || !mounted) return;
+    final Map<String, Object?>? res = await _collectionCall(
+        access, 'collection_edit', <String, Object?>{'id': target.id, 'add': ids});
+    if (res == null || !mounted) return;
+    final Object? added = res['added'];
+    setState(() {
+      _notice = '$kCollectionAddedPrefix${added is num ? added.toInt() : 0}';
+      if (clearSelection) _selected.clear();
+    });
+    await _reloadLoadedPages();
+    await _pollJournal();
+  }
+
+  /// Выбор папки-цели для «В коллекцию…»: список `collections_list` под read,
+  /// номер берёт существующую папку, иное имя создаёт новую (канон
+  /// `collectAdd` app.js:2927-2956). Возвращает id и имя папки или null -
+  /// причина уже названа в диалоге/уведомлении. Общий для выделения, папки и
+  /// группы, чтобы три входа не расходились в поведении.
+  Future<({int id, String name})?> _pickCollectionTarget(Access access) async {
     List<Map<String, Object?>>? list;
     String? unread;
     if (access.has('read')) {
@@ -2750,7 +2770,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     } else {
       unread = access.denial('read');
     }
-    if (!mounted) return;
+    if (!mounted) return null;
     final String? answer = await showDialog<String>(
       context: context,
       barrierColor: veilColor(themeIdOf(context)),
@@ -2761,30 +2781,116 @@ class _LibraryHomeState extends State<LibraryHome> {
       builder: (BuildContext context) =>
           CollectionPickDialog(collections: list, unread: unread),
     );
-    if (answer == null || !mounted) return;
+    if (answer == null || !mounted) return null;
     int? target;
+    String? name;
     final List<Map<String, Object?>>? rows = list;
     final int? number = int.tryParse(answer);
     if (rows != null && number != null && number >= 1 && number <= rows.length) {
-      final Object? id = rows[number - 1]['id'];
-      if (id is num) target = id.toInt();
+      final Map<String, Object?> folder = rows[number - 1];
+      final Object? id = folder['id'];
+      if (id is num) {
+        target = id.toInt();
+        final Object? title = folder['name'];
+        name = title is String && title.isNotEmpty ? title : '$target';
+      }
     }
     if (target == null) {
       // Не номер (или список не прочитан) - канон создаёт папку этим именем.
       final Map<String, Object?>? created = await _collectionCall(
           access, 'collection_create', <String, Object?>{'name': answer});
-      if (created == null || !mounted) return;
+      if (created == null || !mounted) return null;
       final Object? id = created['id'];
-      if (id is! num) return;
+      if (id is! num) return null;
       target = id.toInt();
+      name = answer;
     }
+    return (id: target, name: name ?? '$target');
+  }
+
+  /// «выбрать группу»: все id группы в текущем списке. Загруженная страница
+  /// может быть уже группы, поэтому страницы того же `list_videos` читаются
+  /// до `total` и строки сверяются теми же метками ([rowInGroup]), что
+  /// группировка - id не угадываются по видимому (тот же приём, что
+  /// [_folderRowIds] для папки). Отказ назван, список не отдан.
+  Future<void> _selectGroup(
+      MusicGroupLevel level, String? artist, String? album) async {
+    final List<int>? ids = await _groupRowIds(level, artist, album);
+    if (ids == null || !mounted) return;
+    setState(() {
+      _selected.addAll(ids);
+      _notice = '$kGroupSelectedPrefix${ids.length}';
+    });
+  }
+
+  /// Строки группы со всех страниц текущего списка (scope и фильтры экрана,
+  /// общий список без взрослых строк - тот же гейт, что у вида).
+  Future<List<int>?> _groupRowIds(
+      MusicGroupLevel level, String? artist, String? album) async {
+    final List<int> ids = <int>[];
+    int offset = 0;
+    while (true) {
+      try {
+        final Map<String, Object?> res =
+            await widget.facade.call('list_videos', <String, Object?>{
+          'scope': _scope,
+          'exclude_adult': true,
+          ..._filterArgs(),
+          'offset': offset,
+          'limit': kPageLimit,
+          'order': null,
+        });
+        final String? refusal = _refusalOf(res);
+        if (refusal != null) {
+          if (mounted) setState(() => _notice = refusal);
+          return null;
+        }
+        final List<Map<String, Object?>> page = _rowsOf(res);
+        for (final Map<String, Object?> row in page) {
+          if (!rowInGroup(row, level, artist, album)) continue;
+          final Object? id = row['id'];
+          if (id is num) ids.add(id.toInt());
+        }
+        offset += page.length;
+        final Object? total = res[kTotalKey];
+        if (page.isEmpty || (total is num && offset >= total.toInt())) break;
+      } catch (error) {
+        if (mounted) {
+          setState(() => _notice = 'группа не прочитана: $error');
+        }
+        return null;
+      }
+    }
+    return ids;
+  }
+
+  /// «В коллекцию…» заголовка группы: id строк разрешает СЕРВЕР
+  /// (`collection_edit add_group` и контекст списка `list`) - загруженная
+  /// страница может быть уже группы, и окно её состав не угадывает. Право
+  /// sources подписано до запроса, группа берётся из общего списка
+  /// (exclude_adult - тот же гейт 18+, что у вида).
+  Future<void> _collectGroup(
+      MusicGroupLevel level, String? artist, String? album) async {
+    final Access? access = _signedForCollection();
+    if (access == null) return;
+    final ({int id, String name})? target = await _pickCollectionTarget(access);
+    if (target == null || !mounted) return;
     final Map<String, Object?>? res = await _collectionCall(
-        access, 'collection_edit', <String, Object?>{'id': target, 'add': ids});
+        access, 'collection_edit', <String, Object?>{
+      'id': target.id,
+      'add_group': MusicGroupRef(level, artist, album).toJson(),
+      'list': <String, Object?>{
+        'scope': _scope,
+        'exclude_adult': true,
+        ..._filterArgs(),
+      },
+    });
     if (res == null || !mounted) return;
     final Object? added = res['added'];
+    final Object? groupTotal = res['group_total'];
     setState(() {
-      _notice = '$kCollectionAddedPrefix${added is num ? added.toInt() : 0}';
-      if (clearSelection) _selected.clear();
+      _notice = '$kCollectionAddedPrefix${added is num ? added.toInt() : 0}'
+          '${groupTotal is num ? '$kFromPrefix${groupTotal.toInt()}$kGroupRowsSuffix' : ''}';
     });
     await _reloadLoadedPages();
     await _pollJournal();
@@ -3722,30 +3828,42 @@ class _LibraryHomeState extends State<LibraryHome> {
                     child: _buildRow(context, index, viewport)),
                 MusicArtistHeader(
                   :final String artist,
+                  :final String? tag,
                   :final int count,
                   :final bool expanded
                 ) =>
                   MusicGroupHeader(
-                    key: ValueKey<String>(artistGroupKey(artist)),
+                    key: ValueKey<String>(artistGroupKey(tag)),
                     level: MusicGroupLevel.artist,
                     label: artist,
                     count: count,
                     expanded: expanded,
-                    onTap: () => _toggleGroup(artistGroupKey(artist)),
+                    partial: more,
+                    onTap: () => _toggleGroup(artistGroupKey(tag)),
+                    onSelect: () =>
+                        _selectGroup(MusicGroupLevel.artist, tag, null),
+                    onCollect: () =>
+                        _collectGroup(MusicGroupLevel.artist, tag, null),
                   ),
                 MusicAlbumHeader(
-                  :final String artist,
+                  :final String? artistTag,
                   :final String album,
+                  :final String? albumTag,
                   :final int count,
                   :final bool expanded
                 ) =>
                   MusicGroupHeader(
-                    key: ValueKey<String>(albumGroupKey(artist, album)),
+                    key: ValueKey<String>(albumGroupKey(artistTag, albumTag)),
                     level: MusicGroupLevel.album,
                     label: album,
                     count: count,
                     expanded: expanded,
-                    onTap: () => _toggleGroup(albumGroupKey(artist, album)),
+                    partial: more,
+                    onTap: () => _toggleGroup(albumGroupKey(artistTag, albumTag)),
+                    onSelect: () =>
+                        _selectGroup(MusicGroupLevel.album, artistTag, albumTag),
+                    onCollect: () =>
+                        _collectGroup(MusicGroupLevel.album, artistTag, albumTag),
                   ),
               };
             },

@@ -1,13 +1,20 @@
-/// Группировка музыкальной медиатеки по артисту и альбому (L1.1, упрощённо).
+/// Группировка музыкальной медиатеки по артисту и альбому (L1.1) и действия
+/// заголовка группы (L1.5: «выбрать группу», «В коллекцию…»).
 ///
 /// Это ПРЕЗЕНТАЦИЯ, а не новые данные: строка списка уже несёт
 /// artist/album/track из format_json основного файла (app/repo.py:
 /// list_videos, метки - app/audio.py: audio_meta; ключи [kGroupTagKeys]
 /// сверяет tools/check_flutter_mirror.py с repo.AUDIO_TAG_KEYS). Здесь
 /// загруженные строки раскладываются в заголовки «Артист → Альбом» с числом
-/// треков; полного состава группы сервер не отдаёт (COUNT по тегам - не этот
-/// шаг), поэтому подпись режима в library_view честно говорит «показано X из
-/// Y»: X - загруженные строки, Y - total списка.
+/// треков.
+///
+/// Состав группы шире загруженной страницы: id строк разрешает СЕРВЕР
+/// (`collection_edit add_group` + контекст списка, app/api/library.py ->
+/// repo.group_ids), окно не угадывает их по загруженному. «Выбрать группу»
+/// читает страницы того же `list_videos` до `total` и сверяет строки теми же
+/// метками ([rowInGroup]) - как `_folderRowIds` для папки. Счётчик
+/// заголовка честен: пока список не догружен, он подписан «≥ N»
+/// ([kGroupPartialPrefix]), а не выдан полным составом группы.
 ///
 /// Сериалы решением человека НЕ группируются: заголовков сезона/серии нет, и
 /// из строки читаются только три музыкальных ключа. Отсутствие метки -
@@ -39,17 +46,37 @@ const String kGroupLoadedPrefix = 'показано ';
 const String kGroupLoadedMiddle = ' из ';
 const String kGroupLoadedSuffix = ' строк - группы собраны по загруженному';
 
+/// Действия заголовка группы (L1.5). «В коллекцию…» - та же подпись канона,
+/// что цель панели выделения (kCollectLabel в bulk_bar.dart; строка
+/// повторена здесь, как kMoveLabel, и обе сверяются с каноном).
+const String kGroupSelectLabel = 'выбрать группу';
+const String kGroupCollectLabel = 'В коллекцию…';
+const String kGroupActionsLabel = 'действия группы';
+
+/// Счётчик заголовка при недогруженном списке: «≥ N» - группа может быть
+/// шире, и число не выдано полным составом.
+const String kGroupPartialPrefix = '≥ ';
+
+/// Сводки действий группы: выбор называет число строк, добавление в папку -
+/// сколько связей встало и сколько строк было в группе (повтор идемпотентен:
+/// 0 добавлено при том же составе - связи уже стояли).
+const String kGroupSelectedPrefix = 'Выбрано строк группы: ';
+const String kGroupRowsSuffix = ' строк группы';
+
 /// Подпись объёма: [shown] загруженных строк из [total] всего. Числа
 /// раздельные - загруженное не выдаётся за полный состав групп (сервер не
-/// отдаёт COUNT по меткам), и подпись читает оба.
+/// отдаёт COUNT по меткам для подписи списка), и подпись читает оба.
 String groupLoadedLabel(int shown, int total) {
   return '$kGroupLoadedPrefix$shown$kGroupLoadedMiddle$total$kGroupLoadedSuffix';
 }
 
-/// Ключ свёрнутой группы в состоянии экрана: артист и альбом внутри него
-/// (альбом одного артиста не сталкивается с одноимённым у другого).
-String artistGroupKey(String artist) => 'artist:$artist';
-String albumGroupKey(String artist, String album) => 'album:$artist|$album';
+/// Ключ свёрнутой группы в состоянии экрана: СЫРЫЕ метки (артист и альбом
+/// внутри него), а не подписи - артист с именем «без тегов» не сталкивается
+/// с группой без метки, и альбом одного артиста не сталкивается с
+/// одноимённым у другого.
+String artistGroupKey(String? artist) => 'artist:${artist ?? ''}';
+String albumGroupKey(String? artist, String? album) =>
+    'album:${artist ?? ''}|${album ?? ''}';
 
 /// Метка строки: пустая строка и не строка - отсутствие метки (null);
 /// пробелы вокруг имени не считаются частью имени. Принимает уже прочитанное
@@ -82,35 +109,73 @@ String pluralTracks(int count) {
 /// Уровень заголовка: артист (верхний) или альбом (под ним).
 enum MusicGroupLevel { artist, album }
 
+/// Ссылка на группу для серверного резолва (collection_edit add_group):
+/// уровень и СЫРЫЕ метки строки. null - метки нет; подпись «без тегов» -
+/// текст окна и именем артиста на сервер не уходит.
+final class MusicGroupRef {
+  const MusicGroupRef(this.level, this.artist, this.album);
+
+  final MusicGroupLevel level;
+  final String? artist;
+  final String? album;
+
+  /// Тело `add_group`: ключи читает app/api/library.py collection_edit.
+  Map<String, Object?> toJson() => <String, Object?>{
+        'level': level.name,
+        'artist': artist,
+        'album': album,
+      };
+}
+
+/// Строка входит в группу: сверка СЫРЫХ меток с той же нормализацией, что
+/// [groupTagOf] (пробелы вокруг имени не часть имени, null - метки нет).
+/// Уровень артиста альбом не смотрит - все его альбомы.
+bool rowInGroup(Map<String, Object?> row, MusicGroupLevel level,
+    String? artist, String? album) {
+  if (groupTagOf(row['artist']) != artist) return false;
+  if (level == MusicGroupLevel.album && groupTagOf(row['album']) != album) {
+    return false;
+  }
+  return true;
+}
+
 /// Запись сгруппированного списка: заголовок группы или обычная строка.
 sealed class MusicGroupEntry {
   const MusicGroupEntry();
 }
 
-/// Заголовок артиста: свёрнутый прячет свои альбомы и треки.
+/// Заголовок артиста: свёрнутый прячет свои альбомы и треки. [tag] - сырая
+/// метка (null - её нет) для серверного резолва группы.
 final class MusicArtistHeader extends MusicGroupEntry {
   const MusicArtistHeader({
     required this.artist,
+    required this.tag,
     required this.count,
     required this.expanded,
   });
 
   final String artist;
+  final String? tag;
   final int count;
   final bool expanded;
 }
 
-/// Заголовок альбома под артистом: свёрнутый прячет треки альбома.
+/// Заголовок альбома под артистом: свёрнутый прячет треки альбома. Сырые
+/// метки [artistTag]/[albumTag] - идентичность группы, подписи - текст окна.
 final class MusicAlbumHeader extends MusicGroupEntry {
   const MusicAlbumHeader({
     required this.artist,
+    required this.artistTag,
     required this.album,
+    required this.albumTag,
     required this.count,
     required this.expanded,
   });
 
   final String artist;
+  final String? artistTag;
   final String album;
+  final String? albumTag;
   final int count;
   final bool expanded;
 }
@@ -140,37 +205,46 @@ List<MusicGroupEntry> buildMusicGroups(
   List<Map<String, Object?>> rows, {
   Set<String> collapsed = const <String>{},
 }) {
-  final Map<String, Map<String, List<int>>> artists =
-      <String, Map<String, List<int>>>{};
+  final Map<String?, Map<String?, List<int>>> artists =
+      <String?, Map<String?, List<int>>>{};
   for (int index = 0; index < rows.length; index++) {
     final Map<String, Object?> row = rows[index];
-    final String artist = groupTagOf(row['artist']) ?? kGroupNoTags;
-    final String album = groupTagOf(row['album']) ?? kGroupNoAlbum;
+    final String? artistTag = groupTagOf(row['artist']);
+    final String? albumTag = groupTagOf(row['album']);
     artists
-        .putIfAbsent(artist, () => <String, List<int>>{})
-        .putIfAbsent(album, () => <int>[])
+        .putIfAbsent(artistTag, () => <String?, List<int>>{})
+        .putIfAbsent(albumTag, () => <int>[])
         .add(index);
   }
-  final List<String> artistNames = artists.keys.toList()
-    ..sort((String a, String b) => _compareGroupNames(a, b, kGroupNoTags));
+  final List<String?> artistTags = artists.keys.toList()
+    ..sort((String? a, String? b) => _compareGroupNames(
+        a ?? kGroupNoTags, b ?? kGroupNoTags, kGroupNoTags));
   final List<MusicGroupEntry> entries = <MusicGroupEntry>[];
-  for (final String artist in artistNames) {
-    final Map<String, List<int>> albums = artists[artist]!;
+  for (final String? artistTag in artistTags) {
+    final String artist = artistTag ?? kGroupNoTags;
+    final Map<String?, List<int>> albums = artists[artistTag]!;
     final int artistCount = albums.values
         .fold(0, (int sum, List<int> indexes) => sum + indexes.length);
-    final bool artistOpen = !collapsed.contains(artistGroupKey(artist));
+    final bool artistOpen = !collapsed.contains(artistGroupKey(artistTag));
     entries.add(MusicArtistHeader(
-        artist: artist, count: artistCount, expanded: artistOpen));
+        artist: artist,
+        tag: artistTag,
+        count: artistCount,
+        expanded: artistOpen));
     if (!artistOpen) continue;
-    final List<String> albumNames = albums.keys.toList()
-      ..sort((String a, String b) => _compareGroupNames(a, b, kGroupNoAlbum));
-    for (final String album in albumNames) {
-      final List<int> indexes = albums[album]!;
+    final List<String?> albumTags = albums.keys.toList()
+      ..sort((String? a, String? b) => _compareGroupNames(
+          a ?? kGroupNoAlbum, b ?? kGroupNoAlbum, kGroupNoAlbum));
+    for (final String? albumTag in albumTags) {
+      final String album = albumTag ?? kGroupNoAlbum;
+      final List<int> indexes = albums[albumTag]!;
       final bool albumOpen =
-          !collapsed.contains(albumGroupKey(artist, album));
+          !collapsed.contains(albumGroupKey(artistTag, albumTag));
       entries.add(MusicAlbumHeader(
           artist: artist,
+          artistTag: artistTag,
           album: album,
+          albumTag: albumTag,
           count: indexes.length,
           expanded: albumOpen));
       if (!albumOpen) continue;
@@ -194,13 +268,17 @@ List<MusicGroupEntry> buildMusicGroups(
   return entries;
 }
 
-/// Заголовок группы: строка-кнопка с шевроном, подписью и числом треков.
+/// Действие заголовка группы: отметить её строки или положить их в папку.
+enum MusicGroupAction { select, collect }
+
+/// Заголовок группы: строка-кнопка с шевроном, подписью, числом треков и
+/// меню действий («выбрать группу», «В коллекцию…»).
 ///
 /// Свёрнутость передаётся `expanded` (эквивалент `aria-expanded` канона
 /// раскрывающихся групп), тап - [onTap]. Глубина различается отступом и
 /// стилем текста, альбом подписан стрелкой «→» под артистом. Число треков -
-/// только загруженных: полного состава группы сервер не отдаёт, и подпись
-/// режима в library_view это называет.
+/// загруженных; при недогруженном списке счётчик подписан «≥ N» ([partial]),
+/// полный состав группы разрешает сервер по действию [onCollect].
 class MusicGroupHeader extends StatelessWidget {
   const MusicGroupHeader({
     super.key,
@@ -209,6 +287,9 @@ class MusicGroupHeader extends StatelessWidget {
     required this.count,
     required this.expanded,
     required this.onTap,
+    required this.onSelect,
+    required this.onCollect,
+    required this.partial,
   });
 
   final MusicGroupLevel level;
@@ -217,56 +298,93 @@ class MusicGroupHeader extends StatelessWidget {
   final bool expanded;
   final VoidCallback onTap;
 
+  /// Отметить строки группы (все страницы списка, а не загруженную).
+  final VoidCallback onSelect;
+
+  /// Положить группу в папку: id разрешает сервер по `add_group`.
+  final VoidCallback onCollect;
+
+  /// Список не догружен: счётчик - «≥ N», а не полный состав.
+  final bool partial;
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool album = level == MusicGroupLevel.album;
     final String text = album ? '$kGroupAlbumArrow$label' : label;
-    final String countText = pluralTracks(count);
-    return Semantics(
-      button: true,
-      expanded: expanded,
-      label: '$text, $countText',
-      excludeSemantics: true,
-      onTap: onTap,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: EdgeInsets.only(
-            left: album ? kMetrics.s6 : kMetrics.s2,
-            right: kMetrics.s2,
-            top: kMetrics.s1,
-            bottom: kMetrics.s1,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: kMetrics.targetMin),
-            child: Row(
-              children: <Widget>[
-                AnimatedRotation(
-                  turns: expanded ? 0 : -0.25,
-                  duration: motionOf(context, MotionName.fast),
-                  curve: motionCurve(MotionCurve.standard),
-                  child: Icon(Icons.expand_more,
-                      size: kMetrics.s4,
-                      color: theme.colorScheme.onSurfaceVariant),
+    final String countText =
+        '${partial ? kGroupPartialPrefix : ''}${pluralTracks(count)}';
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Semantics(
+            button: true,
+            expanded: expanded,
+            label: '$text, $countText',
+            excludeSemantics: true,
+            onTap: onTap,
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: album ? kMetrics.s6 : kMetrics.s2,
+                  right: kMetrics.s2,
+                  top: kMetrics.s1,
+                  bottom: kMetrics.s1,
                 ),
-                SizedBox(width: kMetrics.s1),
-                Expanded(
-                  child: Text(text,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: album
-                          ? theme.textTheme.bodySmall
-                          : theme.textTheme.labelLarge),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: kMetrics.targetMin),
+                  child: Row(
+                    children: <Widget>[
+                      AnimatedRotation(
+                        turns: expanded ? 0 : -0.25,
+                        duration: motionOf(context, MotionName.fast),
+                        curve: motionCurve(MotionCurve.standard),
+                        child: Icon(Icons.expand_more,
+                            size: kMetrics.s4,
+                            color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                      SizedBox(width: kMetrics.s1),
+                      Expanded(
+                        child: Text(text,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: album
+                                ? theme.textTheme.bodySmall
+                                : theme.textTheme.labelLarge),
+                      ),
+                      Text(countText,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant)),
+                    ],
+                  ),
                 ),
-                Text(countText,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant)),
-              ],
+              ),
             ),
           ),
         ),
-      ),
+        PopupMenuButton<MusicGroupAction>(
+          tooltip: kGroupActionsLabel,
+          iconSize: kMetrics.s4,
+          icon: Icon(Icons.more_vert,
+              size: kMetrics.s4, color: theme.colorScheme.onSurfaceVariant),
+          onSelected: (MusicGroupAction action) {
+            if (action == MusicGroupAction.select) {
+              onSelect();
+            } else {
+              onCollect();
+            }
+          },
+          itemBuilder: (BuildContext context) => <PopupMenuEntry<MusicGroupAction>>[
+                PopupMenuItem<MusicGroupAction>(
+                    value: MusicGroupAction.select,
+                    child: const Text(kGroupSelectLabel)),
+                PopupMenuItem<MusicGroupAction>(
+                    value: MusicGroupAction.collect,
+                    child: const Text(kGroupCollectLabel)),
+              ],
+        ),
+      ],
     );
   }
 }

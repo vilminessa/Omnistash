@@ -6,6 +6,7 @@ SSRF по хосту ссылки, атомарный старт воркеро�
 serve_context.http_call, что и у настоящего диспетчера.
 """
 
+import json
 import os
 import tempfile
 import threading
@@ -18,6 +19,7 @@ from app import data_api
 from app import google_auth
 from app import migrate as migrate_mod
 from app import repack as repack_mod
+from app import repo
 from app import sources
 from app import wormhole as wormhole_mod
 from app.http import context as serve_context
@@ -379,6 +381,71 @@ class BadIntGuards(GuiCase):
         renamed = self.api.collection_rename(
             {"id": str(created["id"]), "name": "Новое"})
         self.assertTrue(renamed.get("ok"), renamed)
+
+
+class GroupCollectionGuards(GuiCase):
+    """L1.5: группа в папку - id разрешает сервер, пропавшие строки не считаются."""
+
+    def setUp(self):
+        super().setUp()
+        self.api = self.make_api()
+
+    def _track(self, name, artist, album):
+        vid, _ = repo.upsert_video(self.api.db.conn, {
+            "platform": "youtube", "remote_id": f"vid-{name}",
+            "key": f"youtube:vid-{name}", "title": name})
+        repo.record_file(
+            self.api.db.conn, vid, f"D:/lib/{name}.mp3", "video",
+            size=10, mtime=1.0,
+            format_json=json.dumps({"media": "audio", "artist": artist,
+                                    "album": album}))
+        return vid
+
+    def _links(self, cid):
+        return self.api.db.conn.execute(
+            "SELECT COUNT(*) n FROM collection_items WHERE collection_id=?",
+            (cid,)).fetchone()["n"]
+
+    def _add_group(self, cid):
+        return self.api.collection_edit({
+            "id": cid,
+            "add_group": {"level": "album", "artist": "Меломан",
+                          "album": "Ромашка"},
+            "list": {"scope": {"type": "pool"}, "exclude_adult": True},
+        })
+
+    def test_group_add_resolves_the_whole_group(self):
+        ids = [self._track(f"Т{i}", "Меломан", "Ромашка") for i in range(3)]
+        self._track("Чужой", "Другой", "Ромашка")
+        cid = repo.collection_create(self.api.db.conn, "Папка")
+        res = self._add_group(cid)
+        self.assertTrue(res.get("ok"), res)
+        self.assertEqual(res["added"], 3)
+        self.assertEqual(res["group_total"], 3,
+                         "ответ не назвал состав группы")
+        # Повтор идемпотентен: связи не удваиваются.
+        again = self._add_group(cid)
+        self.assertEqual(again["added"], 0)
+        self.assertEqual(again["group_total"], 3)
+        self.assertEqual(self._links(cid), len(ids),
+                         "N строк группы != N связей collection_items")
+
+    def test_group_without_list_context_is_named(self):
+        cid = repo.collection_create(self.api.db.conn, "Папка")
+        res = self.api.collection_edit(
+            {"id": cid, "add_group": {"level": "artist", "artist": "X"}})
+        self.assertIn("error", res)
+        self.assertEqual(self._links(cid), 0,
+                         "группа без контекста списка всё равно что-то связала")
+
+    def test_missing_rows_are_not_counted(self):
+        vid = self._track("Есть", "Меломан", "Ромашка")
+        cid = repo.collection_create(self.api.db.conn, "Папка")
+        res = self.api.collection_edit({"id": cid, "add": [vid, 999999]})
+        self.assertTrue(res.get("ok"), res)
+        self.assertEqual(res["added"], 1,
+                         "пропавшая строка посчитана связью (или уронила вставку)")
+        self.assertEqual(self._links(cid), 1)
 
 
 class MeshFetchLimits(GuiCase):

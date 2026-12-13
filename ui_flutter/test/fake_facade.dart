@@ -225,6 +225,7 @@ class FakeFacade implements Facade, MediaAccess {
     this.addConfirmRefusal,
     this.scanRefusal,
     this.collectionRefusal,
+    this.groupIds,
     this.thumbUris = const <String, String>{},
     this.thumbsRefusal,
     this.thumbReason,
@@ -605,6 +606,12 @@ class FakeFacade implements Facade, MediaAccess {
   final String? collectionRefusal;
   /// Проводка целей папки: имя цели + тело запроса - тест сверяет форму.
   final List<Map<String, Object?>> collectionRequests = <Map<String, Object?>>[];
+
+  /// Серверный резолв группы (collection_edit add_group): id строк, которые
+  /// «нашёл сервер». null - мок сам сверяет строки страниц по artist/album.
+  /// Это ровно то, чего не знает загруженная страница: тест даёт больше
+  /// строк, чем загружено, и сверяет, что окно не угадывает по видимому.
+  final List<int>? groupIds;
 
   /// Обложки (`get_thumbs`/`get_thumb` -> app/gui.py:3196-3241): id ->
   /// data-URI локального файла обложки. Чего нет в этом наборе, бэкенд
@@ -1029,6 +1036,31 @@ class FakeFacade implements Facade, MediaAccess {
     return null;
   }
 
+  /// Строки группы по всем отданным страницам (app/repo.py: group_ids):
+  /// метки нормализуются как groupTagOf окна (пробелы не часть имени,
+  /// пусто - метки нет), уровень артиста альбом не смотрит.
+  List<int> _resolveGroup(Map<Object?, Object?> group) {
+    String? tag(Object? raw) {
+      if (raw is! String) return null;
+      final String text = raw.trim();
+      return text.isEmpty ? null : text;
+    }
+
+    final String level = '${group['level'] ?? ''}';
+    final String? artist = tag(group['artist']);
+    final String? album = tag(group['album']);
+    final List<int> ids = <int>[];
+    for (final List<Map<String, Object?>> page in pages) {
+      for (final Map<String, Object?> item in page) {
+        if (tag(item['artist']) != artist) continue;
+        if (level == 'album' && tag(item['album']) != album) continue;
+        final Object? id = item['id'];
+        if (id is num) ids.add(id.toInt());
+      }
+    }
+    return ids;
+  }
+
   int _nextCollectionId() {
     int max = 0;
     for (final Map<String, Object?> item in _collections) {
@@ -1170,7 +1202,8 @@ class FakeFacade implements Facade, MediaAccess {
         final offset =
             request['offset'] is num ? (request['offset'] as num).toInt() : 0;
         // Страница считается по лимиту самого запроса: панель площадки
-        // просит 100 строк (phLoad), библиотека - kPageLimit.
+        // просит 100 строк (phLoad), библиотека - kPageLimit. Страницы -
+        // последовательные окна ровно по лимиту (так их задают тесты).
         final limit = request['limit'] is num
             ? (request['limit'] as num).toInt()
             : kPageLimit;
@@ -2928,12 +2961,25 @@ class FakeFacade implements Facade, MediaAccess {
             request['id'] is num ? (request['id'] as num).toInt() : 0;
         final Map<String, Object?>? row = _collectionById(id);
         if (row == null) return <String, Object?>{'error': 'Коллекция не найдена'};
-        final int added = (request['add'] as List? ?? const <Object?>[]).length;
+        final Object? group = request['add_group'];
+        int added;
+        int? groupTotal;
+        if (group is Map) {
+          // add_group: id разрешает «сервер» - мок считает по всем страницам
+          // или берёт названный groupIds (загруженная страница может быть
+          // уже группы; окно её состав не угадывает).
+          final List<int> resolved = groupIds ?? _resolveGroup(group);
+          added = resolved.length;
+          groupTotal = resolved.length;
+        } else {
+          added = (request['add'] as List? ?? const <Object?>[]).length;
+        }
         final int removed =
             (request['remove'] as List? ?? const <Object?>[]).length;
         row['total'] = ((row['total'] as num?)?.toInt() ?? 0) + added - removed;
         return <String, Object?>{
           'ok': true, 'added': added, 'removed': removed,
+          'group_total': ?groupTotal,
         };
       }
       case 'save_fields':
