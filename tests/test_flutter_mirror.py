@@ -786,6 +786,47 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertTrue(any("N или галка" in line for line in problems),
                         problems)
 
+    def test_library_filter_saved_groups_unread_is_named(self):
+        """Группа сохранённого фильтра не читается - сохранение её срежет."""
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "raw['groups']", "raw['group']")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("groups" in line and "читаются" in line
+                            for line in problems), problems)
+
+    def test_library_filter_groups_not_written_is_named(self):
+        """toSpec не пишет groups - правила группы потерялись бы при сохранении."""
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "'groups': groupSpecs,", "")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("toSpec" in line and "groups" in line
+                            for line in problems), problems)
+
+    def test_library_filter_match_any_drift_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text, "const String kSpecMatchAny = 'any';",
+                        "const String kSpecMatchAny = 'xor';")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("kSpecMatchAny" in line for line in problems),
+                        problems)
+
+    def test_library_filter_group_add_lost_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(
+            text,
+            "_changed(() => _filter.groups.add(LibraryFilterNode()))",
+            "_changed(() {})")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("добавить" in line for line in problems), problems)
+
+    def test_library_filter_group_remove_lost_is_named(self):
+        text = mirror.FILTER_FILE.read_text(encoding="utf-8")
+        broken = _patch(text,
+                        "_changed(() => _filter.groups.remove(group))",
+                        "_changed(() {})")
+        problems = mirror.library_filter_problems(filter_text=broken)
+        self.assertTrue(any("удалить" in line for line in problems), problems)
+
     def test_library_filter_chips_wiring_lost_is_named(self):
         tree = mirror.TREE_FILE.read_text(encoding="utf-8")
         broken = _patch(tree, "onCreateLibrary", "onCreate")
