@@ -1660,7 +1660,9 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_grid_header_hidden_drift_is_named(self):
         lib = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        patched = _patch(lib, "if (_viewMode != 'grid')", "if (_viewMode == 'grid')")
+        # Текущая форма - ранний возврат плитки; ломаем её на противоположную,
+        # чтобы шапка строилась и в плитке.
+        patched = _patch(lib, "if (_viewMode == 'grid')", "if (false)")
         problems = mirror.tiles_problems(library_text=patched)
         self.assertTrue(any("шапка колонок" in line for line in problems), problems)
 

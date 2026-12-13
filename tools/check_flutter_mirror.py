@@ -6850,7 +6850,11 @@ def tiles_problems(tiles_text: str | None = None,
     if '$("grid-head").hidden = grid' not in js or '$("size-toggle").hidden = !grid' not in js:
         raise AssertionError("скрытие шапки/размера в applyViewState канона не найдено - "
                              "источник потерен")
-    if "if (_viewMode != 'grid')" not in lib:
+    # Форма может быть любой из двух: ветка списка под `!= 'grid'` или
+    # ранний возврат плитки под `== 'grid'`. Важно, что шапка строится
+    # только в списке.
+    if ("if (_viewMode != 'grid')" not in lib
+            and "if (_viewMode == 'grid')" not in lib):
         problems.append("шапка колонок не скрывается в режиме плитки - канон "
                         '"grid-head" hidden = grid (app.js:2974-2985)')
     if "if (!gridMode) return const SizedBox.shrink();" not in tiles:

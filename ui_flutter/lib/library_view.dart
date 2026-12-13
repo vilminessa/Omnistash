@@ -1914,10 +1914,6 @@ class _LibraryHomeState extends State<LibraryHome> {
     final ({double w, double row, double gap}) cfg =
         kTileSizes[_tileSize] ?? kTileSizes['medium']!;
     final int cols = tileColsFor(width, _tileSize);
-    // Масштаб текста окна: ячейка растёт вместе с подписями (tileRowHeight),
-    // иначе Column плитки переполняется на TextScaler 2.0 (зонд адаптивности).
-    final TextScaler scaler = MediaQuery.textScalerOf(context);
-    final double textScale = scaler.scale(kMetrics.fsSm) / kMetrics.fsSm;
     final int itemCount = _rows.length + (_rows.length < _total ? 1 : 0);
     return NeumorphicSurface(
       // Один колодец на всю сетку, а не пара теней на каждой плитке: глубина
@@ -1933,7 +1929,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           crossAxisCount: cols,
           mainAxisSpacing: cfg.gap,
           crossAxisSpacing: cfg.gap,
-          childAspectRatio: cfg.w / tileRowHeight(_tileSize, textScale),
+          childAspectRatio: cfg.w / cfg.row,
         ),
         itemBuilder: (BuildContext ctx, int index) {
           if (index >= _rows.length) return _moreCell(ctx);
