@@ -3164,6 +3164,9 @@ Map<String, Object?> row(int id, {
   String mediaKind = 'video',
   String? mediaLabel,
   bool? hasThumb,
+  String? artist,
+  String? album,
+  String? track,
 }) =>
     <String, Object?>{
       'id': id,
@@ -3187,6 +3190,11 @@ Map<String, Object?> row(int id, {
       'synced_at': syncedAt,
       'platform_tags': platformTags,
       'watched_at': watchedAt,
+      // Музыкальные метки строки - те же ключи, что app/repo.py:
+      // AUDIO_TAG_KEYS из format_json основного файла (null - метки нет).
+      'artist': artist,
+      'album': album,
+      'track': track,
     };
 
 /// Папка из `collections_list` (app/repo.py: collection_list SELECT id, name,

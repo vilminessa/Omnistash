@@ -155,7 +155,8 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "migrate_dialog.dart", "dedupe_dialog.dart",
                     "platform_tabs.dart", "catalog_view.dart",
                     "faces_card.dart", "people_view.dart",
-                    "person_detail.dart", "shortcuts.dart")
+                    "person_detail.dart", "shortcuts.dart",
+                    "group_headers.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -5169,6 +5170,120 @@ def library_parity_problems(view_text: str | None = None,
     return problems
 
 
+# -- группировка музыкальной медиатеки (L1.1, упрощённо) -----------------------
+
+GROUP_FILE = LIB / "group_headers.dart"
+
+# Подписи группировки не имеют строки браузерного канона этой ревизии (канон
+# группировку не рисует): каждая константа названа здесь, а не выдумана молча
+# (§8). «показано X из Y» - честность объёма: группа видит только загруженные
+# строки, COUNT по меткам сервер не отдаёт.
+GROUP_CLIENT_ONLY = {
+    "kGroupNoTags": "без тегов",
+    "kGroupNoAlbum": "без альбома",
+    "kGroupAlbumArrow": "→ ",
+    "kGroupToggleLabel": "Артист → Альбом",
+    "kGroupLoadedPrefix": "показано ",
+    "kGroupLoadedMiddle": " из ",
+    "kGroupLoadedSuffix": " строк - группы собраны по загруженному",
+}
+
+
+def repo_audio_tag_keys(repo_src: str | None = None) -> list[str]:
+    """Ключи музыкальных меток строки: AUDIO_TAG_KEYS в app/repo.py."""
+    src = repo_src if repo_src is not None else REPO.read_text(encoding="utf-8")
+    match = re.search(r"AUDIO_TAG_KEYS:[^=]*=\s*\(([^)]*)\)", src)
+    if not match:
+        raise AssertionError("в app/repo.py нет AUDIO_TAG_KEYS - сверка "
+                             "группировки потеряла источник меток")
+    keys = re.findall(r'"([a-z_]+)"', match.group(1))
+    if not keys:
+        raise AssertionError("AUDIO_TAG_KEYS пуст - группировать нечего")
+    return keys
+
+
+def group_problems(group_text: str | None = None,
+                   view_text: str | None = None,
+                   repo_src: str | None = None) -> list[str]:
+    """Группировка музыкальной медиатеки сверена с сервером и честной подписью.
+
+    Ключи группировки Dart равны repo.AUDIO_TAG_KEYS, и каждая метка реально
+    кладётся в строку list_videos; клиент читает только их (сериалы решением
+    человека НЕ группируются); отсутствие метки названо отдельной подписью, а
+    не выдуманным артистом; подпись объёма различает показанное X и всего Y
+    (группа видит только загруженное); переключатель живёт в строке фильтров и
+    скрыт в плитке; группировка не уходит аргументом в запрос списка.
+    """
+    group = (group_text if group_text is not None
+             else GROUP_FILE.read_text(encoding="utf-8"))
+    view = (view_text if view_text is not None
+            else LIBRARY_FILE.read_text(encoding="utf-8"))
+    repo_text = (repo_src if repo_src is not None
+                 else REPO.read_text(encoding="utf-8"))
+    problems: list[str] = []
+    tag_keys = repo_audio_tag_keys(repo_text)
+    dart_keys = dart_string_list(group, "kGroupTagKeys", "group_headers.dart")
+    if dart_keys != tag_keys:
+        problems.append(f"group_headers.dart: kGroupTagKeys {dart_keys} != "
+                        f"app/repo.py AUDIO_TAG_KEYS {tag_keys} - окно "
+                        "группирует не те метки, что отдаёт строка")
+    list_body = _py_block(repo_text, "list_videos")
+    for key in tag_keys:
+        if (f'row["{key}"]' not in list_body
+                or f'tags.get("{key}")' not in list_body):
+            problems.append(f"app/repo.py: list_videos не кладёт метку {key!r} "
+                            "в строку из format_json - заголовок группы был "
+                            "бы пустым или выдуманным")
+    reads = set(re.findall(r"\[['\"]([a-z_]+)['\"]\]", group))
+    invented = sorted(reads - set(tag_keys))
+    if invented:
+        problems.append(f"group_headers.dart читает поля {invented} вне "
+                        f"AUDIO_TAG_KEYS: метка выдумана (сериалы решением "
+                        "человека не группируются)")
+    if not reads:
+        problems.append("group_headers.dart не читает ни одной метки строки - "
+                        "группировка потеряла источник")
+    for name, needle in GROUP_CLIENT_ONLY.items():
+        if dart_text_constant(group, name, "group_headers.dart") != needle:
+            problems.append(f"group_headers.dart: {name} != названную подпись "
+                            f"({needle!r}) - клиент выдумал текст (§8)")
+    grouping = _dart_body(group, "buildMusicGroups", "group_headers.dart")
+    for missing in ("kGroupNoTags", "kGroupNoAlbum"):
+        if missing not in grouping:
+            problems.append(f"group_headers.dart: отсутствие метки не названо "
+                            f"({missing}) - пустое имя выглядело бы артистом (§8)")
+    label = _dart_body(group, "groupLoadedLabel", "group_headers.dart")
+    for needle, reason in (
+        ("$shown", "загруженное X не различается"),
+        ("$total", "полное Y списка не называется"),
+        ("kGroupLoadedPrefix", "подпись не читает названный текст"),
+    ):
+        if needle not in label:
+            problems.append(f"group_headers.dart: groupLoadedLabel - {reason} - "
+                            "объём выдан за полный состав групп")
+    filter_row = _dart_body(view, "_filterRow", "library_view.dart")
+    if "'group-toggle'" not in filter_row or "kGroupToggleLabel" not in filter_row:
+        problems.append("library_view.dart: переключателя группировки нет в "
+                        "строке фильтров")
+    if not re.search(r"_viewMode != 'grid'[\s\S]{0,220}group-toggle",
+                     filter_row):
+        problems.append("library_view.dart: переключатель группировки не скрыт "
+                        "в плитке - заголовкам групп некуда встать")
+    grouped = _dart_body(view, "_groupedRows", "library_view.dart")
+    for needle, reason in (
+        ("buildMusicGroups(", "список не собирается группировкой"),
+        ("groupLoadedLabel(_rows.length, _total)",
+         "подпись объёма не передаёт загруженное X и полное Y"),
+        ("_buildRow(", "строки группы - не те же строки списка"),
+    ):
+        if needle not in grouped:
+            problems.append(f"library_view.dart: _groupedRows - {reason}")
+    if "group_by" in view:
+        problems.append("library_view.dart: группировка ушла аргументом запроса - "
+                        "сервер такого параметра не читает (это презентация строк)")
+    return problems
+
+
 ADD_FILE = LIB / "add_flow.dart"
 ADD_SRC = ROOT / "app" / "api" / "add.py"
 SCAN_SRC = ROOT / "app" / "api" / "scan.py"
@@ -9263,6 +9378,7 @@ def problems() -> list[str]:
     out += tree_problems()
     out += library_filter_problems()
     out += library_parity_problems()
+    out += group_problems()
     out += add_problems()
     out += disk_ops_problems()
     out += native_problems()
@@ -9386,7 +9502,10 @@ def main(argv: list[str]) -> int:
           f"ключей снимка {len(repo_tree_keys())} - с repo.tree, целей папки "
           f"{len(TREE_TARGET_BODIES)} под право "
           f"{dart_text_constant(TREE_FILE.read_text(encoding='utf-8'), 'kCollectionScope', 'library_tree.dart')}, "
-          "непрочитанное дерево названо (не пустые группы); флоу добавления и "
+          "непрочитанное дерево названо (не пустые группы); музыкальная "
+          "группировка: метки строки сверены с AUDIO_TAG_KEYS app/repo.py, "
+          "сериалы не группируются, объём подписан «показано X из Y»; "
+          "флоу добавления и "
           f"скан (W6): текстов канона {len(ADD_JS_TEXTS)} + i18n "
           f"{len(ADD_I18N_TEXTS)}, целей добавления {len(ADD_TARGETS)} под queue "
           f"и скана {len(SCAN_TARGETS)} под sources, поля add_flow/scan сверены "

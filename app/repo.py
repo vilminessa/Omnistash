@@ -1705,6 +1705,15 @@ def bulk_delete_rows(conn, video_ids) -> dict:
             "covers_cleaned": cleaned}
 
 
+# Метки аудио, которые list_videos отдаёт строкой из files.format_json
+# основного файла (app/audio.py: audio_meta): артист/альбом/трек для
+# группировки музыкальной медиатеки. Порядок ключей - порядок подписи групп
+# окна; окно (group_headers.dart) читает ровно их (сверяет
+# tools/check_flutter_mirror.py). Сериалы решением человека не группируются -
+# полей сезона/серии здесь нет.
+AUDIO_TAG_KEYS: tuple[str, ...] = ("artist", "album", "track")
+
+
 # Сортировка списка: ключ из запроса окна -> выражение SQL. Только эти
 # ключи умеет list_videos (белый список против SQL-инъекций); "size" -
 # alias вычисляемого подзапроса, он же разрешён SQLite в ORDER BY.
@@ -1892,6 +1901,41 @@ def list_videos(conn: sqlite3.Connection, *, scope: dict | None = None,
         # Подпись типа дорожки для колонки «Тип» (E0): окно рисует её
         # прямо из строки выборки, без ветвления по media_kind.
         row["media_label"] = media_label(row.get("media_kind"))
+
+    # Музыкальные метки строки (AUDIO_TAG_KEYS) для группировки медиатеки:
+    # они живут только в files.format_json основного файла (app/audio.py:
+    # audio_meta), а список строк их не отдавал. Один запрос на страницу;
+    # ключи есть у КАЖДОЙ строки (null - метки нет: «без тегов» - подпись
+    # окна, а не выдуманное имя артиста, §8). У видео и изображений format_json
+    # меток артиста не несёт - группируются только строки, где они есть.
+    tag_slots: dict[int, dict] = {}
+    ids = [row["id"] for row in rows]
+    if ids:
+        marks = ",".join("?" * len(ids))
+        for file_row in conn.execute(
+                f"""SELECT video_id, format_json FROM files
+                     WHERE kind='video' AND video_id IN ({marks})
+                       AND format_json IS NOT NULL
+                     ORDER BY video_id, id""", ids):
+            vid = int(file_row["video_id"])
+            slot = tag_slots.setdefault(vid, {})
+            if len(slot) == len(AUDIO_TAG_KEYS):
+                continue
+            try:
+                meta = json.loads(file_row["format_json"] or "{}")
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(meta, dict):
+                continue
+            for key in AUDIO_TAG_KEYS:
+                value = meta.get(key)
+                if value and key not in slot:
+                    slot[key] = str(value)
+    for row in rows:
+        tags = tag_slots.get(row["id"], {})
+        row["artist"] = tags.get("artist")
+        row["album"] = tags.get("album")
+        row["track"] = tags.get("track")
 
     # Теги страницы одним запросом (PH4: колонка сетки «Теги»).
     ids = [row["id"] for row in rows]

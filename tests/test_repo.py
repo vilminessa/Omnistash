@@ -467,6 +467,51 @@ class TestListVideosSort(RepoCase):
 
 
 
+class TestListVideosAudioTags(RepoCase):
+    """Музыкальные метки строки для группировки медиатеки (AUDIO_TAG_KEYS)."""
+
+    def _audio(self, name, format_json):
+        vid, _ = repo.upsert_video(self.conn, {
+            "platform": "youtube", "remote_id": f"vid-{name}",
+            "key": f"youtube:vid-{name}", "title": name})
+        repo.set_media_kind(self.conn, vid, "audio")
+        repo.record_file(self.conn, vid, f"D:/lib/{name}.mp3", "video",
+                         size=10, mtime=1.0, format_json=format_json)
+        return vid
+
+    def test_tags_come_from_main_file(self):
+        self._audio("Трек", json.dumps(
+            {"media": "audio", "artist": "Меломан", "album": "Ромашка",
+             "track": "3"}))
+        row = repo.list_videos(self.conn)["rows"][0]
+        self.assertEqual(row["artist"], "Меломан")
+        self.assertEqual(row["album"], "Ромашка")
+        self.assertEqual(row["track"], "3")
+
+    def test_missing_tags_are_null_not_invented(self):
+        self._audio("Без меток", json.dumps({"media": "audio"}))
+        row = repo.list_videos(self.conn)["rows"][0]
+        for key in repo.AUDIO_TAG_KEYS:
+            self.assertIn(key, row, "поле метки обязано быть у каждой строки")
+            self.assertIsNone(row[key], "отсутствие метки - null, не выдумано")
+
+    def test_broken_json_does_not_break_list(self):
+        self._audio("Битый", "{битый json")
+        self._audio("Целый", json.dumps({"artist": "А"}))
+        rows = {row["title"]: row for row in repo.list_videos(self.conn)["rows"]}
+        self.assertIsNone(rows["Битый"]["artist"])
+        self.assertEqual(rows["Целый"]["artist"], "А")
+
+    def test_tags_merge_across_copies(self):
+        vid = self._audio("Копия", json.dumps({"album": "Ромашка"}))
+        repo.record_file(self.conn, vid, "E:/backup/Копия.mp3", "video",
+                         size=10, mtime=1.0,
+                         format_json=json.dumps({"artist": "Меломан"}))
+        row = repo.list_videos(self.conn)["rows"][0]
+        self.assertEqual(row["artist"], "Меломан")
+        self.assertEqual(row["album"], "Ромашка")
+
+
 class TestAdultExclude(RepoCase):
     """P2: взрослые площадки скрыты из ОБЩЕГО списка (только своей вкладкой)."""
 

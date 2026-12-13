@@ -990,7 +990,8 @@ class FlutterMirrorTest(unittest.TestCase):
                      "migrate_dialog.dart", "dedupe_dialog.dart",
                      "platform_tabs.dart", "catalog_view.dart",
                      "faces_card.dart", "people_view.dart",
-                     "person_detail.dart", "shortcuts.dart"):
+                     "person_detail.dart", "shortcuts.dart",
+                     "group_headers.dart"):
             (tmp / name).write_text("void main() {}\n", encoding="utf-8")
         problems = mirror.literal_problems(tmp)
         self.assertEqual(len(problems), 2, f"литералы не названы: {problems}")
@@ -3845,6 +3846,54 @@ class LibraryParityMirrorTest(unittest.TestCase):
         broken = _patch(self._library(), "kCrumbFolderOpen", "kCrumbRoot")
         problems = mirror.library_parity_problems(view_text=broken)
         self.assertTrue(any("_breadcrumb" in line for line in problems),
+                        problems)
+
+
+class GroupMirrorTest(unittest.TestCase):
+    """Группировка музыкальной медиатеки (L1.1, упрощённо): метки строки -
+    те же ключи, что app/repo.py AUDIO_TAG_KEYS; отсутствие метки названо,
+    объём честен («показано X из Y»), сериалы не группируются."""
+
+    def setUp(self) -> None:
+        self.group = mirror.GROUP_FILE.read_text(encoding="utf-8")
+        self.view = mirror.LIBRARY_FILE.read_text(encoding="utf-8")
+
+    def test_grouping_matches_server_and_honest_label(self):
+        self.assertEqual(mirror.group_problems(), [], mirror.group_problems())
+        self.assertEqual(
+            mirror.dart_string_list(self.group, "kGroupTagKeys",
+                                    "group_headers.dart"),
+            mirror.repo_audio_tag_keys(),
+            "ключи группировки != AUDIO_TAG_KEYS app/repo.py")
+        self.assertNotIn("season", self.group,
+                         "сериалы решением человека не группируются")
+        self.assertNotIn("episode", self.group,
+                         "сериалы решением человека не группируются")
+
+    def test_invented_tag_field_is_named(self):
+        broken = _patch(self.group, "groupTagOf(row['artist'])",
+                        "groupTagOf(row['genre'])")
+        problems = mirror.group_problems(group_text=broken)
+        self.assertTrue(any("genre" in line for line in problems), problems)
+
+    def test_lost_row_tag_is_named(self):
+        repo_text = mirror.REPO.read_text(encoding="utf-8")
+        broken = _patch(repo_text, 'row["artist"] = tags.get("artist")',
+                        'row["artist"] = None')
+        problems = mirror.group_problems(repo_src=broken)
+        self.assertTrue(any("artist" in line for line in problems), problems)
+
+    def test_dishonest_volume_label_is_named(self):
+        broken = _patch(self.group, "$kGroupLoadedPrefix$shown",
+                        "$kGroupLoadedPrefix$total")
+        problems = mirror.group_problems(group_text=broken)
+        self.assertTrue(any("groupLoadedLabel" in line for line in problems),
+                        problems)
+
+    def test_group_toggle_lost_is_named(self):
+        broken = _patch(self.view, "'group-toggle'", "'group-switch'")
+        problems = mirror.group_problems(view_text=broken)
+        self.assertTrue(any("переключател" in line for line in problems),
                         problems)
 
 
