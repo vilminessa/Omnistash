@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "note": "Публикуемый бандл зависимостей окна (libmpv-2.dll, mpv.lib, include/mpv, 26 runtime DLL MSYS2 clang64, юр-тексты) собирается из MPV_ROOT и MSYS2_CLANG64_BIN и публикуется отдельным артефактом. Пока url - заглушка <publish-url>: артефакт ещё не опубликован, и tools/fetch_window_deps.py честно отказывает. msys2_snapshot - дата, на которую снят набор MSYS2 (точные пины DLL - tools/window_deps.json).",
+  "version": {
+    "mpv": "0.42.0-UNKNOWN",
+    "mpv_commit": "afd386480c27e8556e9fdef503a9ca82ab754d4f",
+    "ffmpeg": "8.1"
+  },
+  "url": "<publish-url>",
+  "sha256": "7f61e3fc7622568600b84ad808396e72b9f95e2714db7dc8c30a98964d49b00a",
+  "bytes": 23899551,
+  "libmpv_sha256": "ff9cc34bb83ca5bb4901953def7b924fb895f183aa0d7f70716a0d912db9363f",
+  "libmpv_bytes": 29294592,
+  "msys2_snapshot": "2026-12-14",
+  "runtime_dlls": 26,
+  "verified_date": "2026-12-14"
+}

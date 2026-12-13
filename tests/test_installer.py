@@ -401,6 +401,45 @@ class TestPortableZip(unittest.TestCase):
         self.assertIn("flavor Stashroom не собран", out.getvalue())
         self.assertTrue(self.zip.is_file())
 
+    def _add_window_runtime(self, complete: bool = True) -> None:
+        """libmpv в Release и пин замыкания (временный, два файла)."""
+        (self._ui / BUILD.MPV_DLL).write_text("mpv")
+        tools = self.root / "tools"
+        tools.mkdir(exist_ok=True)
+        (tools / "window_deps.json").write_text(json.dumps({
+            "schema": 1,
+            "files": [
+                {"name": BUILD.MPV_DLL, "source": "mpv", "sha256": "0" * 64},
+                {"name": "libass-9.dll", "source": "msys2", "sha256": "1" * 64},
+            ],
+        }), encoding="utf-8")
+        if complete:
+            (self._ui / "libass-9.dll").write_text("ass")
+
+    def test_libmpv_without_its_runtime_closure_is_named(self):
+        """libmpv уехал, замыкания нет - установка упала бы с 0xC0000135."""
+        self._add_window_runtime(complete=False)
+        code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("libass-9.dll", errors[0])
+        self.assertIn("0xC0000135", errors[0])
+        self.assertFalse(self.zip.exists(), "отказ, а архив записан")
+
+    def test_libmpv_with_complete_runtime_closure_is_packaged(self):
+        self._add_window_runtime()
+        code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual((code, errors), (0, []), errors)
+        with zipfile.ZipFile(self.zip) as pack:
+            names = set(pack.namelist())
+        self.assertIn(BUILD.MPV_DLL, names)
+        self.assertIn("libass-9.dll", names)
+
+    def test_libmpv_without_the_pin_is_named(self):
+        (self._ui / BUILD.MPV_DLL).write_text("mpv")
+        code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("window_deps.json", errors[0])
+
 
 class TestWorkflows(unittest.TestCase):
     """Конвейер: лёгкая сверка в ci, сборка и публикация в release/beta."""
@@ -463,6 +502,19 @@ class TestWorkflows(unittest.TestCase):
                       "portable/omnistash_ui.exe", text,
                       "подпись установщика и окна не проверяется")
         self.assertIn('gh attestation verify "$file"', text)
+
+    def test_window_deps_come_from_the_pinned_bundle(self):
+        """MPV_ROOT больше не переменная репозитория: бандл скачивается по пину."""
+        for path in (BETA, RELEASE):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("tools/fetch_window_deps.py", text,
+                          f"{path.name}: бандл зависимостей окна не скачивается "
+                          "по пину")
+            self.assertIn("tools/provision_window_deps.py --check", text,
+                          f"{path.name}: пины DLL окна не сверяются")
+            self.assertNotIn("vars.MPV_ROOT", text,
+                             f"{path.name}: MPV_ROOT всё ещё приходит из "
+                             "переменной репозитория")
 
 
 class TestDocs(unittest.TestCase):

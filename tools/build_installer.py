@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -88,6 +89,11 @@ PROGRAM_DIRS = (
 STASHROOM_EXE = "stashroom.exe"
 STASHROOM_DATA = "data_stashroom"
 WINDOW_RELEASE = PROGRAM_DIRS[0][0]
+# Полнота runtime окна: CMake кладёт в Release только libmpv-2.dll, а окно
+# грузит ещё и MSYS2-замыкание. Пин - единственный список того, что обязано
+# быть рядом.
+MPV_DLL = "libmpv-2.dll"
+WINDOW_DEPS_PIN = "tools/window_deps.json"
 DOC_FILES = (
     ("README.md", "README.md"),
     ("LICENSE", "LICENSE"),
@@ -177,6 +183,40 @@ def stashroom_flavour(root: Path = ROOT) -> tuple[bool, list[str]]:
     return True, []
 
 
+def window_runtime_guard(root: Path = ROOT) -> list[str]:
+    """Окно везёт libmpv-2.dll - рядом обязано быть всё замыкание пина.
+
+    Release уезжает целиком, но CMake кладёт туда только libmpv: без
+    26 DLL MSYS2 окно падает с 0xC0000135 уже после установки. Пин
+    tools/window_deps.json - единственный список того, что обязано быть
+    рядом; отсутствие пина, записи или файла называется, а не пропускается.
+    """
+    release = root / WINDOW_RELEASE
+    if not (release / MPV_DLL).is_file():
+        return []
+    pin = root / WINDOW_DEPS_PIN
+    if not pin.is_file():
+        return [f"в {WINDOW_RELEASE} есть {MPV_DLL}, но нет пина {WINDOW_DEPS_PIN}: "
+                "полноту runtime проверить нечем - пересчитайте пины "
+                "(python tools/provision_window_deps.py --pin)"]
+    try:
+        data = json.loads(pin.read_text(encoding="utf-8"))
+        names = [str(item["name"]) for item in data.get("files") or []]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        return [f"{WINDOW_DEPS_PIN}: пин не читается ({exc}) - полнота runtime "
+                "не проверена"]
+    if not names:
+        return [f"{WINDOW_DEPS_PIN}: пин пуст - рядом с {MPV_DLL} нечего проверять"]
+    missing = sorted({name for name in names if not (release / name).is_file()})
+    if missing:
+        return [
+            f"в {WINDOW_RELEASE} есть {MPV_DLL}, а рядом нет {len(missing)} DLL "
+            f"из {WINDOW_DEPS_PIN}: {', '.join(missing)} - окно упало бы с "
+            "0xC0000135; скопируйте замыкание: "
+            "python tools/bundle_window_runtime.py"]
+    return []
+
+
 def entries(root: Path = ROOT) -> list[tuple[Path, str]]:
     """Развёрнутый состав упаковки: каждый файл и его путь назначения.
 
@@ -218,6 +258,9 @@ def entries(root: Path = ROOT) -> list[tuple[Path, str]]:
             raise ValueError(
                 f"flavor Stashroom собран, но файлы {STASHROOM_DATA}/ не в "
                 "составе упаковки: клиент уехал бы без Dart-кода")
+    runtime_problems = window_runtime_guard(root)
+    if runtime_problems:
+        raise ValueError("; ".join(runtime_problems))
     return out
 
 

@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "comment": "Пины DLL окна: MPV_ROOT/libmpv-2.dll и несистемное замыкание MSYS2 clang64. Пересчитать: python tools/provision_window_deps.py --pin",
+  "comment": "Пины DLL окна: MPV_ROOT/libmpv-2.dll и несистемное замыкание MSYS2 clang64. Пересчитать: python tools/provision_window_deps.py --pin. Причина пересчёта: бандл omnistash-mpv-bundle.zip (stripped libmpv, sha256 7f61e3fc7622568600b84ad808396e72b9f95e2714db7dc8c30a98964d49b00a) стал единым источником DLL окна вместо живых MPV_ROOT/MSYS2_CLANG64_BIN; снимок MSYS2 2026-12-14",
   "files": [
     {
       "name": "libmpv-2.dll",
       "source": "mpv",
-      "sha256": "f52a09434d92154a8fbe319a7dbdbeb808e373ed7a95f24573c36a294a8520ed"
+      "sha256": "ff9cc34bb83ca5bb4901953def7b924fb895f183aa0d7f70716a0d912db9363f"
     },
     {
       "name": "libass-9.dll",

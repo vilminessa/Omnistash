@@ -105,13 +105,16 @@ jobs:
         # flutter_tester резервирует арену commit гигабайтами (пик набора был
         # 3911 MB): потолок 4096 MB - страховка раннера, не мера корректности.
         run: python tools/run_capped.py --cmd "flutter test" --max-mem-mb 4096 --workdir ui_flutter
-      # Зависимости окна (libmpv и MinGW-замыкание) сверяются с пином до
-      # CMake: без MPV_ROOT был бы FATAL_ERROR внутри Flutter, а так отказ
-      # называет источник. Артефакт libmpv в CI не опубликован - пустая
-      # переменная даёт честный отказ, а не сборку без окна.
+      # Зависимости окна (libmpv и MinGW-замыкание) приходят из публикуемого
+      # бандла, закреплённого в tools/mpv_bundle_pin.json (sha256 и размер):
+      # fetch сверяет архив и раскладывает его в MPV_ROOT/MSYS2_CLANG64_BIN,
+      # --check сверяет DLL с пинами до CMake. Пока url в пине - заглушка
+      # <publish-url>, шаг отказывает по имени: окно без libmpv не собирается
+      # молча.
+      - name: Бандл зависимостей окна по пину (tools/mpv_bundle_pin.json)
+        run: |
+          python tools/fetch_window_deps.py --dir "${{ runner.temp }}/window-deps" --env-file "$env:GITHUB_ENV"
       - name: Зависимости окна сверяются с пином (MPV_ROOT, MSYS2_CLANG64_BIN)
-        env:
-          MPV_ROOT: ${{ vars.MPV_ROOT }}
         run: python tools/provision_window_deps.py --check
       - name: Сборка окна (Flutter release)
         working-directory: ui_flutter

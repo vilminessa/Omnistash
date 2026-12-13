@@ -199,8 +199,12 @@ def _load_bundle():
 
 
 def pin(mpv_root: Path, msys2_bin: Path, system32: Path | None = None,
-        pin_path: Path = PIN_FILE) -> Report:
-    """Пересчитать пин: libmpv-2.dll и всё несистемное замыкание его импортов."""
+        pin_path: Path = PIN_FILE, reason: str | None = None) -> Report:
+    """Пересчитать пин: libmpv-2.dll и всё несистемное замыкание его импортов.
+
+    reason записывается в комментарий пина: следующий --pin без причины не
+    должен выглядеть как «пины всегда были такие».
+    """
     bundle = _load_bundle()
     root = mpv_root / MPV_DLL_NAME
     if not root.is_file():
@@ -215,11 +219,13 @@ def pin(mpv_root: Path, msys2_bin: Path, system32: Path | None = None,
     for item in closure.entries:
         assert item.source is not None
         entries.append(Entry(item.name, "msys2", sha256_file(item.source)))
+    comment = ("Пины DLL окна: MPV_ROOT/libmpv-2.dll и несистемное замыкание "
+               "MSYS2 clang64. Пересчитать: python tools/provision_window_deps.py --pin")
+    if reason:
+        comment += f". Причина пересчёта: {reason}"
     data = {
         "schema": SCHEMA,
-        "comment": "Пины DLL окна: MPV_ROOT/libmpv-2.dll и несистемное "
-                   "замыкание MSYS2 clang64. Пересчитать: "
-                   "python tools/provision_window_deps.py --pin",
+        "comment": comment,
         "files": [{"name": entry.name, "source": entry.source,
                    "sha256": entry.sha256} for entry in entries],
     }
@@ -294,6 +300,8 @@ def main(argv: list[str]) -> int:
                         help=f"файл пина (по умолчанию {PIN_FILE})")
     parser.add_argument("--system32", type=Path, default=None,
                         help="каталог системных DLL (для --pin; по умолчанию System32)")
+    parser.add_argument("--reason", default=None,
+                        help="причина пересчёта - пишется в комментарий пина (--pin)")
     args = parser.parse_args(argv)
 
     modes = [args.check, args.pin, args.copy is not None]
@@ -301,11 +309,16 @@ def main(argv: list[str]) -> int:
         print("отказ: выберите один режим: --check, --pin или --copy <dir>",
               file=sys.stderr)
         return 1
+    if args.reason and not args.pin:
+        print("отказ: --reason относится к --pin: причина нужна пересчёту",
+              file=sys.stderr)
+        return 1
     try:
         mpv_root = resolve_mpv_root(args.mpv_root)
         msys2_bin = resolve_msys2_bin(args.msys2_bin)
         if args.pin:
-            report = pin(mpv_root, msys2_bin, args.system32, args.pin_file)
+            report = pin(mpv_root, msys2_bin, args.system32, args.pin_file,
+                         args.reason)
         else:
             pins = load_pins(args.pin_file)
             if args.check:
