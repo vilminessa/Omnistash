@@ -22,7 +22,7 @@ P0-4 сделаны.
 | # | Пункт | Где | Что нужно |
 |---|---|---|---|
 | 1 | **Не реализовано (только схема):** установленное окно не подключается к серверу - ярлык запускает `omnistash_ui.exe` без адреса, ключа и пина | `installer/omnistash.iss:46-52`, `ui_flutter/lib/main.dart:53-62`, `app/gui.py:1971-2100`; схема - `docs/LAUNCH-PATH.md` | продуктовый путь «сервер + окно» или экран привязки в окне; `[Run]` с `runasoriginaluser`; флага `--open-window` в `omnistash.py` ещё нет |
-| 2 | **Частично:** CI не собирает окно: нет опубликованного libmpv-артефакта | `beta.yml`, `release.yml`, `vendor/choreia/windows/CMakeLists.txt` | пины и проверка готовы (`tools/window_deps.json`, `provision_window_deps.py --check` до сборки окна, `MPV_ROOT` из `vars.MPV_ROOT`); открыто: закреплённый libmpv-бандл (версия, sha256) и публикация артефакта - без него `MPV_ROOT` пуст и сборка окна честно отказывает |
+| 2 | **Частично:** CI не собирает окно: libmpv-бандл собран и закреплён пином, но не опубликован | `beta.yml`, `release.yml`, `tools/mpv_bundle_pin.json` | пин готов (`tools/mpv_bundle_pin.json`: zip 23 899 551 байт, sha256 `7f61e3fc…b00a`, stripped libmpv `ff9cc34b…363f`, 26 runtime DLL); в beta/release `tools/fetch_window_deps.py --dir … --env-file $env:GITHUB_ENV` раскладывает бандл в `MPV_ROOT`/`MSYS2_CLANG64_BIN`, затем `provision_window_deps.py --check` сверяет DLL до сборки окна; открыто: публикация бандла и url в пине (действие человека) - пока url - заглушка, шаг честно отказывает |
 | 3 | **Сделано:** runtime-замыкание `libmpv` не уезжало в окно из CI | `beta.yml`, `release.yml` | `bundle_window_runtime.py` и `--check` после сборки окна; sha256 каждого DLL - в `tools/window_deps.json` |
 | 4 | **Сделано 12.12:** source offer для `libmpv`/MSYS2 | `SOURCE-OFFER.md`, `THIRD_PARTY_NOTICES.md`, `licenses/libmpv/`, `tests/test_source_offer.py` | источник каждой поставляемой DLL назван (upstream + версия), для LGPL-части - written offer по LGPL-2.1 §6/GPLv3 §6(b) |
 
@@ -95,7 +95,7 @@ Flutter-гейты в CI: `flutter analyze` и `flutter test` под потол�
 
 ### P0 - к релизу
 
-1. **libmpv-артефакт для CI:** I1 пин + fetch-скрипт -> I2 публикация бандла (DLL+headers+runtime+SBOM+notices, sha256) -> I3 шаг в beta/release -> I4 guard в `build_installer`. Критический путь: I1 -> I2 -> I3 -> R4 (RELEASING) -> тег.
+1. **libmpv-бандл для CI:** I1 (пин и fetch-скрипт, `tools/mpv_bundle_pin.json`) и I3 (шаг в beta/release: `fetch_window_deps.py` + `provision_window_deps.py --check`) сделаны; I4 guard в `build_installer` есть; I2 - публикация бандла (DLL+headers+runtime+SBOM+notices, sha256) и url в пине - действие человека, без неё шаг честно отказывает. Критический путь: I2 -> R4 (RELEASING) -> тег.
 2. **SBOM и юр-тексты окна:** I5-I6 (`SOURCE-MANIFEST`, `THIRD_PARTY_NOTICES`, `SOURCE-OFFER`).
 3. **Качество:** Q1 разобрать медленный `test_legal_gates` (возможная утечка потока/дескриптора, а не просто медленность), Q2 память `flutter test` (`--concurrency`, дробление сьютов), Q3 дефекты аудита (закрыты).
 4. **Релиз-процесс:** `CHANGELOG.md`, единая версия окна/сервера, `docs/RELEASING.md` (R1-R5).

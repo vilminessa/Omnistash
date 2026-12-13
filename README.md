@@ -212,10 +212,14 @@ GPL-3.0 по sha256 (`docs/GPL-3.0.txt`); уведомления
   бандл, затем юр-пакет (сверка и сборка); плюс `flutter analyze`/`flutter test`
   и сверка манифеста установщика (`tools/build_installer.py --check`).
 - **beta** (тег `b*`): формат тега и main, тесты, бандл, юр-пакет, exe; перед
-  сборкой окна зависимости окна сверяются с пином (`MPV_ROOT` из
-  `vars.MPV_ROOT`), после сборки runtime-замыкание `libmpv` кладётся рядом с
-  окном (`tools/bundle_window_runtime.py --check`); libmpv-артефакт ещё не
-  опубликован, поэтому без `MPV_ROOT` шаг честно отказывает. После проверки
+  сборкой окна бандл зависимостей окна скачивается по пину
+  (`tools/mpv_bundle_pin.json`: url, sha256 и размер архива) и раскладывается в
+  `MPV_ROOT`/`MSYS2_CLANG64_BIN` (`tools/fetch_window_deps.py --dir …
+  --env-file $env:GITHUB_ENV`), затем DLL сверяются с пинами
+  (`tools/provision_window_deps.py --check`); после сборки runtime-замыкание
+  `libmpv` кладётся рядом с окном (`tools/bundle_window_runtime.py --check`).
+  Бандл ещё не опубликован (url в пине - заглушка), поэтому шаг честно
+  отказывает до публикации - это действие человека. После проверки
   размера - шаг **«Сверка состава exe по TOC»**
   (`python tools/check_exe_contents.py`) **до хеша для SLSA** и публикации
   ассетов; версия из тега (`tools/stamp_version.py`); бандл и юр-пакет -
