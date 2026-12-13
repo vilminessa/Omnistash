@@ -2298,7 +2298,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                 child: LayoutBuilder(
                   builder: (BuildContext context, BoxConstraints constraints) {
                     final double viewport = constraints.maxWidth;
-                    final Widget emptyOrList = _loading
+                    Widget rowsOrState() => _loading
                         ? Center(
                             child: Text('загрузка списка…',
                                 style: theme.textTheme.bodySmall))
@@ -2322,36 +2322,37 @@ class _LibraryHomeState extends State<LibraryHome> {
                                   return _buildRow(context, index, viewport);
                                 },
                               );
-                    if (_viewMode == 'grid') {
-                      return _loading || libraryEmpty
-                          ? emptyOrList
-                          : _buildTiles(context, viewport);
-                    }
                     // Шапка колонок рисуется только в списке: тот же канон
-                    // `$("grid-head").hidden = grid` (app.js:2974-2985).
-                    // Канонный минимум ширины: колонки не сжимаются ниже
-                    // px-ширин `LIST_COLS`, а панель прокручивается
-                    // горизонтально (`--list-w`, app.js:3245-3251). Шапка и
-                    // строки - в одном полотне, чтобы колонки не расходились.
-                    final bool narrow = viewport <= kGridNarrowPx;
-                    final double contentWidth =
-                        math.max(viewport, listMinWidth(widget.settings, narrow));
-                    final Widget body = Column(
-                      children: <Widget>[
-                        _buildHeader(context, viewport),
-                        Expanded(child: emptyOrList),
-                      ],
-                    );
-                    if (contentWidth <= viewport) return body;
-                    return Scrollbar(
-                      controller: _hScroll,
-                      thumbVisibility: true,
-                      child: SingleChildScrollView(
+                    // `$("grid-head").hidden = grid` (app.js:2974-2985) - в
+                    // режиме плитки колонок нет, шапка не имеет смысла.
+                    if (_viewMode != 'grid') {
+                      // Канонный минимум ширины: колонки не сжимаются ниже
+                      // px-ширин `LIST_COLS`, а панель прокручивается
+                      // горизонтально (`--list-w`, app.js:3245-3251). Шапка и
+                      // строки - в одном полотне, чтобы колонки не расходились.
+                      final bool narrow = viewport <= kGridNarrowPx;
+                      final double contentWidth =
+                          math.max(viewport, listMinWidth(widget.settings, narrow));
+                      final Widget body = Column(
+                        children: <Widget>[
+                          _buildHeader(context, viewport),
+                          Expanded(child: rowsOrState()),
+                        ],
+                      );
+                      if (contentWidth <= viewport) return body;
+                      return Scrollbar(
                         controller: _hScroll,
-                        scrollDirection: Axis.horizontal,
-                        child: SizedBox(width: contentWidth, child: body),
-                      ),
-                    );
+                        thumbVisibility: true,
+                        child: SingleChildScrollView(
+                          controller: _hScroll,
+                          scrollDirection: Axis.horizontal,
+                          child: SizedBox(width: contentWidth, child: body),
+                        ),
+                      );
+                    }
+                    return _loading || libraryEmpty
+                        ? rowsOrState()
+                        : _buildTiles(context, viewport);
                   },
                 ),
               ),
@@ -2558,17 +2559,17 @@ class _RenderLibraryBody extends RenderStack {
   }
 }
 
-/// Обход Tab библиотеки: цель показывается ведущим краем (alignment 0), а не
-/// хвостовым (умолчание WidgetOrderTraversalPolicy - alignment 1). Строка
-/// списка шире окна (канонный минимум колонок со скроллом), и хвостовое
-/// выравнивание уводило горизонтальное полотно к правому краю, пряча
-/// название (подтверждено зондом адаптивности: смещение 594 из 594 после
-/// первого же Tab). Для узкой цели шапки разница - только минимум прокрутки,
-/// нужный, чтобы её показать.
+/// Обход Tab библиотеки: цель шире окна (строка списка при канонном минимуме
+/// колонок со скроллом) показывается ведущим краем, а не хвостовым - умолчание
+/// WidgetOrderTraversalPolicy ведёт вперёд с `keepVisibleAtEnd`, и
+/// горизонтальное полотно уезжало к правому краю, пряча название
+/// (подтверждено зондом: смещение 594 из 594 после первого же Tab). Узкие
+/// цели (кнопки шапки) идут прежним умолчанием: для них хвостовое
+/// выравнивание и есть минимум прокрутки, чтобы показать цель.
 class _LibraryTraversalPolicy extends WidgetOrderTraversalPolicy {
-  _LibraryTraversalPolicy() : super(requestFocusCallback: _revealLeadingEdge);
+  _LibraryTraversalPolicy() : super(requestFocusCallback: _revealWideTarget);
 
-  static void _revealLeadingEdge(
+  static void _revealWideTarget(
     FocusNode node, {
     ScrollPositionAlignmentPolicy? alignmentPolicy,
     double? alignment,
@@ -2578,10 +2579,16 @@ class _LibraryTraversalPolicy extends WidgetOrderTraversalPolicy {
     node.requestFocus();
     final BuildContext? context = node.context;
     if (context == null) return;
+    final RenderObject? object = context.findRenderObject();
+    final bool widerThanWindow = object is RenderBox &&
+        object.hasSize &&
+        object.size.width > MediaQuery.sizeOf(context).width;
     Scrollable.ensureVisible(
       context,
-      alignment: 0.5,
-      alignmentPolicy: alignmentPolicy ?? ScrollPositionAlignmentPolicy.explicit,
+      alignment: widerThanWindow ? 0 : (alignment ?? 1),
+      alignmentPolicy: widerThanWindow
+          ? ScrollPositionAlignmentPolicy.explicit
+          : (alignmentPolicy ?? ScrollPositionAlignmentPolicy.explicit),
       duration: duration ?? Duration.zero,
       curve: curve ?? Curves.ease,
     );

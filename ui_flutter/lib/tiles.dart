@@ -254,71 +254,78 @@ Widget tileCard(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Stack(
-              children: <Widget>[
-                tileThumb(context, bytes, awaiting, cacheWidth: cacheWidth),
-                // `.tile-check-wrap` и `.tile-badges`: top/left и top/right
-                // 6px - вне токен-шкалы, ближайший шаг s3 (тот же приём шага 1).
-                Positioned(
-                  top: kMetrics.s3,
-                  left: kMetrics.s3,
-                  child: Semantics(
-                    container: true,
-                    label: kTileCheckAria,
-                    checked: picked,
-                    child: Checkbox(value: picked, onChanged: (_) => onToggle()),
-                  ),
-                ),
-                Positioned(
-                  top: kMetrics.s3,
-                  right: kMetrics.s3,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      statusDot(themeId, row),
-                      if (ratingBadgeOf(row['user_rating']).isNotEmpty)
-                        Text(ratingBadgeOf(row['user_rating']),
-                            style: theme.textTheme.labelSmall),
-                      if (watchedOf(row))
-                        Text('✓', style: theme.textTheme.labelSmall?.copyWith(
-                            color: roleColor(themeId, 'ok'))),
-                    ],
-                  ),
-                ),
-                Positioned.fill(
-                  child: Center(
+            // Обложка - единственная гибкая часть: канонная высота ячейки
+            // (`TILE.row`) рассчитана на текст x1, а при TextScaler 2.0
+            // подписи выше - Column переполнялась (подтверждено зондом
+            // адаптивности). Обложка ужимается (BoxFit.cover режет кадр),
+            // текст получает природную высоту и не обрезается.
+            Flexible(
+              child: Stack(
+                children: <Widget>[
+                  tileThumb(context, bytes, awaiting, cacheWidth: cacheWidth),
+                  // `.tile-check-wrap` и `.tile-badges`: top/left и top/right
+                  // 6px - вне токен-шкалы, ближайший шаг s3 (тот же приём шага 1).
+                  Positioned(
+                    top: kMetrics.s3,
+                    left: kMetrics.s3,
                     child: Semantics(
                       container: true,
-                      label: kTilePlayAria,
-                      button: true,
-                      child: Tooltip(
-                        message: kTilePlayAria,
-                        child: Ink(
-                          width: kTilePlayPx,
-                          height: kTilePlayPx,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: scrim,
-                          ),
-                          child: InkWell(
-                            focusNode: playNode,
-                            borderRadius: BorderRadius.circular(kMetrics.rFull),
-                            // Право `watch` подписывается до перехода:
-                            // отказ называет вызывающий код текстом словаря
-                            // бэка (`access.denial`), как карточка шага 3,
-                            // а не уходит в 403 молча.
-                            onTap: onPlay,
-                            child: Center(
-                              // Глиф ▶ декоративен: канонный aria-label
-                              // кнопки называет цель текстом, глиф в имя не
-                              // входит (иначе merged-подпись узла
-                              // «Открыть в плеере\n▶» не читается точным
-                              // bySemanticsLabel - факт дампа семантики
-                              // прогона шага 4б).
-                              child: Semantics(
-                                excludeSemantics: true,
-                                child: Text('▶', style: theme.textTheme.bodyMedium
-                                    ?.copyWith(color: onScrim)),
+                      label: kTileCheckAria,
+                      checked: picked,
+                      child: Checkbox(value: picked, onChanged: (_) => onToggle()),
+                    ),
+                  ),
+                  Positioned(
+                    top: kMetrics.s3,
+                    right: kMetrics.s3,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        statusDot(themeId, row),
+                        if (ratingBadgeOf(row['user_rating']).isNotEmpty)
+                          Text(ratingBadgeOf(row['user_rating']),
+                              style: theme.textTheme.labelSmall),
+                        if (watchedOf(row))
+                          Text('✓', style: theme.textTheme.labelSmall?.copyWith(
+                              color: roleColor(themeId, 'ok'))),
+                      ],
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: Center(
+                      child: Semantics(
+                        container: true,
+                        label: kTilePlayAria,
+                        button: true,
+                        child: Tooltip(
+                          message: kTilePlayAria,
+                          child: Ink(
+                            width: kTilePlayPx,
+                            height: kTilePlayPx,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: scrim,
+                            ),
+                            child: InkWell(
+                              focusNode: playNode,
+                              borderRadius: BorderRadius.circular(kMetrics.rFull),
+                              // Право `watch` подписывается до перехода:
+                              // отказ называет вызывающий код текстом словаря
+                              // бэка (`access.denial`), как карточка шага 3,
+                              // а не уходит в 403 молча.
+                              onTap: onPlay,
+                              child: Center(
+                                // Глиф ▶ декоративен: канонный aria-label
+                                // кнопки называет цель текстом, глиф в имя не
+                                // входит (иначе merged-подпись узла
+                                // «Открыть в плеере\n▶» не читается точным
+                                // bySemanticsLabel - факт дампа семантики
+                                // прогона шага 4б).
+                                child: Semantics(
+                                  excludeSemantics: true,
+                                  child: Text('▶', style: theme.textTheme.bodyMedium
+                                      ?.copyWith(color: onScrim)),
+                                ),
                               ),
                             ),
                           ),
@@ -326,8 +333,8 @@ Widget tileCard(
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             // `.tile-title`: 8px боковые, 6px сверху, --fs-sm, 2 строки.
             Padding(
