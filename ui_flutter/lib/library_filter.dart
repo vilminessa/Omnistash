@@ -1,13 +1,19 @@
 /// Редактор фильтра медиатеки (Б6c): диалог создания/правки и удаления.
 ///
 /// Спецификация фильтра - единственный компилятор app/library_filters.py
-/// (поля FIELD_SPECS, операторы OPERATORS, версия 1 и плоское И match=all).
+/// (поля FIELD_SPECS, операторы OPERATORS, версия 2: вложенные И/ИЛИ).
 /// Клиент фильтр НЕ исполняет: «Подходит: N» считает сервер целью
 /// `library_preview` (app/api/libraries.py -> repo.library_preview), и отказ
 /// его компилятора показывается ЕГО текстом - клиент причину не угадывает.
 /// Сохранение и удаление - `library_create`/`library_edit`/`library_delete`
 /// (удаление только с `confirm: true`; app/api/libraries.py отражает это
 /// отказом без галки).
+///
+/// Схема v2 (app/library_filters.py): верхний уровень и каждая группа несут
+/// свой match all/any, правила и группы соединяются им; группа вкладывается
+/// в группу до MAX_DEPTH уровней (предел и лимиты - константы компилятора,
+/// клиент их не повторяет: отказ называет сервер). Пустая группа нейтральна,
+/// поэтому добавленная, но ещё не заполненная группа не меняет превью.
 ///
 /// Канон UI этой ревизии редактор не рисует: в ui_src/app.js медиатеки есть
 /// только областью списка, поэтому подписи редактора клиентские и перечислены
@@ -17,14 +23,15 @@
 /// здесь и сверяются стражем с источником - не выдуманы.
 ///
 /// Форма правил:
-/// - одно правило на поле: значения одного правила сервер соединяет через
-///   ИЛИ, правила - через И (app/library_filters.py). Поэтому несколько
-///   выбранных тегов площадки - одно правило `platform_tag in [...]`, а не
-///   набор правил: семантика сервера сохранена;
+/// - одно правило на поле в узле: значения одного правила сервер соединяет
+///   через ИЛИ, правила - через match узла (app/library_filters.py). Поэтому
+///   несколько выбранных тегов площадки - одно правило
+///   `platform_tag in [...]`, а не набор правил: семантика сервера сохранена;
 /// - правила, которые редактор не строит (channel, playlist, collection,
 ///   даты, `has_file`, правила с `not`, второе правило того же поля),
 ///   сохраняются как есть и возвращаются в том же порядке - сохранение
-///   медиатеки не теряет фильтра, которого редактор не понимает;
+///   медиатеки не теряет фильтра, которого редактор не понимает; то же для
+///   группы с match вне all/any - она возвращается как пришла;
 /// - значения читаются только из спецификации: редактор ничего не
 ///   досчитывает на клиенте.
 ///
@@ -50,10 +57,11 @@ import 'video_card.dart' show kNoStoragesText, storageLabel;
 
 // -- спецификация фильтра (app/library_filters.py) ---------------------------
 
-/// Версия и режим спецификации - app/library_filters.py: SPEC_VERSION и
-/// MATCH_MODES (v1 - только плоское И). Страж сверяет.
-const int kSpecVersion = 1;
+/// Версия и режимы спецификации - app/library_filters.py: SPEC_VERSION и
+/// MATCH_MODES (v2 - вложенные И/ИЛИ). Страж сверяет.
+const int kSpecVersion = 2;
 const String kSpecMatch = 'all';
+const String kSpecMatchAny = 'any';
 
 /// Поля, которые строит редактор, и оператор каждого - белый список
 /// FIELD_SPECS: имя поля и оператор уходят серверу, а не в SQL (страж
@@ -147,6 +155,17 @@ const String kFilterDeleteLabel = 'Удалить медиатеку';
 const String kFilterNoPlatforms = 'площадок нет';
 const String kFilterNoTags = 'тегов площадки нет';
 
+// -- группы условий (v2: вложенные И/ИЛИ) ------------------------------------
+// Канон редактор не рисует (см. шапку): подписи клиентские, страж знает их по
+// имени. Match-режимы - значения компилятора (MATCH_MODES), страж сверяет.
+const String kFilterMatchTitle = 'Условия верхнего уровня';
+const String kFilterMatchAll = 'И (все)';
+const String kFilterMatchAny = 'ИЛИ (любое)';
+const String kFilterGroupTitlePrefix = 'Группа ';
+const String kFilterGroupAddLabel = 'Добавить группу';
+const String kFilterGroupRemoveLabel = 'Удалить группу';
+const String kFilterGroupMatchTitle = 'Условия группы';
+
 /// Непрочитанное превью: ожидание названо, ответ без счётчика - не ноль.
 const String kFilterPreviewPrefix = 'Подходит: ';
 const String kFilterPreviewPending = 'считаю подходящие строки…';
@@ -196,43 +215,16 @@ List<String> splitTags(String raw) => <String>[
         if (part.trim().isNotEmpty) part.trim(),
     ];
 
-/// Состояние редактора: поля формы и правила, которых форма не строит.
+/// Узел формы: правила одного уровня (верхний уровень или группа).
 ///
-/// Спецификация читается `fromSpec` и пишется `toSpec`; ни одно значение
-/// не вычисляется на клиенте - это только форма запроса к серверу.
-class LibraryFilterState {
-  LibraryFilterState();
+/// Поля - по одному правилу на поле (так строит редактор); [otherRules] -
+/// правила уровня, которых форма не понимает, - сохраняются как пришли.
+class LibraryFilterNode {
+  LibraryFilterNode({this.match = kSpecMatch});
 
-  /// Прочитать сохранённый фильтр медиатеки (Map из libraries_list).
-  /// Чужие правила сохраняются в [otherRules] и вернутся из [toSpec] как
-  /// есть: редактор не теряет фильтра, которого не понимает.
-  factory LibraryFilterState.fromSpec(Object? raw) {
-    final LibraryFilterState state = LibraryFilterState();
-    if (raw is! Map) return state;
-    final Object? rules = raw['rules'];
-    if (rules is! List) return state;
-    final Set<String> seen = <String>{};
-    for (final Object? item in rules) {
-      if (item is! Map) {
-        state.otherRules.add(item);
-        continue;
-      }
-      final Map<String, Object?> rule = Map<String, Object?>.from(item);
-      final Object? field = rule['field'];
-      final Object? values = rule['values'];
-      final List<Object?> list =
-          values is List ? List<Object?>.from(values) : const <Object?>[];
-      final String op = '${rule['op'] ?? ''}';
-      // `not` редактор не строит: инверсия правила осталась бы за формой и
-      // сохранение подменило бы её положительной - правило идёт как есть.
-      final bool editable = rule['not'] != true &&
-          field is String &&
-          seen.add(field) &&
-          state._take(field, op, list);
-      if (!editable) state.otherRules.add(rule);
-    }
-    return state;
-  }
+  /// Режим соединения правил и групп узла - app/library_filters.py
+  /// MATCH_MODES: 'all' (И) или 'any' (ИЛИ).
+  String match;
 
   final Set<String> mediaTypes = <String>{};
   final Set<String> platforms = <String>{};
@@ -248,6 +240,31 @@ class LibraryFilterState {
   final List<Object?> otherRules = <Object?>[];
 
   int get otherRuleCount => otherRules.length;
+
+  /// Прочитать список правил уровня в форму; непонятные - в [otherRules].
+  void readRules(Object? raw) {
+    if (raw is! List) return;
+    final Set<String> seen = <String>{};
+    for (final Object? item in raw) {
+      if (item is! Map) {
+        otherRules.add(item);
+        continue;
+      }
+      final Map<String, Object?> rule = Map<String, Object?>.from(item);
+      final Object? field = rule['field'];
+      final Object? values = rule['values'];
+      final List<Object?> list =
+          values is List ? List<Object?>.from(values) : const <Object?>[];
+      final String op = '${rule['op'] ?? ''}';
+      // `not` редактор не строит: инверсия правила осталась бы за формой и
+      // сохранение подменило бы её положительной - правило идёт как есть.
+      final bool editable = rule['not'] != true &&
+          field is String &&
+          seen.add(field) &&
+          _take(field, op, list);
+      if (!editable) otherRules.add(rule);
+    }
+  }
 
   bool _take(String field, String op, List<Object?> values) {
     switch (field) {
@@ -300,9 +317,8 @@ class LibraryFilterState {
   List<Object?> _sorted(Set<String> values) =>
       values.toList()..sort();
 
-  /// Спецификация для сервера: version/match и по правилу на заполненное
-  /// поле, затем сохранённые чужие правила в прежнем порядке.
-  Map<String, Object?> toSpec() {
+  /// Правила уровня: по правилу на заполненное поле, затем чужие как пришли.
+  List<Object?> buildRules() {
     final List<Object?> rules = <Object?>[];
     void add(String field, List<Object?> values) {
       if (values.isEmpty) return;
@@ -324,10 +340,102 @@ class LibraryFilterState {
     final String text = query.trim();
     if (text.isNotEmpty) add('query', <Object?>[text]);
     rules.addAll(otherRules);
+    return rules;
+  }
+}
+
+/// Состояние редактора: верхний уровень (match и [root]) и группы.
+///
+/// Спецификация читается `fromSpec` и пишется `toSpec`; ни одно значение
+/// не вычисляется на клиенте - это только форма запроса к серверу.
+class LibraryFilterState {
+  LibraryFilterState();
+
+  /// Прочитать сохранённый фильтр медиатеки (Map из libraries_list).
+  /// Чужие правила и группы сохраняются как есть и вернутся из [toSpec]:
+  /// редактор не теряет фильтра, которого не понимает.
+  factory LibraryFilterState.fromSpec(Object? raw) {
+    final LibraryFilterState state = LibraryFilterState();
+    if (raw is! Map) return state;
+    state.match = raw['match'] == kSpecMatchAny ? kSpecMatchAny : kSpecMatch;
+    state.root.readRules(raw['rules']);
+    final Object? groups = raw['groups'];
+    if (groups is! List) return state;
+    for (final Object? item in groups) {
+      if (item is! Map) {
+        state.otherGroups.add(item);
+        continue;
+      }
+      final Object? rawMatch = item['match'] ?? kSpecMatch;
+      if (rawMatch != kSpecMatch && rawMatch != kSpecMatchAny) {
+        // Группу с незнакомым match не подменяем на all: сохранение
+        // вернуло бы другой фильтр.
+        state.otherGroups.add(item);
+        continue;
+      }
+      if (item.containsKey('groups')) {
+        // Вложенные группы форма не рисует: группа вернётся как пришла,
+        // сохранение не срежет вложенность.
+        state.otherGroups.add(item);
+        continue;
+      }
+      final LibraryFilterNode node = LibraryFilterNode(
+          match: rawMatch == kSpecMatchAny ? kSpecMatchAny : kSpecMatch);
+      node.readRules(item['rules']);
+      state.groups.add(node);
+    }
+    return state;
+  }
+
+  /// Режим верхнего уровня - 'all' (И) или 'any' (ИЛИ).
+  String match = kSpecMatch;
+
+  /// Верхний уровень формы: правила вне групп.
+  final LibraryFilterNode root = LibraryFilterNode();
+
+  /// Группы условий: у каждой свой match и правила.
+  final List<LibraryFilterNode> groups = <LibraryFilterNode>[];
+
+  /// Группы, которых форма не понимает: сохраняются как пришли.
+  final List<Object?> otherGroups = <Object?>[];
+
+  // Поля верхнего уровня - прежний API формы: это поля корневого узла.
+  Set<String> get mediaTypes => root.mediaTypes;
+  Set<String> get platforms => root.platforms;
+  Set<String> get storages => root.storages;
+  Set<String> get statuses => root.statuses;
+  Set<String> get platformTags => root.platformTags;
+  Set<String> get localTags => root.localTags;
+  int? get ratingMin => root.ratingMin;
+  set ratingMin(int? value) => root.ratingMin = value;
+  String get watched => root.watched;
+  set watched(String value) => root.watched = value;
+  String get query => root.query;
+  set query(String value) => root.query = value;
+  List<Object?> get otherRules => root.otherRules;
+
+  int get otherRuleCount =>
+      root.otherRuleCount +
+      groups.fold<int>(0, (int sum, LibraryFilterNode g) => sum + g.otherRuleCount);
+
+  /// Спецификация для сервера (v2): version, match верхнего уровня, правила
+  /// корня и группы - каждая со своим match и правилами. Пустая группа
+  /// сохраняется: сервер считает её нейтральной, а редактор не теряет
+  /// добавленную, но ещё не заполненную.
+  Map<String, Object?> toSpec() {
+    final List<Object?> groupSpecs = <Object?>[
+      for (final LibraryFilterNode group in groups)
+        <String, Object?>{
+          'match': group.match,
+          'rules': group.buildRules(),
+        },
+      ...otherGroups,
+    ];
     return <String, Object?>{
       'version': kSpecVersion,
-      'match': kSpecMatch,
-      'rules': rules,
+      'match': match,
+      'rules': root.buildRules(),
+      if (groupSpecs.isNotEmpty) 'groups': groupSpecs,
     };
   }
 }
@@ -755,6 +863,234 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
             ),
       ];
 
+  /// Переключатель match узла: И (все) / ИЛИ (любое) - значения компилятора
+  /// (app/library_filters.py MATCH_MODES).
+  Widget _matchChips(String current, ValueChanged<String> onChanged) {
+    return Wrap(
+      spacing: kMetrics.s2,
+      runSpacing: kMetrics.s2,
+      children: <Widget>[
+        ChoiceChip(
+          label: const Text(kFilterMatchAll),
+          selected: current == kSpecMatch,
+          onSelected: (_) => onChanged(kSpecMatch),
+        ),
+        ChoiceChip(
+          label: const Text(kFilterMatchAny),
+          selected: current == kSpecMatchAny,
+          onSelected: (_) => onChanged(kSpecMatchAny),
+        ),
+      ],
+    );
+  }
+
+  /// Секция чипсов одного поля: выбранное уходит в правило узла.
+  Widget _chipSection(
+    BuildContext context,
+    String title,
+    List<({String value, String label})> options,
+    Set<String> chosen, {
+    String? emptyText,
+    String? errorText,
+  }) {
+    return _section(
+      context,
+      title,
+      errorText != null
+          ? _errorText(context, errorText)
+          : _chipGroup(
+              context,
+              options: options,
+              chosen: chosen,
+              emptyText: emptyText,
+              onSelected: (String value, bool on) => _changed(() {
+                if (on) {
+                  chosen.add(value);
+                } else {
+                  chosen.remove(value);
+                }
+              }),
+            ),
+    );
+  }
+
+  Widget _ratingChips(LibraryFilterNode node) => Wrap(
+        spacing: kMetrics.s2,
+        runSpacing: kMetrics.s2,
+        children: <Widget>[
+          ChoiceChip(
+            label: const Text(kFilterAny),
+            selected: node.ratingMin == null,
+            onSelected: (_) => _changed(() => node.ratingMin = null),
+          ),
+          for (final int value in kRatingValues)
+            ChoiceChip(
+              label: Text('$value'),
+              selected: node.ratingMin == value,
+              onSelected: (_) => _changed(() =>
+                  node.ratingMin = node.ratingMin == value ? null : value),
+            ),
+        ],
+      );
+
+  Widget _watchedChips(LibraryFilterNode node) => Wrap(
+        spacing: kMetrics.s2,
+        runSpacing: kMetrics.s2,
+        children: <Widget>[
+          for (final String value in kWatchedValues)
+            ChoiceChip(
+              label: Text(switch (value) {
+                'yes' => kFilterWatchedYes,
+                'no' => kFilterWatchedNo,
+                _ => kFilterWatchedAny,
+              }),
+              selected: node.watched == value,
+              onSelected: (_) => _changed(() => node.watched = value),
+            ),
+        ],
+      );
+
+  /// Поля одного узла (верхний уровень или группа) - те же правила формы.
+  /// Свободный текст верхнего уровня держит контроллеры диалога, у группы -
+  /// TextFormField: поля групп не правятся извне, а ключ узла держит текст
+  /// при перестройке и сдвиге после удаления группы.
+  List<Widget> _nodeSections(
+    BuildContext context,
+    LibraryFilterNode node,
+    DialogTrap trap, {
+    required bool root,
+  }) {
+    return <Widget>[
+      _chipSection(
+        context,
+        kFilterMediaTitle,
+        <({String value, String label})>[
+          for (final String value in kMediaTypeOrder)
+            (value: value, label: kMediaTypeLabels[value] ?? value),
+        ],
+        node.mediaTypes,
+      ),
+      _chipSection(context, kFilterPlatformTitle, _platformOptions(),
+          node.platforms,
+          emptyText: kFilterNoPlatforms, errorText: _platformsError),
+      _chipSection(context, kFilterStorageTitle, _storageOptions(),
+          node.storages, emptyText: kNoStoragesText),
+      _chipSection(
+        context,
+        kFilterStatusTitle,
+        <({String value, String label})>[
+          for (final String value in kStatusOrder)
+            (value: value, label: kStatusLabels[value] ?? value),
+        ],
+        node.statuses,
+      ),
+      _chipSection(context, kFilterPlatformTagsTitle, _tagOptions(),
+          node.platformTags,
+          emptyText: kFilterNoTags, errorText: _tagsError),
+      _section(
+        context,
+        kFilterLocalTagsTitle,
+        root
+            ? TextField(
+                key: const Key('library-filter-local-tags'),
+                controller: _localTags,
+                focusNode: trap.node('localTags'),
+                decoration: InputDecoration(
+                  hintText: kFilterLocalTagsHint,
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (String raw) => _changed(() {
+                  node.localTags
+                    ..clear()
+                    ..addAll(splitTags(raw));
+                }),
+              )
+            : TextFormField(
+                key: ObjectKey((node, 'local-tags')),
+                initialValue: node.localTags.join(', '),
+                decoration: InputDecoration(
+                  hintText: kFilterLocalTagsHint,
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (String raw) => _changed(() {
+                  node.localTags
+                    ..clear()
+                    ..addAll(splitTags(raw));
+                }),
+              ),
+      ),
+      _section(context, kFilterRatingTitle, _ratingChips(node)),
+      _section(context, kFilterWatchedTitle, _watchedChips(node)),
+      _section(
+        context,
+        kFilterQueryTitle,
+        root
+            ? TextField(
+                key: const Key('library-filter-query'),
+                controller: _query,
+                focusNode: trap.node('query'),
+                decoration: InputDecoration(
+                  hintText: kFilterQueryHint,
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (String value) =>
+                    _changed(() => node.query = value),
+              )
+            : TextFormField(
+                key: ObjectKey((node, 'query')),
+                initialValue: node.query,
+                decoration: InputDecoration(
+                  hintText: kFilterQueryHint,
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (String value) =>
+                    _changed(() => node.query = value),
+              ),
+      ),
+    ];
+  }
+
+  /// Карточка группы: заголовок, её match, удаление и те же секции полей.
+  Widget _groupCard(BuildContext context, int index,
+      LibraryFilterNode group, DialogTrap trap) {
+    final ThemeData theme = Theme.of(context);
+    return Container(
+      key: ValueKey<String>('library-filter-group-$index'),
+      margin: EdgeInsets.only(bottom: kMetrics.s3),
+      padding: EdgeInsets.all(kMetrics.s2),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(kMetrics.r2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text('$kFilterGroupTitlePrefix${index + 1}',
+                    style: theme.textTheme.labelLarge),
+              ),
+              IconButton(
+                tooltip: kFilterGroupRemoveLabel,
+                onPressed: () =>
+                    _changed(() => _filter.groups.remove(group)),
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+          _section(
+            context,
+            kFilterGroupMatchTitle,
+            _matchChips(group.match,
+                (String value) => _changed(() => group.match = value)),
+          ),
+          ..._nodeSections(context, group, trap, root: false),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -786,175 +1122,25 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
           Divider(color: theme.colorScheme.outlineVariant),
           _section(
             context,
-            kFilterMediaTitle,
-            _chipGroup(
-              context,
-              options: <({String value, String label})>[
-                for (final String value in kMediaTypeOrder)
-                  (value: value, label: kMediaTypeLabels[value] ?? value),
-              ],
-              chosen: _filter.mediaTypes,
-              onSelected: (String value, bool on) => _changed(() {
-                if (on) {
-                  _filter.mediaTypes.add(value);
-                } else {
-                  _filter.mediaTypes.remove(value);
-                }
-              }),
+            kFilterMatchTitle,
+            _matchChips(
+              _filter.match,
+              (String value) => _changed(() => _filter.match = value),
             ),
           ),
-          _section(
-            context,
-            kFilterPlatformTitle,
-            _platformsError != null
-                ? _errorText(context, _platformsError!)
-                : _chipGroup(
-                    context,
-                    options: _platformOptions(),
-                    chosen: _filter.platforms,
-                    emptyText: kFilterNoPlatforms,
-                    onSelected: (String value, bool on) => _changed(() {
-                      if (on) {
-                        _filter.platforms.add(value);
-                      } else {
-                        _filter.platforms.remove(value);
-                      }
-                    }),
-                  ),
-          ),
-          _section(
-            context,
-            kFilterStorageTitle,
-            _chipGroup(
-              context,
-              options: _storageOptions(),
-              chosen: _filter.storages,
-              emptyText: kNoStoragesText,
-              onSelected: (String value, bool on) => _changed(() {
-                if (on) {
-                  _filter.storages.add(value);
-                } else {
-                  _filter.storages.remove(value);
-                }
-              }),
+          ..._nodeSections(context, _filter.root, trap, root: true),
+          for (int index = 0; index < _filter.groups.length; index++)
+            _groupCard(context, index, _filter.groups[index], trap),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: () =>
+                  _changed(() => _filter.groups.add(LibraryFilterNode())),
+              icon: const Icon(Icons.add),
+              label: const Text(kFilterGroupAddLabel),
             ),
           ),
-          _section(
-            context,
-            kFilterStatusTitle,
-            _chipGroup(
-              context,
-              options: <({String value, String label})>[
-                for (final String value in kStatusOrder)
-                  (value: value, label: kStatusLabels[value] ?? value),
-              ],
-              chosen: _filter.statuses,
-              onSelected: (String value, bool on) => _changed(() {
-                if (on) {
-                  _filter.statuses.add(value);
-                } else {
-                  _filter.statuses.remove(value);
-                }
-              }),
-            ),
-          ),
-          _section(
-            context,
-            kFilterPlatformTagsTitle,
-            _tagsError != null
-                ? _errorText(context, _tagsError!)
-                : _chipGroup(
-                    context,
-                    options: _tagOptions(),
-                    chosen: _filter.platformTags,
-                    emptyText: kFilterNoTags,
-                    onSelected: (String value, bool on) => _changed(() {
-                      if (on) {
-                        _filter.platformTags.add(value);
-                      } else {
-                        _filter.platformTags.remove(value);
-                      }
-                    }),
-                  ),
-          ),
-          _section(
-            context,
-            kFilterLocalTagsTitle,
-            TextField(
-              key: const Key('library-filter-local-tags'),
-              controller: _localTags,
-              focusNode: trap.node('localTags'),
-              decoration: InputDecoration(
-                hintText: kFilterLocalTagsHint,
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: (String raw) => _changed(() {
-                _filter.localTags
-                  ..clear()
-                  ..addAll(splitTags(raw));
-              }),
-            ),
-          ),
-          _section(
-            context,
-            kFilterRatingTitle,
-            Wrap(
-              spacing: kMetrics.s2,
-              runSpacing: kMetrics.s2,
-              children: <Widget>[
-                ChoiceChip(
-                  label: const Text(kFilterAny),
-                  selected: _filter.ratingMin == null,
-                  onSelected: (_) => _changed(() => _filter.ratingMin = null),
-                ),
-                for (final int value in kRatingValues)
-                  ChoiceChip(
-                    label: Text('$value'),
-                    selected: _filter.ratingMin == value,
-                    onSelected: (_) => _changed(
-                        () => _filter.ratingMin = _filter.ratingMin == value
-                            ? null
-                            : value),
-                  ),
-              ],
-            ),
-          ),
-          _section(
-            context,
-            kFilterWatchedTitle,
-            Wrap(
-              spacing: kMetrics.s2,
-              runSpacing: kMetrics.s2,
-              children: <Widget>[
-                for (final String value in kWatchedValues)
-                  ChoiceChip(
-                    label: Text(switch (value) {
-                      'yes' => kFilterWatchedYes,
-                      'no' => kFilterWatchedNo,
-                      _ => kFilterWatchedAny,
-                    }),
-                    selected: _filter.watched == value,
-                    onSelected: (_) =>
-                        _changed(() => _filter.watched = value),
-                  ),
-              ],
-            ),
-          ),
-          _section(
-            context,
-            kFilterQueryTitle,
-            TextField(
-              key: const Key('library-filter-query'),
-              controller: _query,
-              focusNode: trap.node('query'),
-              decoration: InputDecoration(
-                hintText: kFilterQueryHint,
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: (String value) =>
-                  _changed(() => _filter.query = value),
-            ),
-          ),
+          SizedBox(height: kMetrics.s3),
           if (_notice != null) dialogNotice(context, _notice!),
         ],
         actions: (BuildContext context, DialogTrap trap) => <Widget>[

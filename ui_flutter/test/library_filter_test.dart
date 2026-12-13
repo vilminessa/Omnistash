@@ -137,6 +137,99 @@ void main() {
     });
   });
 
+  // -- v2: группы условий ---------------------------------------------------
+
+  test('v2: группы с match и правилами читаются, чужие группы сохраняются',
+      () {
+    final LibraryFilterState state = LibraryFilterState.fromSpec(<String, Object?>{
+      'version': 2,
+      'match': 'any',
+      'rules': <Map<String, Object?>>[
+        <String, Object?>{
+          'field': 'platform', 'op': 'in', 'values': <String>['youtube'],
+        },
+      ],
+      'groups': <Object?>[
+        <String, Object?>{
+          'match': 'any',
+          'rules': <Map<String, Object?>>[
+            <String, Object?>{
+              'field': 'media_type', 'op': 'in', 'values': <String>['audio'],
+            },
+            <String, Object?>{'field': 'channel', 'op': 'in', 'values': <int>[7]},
+          ],
+        },
+        // Match вне all/any форма не понимает - группа вернётся как пришла.
+        <String, Object?>{'match': 'xor', 'rules': <Object?>[]},
+        // Вложенные группы форма не рисует - сохраняются как пришли.
+        <String, Object?>{
+          'match': 'all',
+          'rules': <Object?>[],
+          'groups': <Object?>[
+            <String, Object?>{'match': 'any', 'rules': <Object?>[]},
+          ],
+        },
+      ],
+    });
+
+    expect(state.match, kSpecMatchAny);
+    expect(state.platforms, <String>{'youtube'});
+    expect(state.groups.length, 1);
+    expect(state.groups.single.match, kSpecMatchAny);
+    expect(state.groups.single.mediaTypes, <String>{'audio'});
+    expect(state.groups.single.otherRuleCount, 1);
+    expect(state.otherRuleCount, 1,
+        reason: 'чужое правило группы потеряно счётчиком');
+
+    final Map<String, Object?> spec = state.toSpec();
+    expect(spec['version'], kSpecVersion);
+    expect(spec['match'], kSpecMatchAny);
+    final List<Object?> groups = spec['groups'] as List<Object?>;
+    expect(groups.first, <String, Object?>{
+      'match': kSpecMatchAny,
+      'rules': <Object?>[
+        <String, Object?>{
+          'field': 'media_type', 'op': 'in', 'values': <String>['audio'],
+        },
+        <String, Object?>{'field': 'channel', 'op': 'in', 'values': <int>[7]},
+      ],
+    }, reason: 'группа не вернулась с тем же match и правилами');
+    expect(groups[1], <String, Object?>{'match': 'xor', 'rules': <Object?>[]},
+        reason: 'группа с незнакомым match подменена формой');
+    expect(groups.last, <String, Object?>{
+      'match': 'all',
+      'rules': <Object?>[],
+      'groups': <Object?>[
+        <String, Object?>{'match': 'any', 'rules': <Object?>[]},
+      ],
+    }, reason: 'вложенная группа срезана формой');
+  });
+
+  test('v2: match и группы переключаются, пустая группа сохраняется', () {
+    final LibraryFilterState state = LibraryFilterState();
+    expect(state.match, kSpecMatch);
+    state.match = kSpecMatchAny;
+    final LibraryFilterNode group = LibraryFilterNode(match: kSpecMatchAny);
+    state.groups.add(group);
+    expect((state.toSpec()['groups'] as List<Object?>).single,
+        <String, Object?>{'match': kSpecMatchAny, 'rules': <Object?>[]},
+        reason: 'добавленная пустая группа потеряна при сохранении');
+    group.platforms.add('vk');
+    final Map<String, Object?> spec = state.toSpec();
+    expect(spec['match'], kSpecMatchAny);
+    expect((spec['groups'] as List<Object?>).single, <String, Object?>{
+      'match': kSpecMatchAny,
+      'rules': <Object?>[
+        <String, Object?>{
+          'field': 'platform', 'op': 'in', 'values': <String>['vk'],
+        },
+      ],
+    });
+    state.groups.clear();
+    expect(state.toSpec().containsKey('groups'), isFalse,
+        reason: 'пустой список групп попал в спецификацию');
+  });
+
   // -- диалог: превью сервера, debounce и отказ ------------------------------
 
   testWidgets('правка правила уходит в превью после debounce одним запросом',
@@ -168,6 +261,52 @@ void main() {
     expect((filter['rules'] as List<Object?>).single, <String, Object?>{
       'field': 'media_type', 'op': 'in', 'values': <String>['audio', 'video'],
     }, reason: 'чипсы не собрали правило media_type in [...]');
+  });
+
+  testWidgets('группа: добавить, переключить И/ИЛИ, правило внутри и удалить',
+      (tester) async {
+    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    await pumpLibrary(tester, facade);
+    await openCreate(tester);
+
+    // Добавить группу - появляется карточка с заголовком.
+    await tapVisible(tester, find.text(kFilterGroupAddLabel));
+    expect(find.text('${kFilterGroupTitlePrefix}1'), findsOneWidget,
+        reason: 'группа не добавлена');
+    final Finder group =
+        find.byKey(const ValueKey<String>('library-filter-group-0'));
+
+    // Верхний уровень и группа переключаются в ИЛИ (верхний ряд - первый).
+    await tapVisible(tester,
+        find.widgetWithText(ChoiceChip, kFilterMatchAny).first);
+    await tapVisible(tester,
+        find.descendant(
+            of: group,
+            matching: find.widgetWithText(ChoiceChip, kFilterMatchAny)));
+
+    // Правило внутри группы: чипс «видео» именно группы.
+    await tapVisible(tester,
+        find.descendant(
+            of: group, matching: find.widgetWithText(FilterChip, 'видео')));
+
+    Map<String, Object?> filter() =>
+        facade.previewRequests.last['filter'] as Map<String, Object?>;
+    expect(filter()['match'], kSpecMatchAny,
+        reason: 'match верхнего уровня не ушёл в превью');
+    final Map<String, Object?> spec =
+        (filter()['groups'] as List<Object?>).single as Map<String, Object?>;
+    expect(spec['match'], kSpecMatchAny, reason: 'match группы не переключён');
+    expect(spec['rules'], <Object?>[
+      <String, Object?>{
+        'field': 'media_type', 'op': 'in', 'values': <String>['video'],
+      },
+    ], reason: 'правило группы не попало в спецификацию превью');
+
+    // Удалить группу - она исчезает из формы и из спецификации.
+    await tapVisible(tester, find.byTooltip(kFilterGroupRemoveLabel));
+    expect(find.text('${kFilterGroupTitlePrefix}1'), findsNothing);
+    expect(filter().containsKey('groups'), isFalse,
+        reason: 'удалённая группа осталась в спецификации');
   });
 
   testWidgets('отказ превью показывается текстом сервера', (tester) async {
@@ -214,7 +353,7 @@ void main() {
     expect(facade.libraryRequests.single['request'], <String, Object?>{
       'name': 'Новинки',
       'filter': <String, Object?>{
-        'version': 1, 'match': 'all',
+        'version': kSpecVersion, 'match': kSpecMatch,
         'rules': <Map<String, Object?>>[
           <String, Object?>{
             'field': 'media_type', 'op': 'in', 'values': <String>['video'],
@@ -278,7 +417,7 @@ void main() {
       'id': 5,
       'name': 'Медиатека В',
       'filter': <String, Object?>{
-        'version': 1, 'match': 'all', 'rules': <Object?>[],
+        'version': kSpecVersion, 'match': kSpecMatch, 'rules': <Object?>[],
       },
     }, reason: 'тело library_edit не {id, name, filter}');
   });

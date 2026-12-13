@@ -67,7 +67,147 @@ class CompileCase(unittest.TestCase):
             {"field": "platform", "op": "match", "values": ["x"]}]}, "platform")
 
     def test_bad_version(self):
-        self.assert_rejected({"version": 2, "rules": []}, "2")
+        self.assert_rejected({"version": 3, "rules": []}, "3")
+
+    def test_v2_is_accepted(self):
+        self.assertEqual(lf.compile_filter({"version": 2, "rules": []}),
+                         ("1=1", []))
+        self.assertEqual(
+            lf.compile_filter({"version": 2, "match": "any", "rules": []}),
+            ("1=1", []))
+
+    def test_v1_and_equivalent_v2_compile_identically(self):
+        """Свойство: v1-спецификация и эквивалентная v2 дают тот же (sql, args).
+
+        v2 с пустыми группами эквивалентна v1: пустая группа нейтральна.
+        """
+        rules = [
+            {"field": "platform", "op": "in", "values": ["youtube", "vk"]},
+            {"field": "rating_min", "op": "between", "values": [1, 5]},
+            {"field": "channel", "op": "not_in", "values": [2]},
+            {"field": "platform", "op": "in", "values": ["youtube"],
+             "not": True},
+            {"field": "user_tag", "op": "contains", "values": ["рок", "джаз"]},
+        ]
+        for count in range(len(rules) + 1):
+            with self.subTest(count=count):
+                v1 = {"version": 1, "match": "all", "rules": rules[:count]}
+                v2 = {"version": 2, "match": "all", "rules": rules[:count]}
+                self.assertEqual(lf.compile_filter(v1), lf.compile_filter(v2))
+                with_empty_group = {
+                    "version": 2, "match": "all", "rules": rules[:count],
+                    "groups": [{"match": "any", "rules": []}],
+                }
+                self.assertEqual(lf.compile_filter(v1),
+                                 lf.compile_filter(with_empty_group))
+
+    def test_v2_match_any_joins_with_or(self):
+        sql, args = lf.compile_filter({"version": 2, "match": "any", "rules": [
+            {"field": "platform", "op": "in", "values": ["youtube"]},
+            {"field": "media_type", "op": "in", "values": ["audio"]}]})
+        self.assertIn(" OR ", sql)
+        self.assertNotIn(" AND ", sql)
+        self.assertEqual(args, ["youtube", "audio"])
+
+    def test_v2_group_nests_boolean(self):
+        sql, args = lf.compile_filter({"version": 2, "match": "all", "rules": [
+            {"field": "media_type", "op": "in", "values": ["video"]}],
+            "groups": [{"match": "any", "rules": [
+                {"field": "platform", "op": "in", "values": ["youtube"]},
+                {"field": "status", "op": "in", "values": ["missing"]}]}]})
+        # Верхний уровень - И, внутри группы - ИЛИ; группа в скобках.
+        self.assertIn(" AND ", sql)
+        self.assertIn(" OR ", sql)
+        self.assertEqual(args, ["video", "youtube", "missing"])
+        self.assertTrue(
+            sql.startswith("(v.media_kind IN (?)) AND (("), sql)
+
+    def test_v2_group_values_are_bind_parameters(self):
+        evil = "youtube'; DROP TABLE videos; --"
+        sql, args = lf.compile_filter({"version": 2, "groups": [
+            {"match": "all", "rules": [
+                {"field": "platform", "op": "in", "values": [evil]}]}]})
+        self.assertEqual(args, [evil])
+        self.assertNotIn("DROP", sql)
+
+    def test_v2_not_inside_group_is_null_safe(self):
+        sql, args = lf.compile_filter({"version": 2, "groups": [
+            {"match": "all", "rules": [
+                {"field": "channel", "op": "in", "values": [1],
+                 "not": True}]}]})
+        self.assertIn(") IS NULL)", sql)
+        self.assertEqual(args, [1, 1])
+
+    def test_v2_unknown_field_names_path(self):
+        self.assert_rejected({"version": 2, "groups": [
+            {"match": "all", "rules": [
+                {"field": "platform", "op": "in", "values": ["x"]},
+                {"field": "evil", "op": "in", "values": ["x"]}]}]},
+            "groups[0].rules[1]")
+        self.assert_rejected({"version": 2, "rules": [
+            {"field": "evil", "op": "in", "values": ["x"]}]}, "rules[0]")
+
+    def test_v2_unknown_operator_names_path(self):
+        self.assert_rejected({"version": 2, "groups": [
+            {"rules": [{"field": "platform", "op": "regex",
+                        "values": ["x"]}]}]}, "groups[0].rules[0]")
+
+    def test_v2_unknown_key_is_named(self):
+        self.assert_rejected({"version": 2, "rule": []}, "rule")
+        self.assert_rejected({"version": 2, "groups": [
+            {"match": "all", "rules": [], "wat": 1}]}, "wat")
+
+    def test_v2_group_must_be_object(self):
+        self.assert_rejected({"version": 2, "groups": ["platform"]},
+                             "groups[0]")
+
+    def test_v2_rules_must_be_list_in_group(self):
+        self.assert_rejected({"version": 2, "groups": [
+            {"match": "all", "rules": "platform"}]}, "groups[0].rules")
+
+    def test_v2_bad_match_is_named(self):
+        self.assert_rejected({"version": 2, "match": "xor", "rules": []},
+                             "xor")
+        self.assert_rejected({"version": 2, "groups": [
+            {"match": "xor", "rules": []}]}, "groups[0]")
+
+    def test_v2_groups_are_only_in_v2(self):
+        self.assert_rejected({"version": 1, "groups": [
+            {"match": "all", "rules": []}]}, "groups")
+
+    def test_v2_depth_limit(self):
+        def nested(depth):
+            node = {"match": "all", "rules": [
+                {"field": "platform", "op": "in", "values": ["x"]}]}
+            for _ in range(depth - 1):
+                node = {"match": "all", "rules": [], "groups": [node]}
+            return {"version": 2, "groups": [node]}
+
+        lf.compile_filter(nested(lf.MAX_DEPTH))     # ровно предел - можно
+        self.assert_rejected(nested(lf.MAX_DEPTH + 1), str(lf.MAX_DEPTH))
+
+    def test_v2_nodes_limit(self):
+        rule = {"field": "platform", "op": "in", "values": ["x"]}
+        spec = {"version": 2, "rules": [rule] * lf.MAX_RULES,
+                "groups": [{"match": "all", "rules": []}
+                           for _ in range(lf.MAX_NODES - lf.MAX_RULES)]}
+        lf.compile_filter(spec)                     # ровно предел - можно
+        spec["groups"].append({"match": "all", "rules": []})
+        self.assert_rejected(spec, str(lf.MAX_NODES))
+
+    def test_v2_total_values_limit(self):
+        rule = {"field": "platform", "op": "in",
+                "values": ["x"] * lf.MAX_VALUES_PER_RULE}
+        count = lf.MAX_VALUES_TOTAL // lf.MAX_VALUES_PER_RULE
+        spec = {"version": 2, "rules": [rule] * count}
+        lf.compile_filter(spec)                     # ровно предел - можно
+        spec["rules"].append(rule)
+        self.assert_rejected(spec, str(lf.MAX_VALUES_TOTAL))
+
+    def test_v2_rules_limit_per_node(self):
+        rule = {"field": "platform", "op": "in", "values": ["x"]}
+        self.assert_rejected({"version": 2, "groups": [
+            {"rules": [rule] * (lf.MAX_RULES + 1)}]}, str(lf.MAX_RULES))
 
     def test_version_must_be_a_strict_int(self):
         # 1.0 == 1 в Python, но версия фильтра - целое из JSON: float и
@@ -399,6 +539,66 @@ class FilterCase(unittest.TestCase):
             {"field": "platform", "op": "in", "values": ["youtube"]},
             {"field": "media_type", "op": "in", "values": ["video"]}]}
         self.assertEqual(self.ids(spec), [1])
+
+    # -- v2: вложенные И/ИЛИ ------------------------------------------------
+
+    def v2spec(self, *, match="all", rules=None, groups=None):
+        spec = {"version": 2, "match": match, "rules": rules or []}
+        if groups is not None:
+            spec["groups"] = groups
+        return spec
+
+    def test_v2_match_any_is_union(self):
+        spec = self.v2spec(match="any", rules=[
+            {"field": "platform", "op": "in", "values": ["youtube"]},
+            {"field": "media_type", "op": "in", "values": ["audio"]}])
+        self.assertEqual(self.ids(spec), [1, 2, 4])
+
+    def test_v2_group_is_and_inside_or(self):
+        # video AND (youtube OR missing): v1 [1,3] ∩ ([1,2] ∪ [4]) = [1].
+        spec = self.v2spec(rules=[
+            {"field": "media_type", "op": "in", "values": ["video"]}],
+            groups=[{"match": "any", "rules": [
+                {"field": "platform", "op": "in", "values": ["youtube"]},
+                {"field": "status", "op": "in", "values": ["missing"]}]}])
+        self.assertEqual(self.ids(spec), [1])
+
+    def test_v2_group_is_or_inside_and(self):
+        # local OR (audio AND rating >= 0): [4] ∪ ([2,4] ∩ [1..4]) = [2,4].
+        spec = self.v2spec(match="any", rules=[
+            {"field": "platform", "op": "in", "values": ["local"]}],
+            groups=[{"match": "all", "rules": [
+                {"field": "media_type", "op": "in", "values": ["audio"]},
+                {"field": "rating_min", "op": "gte", "values": [0]}]}])
+        self.assertEqual(self.ids(spec), [2, 4])
+
+    def test_v2_empty_group_is_neutral(self):
+        # Пустая группа в ИЛИ не делает фильтр тождеством: только vk.
+        spec = self.v2spec(match="any", rules=[
+            {"field": "platform", "op": "in", "values": ["vk"]}],
+            groups=[{"match": "any", "rules": []}])
+        self.assertEqual(self.ids(spec), [3])
+        # И в И пустая группа ничего не отсекает.
+        spec = self.v2spec(rules=[
+            {"field": "platform", "op": "in", "values": ["youtube"]}],
+            groups=[{"match": "all", "rules": []}])
+        self.assertEqual(self.ids(spec), [1, 2])
+
+    def test_v2_not_in_group_is_null_safe(self):
+        spec = self.v2spec(groups=[{"match": "all", "rules": [
+            {"field": "channel", "op": "in", "values": [1], "not": True}]}])
+        # v4 без канала (NULL) остаётся в «не in», как в v1.
+        self.assertEqual(self.ids(spec), [3, 4])
+
+    def test_v2_sql_injection_in_group_is_just_a_value(self):
+        evil = "youtube'; DROP TABLE videos; --"
+        spec = self.v2spec(groups=[{"match": "any", "rules": [
+            {"field": "platform", "op": "in", "values": [evil]},
+            {"field": "user_tag", "op": "contains", "values": [evil]}]}])
+        self.assertEqual(self.ids(spec), [])
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) n FROM videos").fetchone()["n"], 4,
+            "таблица videos не должна пострадать")
 
     def test_sql_injection_is_just_a_value(self):
         evil = "youtube'; DROP TABLE videos; --"

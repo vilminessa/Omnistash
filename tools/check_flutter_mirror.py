@@ -4402,10 +4402,14 @@ FILTER_CLIENT_ONLY = {
     "kFilterDeleteBodyPrefix", "kFilterDeleteBodyTail",
     "kFilterDeleteCheck", "kFilterDeleted", "kFilterSavedPrefix",
     "kFilterDeleteCancelled",
+    # Группы условий (v2): канон редактор не рисует, подписи клиентские.
+    "kFilterMatchTitle", "kFilterMatchAll", "kFilterMatchAny",
+    "kFilterGroupTitlePrefix", "kFilterGroupAddLabel",
+    "kFilterGroupRemoveLabel", "kFilterGroupMatchTitle",
 }
 
 FILTER_KNOWN_EXTRA = {
-    "kSpecMatch", "kFilterReadScope", "kFilterWriteScope",
+    "kSpecMatch", "kSpecMatchAny", "kFilterReadScope", "kFilterWriteScope",
     "kLibraryPreviewTarget", "kLibraryCreateTarget", "kLibraryEditTarget",
     "kLibraryDeleteTarget", "kTagsPopularTarget", "kPlatformsListTarget",
     "kFilterPreviewPrefix", "kFilterPreviewPending",
@@ -4526,6 +4530,12 @@ def library_filter_problems(filter_text: str | None = None,
     if spec_match not in library_filters.MATCH_MODES:
         problems.append(f"library_filter.dart: kSpecMatch {spec_match!r} не "
                         f"из MATCH_MODES {library_filters.MATCH_MODES}")
+    spec_match_any = dart_text_constant(filter_text, "kSpecMatchAny",
+                                        "library_filter.dart")
+    if spec_match_any not in library_filters.MATCH_MODES:
+        problems.append(f"library_filter.dart: kSpecMatchAny "
+                        f"{spec_match_any!r} не из MATCH_MODES "
+                        f"{library_filters.MATCH_MODES}")
 
     # Тип дорожки: значения компилятора, подписи сервера.
     types = dart_string_list(filter_text, "kMediaTypeOrder",
@@ -4574,12 +4584,13 @@ def library_filter_problems(filter_text: str | None = None,
             problems.append(f"library_filter.dart: оператор {op!r} не "
                             f"применим к {field!r} (допустимы {allowed})")
     spec_body = _dart_body(filter_text, "toSpec", "library_filter.dart")
-    built = set(re.findall(r"add\('([a-z_]+)'", spec_body))
+    build_body = _dart_body(filter_text, "buildRules", "library_filter.dart")
+    built = set(re.findall(r"add\('([a-z_]+)'", build_body))
     if built != set(ops):
-        problems.append(f"library_filter.dart: toSpec строит {sorted(built)}, "
+        problems.append(f"library_filter.dart: buildRules строит {sorted(built)}, "
                         f"а kFilterOps объявляет {sorted(ops)} - поле "
                         "потеряно или выдумано")
-    if "'op': kFilterOps[field]" not in spec_body:
+    if "'op': kFilterOps[field]" not in build_body:
         problems.append("library_filter.dart: правило пишет оператор не из "
                         "kFilterOps - клиент выдумал бы оператор")
     take_body = _dart_body(filter_text, "_take", "library_filter.dart")
@@ -4588,6 +4599,31 @@ def library_filter_problems(filter_text: str | None = None,
         problems.append(f"library_filter.dart: _take читает {sorted(parsed)}, "
                         f"а kFilterOps объявляет {sorted(ops)} - сохранённое "
                         "правило не вернулось бы в форму")
+
+    # Группы условий (v2): сохранённая группа обязана вернуться в спецификацию,
+    # а форма - уметь добавить, удалить и переключить И/ИЛИ группы и верха.
+    if library_filters.SPEC_VERSION >= 2:
+        if "raw['groups']" not in filter_text:
+            problems.append("library_filter.dart: сохранённые groups не "
+                            "читаются - сохранение срезало бы группу фильтра")
+        if "'groups': groupSpecs" not in spec_body:
+            problems.append("library_filter.dart: toSpec не пишет groups - "
+                            "правила группы потерялись бы при сохранении")
+        if "'match': match" not in spec_body:
+            problems.append("library_filter.dart: toSpec не пишет match "
+                            "верхнего уровня - И/ИЛИ потерялся бы")
+        layout = _dart_body(filter_text, "build", "library_filter.dart")
+        if "groups.add" not in layout:
+            problems.append("library_filter.dart: группу нельзя добавить в форме")
+        if "_matchChips" not in layout:
+            problems.append("library_filter.dart: у верхнего уровня нет "
+                            "переключателя И/ИЛИ")
+        group_body = _dart_body(filter_text, "_groupCard", "library_filter.dart")
+        if "groups.remove" not in group_body:
+            problems.append("library_filter.dart: группу нельзя удалить из формы")
+        if "_matchChips" not in group_body:
+            problems.append("library_filter.dart: у группы нет переключателя "
+                            "И/ИЛИ")
 
     # Цели: метод сервера, право SCOPE_OF и подпись права до вызова.
     read_scope = dart_text_constant(filter_text, "kFilterReadScope",
