@@ -5,6 +5,8 @@
 временных файлах (рабочий файл не трогаем).
 """
 
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -47,6 +49,86 @@ class TestStamp(unittest.TestCase):
             path.write_text("нет такого поля\n", encoding="utf-8")
             self.assertFalse(stamp_version._replace(
                 path, rb'__version__\s*=\s*"[^"]*"', b'__version__ = "1.0.0"'))
+
+    def test_pubspec_version_mapping(self):
+        """pub принимает три числа: четвёртый компонент тега - build окна."""
+        self.assertEqual(
+            stamp_version.pubspec_version("0.1.13", "1.0.0+1"), "0.1.13+1")
+        self.assertEqual(
+            stamp_version.pubspec_version("0.1.13", "1.0.0"), "0.1.13")
+        self.assertEqual(
+            stamp_version.pubspec_version("1.2.3.4", "1.0.0+1"), "1.2.3+4")
+
+    def test_apply_stamps_both_versions_and_nothing_else(self):
+        """После стампа версии сервера и окна совпадают, изменены два файла.
+
+        Копия дерева во временной папке: откат через git checkout не нужен,
+        рабочие файлы не трогаются.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app").mkdir()
+            (root / "ui_flutter").mkdir()
+            shutil.copyfile(stamp_version.ROOT / "app" / "__init__.py",
+                            root / "app" / "__init__.py")
+            shutil.copyfile(stamp_version.ROOT / "ui_flutter" / "pubspec.yaml",
+                            root / "ui_flutter" / "pubspec.yaml")
+            (root / "ui_flutter" / "notes.txt").write_text(
+                "не трогается\n", encoding="utf-8")
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+            lines = stamp_version.apply(root, "0.1.13")
+
+            after = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            changed = sorted(p.relative_to(root).as_posix()
+                             for p in before if before[p] != after[p])
+            self.assertEqual(changed,
+                             ["app/__init__.py", "ui_flutter/pubspec.yaml"])
+            self.assertEqual(len(lines), 2)
+            namespace: dict = {}
+            exec((root / "app" / "__init__.py")
+                 .read_text(encoding="utf-8"), namespace)
+            self.assertEqual(namespace["__version__"], "0.1.13")
+            pubspec = (root / "ui_flutter" / "pubspec.yaml").read_text(
+                encoding="utf-8")
+            match = re.search(r"(?m)^version:\s*(\d+\.\d+\.\d+)", pubspec)
+            self.assertIsNotNone(match, "version: не найден в pubspec")
+            self.assertEqual(match.group(1), namespace["__version__"],
+                             "версия окна и сервера разошлись")
+
+    def test_pubspec_keeps_build_and_line_endings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app").mkdir()
+            (root / "ui_flutter").mkdir()
+            (root / "app" / "__init__.py").write_bytes(
+                b'__version__ = "0.1.11"\r\n')
+            pubspec = root / "ui_flutter" / "pubspec.yaml"
+            pubspec.write_bytes(
+                'name: x\r\nversion: "1.0.0+7" # сборка\r\n'.encode("utf-8"))
+
+            stamp_version.apply(root, "0.1.13")
+
+            data = pubspec.read_bytes()
+            self.assertIn(b"version: 0.1.13+7", data)
+            self.assertIn("# сборка".encode("utf-8"), data)
+            self.assertEqual(data.count(b"\r\n"), 2,
+                             "переводы строк не должны пострадать")
+
+    def test_apply_missing_pubspec_writes_nothing(self):
+        """Одного поля нет - ни один файл не переписан (нет половины стампа)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app").mkdir()
+            (root / "ui_flutter").mkdir()
+            app_init = root / "app" / "__init__.py"
+            app_init.write_bytes(b'__version__ = "0.1.11"\n')
+            (root / "ui_flutter" / "pubspec.yaml").write_bytes(b"name: x\n")
+
+            with self.assertRaises(ValueError):
+                stamp_version.apply(root, "0.1.13")
+
+            self.assertIn(b"0.1.11", app_init.read_bytes())
 
     def test_current_version_is_stampable(self):
         """Значение в исходнике - той же формы, что даёт стампер.
