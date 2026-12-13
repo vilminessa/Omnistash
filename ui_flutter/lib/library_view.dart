@@ -355,6 +355,21 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// виртуализированный ListView строит только видимые строки.
   final ScrollController _listScroll = ScrollController();
 
+  /// Горизонтальная прокрутка списка: канон держит минимальную ширину
+  /// `--list-w` (applyListColumns app.js:3245-3251) и скроллит панель, а не
+  /// сжимает колонки до нечитаемых. Шапка и строки живут в одном
+  /// прокручиваемом полотне - колонки не расходятся.
+  final ScrollController _hScroll = ScrollController();
+
+  /// Обход Tab этого экрана: цель показывается ведущим краем (alignment 0),
+  /// а не хвостовым (умолчание WidgetOrderTraversalPolicy - alignment 1).
+  /// Строка списка шире окна (канонный минимум колонок со скроллом), и
+  /// хвостовое выравнивание уводило горизонтальное полотно к правому краю,
+  /// пряча название (подтверждено зондом адаптивности: смещение 594 из 594
+  /// после первого же Tab). Для узкой цели шапки разница - только минимум
+  /// прокрутки, нужный, чтобы её показать.
+  final FocusTraversalPolicy _traversalPolicy = _LibraryTraversalPolicy();
+
   @override
   void initState() {
     super.initState();
@@ -379,6 +394,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     _journalLine.dispose();
     _treeSnapshot.dispose();
     _listScroll.dispose();
+    _hScroll.dispose();
     for (final FocusNode node in _rowNodes.values) {
       node.dispose();
     }
@@ -1990,7 +2006,10 @@ class _LibraryHomeState extends State<LibraryHome> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FocusTraversalGroup(policy: _traversalPolicy, child: _buildBody(context));
+
+  Widget _buildBody(BuildContext context) {
     final theme = Theme.of(context);
     final more = _rows.length < _total;
     // Пустая медиатека: честный пустой результат (не отказ и не загрузка) -
@@ -2275,39 +2294,67 @@ class _LibraryHomeState extends State<LibraryHome> {
                   duration: MotionName.fast,
                   child: ScanBar(scan: _scan!),
                 ),
-              // Шапка колонок рисуется только в списке: тот же канон
-              // `$("grid-head").hidden = grid` (app.js:2974-2985) - в режиме
-              // плитки колонок нет, шапка не имеет смысла.
-              if (_viewMode != 'grid')
-                LayoutBuilder(
-                  builder: (BuildContext context, BoxConstraints constraints) =>
-                      _buildHeader(context, constraints.maxWidth),
-                ),
               Expanded(
-                child: _loading
-                    ? Center(child: Text('загрузка списка…', style: theme.textTheme.bodySmall))
-                    : libraryEmpty
-                        ? _emptyLibrary(context)
-                        : LayoutBuilder(
-                        builder: (BuildContext context, BoxConstraints constraints) {
-                          if (_viewMode == 'grid') {
-                            return _buildTiles(context, constraints.maxWidth);
-                          }
-                          return ListView.builder(
-                            controller: _listScroll,
-                            itemCount: _rows.length + (more ? 1 : 0),
-                            itemExtent: rowHeight(fontPxOf(context)),
-                            itemBuilder: (BuildContext context, int index) {
-                              if (index >= _rows.length) return _moreCell(context);
-                              // Ширина доступной строке - ширина списка: breakpoint
-                              // узкого экрана канона (`max-width: 900px`) сверяется
-                              // по ней, а не по ширине окна (расхождение формы
-                              // названо в grid_cells.dart).
-                              return _buildRow(context, index, constraints.maxWidth);
-                            },
-                          );
-                        },
-                      ),
+                child: LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) {
+                    final double viewport = constraints.maxWidth;
+                    Widget rowsOrState() => _loading
+                        ? Center(
+                            child: Text('загрузка списка…',
+                                style: theme.textTheme.bodySmall))
+                        : libraryEmpty
+                            ? _emptyLibrary(context)
+                            : ListView.builder(
+                                controller: _listScroll,
+                                itemCount: _rows.length + (more ? 1 : 0),
+                                // Высота ряда - та же формула токенов, что в
+                                // каноне, но от масштабированного текста: окно
+                                // с TextScaler 2.0 растит текст, и фиксированный
+                                // ряд 34 обрезал бы подпись (зонд: 34 против
+                                // природных 36).
+                                itemExtent: rowHeight(MediaQuery.textScalerOf(context)
+                                    .scale(fontPxOf(context))),
+                                itemBuilder: (BuildContext context, int index) {
+                                  if (index >= _rows.length) return _moreCell(context);
+                                  // Breakpoint узкого экрана канона
+                                  // (`max-width: 900px`) сверяется с шириной
+                                  // окна, а не с шириной полотна строки.
+                                  return _buildRow(context, index, viewport);
+                                },
+                              );
+                    // Шапка колонок рисуется только в списке: тот же канон
+                    // `$("grid-head").hidden = grid` (app.js:2974-2985) - в
+                    // режиме плитки колонок нет, шапка не имеет смысла.
+                    if (_viewMode != 'grid') {
+                      // Канонный минимум ширины: колонки не сжимаются ниже
+                      // px-ширин `LIST_COLS`, а панель прокручивается
+                      // горизонтально (`--list-w`, app.js:3245-3251). Шапка и
+                      // строки - в одном полотне, чтобы колонки не расходились.
+                      final bool narrow = viewport <= kGridNarrowPx;
+                      final double contentWidth =
+                          math.max(viewport, listMinWidth(widget.settings, narrow));
+                      final Widget body = Column(
+                        children: <Widget>[
+                          _buildHeader(context, viewport),
+                          Expanded(child: rowsOrState()),
+                        ],
+                      );
+                      if (contentWidth <= viewport) return body;
+                      return Scrollbar(
+                        controller: _hScroll,
+                        thumbVisibility: true,
+                        child: SingleChildScrollView(
+                          controller: _hScroll,
+                          scrollDirection: Axis.horizontal,
+                          child: SizedBox(width: contentWidth, child: body),
+                        ),
+                      );
+                    }
+                    return _loading || libraryEmpty
+                        ? rowsOrState()
+                        : _buildTiles(context, viewport);
+                  },
+                ),
               ),
             ],
           ),
@@ -2509,6 +2556,42 @@ class _RenderLibraryBody extends RenderStack {
     (list.parentData! as StackParentData).offset = Offset(0, chromeH);
     (footer.parentData! as StackParentData).offset = Offset(0, chromeH + listH);
     size = constraints.biggest;
+  }
+}
+
+/// Обход Tab библиотеки: цель шире окна (строка списка при канонном минимуме
+/// колонок со скроллом) показывается ведущим краем, а не хвостовым - умолчание
+/// WidgetOrderTraversalPolicy ведёт вперёд с `keepVisibleAtEnd`, и
+/// горизонтальное полотно уезжало к правому краю, пряча название
+/// (подтверждено зондом: смещение 594 из 594 после первого же Tab). Узкие
+/// цели (кнопки шапки) идут прежним умолчанием: для них хвостовое
+/// выравнивание и есть минимум прокрутки, чтобы показать цель.
+class _LibraryTraversalPolicy extends WidgetOrderTraversalPolicy {
+  _LibraryTraversalPolicy() : super(requestFocusCallback: _revealWideTarget);
+
+  static void _revealWideTarget(
+    FocusNode node, {
+    ScrollPositionAlignmentPolicy? alignmentPolicy,
+    double? alignment,
+    Duration? duration,
+    Curve? curve,
+  }) {
+    node.requestFocus();
+    final BuildContext? context = node.context;
+    if (context == null) return;
+    final RenderObject? object = context.findRenderObject();
+    final bool widerThanWindow = object is RenderBox &&
+        object.hasSize &&
+        object.size.width > MediaQuery.sizeOf(context).width;
+    Scrollable.ensureVisible(
+      context,
+      alignment: widerThanWindow ? 0 : (alignment ?? 1),
+      alignmentPolicy: widerThanWindow
+          ? ScrollPositionAlignmentPolicy.explicit
+          : (alignmentPolicy ?? ScrollPositionAlignmentPolicy.explicit),
+      duration: duration ?? Duration.zero,
+      curve: curve ?? Curves.ease,
+    );
   }
 }
 

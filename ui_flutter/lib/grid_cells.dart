@@ -113,6 +113,24 @@ const String kSelectAllTitle = 'Выбрать всё на странице';
 bool cellVisible(Map<String, Object?> settings, String gate) =>
     gate.isEmpty || settings[gate] != false;
 
+/// Минимальная ширина строки/шапки: сумма канонных px-ширин видимых колонок
+/// плюс зазоры и боковые поля. Канон `applyListColumns` (ui_src/app.js:3245-3251)
+/// кладёт ту же сумму в `--list-w` и держит горизонтальный скролл вместо
+/// сжатия колонок; здесь зазор - правый отступ ячейки `s3`, поля - `s4` с
+/// каждой стороны (канон считает 16 px полей панели, Flutter - 2×12; разница
+/// 8 px названа расхождением формы, как и сам скролл). Числа - только из
+/// `kRowCells` и `kMetrics`, новых нет.
+double listMinWidth(Map<String, Object?> settings, bool narrow) {
+  double total = 0;
+  for (final ({String key, String label, String gate, double wide, double narrow}) cell
+      in kRowCells) {
+    if (!cellVisible(settings, cell.gate)) continue;
+    total += narrow ? cell.narrow : cell.wide;
+    if (cell.key != 'check') total += kMetrics.s3;
+  }
+  return total + kMetrics.s4 * 2;
+}
+
 /// Размер файла в форме канона `humanSize`: деление на 1024 до верхнего
 /// знака, целые байты без дроби, остальные - один знак после точки.
 /// `size` строки списка - сумма целых дорожек `video` (app/repo.py:
@@ -243,11 +261,13 @@ Widget statusCell(BuildContext context, String themeId, String role, String labe
 
 /// Ячейки строки: состав по `cellVisible` - тот же `visibleCols` канона, что
 /// рисует шапка; Row с весами wide/narrow (breakpoint узкого экрана).
+/// [viewportWidth] - ширина окна списка для breakpoint; ширина самого Row
+/// может быть больше (канонный минимум со скроллом, library_view.dart).
 Widget rowCells(BuildContext context, String themeId, Map<String, Object?> row,
     Map<String, Object?> settings, int index, bool picked,
-    VoidCallback onToggle, double availableWidth) {
+    VoidCallback onToggle, double viewportWidth) {
   final ThemeData theme = Theme.of(context);
-  final bool narrow = availableWidth <= kGridNarrowPx;
+  final bool narrow = viewportWidth <= kGridNarrowPx;
   final String title = row['title'] is String ? row['title'] as String : 'строка $index';
   final String rating = ratingBadgeOf(row['user_rating']);
   final List<Widget> cells = <Widget>[];
@@ -328,10 +348,10 @@ Widget rowCells(BuildContext context, String themeId, Map<String, Object?> row,
 /// `aria-sort` в семантике нет - названо расхождением), чекбокс «выбрать
 /// всё» - первой ячейкой канона.
 Widget headerCells(BuildContext context, Map<String, Object?> settings,
-    String sortCol, String sortDir, double availableWidth,
+    String sortCol, String sortDir, double viewportWidth,
     bool allChecked, ValueChanged<bool?> onAll, ValueChanged<String> onSort) {
   final ThemeData theme = Theme.of(context);
-  final bool narrow = availableWidth <= kGridNarrowPx;
+  final bool narrow = viewportWidth <= kGridNarrowPx;
   final List<Widget> cells = <Widget>[];
   for (final ({String key, String label, String gate, double wide, double narrow}) cell in kRowCells) {
     if (!cellVisible(settings, cell.gate)) continue;
