@@ -536,6 +536,74 @@ class _PeersCardState extends State<PeersCard> {
         color: Theme.of(context).colorScheme.outlineVariant,
       );
 
+  /// Ряд «поле + кнопка» держится строкой только при запасе ширины: на
+  /// узком окне и при крупном тексте (1.5/2.0) подпись кнопки шире
+  /// доступной ширины, и Row переполняется (факт adaptive_layout_test).
+  /// Тогда ряд становится колонкой - поле и подпись остаются целыми.
+  bool _stackedRow(BuildContext context, BoxConstraints constraints) {
+    final double scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return constraints.maxWidth < 480 || scale > 1.2;
+  }
+
+  Widget _fieldWithButton({
+    required Widget field,
+    required Widget button,
+  }) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        if (_stackedRow(context, constraints)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[field, SizedBox(height: kMetrics.s2), button],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(child: field),
+            SizedBox(width: kMetrics.s2),
+            button,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _fieldWithButtons({
+    required Widget field,
+    required Widget leading,
+    required Widget trailing,
+  }) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        if (_stackedRow(context, constraints)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              field,
+              SizedBox(height: kMetrics.s2),
+              Wrap(
+                spacing: kMetrics.s2,
+                runSpacing: kMetrics.s2,
+                children: <Widget>[leading, trailing],
+              ),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            leading,
+            SizedBox(width: kMetrics.s2),
+            Expanded(child: field),
+            SizedBox(width: kMetrics.s2),
+            trailing,
+          ],
+        );
+      },
+    );
+  }
+
   /// Чтение профиля по канону `openPeerOverlay`: до ответа сервера тело
   /// называет «Читаю профиль…», отказ - канонную подпись (§8).
   Future<void> _loadProfile() async {
@@ -685,22 +753,16 @@ class _PeersCardState extends State<PeersCard> {
     final List<Widget> children = <Widget>[
       Text(kPeerNickLabel, style: theme.textTheme.titleSmall),
       dialogHint(context, kPeerNickHint),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Expanded(
-            child: NeumorphicTextField(
-              key: const ValueKey<String>('peer-nick'),
-              controller: _nickField,
-              semanticLabel: kPeerNickLabel,
-              hint: kPeerNickPlaceholder,
-            ),
-          ),
-          SizedBox(width: kMetrics.s2),
-          OutlinedButton(
-              onPressed: () => _saveNick(),
-              child: const Text(kPeerNickSave)),
-        ],
+      _fieldWithButton(
+        field: NeumorphicTextField(
+          key: const ValueKey<String>('peer-nick'),
+          controller: _nickField,
+          semanticLabel: kPeerNickLabel,
+          hint: kPeerNickPlaceholder,
+        ),
+        button: OutlinedButton(
+            onPressed: () => _saveNick(),
+            child: const Text(kPeerNickSave)),
       ),
     ];
     if (participation.isNotEmpty) {
@@ -908,28 +970,21 @@ class _PeersCardState extends State<PeersCard> {
     final List<Widget> children = <Widget>[
       Text(kPeerCatalogLabel, style: Theme.of(context).textTheme.titleSmall),
       dialogHint(context, '$kPeerCatalogHint$originsText'),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          OutlinedButton(
-            onPressed: _catalogBusy ? null : _catalogRefresh,
-            child: const Text(kPeerCatalogRefreshButton),
-          ),
-          SizedBox(width: kMetrics.s2),
-          Expanded(
-            child: NeumorphicTextField(
-              key: const ValueKey<String>('catalog-query'),
-              controller: _catalogQueryField,
-              semanticLabel: kPeerCatalogLabel,
-              hint: kPeerCatalogQueryPlaceholder,
-            ),
-          ),
-          SizedBox(width: kMetrics.s2),
-          OutlinedButton(
-            onPressed: _catalogList,
-            child: const Text(kPeerCatalogSearchButton),
-          ),
-        ],
+      _fieldWithButtons(
+        field: NeumorphicTextField(
+          key: const ValueKey<String>('catalog-query'),
+          controller: _catalogQueryField,
+          semanticLabel: kPeerCatalogLabel,
+          hint: kPeerCatalogQueryPlaceholder,
+        ),
+        leading: OutlinedButton(
+          onPressed: _catalogBusy ? null : _catalogRefresh,
+          child: const Text(kPeerCatalogRefreshButton),
+        ),
+        trailing: OutlinedButton(
+          onPressed: _catalogList,
+          child: const Text(kPeerCatalogSearchButton),
+        ),
       ),
     ];
     final List<Object?>? rows = _catalogRows;

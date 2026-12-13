@@ -569,9 +569,14 @@ class _QueueHomeState extends State<QueueHome> {
                                 onChanged: (bool? value) =>
                                     setState(() => _chain = value ?? false),
                               ),
-                              Tooltip(
-                                message: kQueueChainTip,
-                                child: Text(kQueueChain),
+                              // Подпись переносится: на узком окне с крупным
+                              // текстом ряд иначе шире Wrap (RenderFlex
+                              // overflow, факт adaptive_layout_test).
+                              Flexible(
+                                child: Tooltip(
+                                  message: kQueueChainTip,
+                                  child: Text(kQueueChain),
+                                ),
                               ),
                             ],
                           ),

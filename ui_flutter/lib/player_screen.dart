@@ -414,42 +414,55 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// Панель отказа до движка: причина, повтор и браузерный выход.
+  ///
+  /// Прокручивается: длинный отказ сервера с крупным текстом выше окна
+  /// (факт adaptive_layout_test: 600x500 при масштабе 2.0), а цели должны
+  /// остаться достижимыми. В обычном окне содержимое остаётся по центру.
   Widget _refusalPanel(BuildContext context, String refusal) {
     final ThemeData theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: EdgeInsets.all(kMetrics.s5),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Semantics(
-              liveRegion: true,
-              container: true,
-              label: refusal,
-              child: Semantics(
-                excludeSemantics: true,
-                child: Text(
-                  refusal,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: theme.colorScheme.error),
-                ),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) =>
+          SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Padding(
+            padding: EdgeInsets.all(kMetrics.s5),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Semantics(
+                    liveRegion: true,
+                    container: true,
+                    label: refusal,
+                    child: Semantics(
+                      excludeSemantics: true,
+                      child: Text(
+                        refusal,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium
+                            ?.copyWith(color: theme.colorScheme.error),
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: kMetrics.s4),
+                  Wrap(
+                    spacing: kMetrics.gapCta,
+                    runSpacing: kMetrics.s2,
+                    alignment: WrapAlignment.center,
+                    children: <Widget>[
+                      FilledButton(
+                          onPressed: _retry, child: const Text(kPlayerRetry)),
+                      OutlinedButton(
+                        onPressed: _openInBrowser,
+                        child: const Text(kOpenInBrowser),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-            SizedBox(height: kMetrics.s4),
-            Wrap(
-              spacing: kMetrics.gapCta,
-              runSpacing: kMetrics.s2,
-              alignment: WrapAlignment.center,
-              children: <Widget>[
-                FilledButton(onPressed: _retry, child: const Text(kPlayerRetry)),
-                OutlinedButton(
-                  onPressed: _openInBrowser,
-                  child: const Text(kOpenInBrowser),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
