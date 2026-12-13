@@ -581,18 +581,44 @@ class _StoragesCardState extends State<StoragesCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              _dot(context, storage),
-              SizedBox(width: kMetrics.s2),
-              Expanded(
-                child: Text('${storage['label'] ?? id}',
-                    style: theme.textTheme.bodyMedium),
-              ),
-              Text(storageStateText(storage), style: theme.textTheme.bodySmall),
-              SizedBox(width: kMetrics.s2),
-              Text(storageFreeText(storage), style: theme.textTheme.bodySmall),
-            ],
+          // Шапка строки переносится: метка хранилища ужимается под ширину
+          // окна и масштаб текста, а состояние и свободное место уходят на
+          // следующую строку вместо края (RenderFlex overflow при 600 px и
+          // масштабе 2.0). Ширина - вся ширина карточки, поэтому spaceBetween
+          // держит прежний вид на широком окне (метка слева, состояние и
+          // место справа), а на узком раскладывает по строкам. Точка состояния
+          // живёт в одном Row с меткой и не остаётся одна на строке.
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: kMetrics.s2,
+              runSpacing: kMetrics.s1,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    _dot(context, storage),
+                    SizedBox(width: kMetrics.s2),
+                    Flexible(
+                      child: Text('${storage['label'] ?? id}',
+                          style: theme.textTheme.bodyMedium),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: kMetrics.s2,
+                  runSpacing: kMetrics.s1,
+                  children: <Widget>[
+                    Text(storageStateText(storage),
+                        style: theme.textTheme.bodySmall),
+                    Text(storageFreeText(storage),
+                        style: theme.textTheme.bodySmall),
+                  ],
+                ),
+              ],
+            ),
           ),
           Text('${storage['path'] ?? ''}', style: theme.textTheme.bodySmall),
           Wrap(

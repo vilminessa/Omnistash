@@ -1450,12 +1450,13 @@ class _SettingsActionState extends State<_SettingsAction> {
               color: enabled ? scheme.onSurface : scheme.onSurfaceVariant),
           SizedBox(width: kMetrics.s3),
           Expanded(
+            // Подпись переносится, а не обрезается многоточием: на узком
+            // окне с крупным текстом (600 px, масштаб 2.0) однострочный
+            // ряд терял половину имени перехода.
             child: Text(widget.label,
                 style: theme.textTheme.bodyLarge?.copyWith(
                     color:
-                        enabled ? scheme.onSurface : scheme.onSurfaceVariant),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis),
+                        enabled ? scheme.onSurface : scheme.onSurfaceVariant)),
           ),
           if (widget.trailing != null)
             Icon(widget.trailing,
