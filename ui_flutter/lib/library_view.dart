@@ -88,6 +88,7 @@ import 'bulk_bar.dart';
 import 'dedupe_dialog.dart';
 import 'dialog_trap.dart';
 import 'grid_cells.dart';
+import 'group_headers.dart';
 import 'library_filter.dart';
 import 'library_tree.dart';
 import 'media_access.dart';
@@ -637,6 +638,13 @@ class _LibraryHomeState extends State<LibraryHome> {
   String _viewMode = 'list';
   String _tileSize = 'medium';
 
+  /// Группировка музыкальной медиатеки (L1.1, упрощённо): заголовки
+  /// «Артист → Альбом» строятся по ЗАГРУЖЕННЫМ строкам (group_headers.dart),
+  /// свёрнутые группы держатся ключами. Настройкой не сохраняется - ключа в
+  /// схеме нет, это презентация текущего списка, а не вид окна.
+  bool _grouped = false;
+  final Set<String> _collapsedGroups = <String>{};
+
   /// Локальные переключения колонок из поповера «Колонки…»: запись уходит на
   /// сервер, но снимок `get_initial` окно не перечитывает (onReload живёт у
   /// карточки настроек), поэтому шапка и строки читают снимок с наложенными
@@ -1137,6 +1145,10 @@ class _LibraryHomeState extends State<LibraryHome> {
         // Панели прежнего экрана не сохраняются: фильтры и журнал сброшены.
         _filtersOpen = false;
         _journalOpen = false;
+        // Группировка принадлежит прежним строкам: ключи групп чужого набора
+        // не имеют смысла.
+        _grouped = false;
+        _collapsedGroups.clear();
         // Переключения колонок принадлежат прежнему серверу: его значения
         // не имеют смысла, снимок нового читается как есть.
         _columnOverrides.clear();
@@ -2063,6 +2075,19 @@ class _LibraryHomeState extends State<LibraryHome> {
           viewToggle(context, _viewMode, (String mode) => _setViewMode(mode)),
           sizeToggle(context, _tileSize, _viewMode == 'grid',
               (String size) => _setTileSize(size)),
+          // Группировка - только у списка: заголовки групп вставляются в
+          // список строк, у плитки своего ряда заголовков нет.
+          if (_viewMode != 'grid')
+            FilterChip(
+              key: const Key('group-toggle'),
+              label: const Text(kGroupToggleLabel),
+              selected: _grouped,
+              visualDensity: VisualDensity.compact,
+              onSelected: (bool on) => setState(() {
+                _grouped = on;
+                _collapsedGroups.clear();
+              }),
+            ),
           // Колонки есть только у списка: в плитке шапки нет, и кнопка не
           // обещает настройку, которой некуда примениться.
           if (_viewMode != 'grid') _columnsMenu(),
@@ -3650,6 +3675,86 @@ class _LibraryHomeState extends State<LibraryHome> {
     );
   }
 
+  /// Свёрнутость группы по ключу: тап заголовка прячет/показывает содержимое.
+  void _toggleGroup(String key) {
+    setState(() {
+      if (!_collapsedGroups.remove(key)) _collapsedGroups.add(key);
+    });
+  }
+
+  /// Сгруппированный список «Артист → Альбом» (L1.1, упрощённо): заголовки
+  /// групп и обычные строки одним плоским ListView. Строка берётся по
+  /// исходному индексу - фокус, выбор, карточка и плеер не меняются.
+  ///
+  /// Подпись «показано X из Y» честна: группа считает только загруженные
+  /// строки, а полный состав группы сервер не отдаёт (COUNT по меткам - не
+  /// этот шаг); Y - total ответа списка.
+  Widget _groupedRows(BuildContext context, double viewport) {
+    final ThemeData theme = Theme.of(context);
+    final List<MusicGroupEntry> entries =
+        buildMusicGroups(_rows, collapsed: _collapsedGroups);
+    final bool more = _rows.length < _total;
+    final double rowExtent = rowHeight(
+        MediaQuery.textScalerOf(context).scale(fontPxOf(context)));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.symmetric(
+              horizontal: kMetrics.s4, vertical: kMetrics.s1),
+          child: Text(
+            groupLoadedLabel(_rows.length, _total),
+            key: const Key('group-loaded'),
+            style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            controller: _listScroll,
+            itemCount: entries.length + (more ? 1 : 0),
+            itemBuilder: (BuildContext context, int item) {
+              if (item >= entries.length) return _moreCell(context);
+              final MusicGroupEntry entry = entries[item];
+              return switch (entry) {
+                MusicTrackEntry(:final int index) => SizedBox(
+                    height: rowExtent,
+                    child: _buildRow(context, index, viewport)),
+                MusicArtistHeader(
+                  :final String artist,
+                  :final int count,
+                  :final bool expanded
+                ) =>
+                  MusicGroupHeader(
+                    key: ValueKey<String>(artistGroupKey(artist)),
+                    level: MusicGroupLevel.artist,
+                    label: artist,
+                    count: count,
+                    expanded: expanded,
+                    onTap: () => _toggleGroup(artistGroupKey(artist)),
+                  ),
+                MusicAlbumHeader(
+                  :final String artist,
+                  :final String album,
+                  :final int count,
+                  :final bool expanded
+                ) =>
+                  MusicGroupHeader(
+                    key: ValueKey<String>(albumGroupKey(artist, album)),
+                    level: MusicGroupLevel.album,
+                    label: album,
+                    count: count,
+                    expanded: expanded,
+                    onTap: () => _toggleGroup(albumGroupKey(artist, album)),
+                  ),
+              };
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   /// Ячейка «Ещё» - та же цель догрузки следующей страницы, что в списке
   /// (канон подгружает страницы по прокрутке `ensureRange`, app.js:3308;
   /// отдельная цель названа расхождением формы шага 1). В режиме плитки она
@@ -4124,6 +4229,13 @@ class _LibraryHomeState extends State<LibraryHome> {
                       if (_rows.isEmpty && _error == null) {
                         if (_filtersActive) return _noMatches(context);
                         if (_scope['type'] == 'pool') return _emptyPool(context);
+                      }
+                      // Группировка музыкальной медиатеки (L1.1, упрощённо):
+                      // заголовки «Артист → Альбом» по загруженным строкам.
+                      // В плитке режим не применяется - переключатель там
+                      // скрыт, а состояние могло остаться от списка.
+                      if (_grouped && _viewMode != 'grid') {
+                        return _groupedRows(context, viewport);
                       }
                       return ListView.builder(
                         controller: _listScroll,
