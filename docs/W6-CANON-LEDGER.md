@@ -72,6 +72,7 @@ Grep по `tests/` (`app.js|index.html`) даёт 23 модуля - все на�
 | G-tree_problems | Дерево библиотеки и панель папки (W6) сверены с каноном и бэкендом. | index.html:91 | pending | нет | к решению |
 | G-library_parity_problems | Поиск, фильтры и счётчики шапки библиотеки (W6) сверены с каноном и бэкендом. | library_parity_problems | pending | нет | к решению |
 | G-library_filter_problems | Редактор медиатеки (Б6c) сверен со спецификацией фильтра и правами. | library_filter_problems | pending | нет | к решению |
+| G-people_problems | Экран «Люди» и карточка человека (L2.4) сверены с каноном: тексты - со словарём app/i18n.py, право каждой цели - со SCOPE_OF, формы тел - с app/api/faces.py, гейт 18+ и фильтр person_ids/person_mode библиотеки. | people_problems | pending | нет | к решению |
 | G-add_problems | Флоу добавления источника и полоса скана (W6) сверены с каноном. | app.js:5713 | pending | нет | к решению |
 | G-disk_ops_problems | Операции с диском (W6) сверены с каноном: подписи - строки ui_src/app.js и index.html, цели и права - app/http/scopes.py. | app.js:2363 | pending | нет | к решению |
 | G-native_problems | Нативные цели окна (W6) сверены с app/paths.py и scopes.NATIVE. | native_problems | pending | нет | к решению |
