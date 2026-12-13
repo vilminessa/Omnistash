@@ -1067,6 +1067,16 @@ LGPL-libmpv (Media Foundation - нет HLS, fvp/libmdk - проприетарн�
 референсной машине и публикация артефакта libmpv для сборки окна в CI
 (`MPV_ROOT`).
 
+**Состояние W4 на 14.12.2026:** CI больше не берёт `vars.MPV_ROOT`: в
+beta/release бандл зависимостей окна скачивается по пину
+(`tools/fetch_window_deps.py --dir … --env-file $env:GITHUB_ENV`,
+`tools/mpv_bundle_pin.json`) и сверяется с пинами DLL
+(`provision_window_deps.py --check`) до сборки окна. Бандл собран локально
+(zip 23 899 551 байт, sha256 `7f61e3fc…b00a`, stripped libmpv `ff9cc34b…363f`,
+26 runtime DLL), но не опубликован: url в пине - заглушка, поэтому CI-шаг
+честно отказывает. Публикация бандла и вписывание url - действие человека.
+Локальная сборка окна по-прежнему идёт с `MPV_ROOT` на машине разработчика.
+
 ### W5 - упаковка и CI
 Inno Setup 6 (версия пинится по sha256 в репозитории): установщик кладёт код и
 ассеты в `%ProgramData%\Omnistash\`, создаёт ярлык и запись в списке
