@@ -325,7 +325,12 @@ class CatalogMixin:
         return {"ok": True, "removed": catalog.clear_cache(platform)}
 
     def _mark_in_library(self, items: list, platform: str) -> list:
-        """Пометка «уже в библиотеке» по ключу строки (platform:remote_id)."""
+        """Пометка «уже в библиотеке» по ключу строки (platform:remote_id).
+
+        Сверяются и видео, и плейлисты: карточка HTTP-адаптера может быть
+        серией (HentaiChan), которая сохраняется строкой playlists, а не
+        отдельным видео.
+        """
         keys = [f"{str(it.get('platform') or platform)}:"
                 f"{str(it.get('video_id') or '')}"
                 for it in items if it.get("video_id")]
@@ -337,6 +342,11 @@ class CatalogMixin:
                        self.db.conn.execute(
                            f"SELECT key FROM videos WHERE key IN ({marks})",
                            keys)}
+            present |= {f"{str(row['platform'])}:{str(row['remote_id'])}"
+                        for row in self.db.conn.execute(
+                            f"SELECT platform, remote_id FROM playlists "
+                            f"WHERE platform || ':' || remote_id IN ({marks})",
+                            keys)}
         except Exception:  # noqa: BLE001 - пометка не должна портить список
             return items
         for item in items:

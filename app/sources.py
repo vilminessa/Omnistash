@@ -548,25 +548,36 @@ def _kemono_page_posts(data) -> tuple[list[dict], int]:
 
 
 def _kemono_list(url_of, platform: str, settings: dict | None = None,
-                 on_progress=None, stop=None) -> list[dict]:
-    """Все посты offset-страницами по KEMONO_PAGE (оба конверта).
+                 on_progress=None, stop=None, *, offset: int = 0,
+                 limit: int = 0) -> list[dict]:
+    """Посты offset-страницами по KEMONO_PAGE (оба конверта).
+
+    offset/limit - окно одного листа каталога: читаются только страницы
+    окна (limit=0 - весь список, как у снапшотов). Собирается не меньше
+    limit постов (страница площадки крупнее окна) - обрезку делает
+    вызывающий, чтобы видеть, осталось ли что-то за окном.
 
     short page = конец списка: итог площадки для этого не нужен (у
     pawchive его нет вовсе), а count у kemono урезан.
     """
     posts: list[dict] = []
     total = 0
-    for page in range(KEMONO_MAX_PAGES):
+    offset = max(int(offset or 0), 0)
+    limit = max(int(limit or 0), 0)
+    for _ in range(KEMONO_MAX_PAGES):
         if stop_requested(stop):
             raise Aborted()
-        data = _kemono_get(url_of(page * KEMONO_PAGE), platform, settings)
+        data = _kemono_get(url_of(offset), platform, settings)
         got, declared = _kemono_page_posts(data)
         if declared:
             total = declared
         posts.extend(got)
+        offset += len(got)
         if on_progress:
             on_progress(len(posts), total)
         if len(got) < KEMONO_PAGE:
+            break
+        if limit and len(posts) >= limit:
             break
     return posts
 
@@ -581,27 +592,40 @@ def kemono_profile(platform: str, service: str, creator: str,
 
 def kemono_channel_posts(platform: str, service: str, creator: str,
                          settings: dict | None = None, on_progress=None,
-                         stop=None) -> list[dict]:
-    """Все посты канала (offset-пагинация по 50)."""
+                         stop=None, *, offset: int = 0,
+                         limit: int = 0) -> list[dict]:
+    """Все посты канала (offset-пагинация по 50; offset/limit - окно)."""
     return _kemono_list(
-        lambda offset: _kemono_user_api(platform, service, creator,
-                                        offset=offset),
-        platform, settings, on_progress, stop)
+        lambda at: _kemono_user_api(platform, service, creator, offset=at),
+        platform, settings, on_progress, stop, offset=offset, limit=limit)
 
 
 def kemono_tag_posts(platform: str, tag: str, settings: dict | None = None,
-                     on_progress=None, stop=None) -> list[dict]:
+                     on_progress=None, stop=None, *, offset: int = 0,
+                     limit: int = 0) -> list[dict]:
+    """Посты тега (offset-пагинация; offset/limit - окно одного листа)."""
     return _kemono_list(
-        lambda offset: _kemono_posts_api(platform, tag=tag, offset=offset),
-        platform, settings, on_progress, stop)
+        lambda at: _kemono_posts_api(platform, tag=tag, offset=at),
+        platform, settings, on_progress, stop, offset=offset, limit=limit)
 
 
 def kemono_search_posts(platform: str, query: str,
                         settings: dict | None = None,
-                        on_progress=None, stop=None) -> list[dict]:
+                        on_progress=None, stop=None, *, offset: int = 0,
+                        limit: int = 0) -> list[dict]:
+    """Посты поиска (offset-пагинация; offset/limit - окно одного листа)."""
     return _kemono_list(
-        lambda offset: _kemono_posts_api(platform, query=query, offset=offset),
-        platform, settings, on_progress, stop)
+        lambda at: _kemono_posts_api(platform, query=query, offset=at),
+        platform, settings, on_progress, stop, offset=offset, limit=limit)
+
+
+def kemono_recent_posts(platform: str, settings: dict | None = None,
+                        on_progress=None, stop=None, *, offset: int = 0,
+                        limit: int = 0) -> list[dict]:
+    """Свежие посты площадки без тега/запроса (общий листинг /posts)."""
+    return _kemono_list(
+        lambda at: _kemono_posts_api(platform, offset=at),
+        platform, settings, on_progress, stop, offset=offset, limit=limit)
 
 
 def kemono_post(platform: str, service: str, creator: str, post_id: str,
@@ -819,13 +843,18 @@ def _kemono_video_info(url: str, platform: str, classified: dict,
 
 
 def fetch_kemono_listing(platform: str, *, tag: str = "", query: str = "",
+                         page: int = 1, limit: int = 0,
                          settings: dict | None = None, on_progress=None,
                          stop=None) -> dict:
-    """Посты тега/поиска - снапшот в общем формате.
+    """Посты тега/поиска/свежие - снапшот в общем формате.
+
+    page/limit - окно листа каталога (limit=0 - весь список): ответ несёт
+    has_more («за окном что-то осталось») и саму страницу. Без тега и
+    запроса - общий листинг /posts (свежие посты площадки).
 
     add-flow тег/поиск пока не принимает (SUPPORTED - только playlist/
     channel/video), поэтому classify честно отдаёт unknown; адаптер же
-    список умеет - это точка входа для будущих каталога/UI.
+    список умеет - это точка входа каталога.
     """
     platform = str(platform or "").lower()
     if platform not in KEMONO_PLATFORMS:
@@ -833,21 +862,34 @@ def fetch_kemono_listing(platform: str, *, tag: str = "", query: str = "",
                          kind="unsupported")
     tag = str(tag or "").strip()
     query = str(query or "").strip()
-    if not tag and not query:
-        raise FetchError("Нужен тег или поисковый запрос", kind="unsupported")
+    page = max(int(page or 1), 1)
+    limit = max(int(limit or 0), 0)
+    offset = (page - 1) * limit if limit else 0
+    window = limit + 1 if limit else 0      # +1: видно, есть ли продолжение
     if tag:
         posts = kemono_tag_posts(platform, tag, settings,
-                                 on_progress=on_progress, stop=stop)
-    else:
+                                 on_progress=on_progress, stop=stop,
+                                 offset=offset, limit=window)
+        remote_id, title, kind = "tag:" + tag, "#" + tag, "tag"
+        page_url = f"{_kemono_base(platform)}/posts?tag=" + quote(tag, safe="")
+    elif query:
         posts = kemono_search_posts(platform, query, settings,
-                                    on_progress=on_progress, stop=stop)
-    remote_id = ("tag:" + tag) if tag else ("q:" + query)
-    page = f"{_kemono_base(platform)}/posts"
-    page += ("?tag=" if tag else "?q=") + quote(tag or query, safe="")
+                                    on_progress=on_progress, stop=stop,
+                                    offset=offset, limit=window)
+        remote_id, title, kind = "q:" + query, query, "search"
+        page_url = f"{_kemono_base(platform)}/posts?q=" + quote(query, safe="")
+    else:
+        posts = kemono_recent_posts(platform, settings,
+                                    on_progress=on_progress, stop=stop,
+                                    offset=offset, limit=window)
+        remote_id, title, kind = "listing", "Свежие посты", "remote"
+        page_url = f"{_kemono_base(platform)}/posts"
+    has_more = bool(limit) and len(posts) > limit
+    if limit:
+        posts = posts[:limit]
     playlist = normalize_playlist(
-        {"id": remote_id, "title": ("#" + tag) if tag else query,
-         "webpage_url": page},
-        kind=("tag" if tag else "search"), platform=platform)
+        {"id": remote_id, "title": title, "webpage_url": page_url},
+        kind=kind, platform=platform)
     entries: list[dict] = []
     seen: set[str] = set()
     for post in posts:
@@ -858,7 +900,8 @@ def fetch_kemono_listing(platform: str, *, tag: str = "", query: str = "",
         seen.add(post_id)
         entries.append(flat_entry(info, len(entries) + 1, platform=platform))
     return {"playlist": playlist, "entries": entries,
-            "total": len(entries), "url": page}
+            "total": len(entries), "url": page_url,
+            "has_more": has_more, "page": page}
 
 
 # ---------------------------------------------------------------------- #
@@ -1240,20 +1283,39 @@ def _hitomi_video_info(classified: dict, settings: dict | None) -> dict:
 
 
 def _snapshot_hitomi(url: str, kind: str, settings: dict | None,
-                     on_progress, stop) -> dict:
-    """Канал/каталог Hitomi: nozomi-список id -> страницы галерей."""
+                     on_progress, stop, *, page: int = 1,
+                     limit: int = 0) -> dict:
+    """Канал/каталог Hitomi: nozomi-список id -> страницы галерей.
+
+    page/limit - окно одного листа каталога: nozomi читается Range-запросом
+    от начала (окно не зависит от того, уважает ли сервер Range), has_more
+    честно говорит, осталось ли что-то за окном. limit=0 - весь список
+    (снапшоты канала).
+    """
     target = metadata.hitomi_list_target(url)
     if not target:
         raise FetchError("Ссылка не оказалась каталогом Hitomi",
                          kind="unsupported")
     area, name, language = target
-    ids = fetch_hitomi_nozomi_all(area, name, language, settings, stop=stop)
+    page = max(int(page or 1), 1)
+    limit = max(int(limit or 0), 0)
+    has_more = False
+    if limit:
+        start = (page - 1) * limit
+        ids = fetch_hitomi_nozomi(area, name, language, settings, start=0,
+                                  count=start + limit + 1, stop=stop)
+        has_more = len(ids) > start + limit
+        ids = ids[start:start + limit]
+        total = 0                 # итог nozomi в окне не назван
+    else:
+        ids = fetch_hitomi_nozomi_all(area, name, language, settings,
+                                      stop=stop)
+        total = len(ids)
     if not ids:
         raise FetchError("Каталог Hitomi пуст", kind="empty")
     gg = fetch_hitomi_gg(settings)
     entries: list[dict] = []
     seen: set[str] = set()
-    total = len(ids)
     for index, gallery_id in enumerate(ids, start=1):
         if stop_requested(stop):
             raise Aborted()
@@ -1275,7 +1337,7 @@ def _snapshot_hitomi(url: str, kind: str, settings: dict | None,
         raise FetchError("Каталог пуст или все галереи недоступны",
                          kind="empty")
     playlist_info = {"id": f"{area}:{name}:{language}", "title": name,
-                     "webpage_url": url, "playlist_count": total}
+                     "webpage_url": url, "playlist_count": total or None}
     if area == "artist":
         playlist_info.update({"channel_id": metadata.hitomi_channel_id(name),
                               "channel": name, "uploader": name})
@@ -1283,17 +1345,22 @@ def _snapshot_hitomi(url: str, kind: str, settings: dict | None,
         playlist_info, kind=("uploads" if kind == "channel" else "tag"),
         platform="hitomi")
     return {"playlist": playlist, "entries": entries,
-            "total": total, "url": url}
+            "total": total or len(entries), "url": url,
+            "has_more": has_more, "page": page}
 
 
 def fetch_hitomi_listing(url: str, *, settings: dict | None = None,
-                         on_progress=None, stop=None) -> dict:
+                         on_progress=None, stop=None, page: int = 1,
+                         limit: int = 0) -> dict:
     """Каталог тега/серии/персонажа/... Hitomi - снапшот в общем формате.
 
+    page/limit - окно листа каталога (limit=0 - весь список): карточки
+    страницы собираются из окна nozomi, has_more говорит, есть ли дальше.
     add-flow каталоги пока не принимает (SUPPORTED - playlist/channel/
     video), поэтому classify честно отдаёт tag; адаптер же список умеет.
     """
-    return _snapshot_hitomi(url, "tag", settings, on_progress, stop)
+    return _snapshot_hitomi(url, "tag", settings, on_progress, stop,
+                            page=page, limit=limit)
 
 
 # ---------------------------------------------------------------------- #
