@@ -330,18 +330,43 @@ const String kLibrariesNoField = 'ответ сервера без поля libr
 const List<({String label, String col, String gate})> kSortableColumns =
     <({String label, String col, String gate})>[
   (label: 'Статус', col: 'status', gate: ''),
-  (label: 'Тип', col: 'media_kind', gate: ''),
+  (label: 'Тип', col: 'media_kind', gate: 'col_media'),
   (label: 'Название', col: 'title', gate: ''),
   (label: 'Канал', col: 'channel', gate: ''),
   (label: 'Время', col: 'duration', gate: ''),
   (label: 'Дата', col: 'date', gate: ''),
-  (label: 'Размер', col: 'size', gate: ''),
+  (label: 'Размер', col: 'size', gate: 'col_size'),
   (label: 'Просмотры', col: 'views', gate: 'col_views'),
   (label: 'Лайки', col: 'likes', gate: 'col_likes'),
   (label: 'Комменты', col: 'comments', gate: 'col_comments'),
   (label: 'Теги', col: 'tag', gate: 'col_tags'),
   (label: 'Синк', col: 'sync', gate: 'col_sync'),
 ];
+
+// -- поповер «Колонки…» (UX-переработка L1) ------------------------------------
+// 13 колонок списка = [kRowCells] (чекбокс выбора + 12 данных). Основные
+// (Статус, Название, Канал, Время, Дата) и выбор строки не скрываются:
+// строка без названия и выбора - не строка. Остальные семь - гейты `col_*`
+// схемы настроек, по умолчанию выключенные; их значение пишется
+// `save_setting` тем же ключом, что браузер (ui_src/app.js: `setting`).
+
+/// Кнопка поповера и его подписи. «Основные / Полные / Свои» - пресеты
+/// набора: первые два применяются, «Свои» только помечает набор, который не
+/// совпал ни с одним пресетом.
+const String kColumnsButtonLabel = 'Колонки…';
+const String kColumnsMenuAria = 'Колонки списка';
+const String kColumnsPresetMain = 'Основные';
+const String kColumnsPresetFull = 'Полные';
+const String kColumnsPresetCustom = 'Свои';
+const String kColumnsSelectionLabel = 'Выбор строк';
+const String kColumnsLockedHint = 'не скрывается';
+
+/// Гейты необязательных колонок в порядке строки: пресеты и сохранение ходят
+/// по ним, а не по выдуманному списку.
+List<String> columnGates() => <String>[
+      for (final cell in kRowCells)
+        if (cell.gate.isNotEmpty) cell.gate,
+    ];
 
 /// Длительность в минуты:секунды - та же форма, что колонка списка окна.
 String durationOf(Object? seconds) {
@@ -586,6 +611,18 @@ class _LibraryHomeState extends State<LibraryHome> {
   String _viewMode = 'list';
   String _tileSize = 'medium';
 
+  /// Локальные переключения колонок из поповера «Колонки…»: запись уходит на
+  /// сервер, но снимок `get_initial` окно не перечитывает (onReload живёт у
+  /// карточки настроек), поэтому шапка и строки читают снимок с наложенными
+  /// переключениями и реагируют сразу. Внешнее изменение того же гейта
+  /// (карточка настроек перечитала снимок) снимает наложение в
+  /// [didUpdateWidget] - свежее значение сервера важнее прежнего локального.
+  final Map<String, Object?> _columnOverrides = <String, Object?>{};
+
+  /// Снимок настроек с переключениями колонок - один на кадр: строки, шапка и
+  /// минимальная ширина читают его, а не собирают копию на каждую строку.
+  late Map<String, Object?> _columns;
+
   /// Кэш и очередь обложек - тот же канон `thumbCache`/`thumbQueue`/
   /// `thumbTimer` (app.js:2989-3042): обложка спрашивается, только когда
   /// плитка появляется на экране (здесь - когда её строит `GridView.builder`,
@@ -637,6 +674,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   @override
   void initState() {
     super.initState();
+    _refreshColumns();
     final col = widget.settings['sort_col'];
     _sortCol = col is String ? col : '';
     _sortDir = widget.settings['sort_dir'] == 'asc' ? 'asc' : 'desc';
@@ -1071,6 +1109,10 @@ class _LibraryHomeState extends State<LibraryHome> {
         // Панели прежнего экрана не сохраняются: фильтры и журнал сброшены.
         _filtersOpen = false;
         _journalOpen = false;
+        // Переключения колонок принадлежат прежнему серверу: его значения
+        // не имеют смысла, снимок нового читается как есть.
+        _columnOverrides.clear();
+        _refreshColumns();
       });
       _loadFirst();
       _loadAccess();
@@ -1102,6 +1144,16 @@ class _LibraryHomeState extends State<LibraryHome> {
         _tileSize = size;
       });
     }
+    // Колонки: внешнее изменение гейта (карточка настроек перечитала
+    // снимок) снимает локальное наложение - свежее значение сервера важнее
+    // прежнего переключения поповера.
+    bool columnsChanged = false;
+    for (final String gate in columnGates()) {
+      if (widget.settings[gate] == oldWidget.settings[gate]) continue;
+      _columnOverrides.remove(gate);
+      columnsChanged = true;
+    }
+    if (columnsChanged) setState(_refreshColumns);
   }
 
   /// Аргумент `order` для `list_videos` - та же форма, что `ensureRange` в
@@ -1280,6 +1332,78 @@ class _LibraryHomeState extends State<LibraryHome> {
     } catch (error) {
       setState(() => _persistError = '$note: $error');
     }
+  }
+
+  // -- колонки списка (поповер «Колонки…») ------------------------------------
+
+  /// Снимок настроек с локальными переключениями колонок.
+  void _refreshColumns() {
+    _columns = <String, Object?>{...widget.settings, ..._columnOverrides};
+  }
+
+  /// Колонка видима: тот же канон `colVisible` - скрыта только явным false.
+  bool _columnOn(String gate) => _columns[gate] != false;
+
+  /// Текущий пресет набора: «Полные» - все необязательные колонки включены,
+  /// «Основные» - все выключены, иначе «Свои».
+  String get _columnPreset {
+    final List<String> gates = columnGates();
+    if (gates.every(_columnOn)) return 'full';
+    if (gates.every((String gate) => !_columnOn(gate))) return 'main';
+    return 'custom';
+  }
+
+  /// Переключение одной колонки: список и шапка меняются сразу, гейт
+  /// `col_*` пишется на сервер тем же ключом, что браузер.
+  Future<void> _setColumn(String gate, bool on) async {
+    if (_columnOn(gate) == on) return;
+    setState(() {
+      _columnOverrides[gate] = on;
+      _refreshColumns();
+    });
+    await _persistColumns(<String, bool>{gate: on});
+  }
+
+  /// Пресет набора: «Основные» выключает необязательные колонки, «Полные»
+  /// включает; «Свои» - метка набора, действия нет. Пишутся только
+  /// изменённые гейты (одинаковое значение настройку не пишет, как app.js).
+  Future<void> _applyColumnPreset(String preset) async {
+    if (preset == 'custom') return;
+    final bool on = preset == 'full';
+    final Map<String, bool> changed = <String, bool>{};
+    setState(() {
+      for (final String gate in columnGates()) {
+        if (_columnOn(gate) == on) continue;
+        _columnOverrides[gate] = on;
+        changed[gate] = on;
+      }
+      _refreshColumns();
+    });
+    if (changed.isEmpty) return;
+    await _persistColumns(changed);
+  }
+
+  /// Запись гейтов колонок через `save_setting` (тот же ключ, что браузер).
+  /// Читателю сервер отказывает - отказ называется текстом сервера, а
+  /// переключение остаётся применённым к списку: молчания нет.
+  Future<void> _persistColumns(Map<String, bool> values) async {
+    final List<String> refusals = <String>[];
+    for (final MapEntry<String, bool> entry in values.entries) {
+      try {
+        final Map<String, Object?> res = await widget.facade.call(
+            'save_setting',
+            <String, Object?>{'key': entry.key, 'value': entry.value});
+        final String? refusal = _refusalOf(res);
+        if (refusal != null) refusals.add('${entry.key}: $refusal');
+      } catch (error) {
+        refusals.add('${entry.key}: $error');
+      }
+    }
+    if (!mounted) return;
+    setState(() => _persistError = refusals.isEmpty
+        ? null
+        : 'колонки применены к списку, но не сохранены в настройках: '
+            '${refusals.join('; ')}');
   }
 
   /// Обложка строки для плитки: кэш читается по id (тот же канон
@@ -1910,8 +2034,116 @@ class _LibraryHomeState extends State<LibraryHome> {
           viewToggle(context, _viewMode, (String mode) => _setViewMode(mode)),
           sizeToggle(context, _tileSize, _viewMode == 'grid',
               (String size) => _setTileSize(size)),
+          // Колонки есть только у списка: в плитке шапки нет, и кнопка не
+          // обещает настройку, которой некуда примениться.
+          if (_viewMode != 'grid') _columnsMenu(),
         ],
       ),
+    );
+  }
+
+  /// Поповер «Колонки…» (L1): 13 колонок списка чекбоксами и пресеты набора.
+  /// Оверлей меню не входит в Tab-обход страницы, пока закрыт; Escape
+  /// закрывает его, чекбоксы - обычные цели меню.
+  Widget _columnsMenu() {
+    return MenuAnchor(
+      key: const Key('columns-menu'),
+      menuChildren: <Widget>[
+        ConstrainedBox(
+          // Ширина и высота меню: 13 строк с пресетами не помещаются в
+          // экран целиком - меню прокручивается, а не обрезается.
+          constraints: const BoxConstraints(maxWidth: 320, maxHeight: 420),
+          child: SingleChildScrollView(
+            // Меню не претендует на PrimaryScrollController страницы: иначе
+            // Scrollbar списка видит две позиции и падает (факт прогона).
+            primary: false,
+            padding: EdgeInsets.all(kMetrics.s3),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Semantics(
+                  container: true,
+                  label: kColumnsMenuAria,
+                  child: Wrap(
+                    spacing: kMetrics.s2,
+                    runSpacing: kMetrics.s2,
+                    children: <Widget>[
+                      for (final ({String id, String label}) preset
+                          in const <({String id, String label})>[
+                        (id: 'main', label: kColumnsPresetMain),
+                        (id: 'full', label: kColumnsPresetFull),
+                        (id: 'custom', label: kColumnsPresetCustom),
+                      ])
+                        ChoiceChip(
+                          key: Key('column-preset-${preset.id}'),
+                          label: Text(preset.label),
+                          selected: _columnPreset == preset.id,
+                          visualDensity: VisualDensity.compact,
+                          // «Свои» - метка набора, а не действие: набор
+                          // собирается чекбоксами ниже.
+                          onSelected: preset.id == 'custom'
+                              ? null
+                              : (_) => _applyColumnPreset(preset.id),
+                        ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: kMetrics.s2),
+                for (final cell in kRowCells) _columnCheck(cell),
+              ],
+            ),
+          ),
+        ),
+      ],
+      builder: (BuildContext context, MenuController controller, Widget? _) =>
+          TextButton(
+        key: const Key('columns-button'),
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        child: const Text(kColumnsButtonLabel),
+      ),
+    );
+  }
+
+  /// Строка поповера: чекбокс колонки. У основных колонок и выбора строки
+  /// гейта нет - чекбокс стоит включённым и неактивным: скрыть их нельзя.
+  Widget _columnCheck(
+      ({String key, String label, String gate, double wide, double narrow}) cell) {
+    final String label =
+        cell.key == 'check' ? kColumnsSelectionLabel : cell.label;
+    if (cell.gate.isEmpty) {
+      return Tooltip(
+        message: kColumnsLockedHint,
+        child: MergeSemantics(
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: kMetrics.s1),
+            child: Row(
+              children: <Widget>[
+                Checkbox(
+                  key: Key('column-toggle-${cell.key}'),
+                  value: true,
+                  onChanged: null,
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                SizedBox(width: kMetrics.s2),
+                Expanded(child: Text(label)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return CheckboxListTile(
+      key: Key('column-toggle-${cell.key}'),
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      contentPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading,
+      value: _columnOn(cell.gate),
+      onChanged: (bool? on) => _setColumn(cell.gate, on == true),
+      title: Text(label),
     );
   }
 
@@ -3246,7 +3478,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                     // Ячейки канона `rowHtml` (grid_cells.dart): тот же
                     // состав видимых колонок, что шапка (гейты `col_*`), тот
                     // же порядок и веса wide/narrow по breakpoint канона.
-                    child: rowCells(context, themeId, row, widget.settings,
+                    child: rowCells(context, themeId, row, _columns,
                         index, picked, () => _toggleSelected(id), availableWidth),
                   ),
                 ),
@@ -3386,7 +3618,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
-        child: headerCells(context, widget.settings, _sortCol, _sortDir,
+        child: headerCells(context, _columns, _sortCol, _sortDir,
             availableWidth, _allChecked,
             // Галка канона: click из unchecked ставит checked -> все строки,
             // из checked снимает -> снять всех (тот же change-делелегат
@@ -3773,7 +4005,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                       // строки - в одном полотне, чтобы колонки не расходились.
                       final bool narrow = viewport <= kGridNarrowPx;
                       final double contentWidth =
-                          math.max(viewport, listMinWidth(widget.settings, narrow));
+                          math.max(viewport, listMinWidth(_columns, narrow));
                       // Шапка колонок не отнимает список силой: на сжатом
                       // окне (полоса гейта 18+, крупный текст) она получает
                       // не больше высоты области и прокручивается своей

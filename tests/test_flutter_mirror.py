@@ -363,6 +363,26 @@ class FlutterMirrorTest(unittest.TestCase):
         self.assertIn("sort_dir", schema,
                       "схема не имеет sort_dir - сохранение порядка пишет в никуда")
 
+    def test_column_toggle_defaults_off_in_mirror(self):
+        """Необязательные колонки выключены по умолчанию: зеркало = схема."""
+        settings_text = mirror.SETTINGS_FILE.read_text(encoding="utf-8")
+        fields = {entry["key"]: entry
+                  for entry in mirror.dart_settings_fields(settings_text)}
+        for key in ("col_media", "col_size", "col_views", "col_likes",
+                    "col_comments", "col_sync", "col_tags"):
+            self.assertIs(fields[key].get("default"), False,
+                          f"{key}: Dart-зеркало включило колонку")
+            self.assertIs(settings_schema.field(key)["default"], False,
+                          f"{key}: схема включила колонку")
+
+    def test_main_columns_stay_ungated(self):
+        """Пять основных колонок не скрываются: у них нет гейта col_*."""
+        js = {key: gate for key, _label, gate, _sortable, _w, _n
+              in mirror.js_all_list_cols()}
+        for key in ("status", "title", "channel", "duration", "date"):
+            self.assertEqual(js[key], "",
+                             f"{key}: основная колонка получила гейт и пропадёт")
+
     def test_tabs_match_js_and_stubs_name_the_wave(self):
         """Порядок табов - TAB_RU; все вкладки построены, заглушек нет."""
         tabs_text = (mirror.LIB / "tabs.dart").read_text(encoding="utf-8")
@@ -781,8 +801,9 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_column_key_drift_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        broken = view.replace("(label: 'Тип', col: 'media_kind', gate: '')",
-                              "(label: 'Тип', col: 'media', gate: '')")
+        broken = _patch(view,
+                        "(label: 'Тип', col: 'media_kind', gate: 'col_media')",
+                        "(label: 'Тип', col: 'media', gate: 'col_media')")
         problems = mirror.sortable_columns_problems(broken)
         self.assertTrue(any("ORDER_COLS" in line for line in problems),
                         f"ключ вне белого списка сервера не назван: {problems}")

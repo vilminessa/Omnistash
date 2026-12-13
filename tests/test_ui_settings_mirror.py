@@ -221,6 +221,24 @@ class TestSettingsMirror(unittest.TestCase):
                       "mesh_strict в снимке превью не false - превью "
                       "проверяло бы включённый режим на свежей машине")
 
+    def test_column_toggles_default_off(self):
+        """Колонки сверх основных выключены по умолчанию: схема, зеркало, снимок.
+
+        Основные (Статус, Название, Канал, Время, Дата) гейтов не имеют -
+        их не скрыть; каждый col_* гейт стартует выключенным, иначе строка
+        списка тонула бы в счётчиках, как до UX-переработки.
+        """
+        gates = sorted(key for key in self.mirror if key.startswith("col_"))
+        self.assertTrue(gates, "в зеркале превью нет ни одного гейта колонок")
+        values = mock_settings_values(self.text)
+        for key in gates:
+            self.assertIs(self.schema[key].get("default"), False,
+                          f"{key}: схема включила колонку по умолчанию")
+            self.assertIs(self.mirror[key].get("default"), False,
+                          f"{key}: зеркало превью включило колонку")
+            self.assertIs(values[key], False,
+                          f"{key}: снимок превью включил колонку")
+
     def test_widgets_and_hidden_fields_stay_out_of_the_parity_check(self):
         """Виджеты окна есть в зеркале, скрытые поля бэкенда не рисуются."""
         all_mirror = mirror_fields(self.text)
