@@ -940,6 +940,16 @@ class FlutterMirrorTest(unittest.TestCase):
                             for line in problems),
                          f"сменённая подпись choice не названа: {problems}")
 
+    def test_subtitle_engine_choice_drift_is_named(self):
+        """Движок субтитров, переименованный в зеркале, назван отказом."""
+        text = (mirror.LIB / "settings.dart").read_text(encoding="utf-8")
+        broken = text.replace("<String>['faster-whisper', 'faster-whisper']",
+                               "<String>['faster-whisper', 'Whisper']")
+        problems = mirror.settings_problems(broken)
+        self.assertTrue(any("subtitle_asr_engine" in line and "значений" in line
+                            for line in problems),
+                         f"сменённый список движков не назван: {problems}")
+
     def test_settings_secret_flag_drift_is_named(self):
         text = (mirror.LIB / "settings.dart").read_text(encoding="utf-8")
         broken = text.replace("'secret': true, 'default': '',", "'default': '',")

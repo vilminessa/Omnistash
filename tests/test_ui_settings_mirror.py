@@ -239,6 +239,13 @@ class TestSettingsMirror(unittest.TestCase):
             self.assertIs(values[key], False,
                           f"{key}: снимок превью включил колонку")
 
+    def test_subtitle_engine_snapshot_matches_defaults(self):
+        """Движки субтитров в снимке превью - те же дефолты, что в схеме."""
+        values = mock_settings_values(self.text)
+        for key in ("subtitle_asr_engine", "subtitle_mt_engine",
+                    "subtitle_prefer_lang"):
+            self.assertEqual(values[key], self.schema[key]["default"], key)
+
     def test_widgets_and_hidden_fields_stay_out_of_the_parity_check(self):
         """Виджеты окна есть в зеркале, скрытые поля бэкенда не рисуются."""
         all_mirror = mirror_fields(self.text)

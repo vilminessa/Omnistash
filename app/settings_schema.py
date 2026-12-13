@@ -997,6 +997,49 @@ FIELDS: tuple[dict, ...] = (
                 "Флаг не обходит гейты 18+: без подтверждения доступа нет.",
         "default": False,
     },
+    # ---- субтитры ----
+    # Движки субтитров (docs/SUBTITLES-ENGINES.md): фейковые работают
+    # всегда, реальные - опциональные пакеты, которые человек ставит сам.
+    # Ключи читает фасад app/api/subtitles.py (subtitle_asr_engine /
+    # subtitle_mt_engine); дефолт там тот же - fake.
+    {
+        "key": "subtitle_asr_engine",
+        "type": "choice",
+        "section": "Субтитры",
+        "label": "Распознавание речи (ASR)",
+        "hint": "«Фейковое» работает всегда: конвейер (аудио -> сегменты -> "
+                "VTT) проверяется без моделей. faster-whisper - реальный "
+                "движок: это опциональный пакет (faster-whisper, MIT), "
+                "ставится отдельно; модель - папка CTranslate2 в "
+                "subtitle-models профиля. Нет пакета или модели - честный "
+                "отказ с причиной, а не тихая подмена фейком.",
+        "choices": [["fake", "Фейковое (без модели)"],
+                    ["faster-whisper", "faster-whisper"]],
+        "default": "fake",
+    },
+    {
+        "key": "subtitle_mt_engine",
+        "type": "choice",
+        "section": "Субтитры",
+        "label": "Перевод субтитров",
+        "hint": "«Фейковый» работает всегда. OPUS-MT - реальный перевод: "
+                "веса CC-BY 4.0 (Helsinki-NLP), нужен CTranslate2 "
+                "(ставится отдельно); модель - папка opus-mt-<src>-<tgt> в "
+                "subtitle-models. Нет пакета или модели - честный отказ с "
+                "причиной.",
+        "choices": [["fake", "Фейковый (без модели)"],
+                    ["opus-mt", "OPUS-MT"]],
+        "default": "fake",
+    },
+    {
+        "key": "subtitle_prefer_lang",
+        "type": "str",
+        "section": "Субтитры",
+        "label": "Язык дорожки для плеера",
+        "hint": "Код языка дорожки, которую плеер показывает по умолчанию "
+                "(например ru). Пусто - первая дорожка файла.",
+        "default": "",
+    },
 )
 
 _BY_KEY = {f["key"]: f for f in FIELDS}
