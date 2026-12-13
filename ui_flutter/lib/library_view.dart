@@ -63,6 +63,14 @@
 /// живут в дереве и очереди). Семь источников отказа/ответа сведены в один
 /// канал статуса с уровнем и сворачиваемым журналом. Пустой пул ведёт к
 /// добавлению источника, пустой фильтр - к сбросу.
+///
+/// UX-переработка M1: дерево - левый рейл [kTreeRailWidth] с кнопкой
+/// сворачивания, уже [kLibraryNarrowWidth] - выезжающая панель по гамбургеру;
+/// полоса чипсов медиатек убрана - «+ медиатека» и правка текущей живут в
+/// заголовке группы дерева; заголовок области - хлебные крошки и «N из M»
+/// без дублирующего «Библиотека»; панель выделения и панель папки сведены в
+/// одну нижнюю панель ([LibraryActionBar]) с одним селектом хранилища;
+/// toolbar - «Добавить» и меню «⋯», а ход скана - в строке статуса.
 
 library;
 
@@ -107,6 +115,28 @@ const int kPageLimit = 120;
 /// Период опроса состояния: тот же `POLL_MS` из ui_src/app.js:36 (500 мс),
 /// сверяется tools/check_flutter_mirror.py - молча не «по памяти клиента».
 const int kPollIntervalMs = 500;
+
+/// Порог узкого окна канона (`max-width: 900px`, ui_src/app.css): уже него
+/// дерево - выезжающая панель с гамбургером, шире - постоянный левый рейл.
+const double kLibraryNarrowWidth = 900;
+
+/// Хлебные крошки области (M1): корень, разделитель и кавычки папки. Имя
+/// области читается из снимка дерева, а не выдумывается экраном.
+const String kCrumbRoot = 'Библиотека';
+const String kCrumbSeparator = ' / ';
+const String kCrumbFolderOpen = 'Папка «';
+const String kCrumbFolderClose = '»';
+
+/// Подпись кнопки меню действий toolbar: иконка «⋯» без текста не остаётся
+/// единственным носителем смысла - tooltip и имя для AT.
+const String kMoreActionsLabel = 'Ещё действия';
+
+/// Кнопка дерева в заголовке: на широком окне - свернуть/развернуть рейл, на
+/// узком - показать/скрыть выезжающую панель. Подпись - и tooltip, и имя AT.
+const String kTreeShowLabel = 'Показать дерево';
+const String kTreeHideLabel = 'Скрыть дерево';
+const String kTreeCollapseLabel = 'Свернуть дерево';
+const String kTreeExpandLabel = 'Развернуть дерево';
 
 // -- фильтры списка (W6, паритет-1): канон toolbar ----------------------------
 // Канон - ряды `.toolbar` ui_src/index.html:94-136 и `ensureRange`
@@ -509,9 +539,12 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// `defaultStorageId` канона (дефолт из ответа, иначе первое активное).
   List<Map<String, Object?>> _storages = const <Map<String, Object?>>[];
   String _storageId = '';
-  /// Хранилище панели папки - отдельный `col-storage` канона
-  /// (index.html:206-208): выбор в панели выделения не переставляет его.
-  String _colStorageId = '';
+
+  /// Левое дерево (M1): на широком окне - постоянный рейл, свёрнутый кнопкой;
+  /// на узком - выезжающая панель, открытая гамбургером. Два флага, потому
+  /// что свёрнутый рейл широкого окна не должен открывать панель узкого.
+  bool _railOpen = true;
+  bool _drawerOpen = false;
 
   /// Узлы фокуса целей панели выделения: возврат фокуса на инициатор
   /// диалога после pop (§3.8, dialogLeave в ui_src/app.js:4810).
@@ -670,7 +703,6 @@ class _LibraryHomeState extends State<LibraryHome> {
       setState(() {
         _storages = active;
         _storageId = defaultStorageId(res, active);
-        _colStorageId = _storageId;
       });
     } on ApiFailure catch (failure) {
       setState(() => _notice = 'хранилища не прочитаны: ${failure.reason}');
@@ -998,7 +1030,6 @@ class _LibraryHomeState extends State<LibraryHome> {
         _selected.clear();
         _storages = const <Map<String, Object?>>[];
         _storageId = '';
-        _colStorageId = '';
         // Дерево и область принадлежат фасаду: снимок прежнего сервера не
         // имеет смысла (id папок другого бэкенда увели бы список в пустоту).
         _scope = <String, Object?>{'type': 'pool'};
@@ -1416,8 +1447,66 @@ class _LibraryHomeState extends State<LibraryHome> {
       _selected.clear();
       _rows = const <Map<String, Object?>>[];
       _total = 0;
+      // Выбор узла на узком окне закрывает выезжающую панель: список снова
+      // виден целиком (на широком флаг и так false).
+      _drawerOpen = false;
     });
     _loadFirst();
+  }
+
+  /// Имя узла текущей области из снимка дерева (канон `renderTree` берёт его
+  /// из id/title/name); libraries_list - запасной источник для медиатеки.
+  /// Неизвестное имя - id, а не пустая строка: крошка не притворяется
+  /// прочитанной (§8).
+  String _scopeName() {
+    final String type = '${_scope['type'] ?? ''}';
+    final Object? id = _scope['id'];
+    final int? wanted = id is num ? id.toInt() : null;
+    final (String? key, String field) = switch (type) {
+      'channel' => ('channels', 'title'),
+      'playlist' => ('playlists', 'title'),
+      'collection' => ('collections', 'name'),
+      'library' => ('libraries', 'name'),
+      _ => (null, ''),
+    };
+    if (key != null && wanted != null) {
+      final Object? raw = _treeSnapshot.value?[key];
+      if (raw is List) {
+        for (final Object? node in raw) {
+          if (node is Map &&
+              node['id'] is num &&
+              (node['id'] as num).toInt() == wanted) {
+            final Object? name = node[field];
+            if (name is String && name.isNotEmpty) return name;
+          }
+        }
+      }
+    }
+    if (type == 'library' && wanted != null) {
+      for (final Map<String, Object?> row
+          in _libraries ?? const <Map<String, Object?>>[]) {
+        if (row['id'] is num && (row['id'] as num).toInt() == wanted) {
+          final Object? name = row['name'];
+          if (name is String && name.isNotEmpty) return name;
+        }
+      }
+    }
+    return wanted == null ? kTreeUnnamed : '$wanted';
+  }
+
+  /// Хлебная крошка области (M1): «Библиотека / Пул», «Библиотека / Папка
+  /// «А»», «Библиотека / <медиатека>». Дублирующий заголовок «Библиотека»
+  /// снят - корень крошки и есть название экрана.
+  String _breadcrumb() {
+    final String type = '${_scope['type'] ?? 'pool'}';
+    if (type == 'pool') {
+      return '$kCrumbRoot$kCrumbSeparator$kTreePoolLabel';
+    }
+    if (type == 'collection') {
+      return '$kCrumbRoot$kCrumbSeparator$kCrumbFolderOpen'
+          '${_scopeName()}$kCrumbFolderClose';
+    }
+    return '$kCrumbRoot$kCrumbSeparator${_scopeName()}';
   }
 
   /// Смена фильтра - тот же сброс, что `renderGrid(true)` канона
@@ -1606,6 +1695,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// фиксирован (отказы, предупреждения, ответ действия) - строка не
   /// «прыгает» между тиками.
   List<_StatusEntry> _statusEntries() {
+    final String? scanText = scanStatusText(_scan);
     return <_StatusEntry>[
       if (_error != null)
         (source: 'список', text: 'Отказ: $_error', level: _StatusLevel.error),
@@ -1619,6 +1709,10 @@ class _LibraryHomeState extends State<LibraryHome> {
         (source: 'теги', text: _tagsError!, level: _StatusLevel.warning),
       if (_librariesError != null)
         (source: 'медиатеки', text: _librariesError!, level: _StatusLevel.warning),
+      // Ход скана - в строке статуса, а не отдельной полосой (M1): тот же
+      // снимок poll, что рисовала прежняя полоса скана.
+      if (scanText != null)
+        (source: 'скан', text: scanText, level: _StatusLevel.info),
       if (_notice != null)
         (source: 'действие', text: _notice!, level: _StatusLevel.info),
     ];
@@ -1654,21 +1748,40 @@ class _LibraryHomeState extends State<LibraryHome> {
           theme.colorScheme.onSurfaceVariant
         ),
     };
+    final double? scanProgress = scanProgressOf(_scan);
     return Semantics(
       liveRegion: true,
       container: true,
       label: 'состояние: $text',
       child: Semantics(
         excludeSemantics: true,
-        child: Row(
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(icon, size: kMetrics.s4, color: color),
-            SizedBox(width: kMetrics.s1),
-            Expanded(
-              child: Text(text,
-                  style: theme.textTheme.bodySmall?.copyWith(color: color)),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(icon, size: kMetrics.s4, color: color),
+                SizedBox(width: kMetrics.s1),
+                Expanded(
+                  child: Text(text,
+                      key: const Key('status-text'),
+                      style:
+                          theme.textTheme.bodySmall?.copyWith(color: color)),
+                ),
+              ],
             ),
+            // Ход скана - тонкой полосой в той же строке статуса (M1):
+            // отдельная полоса над списком убрана, а процент не потерян.
+            if (scanProgress != null) ...<Widget>[
+              SizedBox(height: kMetrics.s1),
+              NeumorphicProgress(
+                key: const Key('scan-status-progress'),
+                value: scanProgress,
+                height: kMetrics.s2,
+              ),
+            ],
           ],
         ),
       ),
@@ -2396,7 +2509,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// Сводка канона «В очередь: N из M · пропущено: причины».
   Future<void> _downloadFolder() async {
     if (_scope['type'] != 'collection') return;
-    if (_colStorageId.isEmpty) {
+    if (_storageId.isEmpty) {
       setState(() => _notice = '$kNoStorageText · $kNoSettingsJump');
       return;
     }
@@ -2406,7 +2519,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         'bulk_download',
         <String, Object?>{
           'collection_id': _collectionId(),
-          'storage_id': _colStorageId,
+          'storage_id': _storageId,
         },
         'queue',
         (String text) => setState(() => _notice = text));
@@ -2805,7 +2918,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           scope: _scope,
           tree: _treeSnapshot.value,
         ),
-        'repack');
+        'menu');
   }
 
   /// «Перенести…» (канон `sel-move`, index.html:188-189): без выделения
@@ -2841,7 +2954,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           scan: _scan,
           autoVerify: autoVerify,
         ),
-        autoVerify ? 'verify' : 'dedupe');
+        'menu');
   }
 
   /// Одиночный клик/Enter: карточка строки (диалог §3.8). Карточки
@@ -3285,10 +3398,240 @@ class _LibraryHomeState extends State<LibraryHome> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      FocusTraversalGroup(policy: _traversalPolicy, child: _buildBody(context));
+  Widget build(BuildContext context) => FocusTraversalGroup(
+      policy: _traversalPolicy,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final bool narrow = constraints.maxWidth < kLibraryNarrowWidth;
+          final Widget page = _buildBody(context, narrow: narrow);
+          if (!narrow) {
+            // Широкое окно: дерево - постоянный левый рейл, свёрнутый кнопкой
+            // заголовка. Список получает остаток ширины.
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (_railOpen)
+                  SizedBox(width: kTreeRailWidth, child: _treeRail(context)),
+                Expanded(child: page),
+              ],
+            );
+          }
+          // Узкое окно: дерево выезжает поверх страницы по гамбургеру;
+          // страница под ним не принимает ввод и не читается AT, пока панель
+          // открыта (как за барьером диалога).
+          return Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: IgnorePointer(
+                  ignoring: _drawerOpen,
+                  child: ExcludeSemantics(excluding: _drawerOpen, child: page),
+                ),
+              ),
+              if (_drawerOpen) ...<Widget>[
+                Positioned.fill(
+                  child: GestureDetector(
+                    key: const Key('tree-drawer-barrier'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _drawerOpen = false),
+                    child: ColoredBox(color: veilColor(themeIdOf(context))),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: math.min(kTreeRailWidth, constraints.maxWidth),
+                  child: MotionSlide(
+                    duration: MotionName.medium,
+                    offset: const Offset(-kTreeRailWidth, 0),
+                    child: _treeRail(context),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ));
 
-  Widget _buildBody(BuildContext context) {
+  /// Дерево областей одним узлом для рейла и выезжающей панели: снимок
+  /// poll.tree слушается только здесь (тик с тем же снимком не перестраивает
+  /// страницу), цели медиатек ведут в тот же редактор, что прежняя полоса.
+  Widget _treeRail(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.all(kMetrics.s2),
+      // Дерево стоит рядом с Scaffold, а не внутри его Material: InkWell
+      // строк требует Material-предка - прозрачный Material возвращает
+      // чернилам hover/pressed видимую плоскость.
+      child: Material(
+        type: MaterialType.transparency,
+        child: ValueListenableBuilder<Map<String, Object?>?>(
+          valueListenable: _treeSnapshot,
+          builder:
+              (BuildContext context, Map<String, Object?>? tree, Widget? _) =>
+                  LibraryTree(
+            tree: tree,
+            scope: _scope,
+            onScope: _selectScope,
+            onCreate: _createCollection,
+            onCreateLibrary: () => _openLibraryEditor(),
+            onEditLibrary: (Map<String, Object?> library) =>
+                _openLibraryEditor(library: library),
+            facade: widget.facade,
+            access: _access,
+            // Счётчики и ошибки медиатек - из libraries_list (дерево отдаёт
+            // только узлы навигации).
+            libraries: _libraries,
+            librariesUnread: _librariesError,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Toolbar области (M1): первичное «Добавить» и меню «⋯» с операциями
+  /// диска. Прежний ряд из пяти кнопок сжимался и уезжал за край - редкие
+  /// цели спрятаны в меню, а не отняты: каждая открывает свой диалог, и цели
+  /// внутри подписывают права сами (read для превью/списка, sources для
+  /// правок, queue для ремонта битых - app/http/scopes.py).
+  Widget _toolbar(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+      child: Wrap(
+        spacing: kMetrics.s2,
+        runSpacing: kMetrics.s2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Tooltip(
+            message: kAddSourceTip,
+            child: FilledButton.icon(
+              key: const Key('add-source'),
+              onPressed: _openAdd,
+              icon: Icon(Icons.add, size: kMetrics.s4),
+              label: const Text(kAddSourceLabel),
+            ),
+          ),
+          MenuAnchor(
+            menuChildren: <Widget>[
+              MenuItemButton(
+                key: const Key('menu-rescan'),
+                onPressed: _scanRunning ? null : _startScan,
+                child: const Text(kRescanLabel),
+              ),
+              if (_scanRunning)
+                MenuItemButton(
+                  key: const Key('menu-stop-scan'),
+                  onPressed: _stopScan,
+                  child: const Text(kScanCancelLabel),
+                ),
+              MenuItemButton(
+                key: const Key('menu-verify'),
+                onPressed: () => _openDedupe(autoVerify: true),
+                child: const Text(kVerifyButton),
+              ),
+              MenuItemButton(
+                key: const Key('menu-repack'),
+                onPressed: _openRepack,
+                child: const Text(kRepackToolbarLabel),
+              ),
+              MenuItemButton(
+                key: const Key('menu-dedupe'),
+                onPressed: _openDedupe,
+                child: const Text(kDedupeToolbarLabel),
+              ),
+              MenuItemButton(
+                key: const Key('menu-migrate'),
+                // Цель остаётся доступной без выбора: канон отвечает
+                // «Сначала выберите строки» - честный отказ, а не мёртвая
+                // кнопка.
+                onPressed: () => _openMigrate('menu'),
+                child: const Text(kMigrateToolbarLabel),
+              ),
+            ],
+            builder:
+                (BuildContext context, MenuController controller, Widget? _) =>
+                    Tooltip(
+              message: kMoreActionsLabel,
+              child: OutlinedButton(
+                key: const Key('library-menu'),
+                focusNode: _barNode('menu'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize:
+                      Size(kMetrics.targetMin, kMetrics.targetMin),
+                  padding: EdgeInsets.zero,
+                ),
+                onPressed: () =>
+                    controller.isOpen ? controller.close() : controller.open(),
+                child: const Icon(Icons.more_horiz),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Одна нижняя панель действий (M1): панель выделения и панель папки
+  /// сведены в [LibraryActionBar] с одним селектом хранилища. Появляется при
+  /// выборе строк или в области папки; заголовок папки слушает снимок дерева
+  /// (переименование в poll обновляет и его).
+  Widget _actionPanel(BuildContext context) {
+    final bool folder = _scope['type'] == 'collection';
+    if (_selected.isEmpty && !folder) return const SizedBox.shrink();
+    return Padding(
+      padding:
+          EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
+      child: ValueListenableBuilder<Map<String, Object?>?>(
+        valueListenable: _treeSnapshot,
+        builder: (BuildContext context, Map<String, Object?>? _, Widget? _) =>
+            MotionSlide(
+          duration: MotionName.medium,
+          // Вход снизу: панель стоит в подвале, и сдвиг вверх уводил бы её
+          // цели под обрез прокрутки подвала.
+          offset: Offset(0, kMetrics.s2),
+          child: LibraryActionBar(
+            key: const Key('library-action-bar'),
+            selectedCount: _selected.length,
+            folderTitle: folder ? _collectionTitle() : null,
+            storages: _storages,
+            storageId: _storageId,
+            nodes: <String, FocusNode>{
+              'storage': _barNode('storage'),
+              'collect': _barNode('collect'),
+              'mark': _barNode('mark'),
+              'sel-migrate': _barNode('sel-migrate'),
+              'bulk': _barNode('bulk'),
+              'download': _barNode('download'),
+              'clear': _barNode('clear'),
+              'folder-download': _barNode('folder-download'),
+              'folder-bulk': _barNode('folder-bulk'),
+              'folder-collect': _barNode('folder-collect'),
+              'folder-add': _barNode('folder-add'),
+              'folder-remove': _barNode('folder-remove'),
+              'folder-rename': _barNode('folder-rename'),
+              'folder-delete': _barNode('folder-delete'),
+            },
+            onStorage: (String? id) =>
+                setState(() => _storageId = id ?? _storageId),
+            onCollectSelected: _collectSelected,
+            onMark: () => _openMark(_barNode('mark')),
+            onMove: () => _openMigrate('sel-migrate'),
+            onBulkSelected: () => _openBulk(_barNode('bulk')),
+            onDownloadSelected: _downloadSelected,
+            onClearSelection: _clearSelection,
+            onDownloadFolder: _downloadFolder,
+            onBulkFolder: _openFolderBulk,
+            onCollectFolder: _collectFolder,
+            onAddSelected: () => _editCollection(add: true),
+            onRemoveSelected: () => _editCollection(add: false),
+            onRenameFolder: _renameCollection,
+            onDeleteFolder: _deleteCollection,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, {required bool narrow}) {
     final theme = Theme.of(context);
     final more = _rows.length < _total;
     // Пустая медиатека: честный пустой результат (не отказ и не загрузка) -
@@ -3302,65 +3645,66 @@ class _LibraryHomeState extends State<LibraryHome> {
           SingleChildScrollView(
             child: Column(
               children: <Widget>[
-                // Дерево областей - снимок poll.tree: выбор узла меняет
-                // scope list_videos. Форма названа расхождением: канон держит
-                // дерево боковой колонкой слева (.tree, app.css:553-560),
-                // здесь - компактная полоса со своей прокруткой, чтобы список
-                // не терял ширину и раскладку строк на узком окне.
-                ConstrainedBox(
-                  constraints:
-                      const BoxConstraints(maxHeight: kTreePanelMaxHeight),
-                  // Слушатель только дерева: тик poll с тем же снимком не
-                  // перестраивает ни дерево, ни страницу (ниже - свой
-                  // слушатель журнала).
-                  child: ValueListenableBuilder<Map<String, Object?>?>(
-                    valueListenable: _treeSnapshot,
-                    builder: (BuildContext context,
-                            Map<String, Object?>? tree, Widget? _) =>
-                        LibraryTree(
-                      tree: tree,
-                      scope: _scope,
-                      onScope: _selectScope,
-                      onCreate: _createCollection,
-                      facade: widget.facade,
-                      access: _access,
-                      // Счётчики и ошибки медиатек - из libraries_list
-                      // (дерево отдаёт только узлы навигации).
-                      libraries: _libraries,
-                    ),
-                  ),
-                ),
-                // Полоса медиатек - быстрый переход, синхронный с деревом:
-                // оба читают и пишут одну область `_scope`, чипс подсвечен
-                // тем же выбором, что узел.
-                LibraryChips(
-                  libraries: _libraries,
-                  unread: _librariesError,
-                  scope: _scope,
-                  onScope: _selectScope,
-                  onCreate: () => _openLibraryEditor(),
-                  onEdit: (Map<String, Object?> library) =>
-                      _openLibraryEditor(library: library),
-                ),
+                // Заголовок области - хлебные крошки (M1): «Библиотека / Пул»,
+                // «Библиотека / Папка «А»», «Библиотека / <медиатека>» плюс
+                // «N из M». Дублирующий заголовок «Библиотека» снят: корень
+                // крошки и есть название экрана. Кнопка слева - свернуть рейл
+                // (широкое окно) или открыть/скрыть выезжающую панель (узкое).
                 Padding(
-                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s3),
+                  padding: EdgeInsets.symmetric(
+                      horizontal: kMetrics.s4, vertical: kMetrics.s3),
                   child: Row(
                     children: <Widget>[
-                      Text('Библиотека', style: theme.textTheme.headlineSmall),
-                      const Spacer(),
-                          // Цифры табличные (эквивалент --nums из :root): счётчик не
-                          // «пляшет» при смене порядка и при выборе строк.
-                          // Непрочитанный список счётчик не рисует: «0 из 0»
-                          // выдало бы молчание за пустую библиотеку (§8).
-                          if (_rowsRead)
-                            Semantics(
-                              label: 'строк в индексе: $_total',
-                              child: Text('${_rows.length} из $_total',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                      fontFeatures: const <FontFeature>[
-                                        FontFeature.tabularFigures(),
-                                      ])),
-                            ),
+                      Tooltip(
+                        message: narrow
+                            ? (_drawerOpen ? kTreeHideLabel : kTreeShowLabel)
+                            : (_railOpen
+                                ? kTreeCollapseLabel
+                                : kTreeExpandLabel),
+                        child: IconButton(
+                          key: const Key('tree-toggle'),
+                          onPressed: () => setState(() {
+                            if (narrow) {
+                              _drawerOpen = !_drawerOpen;
+                            } else {
+                              _railOpen = !_railOpen;
+                            }
+                          }),
+                          icon: Icon(narrow
+                              ? Icons.menu
+                              : (_railOpen
+                                  ? Icons.chevron_left
+                                  : Icons.chevron_right)),
+                        ),
+                      ),
+                      Expanded(
+                        child: ValueListenableBuilder<Map<String, Object?>?>(
+                          valueListenable: _treeSnapshot,
+                          builder: (BuildContext context,
+                                  Map<String, Object?>? _, Widget? _) =>
+                              Semantics(
+                            header: true,
+                            child: Text(_breadcrumb(),
+                                key: const Key('library-breadcrumb'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium),
+                          ),
+                        ),
+                      ),
+                      // Цифры табличные (эквивалент --nums из :root): счётчик
+                      // не «пляшет» при смене порядка и при выборе строк.
+                      // Непрочитанный список счётчик не рисует: «0 из 0»
+                      // выдало бы молчание за пустую библиотеку (§8).
+                      if (_rowsRead)
+                        Semantics(
+                          label: 'строк в индексе: $_total',
+                          child: Text('${_rows.length} из $_total',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ])),
+                        ),
                     ],
                   ),
                 ),
@@ -3372,186 +3716,12 @@ class _LibraryHomeState extends State<LibraryHome> {
                 _filterRow(context),
                 if (_filtersOpen) _filterPanel(context),
                 _activeFilters(context),
-                // Панель мультивыбора канона (`sel-bar` index.html:173): в DOM она
-                // стоит перед шапкой колонок (173 < 218) - здесь тем же порядком,
-                // появляется только при nonzero выборе. Узлы целей регистрируются
-                // в канонном DOM-порядке (селект хранилища первым, затем цели):
-                // возврат фокуса после диалога ведёт обход на инициатора (§3.8,
-                // dialogLeave app.js:4810).
-                if (_selected.isNotEmpty)
-                  // Короткий вход сдвигом: панель не задерживает действие, а
-                  // reduced motion даёт Duration.zero (motion.dart) -
-                  // состояние появляется сразу, без движения. Затухание
-                  // здесь не используется: Opacity(0) первого кадра
-                  // исключает семантику панели из дерева AT (RenderOpacity
-                  // без alwaysIncludeSemantics), а сдвиг её сохраняет.
-                  // Outer-поля и границы нет: панель стоит в прокрутке шапки,
-                  // и лишний размер сдвигал список (факт прогона
-                  // library_bulk_test); raised читается парой теней по тону
-                  // --surface. Скрытие - снятие узла: держать невидимую панель
-                  // ради обратного хода значило бы оставить её цели в обходе
-                  // и отнять высоту у списка.
-                  MotionSlide(
-                    duration: MotionName.medium,
-                    // Вход сверху: панель стоит у нижней границы шапки, и
-                    // сдвиг вниз уводил бы её цели под обрез прокрутки
-                    // (факт прогона library_bulk_test).
-                    offset: Offset(0, -kMetrics.s2),
-                    child: NeumorphicSurface(
-                      depth: NeumorphicDepth.raised,
-                      radius: BorderRadius.circular(kMetrics.r3),
-                      child: SelectionBar(
-                        count: _selected.length,
-                        storages: _storages,
-                        storageId: _storageId,
-                        nodes: <String, FocusNode>{
-                          'storage': _barNode('storage'),
-                          'collect': _barNode('collect'),
-                          'mark': _barNode('mark'),
-                          'migrate': _barNode('sel-migrate'),
-                          'bulk': _barNode('bulk'),
-                          'download': _barNode('download'),
-                          'clear': _barNode('clear'),
-                        },
-                        onStorage: (String? id) =>
-                            setState(() => _storageId = id ?? _storageId),
-                        onCollect: _collectSelected,
-                        onMark: () => _openMark(_barNode('mark')),
-                        onMove: () => _openMigrate('sel-migrate'),
-                        onBulk: () => _openBulk(_barNode('bulk')),
-                        onDownload: _downloadSelected,
-                        onClear: _clearSelection,
-                      ),
-                    ),
-                  ),
-                // Панель открытой папки - канон col-bar (index.html:204-216):
-                // видна только в области коллекции (updateCollectionBar
-                // app.js:2889-2905), операции подписаны правом sources.
-                if (_scope['type'] == 'collection')
-                  // Заголовок читает снимок дерева - тот же слушатель, что
-                  // у дерева: переименование папки в poll обновляет и его.
-                  ValueListenableBuilder<Map<String, Object?>?>(
-                    valueListenable: _treeSnapshot,
-                    builder:
-                        (BuildContext context, Map<String, Object?>? _, Widget? _) =>
-                            CollectionBar(
-                      title: _collectionTitle(),
-                      storages: _storages,
-                      storageId: _colStorageId,
-                      onStorage: (String? id) =>
-                          setState(() => _colStorageId = id ?? _colStorageId),
-                      onDownloadAll: _downloadFolder,
-                      onBulk: _openFolderBulk,
-                      onCollect: _collectFolder,
-                      onAddSelected: () => _editCollection(add: true),
-                      onRemoveSelected: () => _editCollection(add: false),
-                      onRename: _renameCollection,
-                      onDelete: _deleteCollection,
-                    ),
-                  ),
               ],
             ),
           ),
           Column(
             children: <Widget>[
-              // Кнопки шапки канона (ui_src/index.html:25-29):
-              // «Переиндексировать» под sources (пока скан идёт -
-              // неактивна), «Отмена» у идущего скана и «Добавить» - вход в
-              // флоу добавления источника. Стоят над списком, а не в шапке
-              // панели: шапка уже прокручивается при плотном окне, и ещё
-              // строка отняла бы видимость у панели целей.
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
-                // Канонный toolbar - ОДИН ряд (index.html:126-131: кнопки
-                // стоят в flex-строке без переноса; окно канона держит
-                // минимальную ширину 940). Flutter-окно такой гарантии не
-                // имеет, поэтому ряд прокручивается по горизонтали, а не
-                // переносится: перенос растил шапку на строку и отнимал
-                // высоту у списка (факт прогона: плитка ушла за вьюпорт и
-                // клик мимо). Форма прокрутки названа расхождением.
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: <Widget>[
-                      Tooltip(
-                        message: kRescanTip,
-                        child: OutlinedButton(
-                          onPressed: _scanRunning ? null : _startScan,
-                          child: const Text(kRescanLabel),
-                        ),
-                      ),
-                      SizedBox(width: kMetrics.s2),
-                      if (_scanRunning)
-                        TextButton(
-                          onPressed: _stopScan,
-                          child: const Text(kScanCancelLabel),
-                        ),
-                      if (_scanRunning) SizedBox(width: kMetrics.s2),
-                      Tooltip(
-                        message: kAddSourceTip,
-                        child: FilledButton(
-                          onPressed: _openAdd,
-                          child: const Text(kAddSourceLabel),
-                        ),
-                      ),
-                      // Операции с диском канонного toolbar (index.html:126-131):
-                      // каждая открывает свой диалог, цели внутри подписывают
-                      // права сами (read для превью/списка, sources для правок,
-                      // queue для ремонта битых - app/http/scopes.py).
-                      SizedBox(width: kMetrics.s2),
-                      Tooltip(
-                        message: 'Сверить файлы с хешем в индексе',
-                        child: OutlinedButton(
-                          focusNode: _barNode('verify'),
-                          onPressed: () => _openDedupe(autoVerify: true),
-                          child: const Text(kVerifyButton),
-                        ),
-                      ),
-                      SizedBox(width: kMetrics.s2),
-                      Tooltip(
-                        message: 'Переименовать выбранные (или текущую область) '
-                            'по шаблону из настроек',
-                        child: OutlinedButton(
-                          focusNode: _barNode('repack'),
-                          onPressed: _openRepack,
-                          child: const Text(kRepackToolbarLabel),
-                        ),
-                      ),
-                      SizedBox(width: kMetrics.s2),
-                      Tooltip(
-                        message: 'Найти копии файлов и разобрать их',
-                        child: OutlinedButton(
-                          focusNode: _barNode('dedupe'),
-                          onPressed: _openDedupe,
-                          child: const Text(kDedupeToolbarLabel),
-                        ),
-                      ),
-                      SizedBox(width: kMetrics.s2),
-                      // «Перенести…» без выделения: канонная цель живёт в
-                      // `sel-bar` (index.html:188-189) и строится там, когда
-                      // строки выбраны; этот вход остаётся только для пустого
-                      // выбора, чтобы отказ канона openMigrate был назван, а не
-                      // проглочен (двойной цели нет - один из двух показывается).
-                      if (_selected.isEmpty)
-                        Tooltip(
-                          message: 'Перенести выбранные файлы в другое хранилище',
-                          child: OutlinedButton(
-                            focusNode: _barNode('migrate'),
-                            onPressed: () => _openMigrate('migrate'),
-                            child: const Text(kMigrateToolbarLabel),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              // Полоса переиндексации - тот же снимок poll (поле scan):
-              // ход прогона и сводка сервера после него.
-              if (_scan != null)
-                MotionSlide(
-                  duration: MotionName.fast,
-                  child: ScanBar(scan: _scan!),
-                ),
+              _toolbar(context),
               Expanded(
                 child: LayoutBuilder(
                   builder: (BuildContext context, BoxConstraints constraints) {
@@ -3651,6 +3821,9 @@ class _LibraryHomeState extends State<LibraryHome> {
           SingleChildScrollView(
             child: Column(
               children: <Widget>[
+                // Одна нижняя панель (M1): папка + выделение, один селект
+                // хранилища; пустая - не занимает места.
+                _actionPanel(context),
                 // Компактные счётчики канона переехали в подвал (S3):
                 // «Всего · В очереди · Объём» из kStatsCounters, остальные
                 // числа - в дереве и очереди.
@@ -3701,63 +3874,38 @@ class _LibraryHomeState extends State<LibraryHome> {
 /// с галкой и play-кнопкой остаётся видимой, а прокручивается шапка.
 const double kLibraryListMinHeight = 200;
 
-/// Полоса переиндексации - канон `renderScan` (ui_src/app.js:1243-1267):
-/// во время прогона процент и текст «Переиндексация done / total · path»,
-/// после - сводку сервера на 100%. Прогона не было (снимок без summary) -
-/// полосы нет, как `bar.hidden = true` канона.
-class ScanBar extends StatelessWidget {
-  const ScanBar({super.key, required this.scan});
-
-  /// Снимок poll поля `scan` (app/api/scan.py: running/done/total/path или
-  /// summary после прогона).
-  final Map<String, Object?> scan;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final bool running = scan['running'] == true || scan['running'] == 1;
-    final Object? done = scan['done'];
-    final Object? total = scan['total'];
-    final int doneN = done is num ? done.toInt() : 0;
-    final int totalN = total is num ? total.toInt() : 0;
-    final Object? path = scan['path'];
-    final Object? summary = scan['summary'];
-    final double value;
-    final String text;
-    if (running) {
-      // Тот же процент, что ширина `scan-fill` канона (app.js:1252).
-      value = totalN > 0 ? doneN / totalN : 0;
-      text = '$kScanRunningPrefix$doneN$kScanSlash$totalN'
-          '${path is String && path.isNotEmpty ? '$kScanPathPrefix$path' : ''}';
-    } else if (summary is String && summary.isNotEmpty) {
-      value = 1;
-      text = summary;
-    } else {
-      return const SizedBox.shrink();
-    }
-    return Padding(
-      padding: EdgeInsets.symmetric(
-          horizontal: kMetrics.s4, vertical: kMetrics.s2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          // Прогресс - материал кита: вдавленный жёлоб и заполнение accent
-          // (DESIGN-NEOMORPHISM §4.10). Появление - короткое затухание только
-          // у полосы; подпись хода ниже остаётся живым регионом и не прячется
-          // за Opacity (данные несут текст и цвет, а не глубина).
-          MotionFade(
-            duration: MotionName.fast,
-            child: NeumorphicProgress(value: value, height: kMetrics.s2),
-          ),
-          SizedBox(height: kMetrics.s1),
-          Semantics(
-            liveRegion: true,
-            child: Text(text, style: theme.textTheme.bodySmall),
-          ),
-        ],
-      ),
-    );
+/// Текст строки статуса для снимка `scan` - канон `renderScan`
+/// (ui_src/app.js:1243-1267): во время прогона «Переиндексация done / total ·
+/// path», после - сводку сервера. null - показывать нечего (прогона не было и
+/// сводки нет, как `bar.hidden = true` канона).
+String? scanStatusText(Map<String, Object?>? scan) {
+  if (scan == null) return null;
+  final bool running = scan['running'] == true || scan['running'] == 1;
+  final Object? done = scan['done'];
+  final Object? total = scan['total'];
+  final int doneN = done is num ? done.toInt() : 0;
+  final int totalN = total is num ? total.toInt() : 0;
+  final Object? path = scan['path'];
+  final Object? summary = scan['summary'];
+  if (running) {
+    return '$kScanRunningPrefix$doneN$kScanSlash$totalN'
+        '${path is String && path.isNotEmpty ? '$kScanPathPrefix$path' : ''}';
   }
+  if (summary is String && summary.isNotEmpty) return summary;
+  return null;
+}
+
+/// Доля прогона 0..1 для тонкой полосы строки статуса (тот же процент, что
+/// ширина `scan-fill` канона, app.js:1252); null - прогон не идёт, и сводка
+/// после него полосы не рисует.
+double? scanProgressOf(Map<String, Object?>? scan) {
+  if (scan == null) return null;
+  if (!(scan['running'] == true || scan['running'] == 1)) return null;
+  final Object? done = scan['done'];
+  final Object? total = scan['total'];
+  final int doneN = done is num ? done.toInt() : 0;
+  final int totalN = total is num ? total.toInt() : 0;
+  return totalN > 0 ? doneN / totalN : 0;
 }
 
 /// Страница библиотеки точной раскладки: шапка, список, подвал.
@@ -3794,10 +3942,14 @@ class _RenderLibraryBody extends RenderStack {
     final RenderBox list = child!;
     final RenderBox footer = childAfter(list)!;
 
-    // Подвал - природной высотой, но не выше окна: его собственный
-    // SingleChildScrollView прокрутит остаток.
+    // Подвал - природной высотой, но не выше остатка окна после пола списка:
+    // его собственный SingleChildScrollView прокрутит остаток, а список не
+    // сожмётся ниже [kLibraryListMinHeight] (нижняя панель действий при
+    // крупном тексте росла и отнимала у списка всё).
+    final double footerCap =
+        math.max(0.0, constraints.maxHeight - kLibraryListMinHeight);
     footer.layout(
-      BoxConstraints(maxWidth: width, maxHeight: constraints.maxHeight),
+      BoxConstraints(maxWidth: width, maxHeight: footerCap),
       parentUsesSize: true,
     );
     final double footerH = footer.size.height;

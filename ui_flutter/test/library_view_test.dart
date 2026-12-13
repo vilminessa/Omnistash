@@ -9,12 +9,15 @@ import 'package:flutter/material.dart';
 import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/add_flow.dart';
 import 'package:omnistash_ui/app.dart';
-import 'package:omnistash_ui/bulk_bar.dart';
+import 'package:omnistash_ui/dedupe_dialog.dart'
+    show kDedupeToolbarLabel, kVerifyButton;
 import 'package:omnistash_ui/library_tree.dart';
 import 'package:omnistash_ui/library_view.dart';
+import 'package:omnistash_ui/migrate_dialog.dart' show kMigrateToolbarLabel;
 import 'package:omnistash_ui/motion.dart';
 import 'package:omnistash_ui/neumorphism.dart';
 import 'package:omnistash_ui/player_screen.dart';
+import 'package:omnistash_ui/repack_dialog.dart' show kRepackToolbarLabel;
 import 'package:omnistash_ui/theme.dart';
 import 'package:omnistash_ui/video_card.dart';
 
@@ -22,6 +25,14 @@ import 'package:omnistash_ui/video_card.dart';
 Future<void> showJournal(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('journal-toggle')));
   await tester.pump();
+}
+
+/// Широкое окно: дерево - постоянный рейл (M1), и его виджет существует без
+/// гамбургера узкого окна.
+void useWideWindow(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
 }
 
 void main() {
@@ -398,6 +409,11 @@ void main() {
     await tester.pumpWidget(OmnistashApp(facade: facade));
     await pumpFrames(tester);
 
+    // Редкие цели живут в меню «⋯», а не постоянным рядом (M1).
+    expect(find.text(kRescanLabel), findsNothing,
+        reason: 'меню закрыто - цель скана не должна висеть в toolbar');
+    await tester.tap(find.byKey(const Key('library-menu')));
+    await tester.pump();
     expect(find.text(kRescanLabel), findsOneWidget);
     expect(find.text(kScanCancelLabel), findsNothing,
         reason: '«Отмена» видна без идущего скана (канон hidden)');
@@ -412,6 +428,8 @@ void main() {
     await tester.pump();
     expect(find.text('Переиндексация 2 / 10 · D:\\Видео'), findsOneWidget,
         reason: 'ход скана done/total и путь не показаны из poll');
+    await tester.tap(find.byKey(const Key('library-menu')));
+    await tester.pump();
     expect(find.text(kScanCancelLabel), findsOneWidget);
 
     await tester.tap(find.text(kScanCancelLabel));
@@ -452,6 +470,8 @@ void main() {
     await tester.pumpWidget(OmnistashApp(facade: facade));
     await pumpFrames(tester);
 
+    await tester.tap(find.byKey(const Key('library-menu')));
+    await tester.pump();
     await tester.tap(find.text(kRescanLabel));
     await pumpFrames(tester);
     expect(facade.scanRequests, isEmpty,
@@ -553,6 +573,7 @@ void main() {
 
   testWidgets('неизменившийся снимок poll не перестраивает дерево и список',
       (tester) async {
+    useWideWindow(tester);
     final facade = FakeFacade(
       total: 2,
       tree: <String, Object?>{
@@ -592,6 +613,7 @@ void main() {
 
   testWidgets('новая запись журнала перестраивает только журнал',
       (tester) async {
+    useWideWindow(tester);
     final logs = <String>['мок: запись журнала'];
     final facade = FakeFacade(total: 1, logs: logs,
         pages: <List<Map<String, Object?>>>[
@@ -622,6 +644,7 @@ void main() {
 
   testWidgets('изменённый снимок дерева перестраивает дерево, не список',
       (tester) async {
+    useWideWindow(tester);
     final tree = <String, Object?>{
       'pool': <String, Object?>{'total': 1},
       'channels': <Object?>[],
@@ -758,7 +781,7 @@ void main() {
         reason: 'разделитель строки не --line канона');
   });
 
-  testWidgets('панель выделения - raised-поверхность и короткий вход сдвигом',
+  testWidgets('нижняя панель действий - raised-поверхность и короткий вход сдвигом',
       (tester) async {
     final facade = FakeFacade(total: 1, pages: <List<Map<String, Object?>>>[
       <Map<String, Object?>>[row(0)],
@@ -768,20 +791,19 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pump();
 
-    final Finder bar = find.byType(SelectionBar);
-    expect(bar, findsOneWidget, reason: 'панель выделения не появилась');
+    final Finder bar = find.byType(LibraryActionBar);
+    expect(bar, findsOneWidget, reason: 'панель действий не появилась');
     final NeumorphicSurface surface = tester.widget<NeumorphicSurface>(
-        find.ancestor(of: bar, matching: find.byType(NeumorphicSurface)).first);
+        find.descendant(of: bar, matching: find.byType(NeumorphicSurface)).first);
     expect(surface.depth, NeumorphicDepth.raised,
-        reason: 'панель выделения не выпуклая поверхность');
+        reason: 'панель действий не выпуклая поверхность');
     final MotionSlide slide = tester.widget<MotionSlide>(
         find.ancestor(of: bar, matching: find.byType(MotionSlide)));
     expect(slide.duration, MotionName.medium,
         reason: 'вход панели не короткий из шкалы motion.dart');
   });
 
-  testWidgets('скан: NeumorphicProgress и вход полосы через MotionSlide',
-      (tester) async {
+  testWidgets('скан: ход в строке статуса, прогресс кита', (tester) async {
     final facade = FakeFacade(
         scopes: kFakeBulkScopes,
         scanState: scanFixture(
@@ -790,22 +812,14 @@ void main() {
     await pumpFrames(tester);
 
     expect(find.text('Переиндексация 2 / 10 · D:\\Видео'), findsOneWidget);
-    final Finder scan = find.byType(ScanBar);
-    expect(scan, findsOneWidget, reason: 'полоса скана не построена');
-    expect(
-        find.descendant(
-            of: scan, matching: find.byType(NeumorphicProgress)),
-        findsOneWidget,
-        reason: 'ход скана рисуется Material-индикатором, а не китом');
-    expect(
-        find.descendant(
-            of: scan, matching: find.byType(LinearProgressIndicator)),
-        findsNothing,
+    // Отдельной полосы над списком больше нет (M1): ход читается строкой
+    // статуса, а прогресс живёт в ней же.
+    final Finder progress = find.byKey(const Key('scan-status-progress'));
+    expect(progress, findsOneWidget, reason: 'ход скана не в строке статуса');
+    expect(tester.widget<NeumorphicProgress>(progress).value, closeTo(0.2, 1e-9),
+        reason: 'процент хода не из done/total канона');
+    expect(find.byType(LinearProgressIndicator), findsNothing,
         reason: 'Material-полоса осталась рядом с неоморфной');
-    final MotionSlide slide = tester.widget<MotionSlide>(
-        find.ancestor(of: scan, matching: find.byType(MotionSlide)));
-    expect(slide.duration, MotionName.fast,
-        reason: 'появление прогресса не короткое из шкалы motion.dart');
   });
 
   testWidgets('сетка плиток - один вдавленный колодец, а не тень на плитке',
@@ -849,13 +863,94 @@ void main() {
 
     expect(
         tweenDuration<Offset>(find.ancestor(
-            of: find.byType(SelectionBar), matching: find.byType(MotionSlide))),
+            of: find.byType(LibraryActionBar),
+            matching: find.byType(MotionSlide))),
         Duration.zero,
-        reason: 'reduced motion не выключил вход панели выделения');
+        reason: 'reduced motion не выключил вход панели действий');
+    // Прогресс скана - статичная полоса кита в строке статуса: при reduced
+    // motion не остаётся ни одного кадра анимации.
+    final Finder progress = find.byKey(const Key('scan-status-progress'));
+    expect(progress, findsOneWidget);
     expect(
-        tweenDuration<double>(find.descendant(
-            of: find.byType(ScanBar), matching: find.byType(MotionFade))),
-        Duration.zero,
-        reason: 'reduced motion не выключил появление прогресса');
+        find.descendant(
+            of: progress, matching: find.byType(TweenAnimationBuilder<double>)),
+        findsNothing,
+        reason: 'reduced motion оставил анимацию прогресса');
+  });
+
+  // -- M1 UX-аудита: рейл дерева, одна панель, меню toolbar ------------------
+
+  testWidgets('M1: левый рейл дерева сворачивается кнопкой и возвращается',
+      (tester) async {
+    useWideWindow(tester);
+    final facade = FakeFacade(total: 0);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    expect(find.byType(LibraryTree), findsOneWidget,
+        reason: 'на широком окне дерево не стоит постоянным рейлом');
+    expect(tester.getSize(find.byType(LibraryTree)).width,
+        lessThanOrEqualTo(kTreeRailWidth),
+        reason: 'рейл шире названной ширины');
+
+    await tester.tap(find.byKey(const Key('tree-toggle')));
+    await tester.pump();
+    expect(find.byType(LibraryTree), findsNothing,
+        reason: 'кнопка не свернула рейл дерева');
+
+    await tester.tap(find.byKey(const Key('tree-toggle')));
+    await tester.pump();
+    expect(find.byType(LibraryTree), findsOneWidget,
+        reason: 'рейл не вернулся второй кнопкой');
+  });
+
+  testWidgets('M1: одна нижняя панель действий и один селект хранилища',
+      (tester) async {
+    useWideWindow(tester);
+    final facade = FakeFacade(total: 2,
+        scopes: kFakeBulkScopes,
+        storages: <Map<String, Object?>>[storage('main')],
+        defaultStorage: 'main',
+        pages: <List<Map<String, Object?>>>[
+          <Map<String, Object?>>[row(0), row(1)],
+        ]);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+    await tester.tap(find
+        .descendant(of: find.byType(ListView), matching: find.byType(Checkbox))
+        .first);
+    await pumpFrames(tester);
+
+    final Finder bar = find.byType(LibraryActionBar);
+    expect(bar, findsOneWidget, reason: 'панель действий не появилась');
+    expect(
+        find.descendant(
+            of: bar, matching: find.byType(DropdownButton<String>)),
+        findsOneWidget,
+        reason: 'в нижней панели не один селект хранилища');
+    expect(find.descendant(of: bar, matching: find.byKey(const Key('sel-download'))),
+        findsOneWidget,
+        reason: 'цель выделения не в нижней панели');
+  });
+
+  testWidgets('M1: меню toolbar держит пять канонных операций',
+      (tester) async {
+    useWideWindow(tester);
+    final facade = FakeFacade(total: 0);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await pumpFrames(tester);
+
+    await tester.tap(find.byKey(const Key('library-menu')));
+    await tester.pump();
+    for (final String label in <String>[
+      kRescanLabel,
+      kVerifyButton,
+      kRepackToolbarLabel,
+      kDedupeToolbarLabel,
+      kMigrateToolbarLabel,
+    ]) {
+      expect(find.text(label), findsOneWidget,
+          reason: 'операция «$label» потеряна из меню toolbar');
+    }
   });
 }

@@ -15,8 +15,11 @@ Future<void> selectFirstRow(WidgetTester tester) async {
 }
 
 Future<void> openMigrate(WidgetTester tester) async {
-  await tester.ensureVisible(find.text(kMigrateToolbarLabel));
-  await tester.tap(find.text(kMigrateToolbarLabel));
+  await tester.tap(find.byKey(const Key('library-menu')));
+  await tester.pump();
+  // Пункт меню по ключу: «Перенести…» есть и в нижней панели выбора, и
+  // поиск по тексту нашёл бы два узла.
+  await tester.tap(find.byKey(const Key('menu-migrate')));
   await pumpFrames(tester);
 }
 

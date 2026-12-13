@@ -173,8 +173,14 @@ void main() {
   testWidgets('широкое окно 1600 помещает канонный минимум без прокрутки',
       (tester) async {
     await pumpLibrary(tester, const Size(1600, 900));
+    // С открытым рейлом списку остаётся 1600-240 - канонный минимум колонок
+    // туда не помещается, и горизонтальный скролл честен. Свёрнутый рейл
+    // возвращает списку всё окно - тогда скролла быть не должно.
+    await tester.tap(find.byKey(const Key('tree-toggle')));
+    await tester.pump();
     expect(find.byType(Scrollbar), findsNothing,
-        reason: 'на 1600 канонный минимум колонок помещается - скролл лишний');
+        reason: 'на 1600 со свёрнутым деревом канонный минимум колонок '
+            'помещается - скролл лишний');
     expect(tester.getSize(find.byType(ListView).first).width, 1600,
         reason: 'строка уже окна без причины: полотно не заняло всю ширину');
   });
@@ -215,9 +221,9 @@ void main() {
     expect(tester.takeException(), isNull,
         reason: 'панель целей переполнила кадр при 600×500 и тексте x2');
 
-    expect(find.byType(SelectionBar), findsOneWidget);
+    expect(find.byType(LibraryActionBar), findsOneWidget);
     final Finder targets = find.descendant(
-        of: find.byType(SelectionBar),
+        of: find.byType(LibraryActionBar),
         matching: find.byWidgetPredicate((Widget widget) =>
             widget is ButtonStyleButton));
     final int targetCount = targets.evaluate().length;
@@ -236,19 +242,27 @@ void main() {
 
     final Size storage = tester.getSize(find
         .descendant(
-            of: find.byType(SelectionBar),
+            of: find.byType(LibraryActionBar),
             matching: find.byType(DropdownButton<String>))
         .first);
     expect(storage.width, lessThanOrEqualTo(600),
         reason: 'селект хранилища шире окна: ряд целей переполнится');
   });
 
-  testWidgets('дерево в узком окне: группы сворачиваются, список держит строку',
+  testWidgets('дерево в узком окне: гамбургер выезжает панель, группы сворачиваются',
       (tester) async {
     await pumpLibrary(tester, const Size(600, 500), textScale: 2.0);
-    expect(tester.getSize(find.byType(LibraryTree)).height,
-        lessThanOrEqualTo(kTreePanelMaxHeight),
-        reason: 'полоса дерева вышла за свой кап и съест список');
+    expect(find.byType(LibraryTree), findsNothing,
+        reason: 'на узком окне дерево занимает место до гамбургера');
+
+    await tester.tap(find.byKey(const Key('tree-toggle')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(LibraryTree), findsOneWidget,
+        reason: 'гамбургер не выехал панель дерева');
+    expect(tester.getSize(find.byType(LibraryTree)).width,
+        lessThanOrEqualTo(kTreeRailWidth),
+        reason: 'выехавшая панель шире рейла');
 
     for (final String group in <String>[
       kTreeChannelsLabel,
@@ -264,6 +278,13 @@ void main() {
       expect(tester.takeException(), isNull,
           reason: 'сворачивание «$group» переполнило кадр');
     }
+
+    // Барьер закрывает панель - список снова единственная поверхность.
+    await tester.tap(find.byKey(const Key('tree-drawer-barrier')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(LibraryTree), findsNothing,
+        reason: 'барьер не закрыл выезжающую панель');
 
     final ListView list = tester.widget<ListView>(find.byType(ListView).first);
     expect(tester.getSize(find.byType(ListView).first).height,
@@ -282,6 +303,11 @@ void main() {
           <Map<String, Object?>>[row(0), row(1), row(2)],
         ]));
     expect(tester.takeException(), isNull);
+    expect(find.byType(LibraryTree), findsNothing,
+        reason: 'закрытая панель узкого окна не занимает место');
+    await tester.tap(find.byKey(const Key('tree-toggle')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(LibraryTree), findsOneWidget);
   });
 

@@ -12,15 +12,17 @@
 /// Расхождения формы названы, а не подменены:
 /// - `aria-current` канона (index.html:879-880): в семантике Flutter такого
 ///   флага нет - текущая область передаётся `Semantics.selected`;
-/// - дерево живёт компактной полосой над списком (канон держит его боковой
-///   колонкой `.tree`, app.css:553-560): список не теряет ни ширину, ни
-///   раскладку строк на узком окне; полоса ограничена [kTreePanelMaxHeight]
-///   и прокручивается сама;
+/// - дерево живёт левым рейлом шириной [kTreeRailWidth] (канон держит его
+///   боковой колонкой `.tree`, app.css:553-560) и сворачивается кнопкой;
+///   уже 900 px рейл становится выезжающей панелью с гамбургером (порог
+///   канона `max-width: 900px`, раскладку ведёт library_view.dart);
 /// - группа медиатек: сервер отдаёт `tree.libraries` только узлами навигации
 ///   (id/name/preset - app/repo.py: tree), а счётчики и ошибки фильтра - из
-///   libraries_list (полоса чипсов, единственный источник COUNT); браузерный
-///   канон этой ревизии группу не рисует - она построена здесь, подпись
-///   «Медиатеки» клиентская (названо в таблицах mirror-стража);
+///   libraries_list (единственный источник COUNT); браузерный канон этой
+///   ревизии группу не рисует - она построена здесь, подпись «Медиатеки»
+///   клиентская (названо в таблицах mirror-стража); «+ медиатека» и правка
+///   текущей медиатеки живут в заголовке этой группы (M1 UX-аудита), а не
+///   отдельной полосой чипсов;
 /// - «В коллекцию…» канона (диалог выбора папки, app.js:2908-2942)
 ///   построена диалогом [CollectionPickDialog]: список папок и поле «номер
 ///   или новое имя» - номер берёт существующую, иное имя создаёт новую,
@@ -38,7 +40,19 @@ import 'package:flutter/material.dart';
 import 'access.dart';
 import 'api_client.dart';
 import 'bulk_bar.dart'
-    show pluralRows, kAcceptLabel, kDeclineLabel, kStorageLabel;
+    show
+        pluralRows,
+        kAcceptLabel,
+        kDeclineLabel,
+        kStorageLabel,
+        kToolbarAria,
+        kSelCountPrefix,
+        kCollectLabel,
+        kMarkLabel,
+        kMoveLabel,
+        kBulkLabel,
+        kDownloadLabel,
+        kClearLabel;
 import 'dialog_trap.dart';
 import 'motion.dart';
 import 'neumorphism.dart';
@@ -89,26 +103,23 @@ const String kTreeLibraryIcon = '📚';
 /// 20-24, строка дерева выше не растёт.
 const double kTreeAvatarSize = 24;
 
-/// Полоса медиатек над списком - быстрый переход в область медиатеки.
-/// Канон этой ревизии её не рисует (медиатеки в браузере - только узлы
-/// дерева), поэтому подписи полосы клиентские и названы в таблицах
-/// mirror-стража. «Все» снимает фильтр медиатеки (область пула), чипс
-/// медиатеки открывает её scope - тот же `state.scope`, что у дерева,
-/// поэтому полоса и дерево не расходятся.
-const String kChipsAria = 'Медиатеки';
-const String kChipsAll = 'Все';
-
-/// Цели полосы: «+ медиатека» открывает редактор новой медиатеки,
-/// «Редактировать» - фильтр выбранной (у канона полосы нет; подписи
-/// клиентские и названы в таблицах mirror-стража).
-const String kChipsCreate = '+ медиатека';
-const String kChipsEdit = 'Редактировать';
+/// Подписи группы медиатек и её целей (M1 UX-аудита): «+ медиатека» создаёт
+/// новую, «Редактировать» открывает фильтр текущей. Канон этой ревизии полосу
+/// не рисует - подписи клиентские и названы в таблицах mirror-стража.
+const String kLibraryCreateLabel = '+ медиатека';
+const String kLibraryEditLabel = 'Редактировать';
 
 /// Непрочитанный список медиатек называет источник и не притворяется пустым
-/// (§8); отказ сервера печатается его текстом после префикса.
+/// (§8); отказ сервера печатается его текстом после префикса. Строка живёт
+/// под заголовком группы медиатек - отдельной полосы чипсов больше нет.
 const String kLibrariesUnread =
     'медиатеки не прочитаны - жду ответа сервера (libraries_list)';
 const String kLibrariesRefusedPrefix = 'медиатеки не прочитаны: ';
+
+/// Подпись объединённой панели действий (M1): у панели папки канонной
+/// aria-label нет, у выделения - «Действия над выбранными» (kToolbarAria).
+/// Когда выбора нет, панель называет себя этим текстом.
+const String kActionsAria = 'Действия библиотеки';
 
 /// Непрочитанное дерево называет источник и не притворяется пустыми группами
 /// (§8: молчание не читается ответом).
@@ -118,9 +129,10 @@ const String kTreeUnread =
 /// Поле группы, которого нет в снимке: тоже непрочитанное, а не «нет строк».
 const String kTreeFieldUnreadPrefix = 'поле не прочитано: poll tree.';
 
-/// Высота полосы дерева: канон не задаёт числа (сайдбар тянется по окну),
-/// это мера клиента для компактной полосы с собственной прокруткой.
-const double kTreePanelMaxHeight = 220;
+/// Ширина левого рейла дерева: канон не задаёт числа (сайдбар тянется по
+/// окну), это мера клиента - около 240 px, чтобы подписи узлов читались, а
+/// список не терял половину ширины окна.
+const double kTreeRailWidth = 240;
 
 /// Право операций папки: app/http/scopes.py - SCOPE_OF collection_create/
 /// collection_rename/collection_delete/collection_edit = sources.
@@ -216,9 +228,12 @@ class LibraryTree extends StatelessWidget {
     required this.scope,
     required this.onScope,
     required this.onCreate,
+    required this.onCreateLibrary,
+    required this.onEditLibrary,
     required this.facade,
     this.access,
     this.libraries,
+    this.librariesUnread,
   });
 
   /// Снимок poll.tree; null - ещё не прочитан.
@@ -230,6 +245,11 @@ class LibraryTree extends StatelessWidget {
   /// нулём (§8).
   final List<Map<String, Object?>>? libraries;
 
+  /// Причина непрочитанного `libraries_list` (текст сервера); null при
+  /// удачном ответе или пока список в пути. Печатается под заголовком группы
+  /// медиатек, как прежняя полоса, - молчание не выглядит пустым списком.
+  final String? librariesUnread;
+
   /// Текущая область списка (канон `state.scope`) - активный узел.
   final Map<String, Object?> scope;
 
@@ -238,6 +258,15 @@ class LibraryTree extends StatelessWidget {
   /// «+» заголовка коллекций: создать папку (право sources подписывает
   /// хозяин экрана до вызова).
   final VoidCallback onCreate;
+
+  /// «+ медиатека» заголовка группы медиатек (M1): открыть редактор новой
+  /// медиатеки; право sources подписывает хозяин экрана.
+  final VoidCallback onCreateLibrary;
+
+  /// «Редактировать» заголовка группы медиатек: строка libraries_list текущей
+  /// медиатеки (id, имя, сохранённый фильтр) уходит редактору. Цель видна
+  /// только когда медиатека открыта и её строка прочитана.
+  final ValueChanged<Map<String, Object?>> onEditLibrary;
 
   /// Фасад окна: аватары каналов спрашиваются той же целью
   /// (`get_channel_avatar`), что и остальные данные.
@@ -268,6 +297,30 @@ class LibraryTree extends StatelessWidget {
       if (_int(row['id']) == id) return row;
     }
     return null;
+  }
+
+  /// Строка текущей медиатеки для «Редактировать»: вне области медиатеки или
+  /// до ответа libraries_list - null, и цель не показывается (непрочитанное
+  /// не выдаётся пустой формой, §8).
+  Map<String, Object?>? get _selectedLibraryRow =>
+      scope['type'] == 'library' ? _libraryRow(_int(scope['id'])) : null;
+
+  /// Группа текущей области (M1): открыта только она, остальные свёрнуты.
+  /// Область пула не живёт ни в одной группе - тогда открыты «Медиатеки»
+  /// (самая частая точка входа), как названо в задаче.
+  String get _activeGroupKey {
+    switch (scope['type']) {
+      case 'channel':
+        return 'channels';
+      case 'playlist':
+        return 'playlists';
+      case 'collection':
+        return 'collections';
+      case 'library':
+        return 'libraries';
+      default:
+        return 'libraries';
+    }
   }
 
   /// Узлы группы: отсутствующее поле названо непрочитанным, пустой список -
@@ -345,6 +398,8 @@ class LibraryTree extends StatelessWidget {
           _TreeGroup(
             key: const ValueKey<String>('tree-group-channels'),
             label: kTreeChannelsLabel,
+            initiallyExpanded: _activeGroupKey == 'channels',
+            active: _activeGroupKey == 'channels',
             children: _section(context, snapshot, 'channels', kTreeNoChannels,
                 (Map<String, Object?> ch) => _item(
                     entry: scopeOf('channel', ch['id']),
@@ -358,6 +413,8 @@ class LibraryTree extends StatelessWidget {
           _TreeGroup(
             key: const ValueKey<String>('tree-group-playlists'),
             label: kTreePlaylistsLabel,
+            initiallyExpanded: _activeGroupKey == 'playlists',
+            active: _activeGroupKey == 'playlists',
             children: _section(context, snapshot, 'playlists', kTreeNoPlaylists,
                 (Map<String, Object?> pl) => _item(
                     entry: scopeOf('playlist', pl['id']),
@@ -369,6 +426,8 @@ class LibraryTree extends StatelessWidget {
           _TreeGroup(
             key: const ValueKey<String>('tree-group-collections'),
             label: kTreeCollectionsLabel,
+            initiallyExpanded: _activeGroupKey == 'collections',
+            active: _activeGroupKey == 'collections',
             // «+» живёт в заголовке группы и остаётся доступным свёрнутой:
             // создание папки не зависит от раскрытия списка. Это контрол кита
             // (своя выпуклая поверхность и состояния), а не Material-иконка:
@@ -389,19 +448,48 @@ class LibraryTree extends StatelessWidget {
           _TreeGroup(
             key: const ValueKey<String>('tree-group-libraries'),
             label: kTreeLibrariesLabel,
-            children: _section(context, snapshot, 'libraries', kTreeNoLibraries,
-                (Map<String, Object?> lib) {
-              // Узел читает только навигацию (id/name); счётчик и ошибка
-              // фильтра - строка libraries_list, а не снимок дерева.
-              final Map<String, Object?>? row = _libraryRow(_int(lib['id']));
-              final Object? error = row?['error'];
-              return _item(
-                  entry: scopeOf('library', lib['id']),
-                  icon: kTreeLibraryIcon,
-                  label: _name(lib['name']),
-                  total: _int(row?['total']),
-                  error: error is String ? error : null);
-            }),
+            initiallyExpanded: _activeGroupKey == 'libraries',
+            active: _activeGroupKey == 'libraries',
+            // «+ медиатека» и правка текущей - в заголовке группы (M1):
+            // отдельной полосы чипсов больше нет, а цели остаются на виду
+            // и у свёрнутой группы.
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                NeumorphicIconButton(
+                  icon: Icons.add,
+                  label: kLibraryCreateLabel,
+                  onTap: onCreateLibrary,
+                ),
+                if (_selectedLibraryRow != null)
+                  NeumorphicIconButton(
+                    icon: Icons.edit,
+                    label: kLibraryEditLabel,
+                    onTap: () => onEditLibrary(_selectedLibraryRow!),
+                  ),
+              ],
+            ),
+            children: <Widget>[
+              if (libraries == null)
+                _muted(
+                    context,
+                    librariesUnread == null
+                        ? kLibrariesUnread
+                        : '$kLibrariesRefusedPrefix$librariesUnread'),
+              ..._section(context, snapshot, 'libraries', kTreeNoLibraries,
+                  (Map<String, Object?> lib) {
+                // Узел читает только навигацию (id/name); счётчик и ошибка
+                // фильтра - строка libraries_list, а не снимок дерева.
+                final Map<String, Object?>? row = _libraryRow(_int(lib['id']));
+                final Object? error = row?['error'];
+                return _item(
+                    entry: scopeOf('library', lib['id']),
+                    icon: kTreeLibraryIcon,
+                    label: _name(lib['name']),
+                    total: _int(row?['total']),
+                    error: error is String ? error : null);
+              }),
+            ],
           ),
         ],
       );
@@ -608,11 +696,21 @@ class _TreeGroup extends StatefulWidget {
     super.key,
     required this.label,
     required this.children,
+    this.initiallyExpanded = false,
+    this.active = false,
     this.trailing,
   });
 
   final String label;
   final List<Widget> children;
+
+  /// Раскрыта при первом построении (M1: только группа текущей области).
+  final bool initiallyExpanded;
+
+  /// В группе лежит текущая область: при переходе в неё свёрнутая группа
+  /// раскрывается сама (иначе выбранный узел был бы скрыт).
+  final bool active;
+
   final Widget? trailing;
 
   @override
@@ -620,10 +718,27 @@ class _TreeGroup extends StatefulWidget {
 }
 
 class _TreeGroupState extends State<_TreeGroup> {
-  bool _expanded = true;
+  bool _expanded = false;
   bool _hovered = false;
   bool _focused = false;
   final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // M1: по умолчанию раскрыта только группа текущей области.
+    _expanded = widget.initiallyExpanded;
+  }
+
+  @override
+  void didUpdateWidget(covariant _TreeGroup oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Область перешла в эту группу - показываем её узел. Обратно не
+    // сворачиваем: выбор человека (свернуть) не отменяется переходом.
+    if (widget.active && !oldWidget.active && !_expanded) {
+      setState(() => _expanded = true);
+    }
+  }
 
   @override
   void dispose() {
@@ -677,6 +792,8 @@ class _TreeGroupState extends State<_TreeGroup> {
                 SizedBox(width: kMetrics.s1),
                 Expanded(
                   child: Text(widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant)),
                 ),
@@ -834,190 +951,76 @@ class _ChannelAvatarState extends State<ChannelAvatar> {
   }
 }
 
-/// Полоса медиатек: «Все» и по чипсу на медиатеку из `libraries_list`.
+/// Одна нижняя панель действий библиотеки (M1 UX-аудита): панель выделения
+/// (`sel-bar` канона) и панель папки (`col-bar`) сведены в одну полосу с
+/// ОДНИМ селектом хранилища и одним рядом целей - вместо трёх рядов и двух
+/// селектов.
 ///
-/// Счётчик чипса - `total` строки (тот же COUNT фильтра, что отдаёт
-/// libraries_list); ошибка фильтра медиатеки названа подсказкой, как у узла
-/// дерева. Выбранный чипс - текущая область списка ([scope]): выбор в дереве
-/// подсвечивает чипс, выбор чипса подсвечивает узел дерева.
-class LibraryChips extends StatelessWidget {
-  const LibraryChips({
+/// В области папки показываются кнопки папки и, если есть выбор, кнопки
+/// выделения; вне папки - только выделение. Счётчик «Выбрано: N» остаётся
+/// живым регионом (эквивалент `aria-live` канона), хранилище - тот же
+/// `storages_list`, что у канона; отсутствие списка названо текстом.
+class LibraryActionBar extends StatelessWidget {
+  const LibraryActionBar({
     super.key,
-    required this.libraries,
-    required this.unread,
-    required this.scope,
-    required this.onScope,
-    required this.onCreate,
-    required this.onEdit,
-  });
-
-  /// Строки `libraries_list` (id, name, total, filter) или null - ответ ещё
-  /// не прочитан (или отказ назван в [unread]).
-  final List<Map<String, Object?>>? libraries;
-
-  /// Причина отказа чтения `libraries_list` (текст сервера или названная
-  /// причина); null - отказа нет, список ещё в пути.
-  final String? unread;
-
-  /// Текущая область списка - активный чипс.
-  final Map<String, Object?> scope;
-
-  final ValueChanged<Map<String, Object?>> onScope;
-
-  /// «+ медиатека»: открыть редактор новой медиатеки (право `sources`
-  /// подписывает хозяин экрана до цели).
-  final VoidCallback onCreate;
-
-  /// «Редактировать» выбранной медиатеки: строка libraries_list выбранной
-  /// области отдаётся редактору (id, имя, сохранённый фильтр).
-  final ValueChanged<Map<String, Object?>> onEdit;
-
-  Widget _chip(
-    BuildContext context, {
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-    String? error,
-  }) {
-    final String themeId = themeIdOf(context);
-    Widget chip = ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      // Та же роль выбранного, что у узла дерева: полоса и дерево
-      // подсвечивают одну область одним цветом темы.
-      selectedColor: roleColor(themeId, 'selected'),
-      onSelected: (_) => onTap(),
-      visualDensity: VisualDensity.compact,
-    );
-    if (error != null && error.isNotEmpty) {
-      chip = Tooltip(message: error, child: chip);
-    }
-    return chip;
-  }
-
-  /// Подпись чипса: имя и счётчик строк; счётчика нет - только имя (ноль не
-  /// выдумывается, §8).
-  String _labelOf(Map<String, Object?> row) {
-    final String name = _name(row['name']);
-    final int? total = _int(row['total']);
-    return total == null ? name : '$name · $total';
-  }
-
-  /// Строка libraries_list выбранной области: без неё редактор не знает
-  /// сохранённого фильтра, и «Редактировать» не показывается (непрочитанное
-  /// названо текстом полосы, а не пустой формой).
-  Map<String, Object?>? _selectedOf(List<Map<String, Object?>>? items) {
-    if (scope['type'] != 'library' || items == null) return null;
-    final int? id = _int(scope['id']);
-    if (id == null) return null;
-    for (final Map<String, Object?> row in items) {
-      if (_int(row['id']) == id) return row;
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final List<Map<String, Object?>>? items = libraries;
-    final String? reason = unread;
-    final Map<String, Object?>? selected = _selectedOf(items);
-    return Semantics(
-      container: true,
-      label: kChipsAria,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-            horizontal: kMetrics.s4, vertical: kMetrics.s1),
-        child: Wrap(
-          spacing: kMetrics.s2,
-          runSpacing: kMetrics.s2,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            _chip(context,
-                label: kChipsAll,
-                selected: scope['type'] == 'pool',
-                onTap: () => onScope(scopeOf('pool'))),
-            if (items != null)
-              for (final Map<String, Object?> row in items)
-                _chip(context,
-                    label: _labelOf(row),
-                    selected: scope['type'] == 'library' &&
-                        _int(row['id']) != null &&
-                        _int(row['id']) == _int(scope['id']),
-                    onTap: () => onScope(scopeOf('library', row['id'])),
-                    error: row['error'] is String
-                        ? row['error'] as String
-                        : null)
-            else
-              Text(
-                  reason == null
-                      ? kLibrariesUnread
-                      : '$kLibrariesRefusedPrefix$reason',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      color: reason == null
-                          ? theme.colorScheme.onSurfaceVariant
-                          : theme.colorScheme.error)),
-            ActionChip(
-              label: const Text(kChipsCreate),
-              onPressed: onCreate,
-              visualDensity: VisualDensity.compact,
-            ),
-            if (selected != null)
-              ActionChip(
-                label: const Text(kChipsEdit),
-                onPressed: () => onEdit(selected),
-                visualDensity: VisualDensity.compact,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Панель открытой папки (канон `col-bar` + папочные цели `sel-bar`):
-/// заголовок «Папка «имя» · N строк», хранилище выкачки и операции над
-/// папкой - канонный ряд `col-bar` («Скачать всё», «Операции…», «Убрать из
-/// папки») плюс «В коллекцию…» и формы панели выделения.
-///
-/// Кнопки не гаснут по праву: право подписывает хозяин экрана до вызова и
-/// называет отказ текстом (тот же договор access.dart, что у панели
-/// выделения) - вызов без права не уходит на сервер молча.
-class CollectionBar extends StatelessWidget {
-  const CollectionBar({
-    super.key,
-    required this.title,
+    required this.selectedCount,
+    required this.folderTitle,
     required this.storages,
     required this.storageId,
+    required this.nodes,
     required this.onStorage,
-    required this.onDownloadAll,
-    required this.onBulk,
-    required this.onCollect,
+    required this.onCollectSelected,
+    required this.onMark,
+    required this.onMove,
+    required this.onBulkSelected,
+    required this.onDownloadSelected,
+    required this.onClearSelection,
+    required this.onDownloadFolder,
+    required this.onBulkFolder,
+    required this.onCollectFolder,
     required this.onAddSelected,
     required this.onRemoveSelected,
-    required this.onRename,
-    required this.onDelete,
+    required this.onRenameFolder,
+    required this.onDeleteFolder,
   });
 
-  final String title;
+  /// Сколько строк выбрано (0 - кнопок выделения нет).
+  final int selectedCount;
 
-  /// Хранилища выкачки папки - тот же `storages_list`, что у панели
-  /// выделения (`col-storage` канона index.html:206-208).
+  /// Заголовок открытой папки («Папка «имя» · N строк»); null - область не
+  /// папка, и папочных кнопок нет.
+  final String? folderTitle;
+
+  /// Хранилища выкачки - общий `storages_list` для папки и выделения.
   final List<Map<String, Object?>> storages;
   final String storageId;
+
+  /// Узлы фокуса целей: возврат фокуса на инициатор после диалога (§3.8).
+  final Map<String, FocusNode> nodes;
+
+  /// Один селект на обе прежние панели: выбор хранилища общий.
   final ValueChanged<String?> onStorage;
 
-  final VoidCallback onDownloadAll;
-  final VoidCallback onBulk;
-  final VoidCallback onCollect;
+  final VoidCallback onCollectSelected;
+  final VoidCallback onMark;
+  final VoidCallback onMove;
+  final VoidCallback onBulkSelected;
+  final VoidCallback onDownloadSelected;
+  final VoidCallback onClearSelection;
+
+  final VoidCallback onDownloadFolder;
+  final VoidCallback onBulkFolder;
+  final VoidCallback onCollectFolder;
   final VoidCallback onAddSelected;
   final VoidCallback onRemoveSelected;
-  final VoidCallback onRename;
-  final VoidCallback onDelete;
+  final VoidCallback onRenameFolder;
+  final VoidCallback onDeleteFolder;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final bool folder = folderTitle != null;
+    final bool selected = selectedCount > 0;
     final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[
       if (storages.isEmpty)
         const DropdownMenuItem<String>(value: '', child: Text(kNoStoragesText))
@@ -1026,87 +1029,150 @@ class CollectionBar extends StatelessWidget {
           DropdownMenuItem<String>(
               value: '${storage['id']}', child: Text(storageLabel(storage))),
     ];
+    // defaultStorageId канона (app.js:3076): выбранный id из ответа,
+    // иначе первое активное хранилище.
     final String chosen =
         storages.any((Map<String, Object?> s) => '${s['id']}' == storageId)
             ? storageId
             : (storages.isEmpty ? '' : '${storages.first['id']}');
-    return NeumorphicSurface(
-      depth: NeumorphicDepth.raised,
-      radius: BorderRadius.circular(kMetrics.r3),
-      padding: EdgeInsets.symmetric(
-          horizontal: kMetrics.s4, vertical: kMetrics.s2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Semantics(
-            header: true,
-            child: Text(title, style: theme.textTheme.titleSmall),
-          ),
-          SizedBox(height: kMetrics.s2),
-          Wrap(
-            spacing: kMetrics.s2,
-            runSpacing: kMetrics.s2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              Text(kStorageLabel,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant)),
-              SizedBox(
-                width: kMetrics.tileMin,
-                child: DropdownButton<String>(
-                  isExpanded: true,
-                  value: chosen,
-                  items: items,
-                  onChanged: onStorage,
+    return Semantics(
+      // Эквивалент role="toolbar" + aria-label канона: панель названа.
+      // container: true - подпись панели отдельным узлом, иначе label
+      // merge'ится в ancestors и точный bySemanticsLabel теряет панель.
+      container: true,
+      label: selected ? kToolbarAria : kActionsAria,
+      child: NeumorphicSurface(
+        depth: NeumorphicDepth.raised,
+        radius: BorderRadius.circular(kMetrics.r3),
+        padding: EdgeInsets.symmetric(
+            horizontal: kMetrics.s4, vertical: kMetrics.s2),
+        child: Wrap(
+          spacing: kMetrics.gapCta,
+          runSpacing: kMetrics.s2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            if (folder)
+              Semantics(
+                header: true,
+                child: Text(folderTitle!, style: theme.textTheme.titleSmall),
+              ),
+            if (selected)
+              Semantics(
+                // Живой регион счётчика (aria-live у sel-count канона).
+                liveRegion: true,
+                container: true,
+                label: '$kSelCountPrefix$selectedCount',
+                child: Semantics(
+                  excludeSemantics: true,
+                  child: Text('$kSelCountPrefix$selectedCount',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures()
+                          ])),
                 ),
               ),
-            ],
-          ),
-          SizedBox(height: kMetrics.s2),
-          // Кнопки лежат на непрозрачной плоскости кита: прозрачный Material
-          // возвращает им видимый hover/pressed - чернила рисуются выше
-          // заливки поверхности, а не под ней.
-          Material(
-            type: MaterialType.transparency,
-            child: Wrap(
-              spacing: kMetrics.s2,
-              runSpacing: kMetrics.s2,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                FilledButton(
-                  onPressed: onDownloadAll,
-                  child: const Text(kCollectionDownloadAllLabel),
-                ),
-                TextButton(
-                  onPressed: onBulk,
-                  child: const Text(kCollectionOpsLabel),
-                ),
-                TextButton(
-                  onPressed: onCollect,
-                  child: const Text(kCollectionAddToLabel),
-                ),
-                TextButton(
-                  onPressed: onAddSelected,
-                  child: const Text(kCollectionAddSelected),
-                ),
-                TextButton(
-                  onPressed: onRemoveSelected,
-                  child: const Text(kCollectionRemoveLabel),
-                ),
-                TextButton(
-                  onPressed: onRename,
-                  child: const Text(kCollectionRenameLabel),
-                ),
-                TextButton(
-                  style: TextButton.styleFrom(
-                      foregroundColor: theme.colorScheme.error),
-                  onPressed: onDelete,
-                  child: const Text(kCollectionDeleteLabel),
-                ),
-              ],
+            Text(kStorageLabel,
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant)),
+            // Один селект: прежние панели держали по своему, и выбор в
+            // одном не переставлял другой (M1 убрал второй).
+            SizedBox(
+              width: kMetrics.tileMin,
+              child: DropdownButton<String>(
+                key: const Key('action-storage'),
+                isExpanded: true,
+                focusNode: nodes['storage'],
+                value: chosen,
+                items: items,
+                onChanged: onStorage,
+              ),
             ),
-          ),
-        ],
+            if (folder) ...<Widget>[
+              FilledButton(
+                key: const Key('folder-download-all'),
+                focusNode: nodes['folder-download'],
+                onPressed: onDownloadFolder,
+                child: const Text(kCollectionDownloadAllLabel),
+              ),
+              OutlinedButton(
+                key: const Key('folder-ops'),
+                focusNode: nodes['folder-bulk'],
+                onPressed: onBulkFolder,
+                child: const Text(kCollectionOpsLabel),
+              ),
+              OutlinedButton(
+                key: const Key('folder-collect'),
+                focusNode: nodes['folder-collect'],
+                onPressed: onCollectFolder,
+                child: const Text(kCollectionAddToLabel),
+              ),
+              OutlinedButton(
+                key: const Key('folder-add-selected'),
+                focusNode: nodes['folder-add'],
+                onPressed: onAddSelected,
+                child: const Text(kCollectionAddSelected),
+              ),
+              OutlinedButton(
+                key: const Key('folder-remove-selected'),
+                focusNode: nodes['folder-remove'],
+                onPressed: onRemoveSelected,
+                child: const Text(kCollectionRemoveLabel),
+              ),
+              OutlinedButton(
+                key: const Key('folder-rename'),
+                focusNode: nodes['folder-rename'],
+                onPressed: onRenameFolder,
+                child: const Text(kCollectionRenameLabel),
+              ),
+              OutlinedButton(
+                key: const Key('folder-delete'),
+                focusNode: nodes['folder-delete'],
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error),
+                onPressed: onDeleteFolder,
+                child: const Text(kCollectionDeleteLabel),
+              ),
+            ],
+            if (selected) ...<Widget>[
+              OutlinedButton(
+                key: const Key('sel-collect'),
+                focusNode: nodes['collect'],
+                onPressed: onCollectSelected,
+                child: const Text(kCollectLabel),
+              ),
+              OutlinedButton(
+                key: const Key('sel-mark'),
+                focusNode: nodes['mark'],
+                onPressed: onMark,
+                child: const Text(kMarkLabel),
+              ),
+              OutlinedButton(
+                key: const Key('sel-move'),
+                focusNode: nodes['sel-migrate'],
+                onPressed: onMove,
+                child: const Text(kMoveLabel),
+              ),
+              OutlinedButton(
+                key: const Key('sel-bulk'),
+                focusNode: nodes['bulk'],
+                onPressed: onBulkSelected,
+                child: const Text(kBulkLabel),
+              ),
+              FilledButton(
+                key: const Key('sel-download'),
+                focusNode: nodes['download'],
+                onPressed: onDownloadSelected,
+                child: const Text(kDownloadLabel),
+              ),
+              OutlinedButton(
+                key: const Key('sel-clear'),
+                focusNode: nodes['clear'],
+                onPressed: onClearSelection,
+                child: const Text(kClearLabel),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

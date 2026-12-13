@@ -36,7 +36,8 @@ Map<String, Object?> idleVerify() => <String, Object?>{
     };
 
 Future<void> openDedupe(WidgetTester tester) async {
-  await tester.ensureVisible(find.text(kDedupeToolbarLabel));
+  await tester.tap(find.byKey(const Key('library-menu')));
+  await tester.pump();
   await tester.tap(find.text(kDedupeToolbarLabel));
   await pumpFrames(tester);
 }

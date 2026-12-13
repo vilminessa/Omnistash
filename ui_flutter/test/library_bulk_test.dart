@@ -7,7 +7,11 @@ import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/bulk_bar.dart';
 import 'package:omnistash_ui/first_run.dart' show kWizardLater;
 import 'package:omnistash_ui/library_tree.dart'
-    show CollectionPickDialog, kCollectExistingPrefix, kCollectPickAccept;
+    show
+        CollectionPickDialog,
+        LibraryActionBar,
+        kCollectExistingPrefix,
+        kCollectPickAccept;
 import 'package:omnistash_ui/migrate_dialog.dart' show kMigrateTitle;
 
 void main() {
@@ -26,7 +30,7 @@ void main() {
     // find.byType матчит точный runtimeType, не подклассы (факт прогона):
     // ряд целей читается предикатом по ButtonStyleButton (Outlined/Filled).
     final labels = tester.widgetList<ButtonStyleButton>(
-        find.descendant(of: find.byType(SelectionBar),
+        find.descendant(of: find.byType(LibraryActionBar),
             matching: find.byWidgetPredicate(
                 (Widget widget) => widget is ButtonStyleButton)))
         .map((ButtonStyleButton button) => (button.child as Text).data)
@@ -44,9 +48,9 @@ void main() {
         reason: 'построенная цель «Перенести…» не нарисована целью панели');
     expect(find.textContaining('Перенести…: '), findsNothing,
         reason: 'построенная цель не должна оставаться в списке не-построенных');
-    // Папочные цели канона (hidden до области коллекции) живут в панели
-    // папки CollectionBar (library_tree.dart): полоса выделения их не
-    // повторяет и не называет не построенными.
+    // Папочные цели канона (hidden до области коллекции) живут в нижней
+    // панели действий LibraryActionBar (library_tree.dart): полоса выделения
+    // их не повторяет и не называет не построенными.
     expect(find.textContaining('Убрать из папки'), findsNothing);
     expect(find.textContaining('Переименовать…'), findsNothing);
     expect(find.textContaining('Удалить папку'), findsNothing);
@@ -76,7 +80,7 @@ void main() {
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
 
-    await tapRevealed(tester, find.descendant(of: find.byType(SelectionBar),
+    await tapRevealed(tester, find.descendant(of: find.byType(LibraryActionBar),
         matching: find.text(kMoveLabel)));
     await pumpFrames(tester);
 
