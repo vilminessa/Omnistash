@@ -128,6 +128,11 @@ const String kAddAdultGateText =
     'Возрастной контент: подтвердите, что вам есть 18 лет и вы несёте '
     'ответственность за скачиваемое';
 
+/// Отказ гейта 18+ кропов лиц - тот же текст, что app/api/faces.py:
+/// _face_adult_gate (кропы взрослого человека до подтверждения не отдаются).
+const String kFaceAdultGateText =
+    'Лица человека со взрослой площадки: подтвердите, что вам есть 18 лет';
+
 /// Отказ бэка на удаление без явной галки - тот же текст app/gui.py:932.
 const String kConfirmRefusalText = 'Нужно явное подтверждение удаления';
 
@@ -285,6 +290,15 @@ class FakeFacade implements Facade, MediaAccess {
     this.facesStatusRefusal,
     this.facesEnableRefusal,
     this.facesDisableRefusal,
+    List<Map<String, Object?>> people = const <Map<String, Object?>>[],
+    Map<int, List<Map<String, Object?>>> personFaces =
+        const <int, List<Map<String, Object?>>>{},
+    this.faceThumbUris = const <String, String>{},
+    this.peopleRefusal,
+    this.personRefusal,
+    this.faceThumbsRefusal,
+    this.facesReclusterRefusal,
+    this.personWriteRefusal,
     this.serveState,
     this.serveStateRefusal,
     this.pairBegin,
@@ -321,6 +335,18 @@ class FakeFacade implements Facade, MediaAccess {
     this.token = 'мок-ключ',
     this.certSha256,
   }) : _http = httpMode, _state = serveState,
+       _people = <Map<String, Object?>>[
+         for (final Map<String, Object?> row in people)
+           Map<String, Object?>.from(row),
+       ],
+       _personFaces = <int, List<Map<String, Object?>>>{
+         for (final MapEntry<int, List<Map<String, Object?>>> entry
+             in personFaces.entries)
+           entry.key: <Map<String, Object?>>[
+             for (final Map<String, Object?> face in entry.value)
+               Map<String, Object?>.from(face),
+           ],
+       },
        _collections = _initialCollections(collections, tree),
        _libraries = _initialLibraries(libraries, tree),
        _ffmpeg = ffmpegState == null
@@ -770,6 +796,25 @@ class FakeFacade implements Facade, MediaAccess {
   /// явный флаг согласия) - тест сверяет форму, а не «по ощущению».
   final List<Map<String, Object?>> facesRequests = <Map<String, Object?>>[];
 
+  /// Экран «Люди» (L2.4): люди и лица живые, как строки в app/api/faces.py -
+  /// правки меняют те же списки, что читает следующий people_list/person_get.
+  /// Ключ 0 в [_personFaces] - неразобранные лица (person_id NULL): их не
+  /// возвращает ни один человек, а faces_recluster mode 'cluster' собирает
+  /// из них нового безымянного.
+  final List<Map<String, Object?>> _people;
+  final Map<int, List<Map<String, Object?>>> _personFaces;
+  final Map<String, String> faceThumbUris;
+  final String? peopleRefusal;
+  final String? personRefusal;
+  final String? faceThumbsRefusal;
+  final String? facesReclusterRefusal;
+  final String? personWriteRefusal;
+
+  /// Проводка правок людей: имя цели и тело запроса; пачки кропов - списком
+  /// id, как thumbRequests у обложек.
+  final List<Map<String, Object?>> faceRequests = <Map<String, Object?>>[];
+  final List<List<int>> faceThumbRequests = <List<int>>[];
+
   /// Взрослая вкладка (M15): факт 18+ (дата, '' = нет) и флаг показа живые,
   /// как в app/legal.py и в настройке: legal_accept ставит дату (один раз,
   /// повтор не откатывает), adult_tab_show/hide правят флаг, legal_state
@@ -1055,6 +1100,46 @@ class FakeFacade implements Facade, MediaAccess {
 
   bool _syncRunning() =>
       _sync?['running'] == true || _sync?['running'] == 1;
+
+  Map<String, Object?>? _personById(int id) {
+    for (final Map<String, Object?> person in _people) {
+      if (person['id'] is num && (person['id']! as num).toInt() == id) {
+        return person;
+      }
+    }
+    return null;
+  }
+
+  Map<String, Object?>? _personOfFace(int faceId) {
+    for (final MapEntry<int, List<Map<String, Object?>>> entry
+        in _personFaces.entries) {
+      for (final Map<String, Object?> face in entry.value) {
+        if (face['id'] is num && (face['id']! as num).toInt() == faceId) {
+          return _personById(entry.key);
+        }
+      }
+    }
+    return null;
+  }
+
+  Map<String, Object?>? _takeFace(int faceId) {
+    for (final List<Map<String, Object?>> faces in _personFaces.values) {
+      final int index = faces.indexWhere((Map<String, Object?> face) =>
+          face['id'] is num && (face['id']! as num).toInt() == faceId);
+      if (index >= 0) return faces.removeAt(index);
+    }
+    return null;
+  }
+
+  int _nextPersonId() {
+    int next = 1;
+    for (final Map<String, Object?> person in _people) {
+      if (person['id'] is num && (person['id']! as num).toInt() >= next) {
+        next = (person['id']! as num).toInt() + 1;
+      }
+    }
+    return next;
+  }
 
   @override
   Future<Map<String, Object?>> call(String name, Object? arg) async {
@@ -1424,6 +1509,268 @@ class FakeFacade implements Facade, MediaAccess {
         return <String, Object?>{'ok': true, 'enabled': false,
           'consent': facesConsentAt.isNotEmpty,
           'consent_at': facesConsentAt};
+      }
+      case 'people_list': {
+        // Форма app/api/faces.py: people_list -> {ok, people: [{id, name,
+        // hidden, faces, adult, cover_face_id}]}; hidden - полем, не
+        // отсутствием строки (список решает окно).
+        if (peopleRefusal != null) {
+          return <String, Object?>{'error': peopleRefusal!};
+        }
+        return <String, Object?>{
+          'ok': true,
+          'people': <Map<String, Object?>>[
+            for (final Map<String, Object?> person in _people)
+              <String, Object?>{
+                ...person,
+                'faces': (_personFaces[person['id']] ?? const <Object?>[]).length,
+              },
+          ],
+        };
+      }
+      case 'person_get': {
+        // Форма app/api/faces.py: person_get {id} -> {ok, person, faces}:
+        // лица без путей (has_crop - флаг), bbox списком чисел.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (personRefusal != null) {
+          return <String, Object?>{'error': personRefusal!};
+        }
+        final int id =
+            request['id'] is num ? (request['id'] as num).toInt() : 0;
+        final Map<String, Object?>? person = _personById(id);
+        if (person == null) {
+          return <String, Object?>{'ok': false, 'error': 'человека $id нет'};
+        }
+        final List<Map<String, Object?>> faces =
+            _personFaces[id] ?? <Map<String, Object?>>[];
+        return <String, Object?>{
+          'ok': true,
+          'person': <String, Object?>{...person, 'faces': faces.length},
+          'faces': faces,
+        };
+      }
+      case 'get_face_thumbs': {
+        // Форма app/api/faces.py: пачка кропов {ids} -> {ok, thumbs}; гейт
+        // 18+ - отказ с adult_confirm, лимит - текст бэкенда.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        final List<int> ids = (request['ids'] as List? ?? const <Object?>[])
+            .map((Object? value) => value is num ? value.toInt() : 0)
+            .toList();
+        faceThumbRequests.add(ids);
+        if (ids.length > 100) {
+          return <String, Object?>{'error': 'слишком много id за раз: '
+              '${ids.length} (максимум 100)'};
+        }
+        if (faceThumbsRefusal != null) {
+          return <String, Object?>{'error': faceThumbsRefusal!};
+        }
+        for (final int id in ids) {
+          final Map<String, Object?>? owner = _personOfFace(id);
+          if (owner != null && owner['adult'] == true && adultOk.isEmpty) {
+            return <String, Object?>{'ok': false, 'adult_confirm': true,
+              'error': kFaceAdultGateText};
+          }
+        }
+        final Map<String, Object?> thumbs = <String, Object?>{};
+        for (final int id in ids) {
+          final String? uri = faceThumbUris['$id'];
+          if (uri != null) thumbs['$id'] = uri;
+        }
+        return <String, Object?>{'ok': true, 'thumbs': thumbs};
+      }
+      case 'person_rename': {
+        // Форма app/api/faces.py: person_rename {id, name}; пустое имя снова
+        // делает человека безымянным.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (personWriteRefusal != null) {
+          return <String, Object?>{'error': personWriteRefusal!};
+        }
+        final Map<String, Object?>? person = _personById(request['id'] is num
+            ? (request['id'] as num).toInt() : 0);
+        if (person == null) {
+          return <String, Object?>{'ok': false,
+            'error': 'человека ${request['id']} нет'};
+        }
+        person['name'] = '${request['name'] ?? ''}'.trim();
+        return <String, Object?>{'ok': true, 'person': person};
+      }
+      case 'person_hide': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (personWriteRefusal != null) {
+          return <String, Object?>{'error': personWriteRefusal!};
+        }
+        final Map<String, Object?>? person = _personById(request['id'] is num
+            ? (request['id'] as num).toInt() : 0);
+        if (person == null) {
+          return <String, Object?>{'ok': false,
+            'error': 'человека ${request['id']} нет'};
+        }
+        person['hidden'] = request['hidden'] == true;
+        return <String, Object?>{'ok': true, 'person': person};
+      }
+      case 'face_assign': {
+        // Face_id -> person_id: лицо переезжает, ручная привязка помечена.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (personWriteRefusal != null) {
+          return <String, Object?>{'error': personWriteRefusal!};
+        }
+        final int faceId =
+            request['face_id'] is num ? (request['face_id'] as num).toInt() : 0;
+        final int personId = request['person_id'] is num
+            ? (request['person_id'] as num).toInt() : 0;
+        if (_personById(personId) == null) {
+          return <String, Object?>{'ok': false,
+            'error': 'человека $personId нет'};
+        }
+        final Map<String, Object?>? face = _takeFace(faceId);
+        if (face == null) {
+          return <String, Object?>{'ok': false, 'error': 'лица $faceId нет'};
+        }
+        face['person_id'] = personId;
+        face['assigned_by'] = 'human';
+        (_personFaces[personId] ??= <Map<String, Object?>>[]).add(face);
+        return <String, Object?>{'ok': true, 'face_id': faceId,
+          'person_id': personId};
+      }
+      case 'face_unassign': {
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (personWriteRefusal != null) {
+          return <String, Object?>{'error': personWriteRefusal!};
+        }
+        final int faceId =
+            request['face_id'] is num ? (request['face_id'] as num).toInt() : 0;
+        final Map<String, Object?>? face = _takeFace(faceId);
+        if (face == null) {
+          return <String, Object?>{'ok': false, 'error': 'лица $faceId нет'};
+        }
+        face['person_id'] = null;
+        face['assigned_by'] = 'cluster';
+        (_personFaces[0] ??= <Map<String, Object?>>[]).add(face);
+        return <String, Object?>{'ok': true, 'face_id': faceId};
+      }
+      case 'person_merge': {
+        // Source сливается в target: лица переезжают, source исчезает.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (personWriteRefusal != null) {
+          return <String, Object?>{'error': personWriteRefusal!};
+        }
+        final int source = request['source'] is num
+            ? (request['source'] as num).toInt() : 0;
+        final int target = request['target'] is num
+            ? (request['target'] as num).toInt() : 0;
+        final Map<String, Object?>? from = _personById(source);
+        final Map<String, Object?>? to = _personById(target);
+        if (from == null || to == null) {
+          return <String, Object?>{'ok': false, 'error':
+            'слияние: человека $source или $target нет'};
+        }
+        final List<Map<String, Object?>> moved =
+            _personFaces.remove(source) ?? <Map<String, Object?>>[];
+        for (final Map<String, Object?> face in moved) {
+          face['person_id'] = target;
+        }
+        (_personFaces[target] ??= <Map<String, Object?>>[]).addAll(moved);
+        _people.remove(from);
+        return <String, Object?>{'ok': true, 'target': target,
+          'moved': moved.length};
+      }
+      case 'person_split': {
+        // Лица отделяются: в нового безымянного (target не задан) или в
+        // указанного человека.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (personWriteRefusal != null) {
+          return <String, Object?>{'error': personWriteRefusal!};
+        }
+        final int id = request['id'] is num ? (request['id'] as num).toInt() : 0;
+        final List<int> faceIds = [
+          for (final Object? value
+              in (request['face_ids'] as List? ?? const <Object?>[]))
+            if (value is num) value.toInt(),
+        ];
+        int target = request['target_person_id'] is num
+            ? (request['target_person_id'] as num).toInt() : 0;
+        if (target == 0) {
+          target = _nextPersonId();
+          _people.add(<String, Object?>{
+            'id': target, 'name': '', 'hidden': false, 'adult': false,
+            'cover_face_id': faceIds.isEmpty ? null : faceIds.first,
+          });
+        }
+        final List<Map<String, Object?>> faces =
+            _personFaces[id] ?? <Map<String, Object?>>[];
+        final List<Map<String, Object?>> moved = <Map<String, Object?>>[];
+        for (final int faceId in faceIds) {
+          final int index = faces.indexWhere((Map<String, Object?> face) =>
+              face['id'] is num && (face['id']! as num).toInt() == faceId);
+          if (index < 0) continue;
+          final Map<String, Object?> face = faces.removeAt(index);
+          face['person_id'] = target;
+          moved.add(face);
+        }
+        (_personFaces[target] ??= <Map<String, Object?>>[]).addAll(moved);
+        return <String, Object?>{'ok': true, 'person_id': target,
+          'moved': moved.length};
+      }
+      case 'person_delete': {
+        // Данные человека стираются, лица возвращаются в авто-пул.
+        final Map<String, Object?> request = arg as Map<String, Object?>;
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (personWriteRefusal != null) {
+          return <String, Object?>{'error': personWriteRefusal!};
+        }
+        final int id = request['id'] is num ? (request['id'] as num).toInt() : 0;
+        final Map<String, Object?>? person = _personById(id);
+        if (person == null) {
+          return <String, Object?>{'ok': false, 'error': 'человека $id нет'};
+        }
+        final List<Map<String, Object?>> faces =
+            _personFaces.remove(id) ?? <Map<String, Object?>>[];
+        for (final Map<String, Object?> face in faces) {
+          face['person_id'] = null;
+        }
+        (_personFaces[0] ??= <Map<String, Object?>>[]).addAll(faces);
+        _people.remove(person);
+        return <String, Object?>{'ok': true, 'faces': faces.length};
+      }
+      case 'faces_recluster': {
+        // Режим 'cluster' собирает неразобранные лица в нового безымянного;
+        // 'rebuild' пересобирает группы (в моке ничего не двигает).
+        final Map<String, Object?> request =
+            arg is Map ? Map<String, Object?>.from(arg) : <String, Object?>{};
+        faceRequests.add(<String, Object?>{'name': name, 'request': request});
+        if (facesReclusterRefusal != null) {
+          return <String, Object?>{'error': facesReclusterRefusal!};
+        }
+        final String mode = '${request['mode'] ?? 'rebuild'}';
+        if (mode != 'cluster' && mode != 'rebuild') {
+          return <String, Object?>{'error': 'неизвестный режим пересборки: $mode'};
+        }
+        int moved = 0;
+        if (mode == 'cluster') {
+          final List<Map<String, Object?>> loose =
+              _personFaces.remove(0) ?? <Map<String, Object?>>[];
+          if (loose.isNotEmpty) {
+            final int id = _nextPersonId();
+            for (final Map<String, Object?> face in loose) {
+              face['person_id'] = id;
+            }
+            _people.add(<String, Object?>{
+              'id': id, 'name': '', 'hidden': false, 'adult': false,
+              'cover_face_id': loose.first['id'],
+            });
+            _personFaces[id] = loose;
+            moved = loose.length;
+          }
+        }
+        return <String, Object?>{'ok': true, 'mode': mode,
+          'faces': moved, 'persons': moved > 0 ? 1 : 0};
       }
       case 'peer_profile': {
         peerRequests.add(<String, Object?>{'name': 'peer_profile'});

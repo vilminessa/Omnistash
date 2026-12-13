@@ -145,7 +145,9 @@ PRODUCTION_FILES = ("theme.dart", "library_view.dart", "app.dart", "tabs.dart",
                     "player_screen.dart", "library_tree.dart", "add_flow.dart",
                     "library_filter.dart", "repack_dialog.dart",
                     "migrate_dialog.dart", "dedupe_dialog.dart",
-                    "platform_tabs.dart", "catalog_view.dart")
+                    "platform_tabs.dart", "catalog_view.dart",
+                    "faces_card.dart", "people_view.dart",
+                    "person_detail.dart")
 
 # Статусы без отдельного правила в CSS (.status[data-s=...]) читаются базовой
 # подписью --muted: known и unavailable не имеют своей роли - это названо
@@ -770,6 +772,279 @@ def adult_shell_problems(app_text: str | None = None) -> list[str]:
     if "liveRegion: true" not in tabs:
         problems.append("tabs.dart: причина скрытой вкладки не live-region - "
                         "AT не прочитает отказ")
+    return problems
+
+
+# -- экран «Люди» и карточка человека (L2.4): тексты, права, гейт 18+ и вход ------
+
+PEOPLE_FILE = LIB / "people_view.dart"
+PERSON_FILE = LIB / "person_detail.dart"
+FACES_CARD_FILE = LIB / "faces_card.dart"
+
+# Строки с парой в словаре app/i18n.py: значение Dart обязано повторить
+# словарь (клиент не выдумывает свой текст там, где сервер уже назвал).
+PEOPLE_TEXT_KEYS = {
+    "kPeopleCancel": "btn.stop",
+    "kPeopleAdultDialogTitle": "dlg.adult.title",
+    "kPeopleAdultDialogText": "dlg.adult.text",
+    "kPeopleAdultDialogCheck": "dlg.adult.check",
+    "kPeopleAdultDenied": "toast.adult_denied",
+}
+
+# Клиентские строки экрана (в словаре их нет - новые ключи на шаге не
+# заводились): каждая названа здесь явно, поэтому выдуманная молча строка
+# отказывает. Сверка структурная: имя обязано быть в одной из таблиц.
+PEOPLE_CLIENT_ONLY = {
+    "kPeopleTitle", "kPeopleUnnamed", "kPeopleSearchHint", "kPersonSearch",
+    "kPeopleShowHidden", "kPeopleUnassigned", "kPeopleRecluster",
+    "kPeopleEmpty", "kPeopleNoMatches", "kPeopleUnread",
+    "kPeopleRightsPending", "kPeopleFacesPrefix", "kPeopleHiddenBadge",
+    "kPeopleAdultBadge", "kPeopleAdultHidden", "kPeopleAdultConfirm",
+    "kPeopleAdultKept", "kPeopleFeatureOff", "kPeopleModelsMissing",
+    "kPeopleFfmpegMissing", "kPeopleIndexHint", "kPeopleUnassignedDone",
+    "kPeopleReclusterDone", "kPeopleMediaVideo", "kPeopleMediaPhoto",
+    "kPeopleClose",
+}
+
+# Не тексты: права целей (SCOPE_OF) и предел пачки кропов
+# (THUMB_BATCH_LIMIT app/gui.py).
+PEOPLE_NON_TEXT_NAMES = {
+    "kPeopleReadScope", "kPeopleMarkScope", "kPeopleSourcesScope",
+    "kPeopleAdultAcceptScope", "kPeopleThumbBatch",
+}
+
+# Клиентские строки карточки человека.
+PERSON_CLIENT_ONLY = {
+    "kPersonTitle", "kPersonRename", "kPersonHide", "kPersonShow",
+    "kPersonMerge", "kPersonSplit", "kPersonDelete", "kPersonFaces",
+    "kPersonVideos", "kPersonSave", "kPersonNameLabel", "kPersonUnread",
+    "kPersonNoFaces", "kPersonVideoUnknown", "kPersonFaceNoCrop",
+    "kPersonFaceHuman", "kPersonDeleteTitle", "kPersonDeleteHead",
+    "kPersonDeleteMiddle", "kPersonDeleteTail", "kPersonDeleteCheck",
+    "kPersonDeleteApply", "kPersonSplitTitle", "kPersonSplitText",
+    "kPersonSplitApply", "kPersonMergeTitle", "kPersonMergeText",
+    "kPersonMergeApply", "kPersonAssignTitle", "kPersonThisIs",
+    "kPersonNew", "kPersonMergeWith", "kPersonUnassign", "kPersonNoPeople",
+    "kPersonFacePrefix", "kPersonAudio",
+}
+
+# Цели экрана и карточки -> константа права. Каждая цель обязана быть в
+# SCOPE_OF бэкенда с тем же правом, что подписано в Dart (app/http/scopes.py).
+PEOPLE_TARGETS = {
+    "people_list": "kPeopleReadScope",
+    "person_get": "kPeopleReadScope",
+    "get_face_thumbs": "kPeopleReadScope",
+    "legal_state": "kPeopleReadScope",
+    "person_rename": "kPeopleMarkScope",
+    "person_hide": "kPeopleMarkScope",
+    "face_assign": "kPeopleMarkScope",
+    "face_unassign": "kPeopleMarkScope",
+    "person_merge": "kPeopleSourcesScope",
+    "person_split": "kPeopleSourcesScope",
+    "person_delete": "kPeopleSourcesScope",
+    "faces_recluster": "kPeopleSourcesScope",
+    "legal_accept": "kPeopleAdultAcceptScope",
+}
+
+# Проводка каждой цели: файл, функция и обязательные куски тела (форма тела -
+# по app/api/faces.py, а не по памяти клиента).
+PEOPLE_TARGET_BODIES = {
+    "people_list": ("people_view.dart", "_load", ("'people_list'",)),
+    "legal_state": ("people_view.dart", "_load", ("'legal_state'",)),
+    "faces_recluster": ("people_view.dart", "_recluster",
+                        ("'mode': mode", "kPeopleSourcesScope")),
+    "legal_accept": ("people_view.dart", "_confirmAdult",
+                     ("'adult': true", "kPeopleAdultAcceptScope")),
+    "person_get": ("person_detail.dart", "_load",
+                   ("'id': widget.personId",)),
+    "get_face_thumbs": ("person_detail.dart", "_loadCovers",
+                        ("'ids': ids.sublist(start, end)",)),
+    "person_rename": ("person_detail.dart", "_rename",
+                      ("'id': widget.personId", "'name': name",
+                       "kPeopleMarkScope")),
+    "person_hide": ("person_detail.dart", "_hide",
+                    ("'id': widget.personId", "'hidden': !hidden",
+                     "kPeopleMarkScope")),
+    "face_assign": ("person_detail.dart", "_assignFace",
+                    ("'face_id': faceId", "'person_id'", "kPeopleMarkScope")),
+    "face_unassign": ("person_detail.dart", "_assignFace",
+                      ("'face_id': faceId", "kPeopleMarkScope")),
+    "person_merge": ("person_detail.dart", "_merge",
+                     ("'source': widget.personId", "'target': target",
+                      "kPeopleSourcesScope")),
+    "person_split": ("person_detail.dart", "_split",
+                     ("'id': widget.personId", "'face_ids': checked.toList()",
+                      "kPeopleSourcesScope")),
+    "person_delete": ("person_detail.dart", "_delete",
+                      ("'id': widget.personId", "kPeopleSourcesScope")),
+}
+
+
+def people_problems(people_text: str | None = None,
+                    person_text: str | None = None,
+                    faces_text: str | None = None,
+                    library_text: str | None = None) -> list[str]:
+    """Экран «Люди» (L2.4) сверен с бэкендом: тексты, права, гейт 18+, вход.
+
+    Подписи с парой в словаре равны app/i18n.py; каждая объявленная строка
+    названа в таблицах (client-only или не текст) - выдуманная молча строка
+    отказывает. Права целей сверены с SCOPE_OF, тела запросов - с полями,
+    которые читает app/api/faces.py; право подписано до запроса обеими
+    сторонами. Взрослый человек без adult_ok не показывает кропа (гейт 18+),
+    а отказ бэкенка читается из поля error. Вход - из карточки лиц, а не
+    пятой вкладкой; фильтр библиотеки шлёт person_ids/person_mode.
+    """
+    problems: list[str] = []
+
+    def source(name: str, override: str | None,
+               path: pathlib.Path) -> str:
+        if override is not None:
+            return override
+        if not path.is_file():
+            problems.append(f"{name} не построен: сверка L2.4 потеряла файл")
+            return ""
+        return path.read_text(encoding="utf-8")
+
+    people = source("people_view.dart", people_text, PEOPLE_FILE)
+    person = source("person_detail.dart", person_text, PERSON_FILE)
+    faces = source("faces_card.dart", faces_text, FACES_CARD_FILE)
+    library = (library_text if library_text is not None
+               else LIBRARY_FILE.read_text(encoding="utf-8"))
+    sources = {"people_view.dart": people, "person_detail.dart": person}
+
+    # Тексты с парой в словаре: ровно значение app/i18n.py.
+    for name, key in PEOPLE_TEXT_KEYS.items():
+        expected = i18n.t(key, "ru")
+        if dart_text_constant(people, name, "people_view.dart") != expected:
+            problems.append(f"people_view.dart: {name} != словарь {key} - "
+                            "клиент назвал состояние своими словами")
+
+    # Каждая строка названа: клиентская или не текст (иначе выдумана молча).
+    for source_name, text, client_only, non_text in (
+        ("people_view.dart", people, PEOPLE_CLIENT_ONLY,
+         PEOPLE_NON_TEXT_NAMES),
+        ("person_detail.dart", person, PERSON_CLIENT_ONLY, set()),
+    ):
+        declared = set(re.findall(r"const String (\w+)", text))
+        known = set(PEOPLE_TEXT_KEYS) | client_only | non_text
+        orphan = sorted(declared - known)
+        if orphan:
+            problems.append(f"{source_name}: строки {orphan} не имеют пары в "
+                            "таблицах сверки - текст выдуман молча (§8)")
+
+    # Право каждой цели - из SCOPE_OF, а не из головы клиента (§4).
+    for target, scope_name in PEOPLE_TARGETS.items():
+        required = scopes.scope_for(target)
+        if required is None:
+            problems.append(f"цель {target} не экспортируется по HTTP - "
+                            "экран людей шлёт цель, которой нет на сервере")
+            continue
+        signed = dart_text_constant(people, scope_name, "people_view.dart")
+        if required != signed:
+            problems.append(f"цель {target}: право {signed!r} != SCOPE_OF "
+                            f"{required!r} - цель ушла бы без подписанного права")
+
+    # Право подписано ДО запроса: чтение - гейт экрана, правки - гейт
+    # `_mutate` (право приходит аргументом, каждая цель ниже обязана назвать
+    # свою константу), группы и 18+ - прямые гейты.
+    for source_name, text in sources.items():
+        if "access.has(kPeopleReadScope)" not in text:
+            problems.append(f"{source_name}: чтение не подписано правом read "
+                            "до запроса (§4)")
+    for source_name, text in (("people_view.dart", people),
+                              ("person_detail.dart", person)):
+        if "_mutate" in text and "access.has(scope)" not in _dart_body(
+                text, "_mutate", source_name):
+            problems.append(f"{source_name}: правка не подписана правом до "
+                            "запроса - цель ушла бы вслепую (§4)")
+    if "access.has(kPeopleSourcesScope)" not in people:
+        problems.append("people_view.dart: пересборка групп ушла бы без "
+                        "подписанного права sources (§4)")
+    if "access.has(kPeopleAdultAcceptScope)" not in people:
+        problems.append("people_view.dart: дата 18+ пишется без подписанного "
+                        "права queue до запроса (§4)")
+
+    # Проводка целей и форма тел запросов.
+    for target, (file_name, function, fragments) in PEOPLE_TARGET_BODIES.items():
+        text = sources[file_name]
+        if f"'{target}'" not in text:
+            problems.append(f"{file_name}: цель {target} не вызывается - "
+                            "действие экрана людей потеряно")
+            continue
+        body = _dart_body(text, function, file_name)
+        for fragment in fragments:
+            if fragment not in body:
+                problems.append(f"{file_name}: {function} не шлёт {fragment!r} "
+                                f"в {target} - форма тела разошлась с "
+                                "app/api/faces.py")
+
+    # Отказ бэкенда называется его текстом, а не выдуманной причиной.
+    for source_name, text in sources.items():
+        if "res['error']" not in text:
+            problems.append(f"{source_name}: отказ цели не читается из поля "
+                            "error - молчание выглядело бы успехом (§8)")
+
+    # Гейт 18+: взрослый без adult_ok скрыт, кроп не запрашивается.
+    if "if (!_coverAllowed(person)) continue;" not in people:
+        problems.append("people_view.dart: кроп взрослого запрашивается без "
+                        "проверки adult_ok - бэкенд всё равно откажет")
+    if "if (!_coverAllowed(person)) return false;" not in people:
+        problems.append("people_view.dart: взрослый человек не скрыт без "
+                        "adult_ok - гейт 18+ не держится")
+    if "person['adult'] != true || _adultOk.isNotEmpty" not in people:
+        problems.append("people_view.dart: _coverAllowed не выводит гейт из "
+                        "adult и adult_ok")
+    if "if (!_coverAllowed) return;" not in person:
+        problems.append("person_detail.dart: кроп взрослого запрашивается без "
+                        "проверки adult_ok")
+    if "if (!_coverAllowed) return _placeholder(context);" not in person:
+        problems.append("person_detail.dart: кроп-обложка взрослого без "
+                        "adult_ok не заменена заглушкой")
+    if "legal['adult_ok']" not in people:
+        problems.append("people_view.dart: факт 18+ не читается из legal_state - "
+                        "гейт решался бы догадкой")
+
+    # Удаление данных: подтверждение §3.8 называет N и держит цель disabled.
+    delete_body = _dart_body(person, "_delete", "person_detail.dart")
+    for needle, reason in (
+        ("person-delete-check", "нет галки подтверждения"),
+        ("person-delete-apply", "нет разрушительной цели"),
+        ("onPressed:", "цель без условия"),
+        ("checked ?", "цель не держится disabled до галки (§3.8)"),
+        ("$count", "текст не называет N лиц"),
+    ):
+        if needle not in delete_body:
+            problems.append(f"person_detail.dart: удаление данных - {reason}")
+
+    # Вход из карточки лиц, а не пятой вкладкой: карточка встраивает кнопку
+    # и пушит экран людей.
+    if "import 'people_view.dart'" not in faces or "PeopleView(" not in faces:
+        problems.append("faces_card.dart: вход в «Люди» потерян - экран людей "
+                        "не открыть из настроек")
+    if "'faces-people'" not in faces:
+        problems.append("faces_card.dart: кнопка «Люди» не названа ключом - "
+                        "вход не проверить")
+    if "MaterialPageRoute" not in faces:
+        problems.append("faces_card.dart: «Люди» открываются не маршрутом - "
+                        "вкладка вернулась бы вместо экрана")
+
+    # Фильтр библиотеки: чип людей уходит в list_videos обоими полями.
+    args_body = _dart_body(library, "_filterArgs", "library_view.dart")
+    for key in ("person_ids", "person_mode"):
+        if f"'{key}'" not in args_body:
+            problems.append(f"library_view.dart: _filterArgs не шлёт {key!r} - "
+                            "фильтр людей не доходит до list_videos")
+    if "filter-people" not in library:
+        problems.append("library_view.dart: чип «Люди» не построен - фильтра "
+                        "по людям нет в панели")
+    if "'people_list'" not in _dart_body(library, "_loadPeople",
+                                        "library_view.dart"):
+        problems.append("library_view.dart: выбор людей читает не people_list - "
+                        "список выдуман")
+    if "'people-picker-apply'" not in _dart_body(library, "_pickPeople",
+                                                "library_view.dart"):
+        problems.append("library_view.dart: диалог людей не применяет выбор - "
+                        "чип не меняет фильтр")
     return problems
 
 
@@ -8386,6 +8661,10 @@ L10N_CONSUMED = {
     ),
     "access.dart": ("httpScope",),
     "api_client.dart": ("httpBadJson",),
+    "people_view.dart": (
+        "dlgAdultTitle", "dlgAdultText", "dlgAdultCheck", "btnStop",
+    ),
+    "person_detail.dart": ("btnStop",),
 }
 
 
@@ -8560,6 +8839,7 @@ def problems() -> list[str]:
     out += sas_problems()
     out += adult_shell_problems()
     out += platform_problems()
+    out += people_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     out += l10n_problems()
@@ -8687,7 +8967,13 @@ def main(argv: list[str]) -> int:
           f"{len(arb_messages(arb_data(L10N_RU)))} / en "
           f"{len(arb_messages(arb_data(L10N_EN)))} ресурсов сверены со словарём "
           "app/i18n.py (геттеры gen_l10n, исходные ключи - в "
-          f"{l10n_gen.KEY_MAP})")
+          f"{l10n_gen.KEY_MAP}); экран «Люди» и карточка человека (L2.4): "
+          f"подписей словаря {len(PEOPLE_TEXT_KEYS)}, клиентских строк "
+          f"{len(PEOPLE_CLIENT_ONLY) + len(PERSON_CLIENT_ONLY)}, целей "
+          f"{len(PEOPLE_TARGETS)} сверено с SCOPE_OF app/http/scopes.py, "
+          "право подписано до запроса, гейт 18+ по adult_ok (кроп взрослого "
+          "не запрашивается), вход - из карточки лиц, фильтр библиотеки шлёт "
+          "person_ids/person_mode")
     return 0
 
 
