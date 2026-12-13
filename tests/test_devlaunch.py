@@ -1,7 +1,8 @@
 """Dev-запуск Flutter-окна поверх сервера (app/http/devlaunch.py + omnistash.py --dev-window).
 
 Модель от 09.11.2026: сервер headless, окно программы - `omnistash_ui.exe`,
-Stashroom - волна W3. Проверки офлайн: профиль, реестр токенов и коды
+Stashroom - второй клиент `stashroom.exe` (flavor-сборка W3d). Проверки
+офлайн: профиль, реестр токенов и коды
 привязки во временной папке; слушатель - loopback с системным портом (тот же
 класс, что test_serve). Реальное окно не запускается: `subprocess.Popen`
 мокируется (факт прогона консоли человека строит пункт [I]).
@@ -18,8 +19,8 @@ Stashroom - волна W3. Проверки офлайн: профиль, рее
     от SPKI-отпечатка, и сверяется с реальным рукопожатием loopback-слушателя;
   * spawn_window: бинарь не построен - причина названа; Popen получает env,
     DEVNULL без режима логов и None с ним;
-  * tools/launch_ui.py: Stashroom называет волну W3 и код 2; omni без env и
-    без бинаря - отказ с причиной.
+  * tools/launch_ui.py: Stashroom запускает свой exe (или называет сборку
+    [I], если его нет); omni без env и без бинаря - отказ с причиной.
 """
 
 import hashlib
@@ -324,7 +325,7 @@ def load_launch_ui():
 
 
 class LauncherCase(unittest.TestCase):
-    """tools/launch_ui.py: честные отказы по flavor'ам (Stashroom - W3)."""
+    """tools/launch_ui.py: flavor'ы окна (Stashroom - клиент W3d)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -339,16 +340,55 @@ class LauncherCase(unittest.TestCase):
             rc = self.module.main(argv)
         return rc, err.getvalue(), out.getvalue()
 
-    def test_stashroom_names_wave_w3(self):
-        rc, err, _ = self.run_ui(["--flavor", "stashroom"])
+    def test_stashroom_not_built_names_build_command(self):
+        with mock.patch.object(self.module, "STASHROOM_EXE",
+                               self.root / "нет-такого" / "stashroom.exe"):
+            rc, err, _ = self.run_ui(["--flavor", "stashroom"])
         self.assertEqual(rc, 2)
         self.assertIn("Stashroom.exe не построен", err)
-        self.assertIn("W3", err)
+        self.assertIn("main_stashroom.dart", err)
 
-    def test_stashroom_logs_mode_names_w3_too(self):
-        rc, err, _ = self.run_ui(["--flavor", "stashroom", "--logs"])
+    def test_stashroom_logs_mode_checks_exe_too(self):
+        with mock.patch.object(self.module, "STASHROOM_EXE",
+                               self.root / "нет-такого" / "stashroom.exe"):
+            rc, err, _ = self.run_ui(["--flavor", "stashroom", "--logs"])
         self.assertEqual(rc, 2)
-        self.assertIn("волна W3", err)
+        self.assertIn("Stashroom.exe не построен", err)
+
+    def test_stashroom_built_without_server_names_env(self):
+        exe = self.root / "stashroom.exe"
+        exe.write_bytes(b"MZ")
+        with mock.patch.object(self.module, "STASHROOM_EXE", exe), \
+                mock.patch.object(devlaunch, "env_path",
+                                  lambda: self.root / "нет.env"):
+            rc, err, _ = self.run_ui(["--flavor", "stashroom"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--dev-window", err,
+                      "отказ не называет, как поднять сервер")
+
+    def test_stashroom_launches_the_client_exe(self):
+        """Найденный stashroom.exe запускается с env и режимом логов."""
+        exe = self.root / "stashroom.exe"
+        exe.write_bytes(b"MZ")
+        env = {"OMNISTASH_API_URL": "https://127.0.0.1:1",
+               "OMNISTASH_API_TOKEN": "t",
+               "OMNISTASH_API_CERT_SHA256": "p"}
+        calls = []
+
+        def fake_spawn(spawn_env, logs=False, exe=None):
+            calls.append((spawn_env, logs, exe))
+            return {"ok": True, "exe": str(exe)}
+
+        with mock.patch.object(self.module, "STASHROOM_EXE", exe), \
+                mock.patch.object(devlaunch, "env_path",
+                                  lambda: self.root / "dev_client.env"), \
+                mock.patch.object(devlaunch, "read_env", lambda _path: env), \
+                mock.patch.object(devlaunch, "spawn_window", fake_spawn):
+            rc, err, out = self.run_ui(["--flavor", "stashroom", "--logs"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(calls, [(env, True, exe)],
+                         "лаунчер передал не тот exe или потерял режим логов")
+        self.assertIn("Stashroom запущен", out)
 
     def test_omni_without_env_names_server_not_started(self):
         with mock.patch.object(devlaunch, "env_path",

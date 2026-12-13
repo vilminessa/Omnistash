@@ -236,9 +236,9 @@ GPL-3.0 по sha256 (`docs/GPL-3.0.txt`); уведомления
 ```powershell
 debug.bat 1   # сервер в фоне + Flutter-окно (журнал сервера в файл)
 debug.bat 2   # то же с логами в консоль (Ctrl+C остановит сервер)
-debug.bat 3   # Omnistash + Stashroom: клиент называет причину (W3, код 2)
+debug.bat 3   # Omnistash + Stashroom: сервер в фоне, затем клиент
 debug.bat 4   # то же с логами в консоль
-debug.bat 5   # Stashroom - отдельный клиентский exe (не построен: волна W3)
+debug.bat 5   # Stashroom - отдельный клиентский exe (flavor-сборка [I])
 debug.bat 6   # Stashroom с логами в консоль
 debug.bat 7   # переиндексация без окна (--scan)
 debug.bat 8   # синхронизация без окна (--sync)

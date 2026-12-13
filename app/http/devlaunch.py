@@ -2,8 +2,8 @@
 
 Модель как в Jellyfin: `omnistash.py` - сервер (всё в одном: база, очереди,
 HTTPS-фасад), окно программы - Flutter `omnistash_ui.exe`, Stashroom -
-клиентский exe (волна W3, не построен: пункт консоли называет причину).
-Старое pywebview-окно больше не запускается; `ui_src` остаётся каноническим
+клиентский exe `stashroom.exe` (flavor-сборка W3d). Старое pywebview-окно
+больше не запускается; `ui_src` остаётся каноническим
 зеркалом для mirror-стража и страницей браузерного клиента (docs/SERVER-CLIENT.md).
 
 docs/SERVER-CLIENT.md §5: якорь доверия клиента - одноразовый код привязки S6,
@@ -155,7 +155,7 @@ def spawn_window(env: dict[str, str], logs: bool = False,
     Бинарь не построен -> причина названа (debug.bat [I]), окно не
     «запустилось пустым». `logs` - stdout/stderr окна видны в консоли
     лаунчера (режим «с логами»), иначе DEVNULL. `exe` - другой бинарь
-    (Stashroom появится на волне W3; пока его нет - пункт называет причину).
+    (Stashroom - клиентский exe, W3d; launcher передаёт его путь).
     """
     target = Path(exe) if exe else UI_EXE
     if not target.is_file():

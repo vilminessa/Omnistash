@@ -1,12 +1,12 @@
 """Лаунчер Flutter-окна из консоли (без подъёма сервера).
 
 Модель от 09.11.2026: `omnistash.py` - сервер (всё в одном), окно программы -
-Flutter `omnistash_ui.exe`, Stashroom - клиентский exe (волна W3, не построен:
-пункт называет причину и код возврата 2, молчания нет).
+Flutter `omnistash_ui.exe`, Stashroom - второй клиент `stashroom.exe`
+(flavor-сборка, волна W3d; нет exe - пункт называет причину и код 2).
 
     python tools/launch_ui.py                    # окно к живому серверу
     python tools/launch_ui.py --logs             # stdout/stderr окна в консоль
-    python tools/launch_ui.py --flavor stashroom # клиент: отказ с причиной (W3)
+    python tools/launch_ui.py --flavor stashroom # клиент Stashroom
 
 Адрес, ключ и пин читаются из dev_client.env профиля, который пишет
 `omnistash.py --dev-window` (debug.bat [1]). Файла нет - сервер не запущен:
@@ -43,8 +43,8 @@ def main(argv: list[str]) -> int:
                   file=sys.stderr)
             return 2
     if flavor == "stashroom":
-        # Волна W3 не построена: адрес, привязка S6 и карта прав клиента
-        # ложатся на неё - здесь честный отказ, а не пустой exe.
+        # Клиент Stashroom (W3d): тот же dev-профиль сервера, но свой exe -
+        # flavor-сборка пункта [I] (PRODUCT=stashroom, -t main_stashroom.dart).
         if STASHROOM_EXE.is_file():
             env = devlaunch.read_env(devlaunch.env_path())
             if not env:
@@ -64,9 +64,9 @@ def main(argv: list[str]) -> int:
                 return 2
             print(f"Stashroom запущен: {result['exe']}")
             return 0
-        print("Stashroom.exe не построен: волна W3 (адрес сервера, привязка "
-              "S6, карта прав клиента) - пункт консоли [I] строит пока только "
-              "Omnistash-окно", file=sys.stderr)
+        print("Stashroom.exe не построен: собери пункт [I] (debug.bat [I]) - "
+              "flavor-сборка с PRODUCT=stashroom и точкой входа "
+              "lib/main_stashroom.dart", file=sys.stderr)
         return 2
     if flavor != "omni":
         print(f"неизвестный flavor окна: {flavor} (право omni или stashroom)",

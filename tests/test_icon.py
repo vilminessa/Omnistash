@@ -13,7 +13,8 @@
   * Stashroom: тот же квадрат рядов без стрелки - точного accent в ассете нет
     (хранилище без закачки, это названо в генераторе), рамка и ряды navy;
   * специка ссылается на omnistash.ico и терпит его отсутствие (частичный
-    checkout); сборка Stashroom (W5) получит stashroom.ico отдельно.
+    checkout); flavor-сборка Stashroom (W3d) берёт stashroom.ico своим
+    ресурсом версии (ui_flutter/windows/runner/Runner.rc).
 """
 
 import struct

@@ -468,8 +468,9 @@ ui_src/app.js`, бандл, юр-пак (41 файл), токены темы, `p
 потолками):** консоль запускает новый функционал, старое pywebview-окно
 больше не поднимается. Модель как в Jellyfin: `omnistash.py` - сервер «всё в
 одном» (headless: база, воркеры, HTTPS-фасад), окно программы -
-`omnistash_ui.exe` (пункт [I]), Stashroom - клиентский exe (волна W3, не
-построен). `run(serve, dev_window)` в `app/gui.py`: `--dev-window` пишет
+`omnistash_ui.exe` (пункт [I]), Stashroom - клиентский exe
+`stashroom.exe` (flavor-сборка того же пункта [I], W3d).
+`run(serve, dev_window)` в `app/gui.py`: `--dev-window` пишет
 `serve_enabled`/`serve_bind=loopback` до старта `Api` (согласие - флаг,
 который печатает человек; loopback наружу не требует согласия), ждёт
 слушатель до 10 с, называет состояние доступа в консоль и журнал
@@ -479,7 +480,7 @@ ui_src/app.js`, бандл, юр-пак (41 файл), токены темы, `p
 пишет `dev_client.env` профиля (`OMNISTASH_API_URL/TOKEN/CERT_SHA256`) и
 spawn'ит exe с окружением; значение токена в консоль не печатается.
 `tools/launch_ui.py` - окно к уже живому серверу (`--logs`), flavor
-`stashroom` называет волну W3 и код 2. Пин Flutter-клиента - форма
+`stashroom` запускает клиента `stashroom.exe`. Пин Flutter-клиента - форма
 `tls.der_fingerprint` (sha256 всего DER, как `_derFromPem` в
 `api_client.dart`), `cert_der_sha256` слушателя пуст до подъёма (offline
 проверка сверяет пин с реальным loopback-рукопожатием); SPKI-отпечаток
@@ -488,8 +489,8 @@ spawn'ит exe с окружением; значение токена в кон�
 строчно-буферизован (факт первого probe'а: при файловом редиректе
 блока-буфера журнал был пуст до выхода процесса). Консольная меню-блок: [1]
 сервер в фоне + окно (журнал в `%LOCALAPPDATA%\Omnistash\server_console.log`),
-[2] то же с логами в консоль, [3]-[4] Omnistash+Stashroom (+логи - отказ W3
-первой строкой), [5]-[6] Stashroom (+логи), [7] --scan, [8] --sync; пункты
+[2] то же с логами в консоль, [3]-[4] Omnistash+Stashroom (+логи),
+[5]-[6] Stashroom (+логи), [7] --scan, [8] --sync; пункты
 старого окна, --debug и [L] убраны; [B] снимает сервер (python с
 omnistash.py), `omnistash_ui.exe` и сироты `msedgewebview2.exe` по отсутству
 родителя (факт прогона: кластер webview2 переживает kill python). Строка
@@ -541,11 +542,12 @@ mesh-запрос/остановка/отзыв - W3), очередь и жур�
 AT-активации (`Semantics(onTap:)`) в flutter_test не симулируется -
 `performSemanticsAction`/`performTap` в этом SDK нет (найдено чтением
 `packages/flutter_test`), это названо в тесте, а guard повторного открытия
-сверяется кодом; golden-тесты не построены (pixel-сверка зависит от GPU). Пункты консоли [3]-[6] для Stashroom названы отказом с причиной и
-кодом 2 (волна W3: адрес сервера, привязка S6, карта прав клиента),
-запуск клиента появится на W3 вместе с `stashroom.exe` и flavor-
-сборкой; снятие остатков старого пути окна (`app/ui.py` для окна,
-диалоги) - отдельный шаг после согласования scope чистки с человеком.
+сверяется кодом; golden-тесты не построены (pixel-сверка зависит от GPU).
+Пункты консоли [3]-[6] запускают Stashroom через `tools/launch_ui.py`
+(flavor-сборка W3d: `stashroom.exe` рядом с `omnistash_ui.exe`, своя папка
+данных `data_stashroom`); снятие остатков старого пути окна (`app/ui.py`
+для окна, диалоги) - отдельный шаг после согласования scope чистки с
+человеком.
 
 Что сознательно НЕ перенесено и названо причиной: строки `box-shadow`
 (`--shadow`, `--shadow-1/2`) - Flutter строит elevation своими объектами,

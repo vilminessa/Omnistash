@@ -13,13 +13,14 @@ rem  а метки только латиницей - так надёжнее с 
 rem
 rem  Модель запуска от 09.11.2026 (решение человека): Omnistash - сервер
 rem  (всё в одном: база, воркеры, HTTPS-фасад), окно программы - Flutter
-rem  omnistash_ui.exe (пункт [I]), Stashroom - клиентский exe (волна W3,
-rem  не построен: пункты [3]-[6] называют причину и код возврата). Старое
-rem  pywebview-окно больше не запускается.
+rem  omnistash_ui.exe (пункт [I]), Stashroom - клиентский exe stashroom.exe
+rem  (flavor-сборка того же пункта [I], W3d; пункты [3]-[6] запускают его
+rem  через tools/launch_ui.py). Старое pywebview-окно больше не запускается.
 rem
 rem  Для [1]/[2]/[I] нужны: Flutter SDK в PATH, MPV_ROOT (или
-rem  vendor\choreia\mpv), Developer Mode (symlink для плагинов) и свободный
-rem  serve_port. Порт 1001 на этой машине держит служба Canon EOS Webcam
+rem  vendor\choreia\mpv), junction для плагинов (Developer Mode не нужен -
+rem  [I] создаёт junction сам) и свободный serve_port. Порт 1001 на этой
+rem  машине держит служба Canon EOS Webcam
 rem  Utility: при [WinError 10013] смените serve_port в профиле или
 rem  остановите службу. После неудачного [1] - пункт [B].
 rem ============================================================
@@ -47,10 +48,10 @@ echo    ветка: %branch%    не закоммичено файлов: %dirty
 echo  ---------------------------------------------------------------
 echo    [1] Запустить Omnistash (сервер в фоне + Flutter-окно; журнал сервера в файл)
 echo    [2] Запустить Omnistash с логами в консоль (Ctrl+C остановит сервер)
-echo    [3] Запустить Omnistash и Stashroom (Stashroom не построен: волна W3)
-echo    [4] Запустить Omnistash и Stashroom с логами в консоль (W3 - причина)
-echo    [5] Запустить Stashroom (клиент; не построен: волна W3)
-echo    [6] Запустить Stashroom с логами в консоль (не построен: волна W3)
+echo    [3] Запустить Omnistash и Stashroom
+echo    [4] Запустить Omnistash и Stashroom с логами в консоль
+echo    [5] Запустить Stashroom (клиент)
+echo    [6] Запустить Stashroom с логами в консоль
 echo    [7] Переиндексация без окна (--scan)
 echo    [8] Синхронизация без окна (--sync)
 echo    [9] Тесты: офлайн
@@ -195,7 +196,7 @@ goto after
 
 :op_both_logs
 call :pick_python
-echo Omnistash + Stashroom с логами: сначала клиент (причина отказа ниже), затем сервер в этой консоли... Ctrl+C остановит сервер.
+echo Omnistash + Stashroom с логами: сначала клиент, затем сервер в этой консоли... Ctrl+C остановит сервер.
 python tools\launch_ui.py --flavor stashroom --logs
 set "rc=%errorlevel%"
 set "OMNISTASH_LOG_STDOUT=1"
@@ -466,6 +467,14 @@ rem Сборка тоже под потолком commit: dart compile + clang �
 rem несколько ГБ; 4096 MB - наблюдённый запас на машине человека.
 python ..\tools\run_capped.py --cmd "flutter build windows --release" --max-mem-mb 4096
 set "rc=%errorlevel%"
+if not "%rc%"=="0" (cd .. & goto after)
+rem Второй продукт (W3d): Stashroom - клиентский exe в той же папке Release.
+rem PRODUCT выбирает flavor CMake (stashroom.exe, иконка и ресурс версии
+rem Stashroom, своя папка данных data_stashroom), -t - точку входа Dart.
+set "PRODUCT=stashroom"
+python ..\tools\run_capped.py --cmd "flutter build windows --release -t lib\main_stashroom.dart" --max-mem-mb 4096
+set "rc=%errorlevel%"
+set "PRODUCT="
 cd ..
 if not "%rc%"=="0" goto after
 rem Окно собрано - доложить рядом с ним DLL-замыкание libmpv из MSYS2: без
@@ -488,7 +497,7 @@ if errorlevel 1 (
   set "rc=2"
   goto after
 )
-echo Артефакт: ui_flutter\build\windows\x64\runner\Release\omnistash_ui.exe
+echo Артефакты: ui_flutter\build\windows\x64\runner\Release\omnistash_ui.exe и stashroom.exe
 goto after
 
 :op_assets
@@ -588,6 +597,8 @@ echo Ищу процессы сервера (python с omnistash.py)...
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.CommandLine -like '*omnistash.py*' } | ForEach-Object { Write-Host ('kill сервер ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 echo Ищу Flutter-окно (omnistash_ui.exe)...
 powershell -NoProfile -Command "Get-Process -Name omnistash_ui -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('kill окно ' + $_.Id); Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }"
+echo Ищу клиент Stashroom (stashroom.exe)...
+powershell -NoProfile -Command "Get-Process -Name stashroom -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('kill клиент ' + $_.Id); Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }"
 echo Ищу сироты webview2 (старые окна pywebview: кластер выживает после kill сервера - факт прогона, снимаем по отсутствующему родителю)...
 powershell -NoProfile -Command "$ids = @(Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\"); $all = @(Get-Process | ForEach-Object { $_.Id }); foreach ($w in $ids) { if ($all -notcontains $w.ParentProcessId) { Write-Host ('kill сирота webview2 ' + $w.ProcessId); Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue } }"
 echo Готово.

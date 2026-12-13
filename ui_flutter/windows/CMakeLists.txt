@@ -6,6 +6,26 @@ project(omnistash_ui LANGUAGES CXX)
 # the on-disk name of your application.
 set(BINARY_NAME "omnistash_ui")
 
+# Flavor продукта (W3d): по умолчанию - окно Omnistash, с PRODUCT=stashroom -
+# клиент Stashroom (свой exe, иконка, ресурс версии и папка данных).
+# `flutter build windows` не передаёт CMake произвольные -D, поэтому строка
+# сборки выставляет PRODUCT в окружение (debug.bat); прямой вызов cmake может
+# дать -DPRODUCT=stashroom. Значение не кэшируется: flavor обязан следовать
+# текущей строке сборки, а не висеть от прошлой конфигурации общей папки.
+if(DEFINED ENV{PRODUCT})
+  set(PRODUCT "$ENV{PRODUCT}")
+elseif(NOT DEFINED PRODUCT)
+  set(PRODUCT "omni")
+endif()
+if(NOT PRODUCT)
+  set(PRODUCT "omni")
+endif()
+unset(PRODUCT CACHE)
+if(PRODUCT STREQUAL "stashroom")
+  set(BINARY_NAME "stashroom")
+endif()
+message(STATUS "Flavor продукта: ${PRODUCT} (${BINARY_NAME}.exe)")
+
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
 cmake_policy(VERSION 3.14...3.25)
@@ -65,11 +85,20 @@ include(flutter/generated_plugins.cmake)
 set(BUILD_BUNDLE_DIR "$<TARGET_FILE_DIR:${BINARY_NAME}>")
 # Make the "install" step default, as it's required to run.
 set(CMAKE_VS_INCLUDE_INSTALL_TO_DEFAULT_BUILD 1)
-if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+# Префикс установки - папка exe. Кэш общей папки сборки помнит прошлый flavor
+# строкой $<TARGET_FILE_DIR:старое_имя>: после переименования цели генератор
+# отказывает («No target omnistash_ui») - перенацеливаем выражение на текущий exe.
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OR CMAKE_INSTALL_PREFIX MATCHES "TARGET_FILE_DIR:")
   set(CMAKE_INSTALL_PREFIX "${BUILD_BUNDLE_DIR}" CACHE PATH "..." FORCE)
 endif()
 
 set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data")
+# Два продукта делят одну папку Release (stashroom.exe рядом с
+# omnistash_ui.exe): у Stashroom своя папка данных - общий data/ отдал бы
+# exe одного продукта Dart-код другого, собранного последним.
+if(PRODUCT STREQUAL "stashroom")
+  set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data_stashroom")
+endif()
 set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"

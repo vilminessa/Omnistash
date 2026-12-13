@@ -20,7 +20,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+  // Два продукта делят одну папку Release: у Stashroom своя папка данных,
+  // иначе exe одного продукта читал бы Dart-код другого, собранного последним
+  // (windows/CMakeLists.txt ставит INSTALL_BUNDLE_DATA_DIR по flavor'у).
+#ifdef PRODUCT_STASHROOM
+  flutter::DartProject project(L"data_stashroom");
+#else
   flutter::DartProject project(L"data");
+#endif
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
@@ -72,7 +79,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     height = ::atoi(buf);
   }
   Win32Window::Size size(width, height);
-  if (!window.Create(L"omnistash_ui", origin, size)) {
+  // Заголовок окна - имя продукта сборки: клиент Stashroom не выдаёт себя
+  // за окно сервера Omnistash.
+#ifdef PRODUCT_STASHROOM
+  const wchar_t* window_title = L"Stashroom";
+#else
+  const wchar_t* window_title = L"omnistash_ui";
+#endif
+  if (!window.Create(window_title, origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

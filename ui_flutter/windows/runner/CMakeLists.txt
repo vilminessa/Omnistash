@@ -30,6 +30,12 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 
+# Flavor (windows/CMakeLists.txt): у клиента Stashroom свой ресурс версии и
+# иконка; окно Omnistash - по умолчанию.
+if(PRODUCT STREQUAL "stashroom")
+  target_compile_definitions(${BINARY_NAME} PRIVATE "PRODUCT_STASHROOM")
+endif()
+
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)

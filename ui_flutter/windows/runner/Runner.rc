@@ -45,6 +45,16 @@ END
 #endif    // APSTUDIO_INVOKED
 
 
+// Имя продукта и exe: у Stashroom (W3d, PRODUCT_STASHROOM из
+// runner/CMakeLists.txt) - своё, окно Omnistash остаётся по умолчанию.
+#ifdef PRODUCT_STASHROOM
+#define APP_PRODUCT_NAME "Stashroom"
+#define APP_EXE_NAME "stashroom.exe"
+#else
+#define APP_PRODUCT_NAME "omnistash_ui"
+#define APP_EXE_NAME "omnistash_ui.exe"
+#endif
+
 /////////////////////////////////////////////////////////////////////////////
 //
 // Icon
@@ -52,7 +62,13 @@ END
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
+// Иконка Stashroom лежит в корневых ассетах (assets/stashroom.ico): путь от
+// этого .rc файла - три уровня вверх (windows/runner -> корень репозитория).
+#ifdef PRODUCT_STASHROOM
+IDI_APP_ICON            ICON                    "..\\..\\..\\assets\\stashroom.ico"
+#else
 IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
+#endif
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -90,12 +106,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "omnistash_ui" "\0"
+            VALUE "FileDescription", APP_PRODUCT_NAME "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "omnistash_ui" "\0"
+            VALUE "InternalName", APP_PRODUCT_NAME "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "omnistash_ui.exe" "\0"
-            VALUE "ProductName", "omnistash_ui" "\0"
+            VALUE "OriginalFilename", APP_EXE_NAME "\0"
+            VALUE "ProductName", APP_PRODUCT_NAME "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
