@@ -1449,6 +1449,14 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         """Стереть все лицевые данные (нужен ввод-подтверждение)."""
         return super().faces_wipe_all(request)
 
+    def faces_models_start(self, request=None) -> dict:
+        """Скачать и поставить веса моделей лиц по кнопке."""
+        return super().faces_models_start(request)
+
+    def faces_models_stop(self, request=None) -> dict:
+        """Отменить установку моделей лиц."""
+        return super().faces_models_stop(request)
+
     # ------------------------------------------------------------------ #
     #  Субтитры (S3): распознавание, перевод, модели и удаление дорожек
     # ------------------------------------------------------------------ #

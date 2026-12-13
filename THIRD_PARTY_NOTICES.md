@@ -288,6 +288,36 @@ Source offer для этого замыкания: upstream-исходники �
 программу и соблюдение её лицензии отвечает тот, кто её скачал: если
 вы распространяете ffmpeg — распространяйте с его лицензией.
 
+### Модели лиц OpenCV Zoo (YuNet - MIT, SFace - Apache-2.0)
+
+- **Что это**: веса распознавания лиц из [OpenCV Zoo](https://github.com/opencv/opencv_zoo):
+  YuNet (`face_detection_yunet_2023mar.onnx`, детекция лиц, MIT, copyright
+  Shiqi Yu) и SFace (`face_recognition_sface_2021dec.onnx`, эмбеддинги лиц,
+  Apache-2.0). Проект их **не поставляет**: ни в исходниках, ни в exe, ни в
+  установщике.
+- **Как попадает к пользователю**: только по его инициативе — кнопка
+  установки моделей в настройках распознавания лиц. Скачивание идёт
+  напрямую с серверов GitHub, мимо нас, в
+  `%LOCALAPPDATA%\Omnistash\face-models`; удаление этой папки удаляет
+  модели.
+- **Формат источника**: файлы OpenCV Zoo лежат в Git LFS:
+  `raw.githubusercontent.com` отдаёт текстовый указатель, а веса отдаёт
+  `media.githubusercontent.com` (его и качает установщик). Размер и sha256
+  каждого файла закреплены в `app/faces_models.py` (получены фактическим
+  скачиванием 2026-12-13), и скачанное сверяется с пином до подмены
+  папки — битый файл не станет «установленной моделью».
+- **Тексты лицензий**: `licenses/opencv-yunet/LICENSE`,
+  `licenses/opencv-sface/LICENSE` — закреплены по sha256 в
+  `licenses/manifest.json`.
+
+| Компонент | Лицензия | Что это |
+|---|---|---|
+| OpenCV YuNet (`face_detection_yunet_2023mar.onnx`) | MIT | детекция лиц; текст — `licenses/opencv-yunet/LICENSE` |
+| OpenCV SFace (`face_recognition_sface_2021dec.onnx`) | Apache-2.0 | эмбеддинги лиц; текст — `licenses/opencv-sface/LICENSE` |
+
+Проект не аффилирован с OpenCV и OpenCV Zoo. За использование моделей и
+соблюдение их лицензий отвечает тот, кто их скачал.
+
 ### zeroconf (LGPL-2.1+, опционально)
 
 - **Что это**: python-zeroconf (https://github.com/python-zeroconf/

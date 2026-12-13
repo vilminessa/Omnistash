@@ -6,15 +6,17 @@
 """
 
 import ast
+import hashlib
 import json
 import os
 import threading
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from app import faces, legal as legal_mod
+from app import faces, faces_models, legal as legal_mod
 from app.http.context import http_call
 from tests.test_gui import GuiCase, wait_until
 
@@ -32,9 +34,19 @@ SCOPE_OF_FACES = {
     "person_split": "sources", "person_delete": "sources",
     "faces_wipe_all": "sources",
     # согласие: включение решает человек у машины сервера (server_config),
-    # выключение доступно и удалённо (sources)
+    # выключение доступно и удалённо (sources); установка моделей - тоже
+    # server_config: качает машина сервера
     "faces_enable": "server_config", "faces_disable": "sources",
+    "faces_models_start": "server_config", "faces_models_stop": "server_config",
 }
+
+# Подмена манифеста в тестах: файлы b"x" считаются настоящими весами.
+# Пины настоящего манифеста проверяет tests/test_faces_models.py.
+FAKE_MODELS = tuple(
+    {"name": name, "component": f"тест {name}", "license": "MIT",
+     "url": f"https://example.invalid/{name}", "page": "",
+     "size": 1, "sha256": hashlib.sha256(b"x").hexdigest()}
+    for name in (faces.DETECTOR_MODEL, faces.EMBEDDER_MODEL))
 
 
 # ---------------------------------------------------------------------- #
@@ -88,10 +100,15 @@ class FacesApiCase(GuiCase):
         super().setUp()
         for target, value in (
                 ("app.legal.legal_path", self.dir / "legal.json"),
-                ("app.api.faces.profile_dir", self.dir / "profile")):
+                ("app.faces_models.profile_dir", self.dir / "profile")):
             patcher = mock.patch(target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = mock.patch("app.faces_models.MODELS", FAKE_MODELS)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        faces_models.clear_hash_cache()
+        self.addCleanup(faces_models.clear_hash_cache)
         self.api = self.make_api()
         self.conn = self.api.db.conn
         self._n = 0
@@ -589,13 +606,153 @@ class TestFacesIndexWorker(FacesApiCase):
         self.assertEqual(self.count("face_files"), 0)
 
 
+class _FakeResponse:
+    """Ответ urllib для установщика моделей: тело частями и Content-Length."""
+
+    def __init__(self, data: bytes):
+        self._data = data
+        self._pos = 0
+        self.headers = {"Content-Length": str(len(data))}
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            size = len(self._data) - self._pos
+        chunk = self._data[self._pos:self._pos + size]
+        self._pos += len(chunk)
+        return chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+INSTALL_BODIES = {
+    f"https://example.invalid/{faces.DETECTOR_MODEL}": b"yunet-weights",
+    f"https://example.invalid/{faces.EMBEDDER_MODEL}": b"sface-weights",
+}
+INSTALL_MODELS = tuple(
+    {"name": name, "component": f"тест {name}", "license": "MIT",
+     "url": f"https://example.invalid/{name}", "page": "",
+     "size": len(INSTALL_BODIES[f"https://example.invalid/{name}"]),
+     "sha256": hashlib.sha256(
+         INSTALL_BODIES[f"https://example.invalid/{name}"]).hexdigest()}
+    for name in (faces.DETECTOR_MODEL, faces.EMBEDDER_MODEL))
+
+
+class TestFacesModelsInstall(FacesApiCase):
+    """Установка весов лиц по кнопке: фон, прогресс в статусе, отмена, пины."""
+
+    def setUp(self):
+        super().setUp()
+        for target, value in (
+                ("app.faces_models.MODELS", INSTALL_MODELS),
+                ("app.faces_models.RETRY_DELAY", 0)):
+            patcher = mock.patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        faces_models.clear_hash_cache()
+        self.addCleanup(faces_models.clear_hash_cache)
+        self.calls: list[str] = []
+
+    def serve(self, bodies=None, fail=None):
+        """Подменить сеть установщика: тела по URL или один общий сбой."""
+        bodies = bodies if bodies is not None else INSTALL_BODIES
+
+        def fake_open(request, timeout=120):
+            self.calls.append(request.full_url)
+            if fail is not None:
+                raise fail
+            return _FakeResponse(bodies[request.full_url])
+
+        patcher = mock.patch("app.faces_models._open", fake_open)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def wait_models(self, timeout=15.0):
+        wait_until(lambda: not self.api.faces_status()["models"]["running"],
+                   timeout=timeout, message="установка моделей не завершилась")
+        return self.api.faces_status()["models"]
+
+    def test_start_installs_and_repeat_is_already(self):
+        self.serve()
+        got = self.api.faces_models_start({})
+        self.assertTrue(got["ok"], got)
+        state = self.wait_models()
+        self.assertEqual(state["phase"], "done")
+        self.assertEqual(state["pct"], 100)
+        self.assertIsNone(state["error"])
+        self.assertIs(self.api.faces_status()["model_present"], True)
+        folder = self.dir / "profile" / faces_models.MODELS_DIR_NAME
+        for name, data in INSTALL_BODIES.items():
+            self.assertEqual((folder / name.rsplit("/", 1)[-1]).read_bytes(),
+                             data)
+        calls = len(self.calls)
+        again = self.api.faces_models_start({})
+        self.assertEqual(again, {"ok": True, "already": True,
+                                 "model_present": True})
+        self.assertEqual(len(self.calls), calls, "повтор пошёл в сеть")
+
+    def test_bad_hash_is_not_installed(self):
+        bad = dict(INSTALL_BODIES)
+        original = bad[f"https://example.invalid/{faces.EMBEDDER_MODEL}"]
+        bad[f"https://example.invalid/{faces.EMBEDDER_MODEL}"] = b"y" * len(original)
+        self.serve(bad)
+        self.assertTrue(self.api.faces_models_start({})["ok"])
+        state = self.wait_models()
+        self.assertEqual(state["phase"], "error")
+        self.assertIn("sha256", state["error"])
+        self.assertIs(self.api.faces_status()["model_present"], False)
+
+    def test_no_network_is_named(self):
+        self.serve(fail=urllib.error.URLError("нет соединения"))
+        self.assertTrue(self.api.faces_models_start({})["ok"])
+        state = self.wait_models()
+        self.assertEqual(state["phase"], "error")
+        self.assertIn("сеть", state["error"].lower())
+        self.assertEqual(len(self.calls), faces_models.ATTEMPTS)
+
+    def test_stop_cancels_the_install(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class _Blocking(_FakeResponse):
+            def read(inner, size=-1):
+                if not entered.is_set():
+                    entered.set()
+                    release.wait(10)
+                return super().read(size)
+
+        def fake_open(request, timeout=120):
+            self.calls.append(request.full_url)
+            return _Blocking(INSTALL_BODIES[request.full_url])
+
+        with mock.patch("app.faces_models._open", fake_open):
+            self.assertTrue(self.api.faces_models_start({})["ok"])
+            self.assertTrue(entered.wait(5), "установка не дошла до сети")
+            self.assertTrue(self.api.faces_models_stop({})["ok"])
+            release.set()
+            state = self.wait_models()
+        self.assertEqual(state["phase"], "cancelled")
+        self.assertIs(self.api.faces_status()["model_present"], False)
+
+    def test_stop_when_idle_is_named(self):
+        got = self.api.faces_models_stop({})
+        self.assertIs(got["ok"], False)
+        self.assertIn("не идёт", got["error"])
+
+
 # Сеть в домене лиц запрещена: кадры извлекает внешний ffmpeg, лица считают
-# локальные модели. Страж - AST, а не поиск подстроки: комментарий или
-# строка «http» не считаются импортом.
+# локальные модели. Единственное исключение - установка весов по кнопке:
+# сетевой код живёт только в app/faces_models.py, а API лиц его вызывает.
+# Страж - AST, а не поиск подстроки: комментарий или строка «http» не
+# считаются импортом.
 NETWORK_MODULES = frozenset({"socket", "urllib", "http", "requests",
                              "curl_cffi"})
 FACE_CODE_FILES = ("app/faces.py", "app/faces_index.py",
                    "app/faces_cluster.py", "app/api/faces.py")
+MODELS_INSTALLER = "app/faces_models.py"
 
 
 def network_imports(source: str) -> list[str]:
@@ -630,7 +787,7 @@ def network_imports(source: str) -> list[str]:
 
 
 class TestFacesNetworkGuard(unittest.TestCase):
-    """Ф8: домен лиц не тянет сетевые модули - только внешний ffmpeg."""
+    """Ф8: домен лиц не тянет сеть - только внешний ffmpeg и установщик."""
 
     def test_face_domain_never_imports_the_network(self):
         problems = []
@@ -640,6 +797,21 @@ class TestFacesNetworkGuard(unittest.TestCase):
             for module in network_imports(path.read_text(encoding="utf-8")):
                 problems.append(f"{name}: импорт сетевого модуля {module}")
         self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_network_code_lives_only_in_the_models_installer(self):
+        """Установка весов - единственное место с сетью, и оно названо.
+
+        Пустой список здесь означал бы, что страж проверяет не то: без
+        сети установщик моделей не скачает ничего.
+        """
+        source = (ROOT / MODELS_INSTALLER).read_text(encoding="utf-8")
+        self.assertEqual(network_imports(source),
+                         ["http.client", "urllib.error", "urllib.request"],
+                         f"{MODELS_INSTALLER}: сетевые импорты изменились - "
+                         "обнови страж осознанно")
+        self.assertIn("def _open(", source,
+                      "сетевой шов установщика пропал - тесты не смогут "
+                      "подменить сеть")
 
     def test_guard_catches_network_imports(self):
         """Образец доказывает, что страж не пустой."""

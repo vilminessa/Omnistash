@@ -97,6 +97,7 @@ SCOPE_OF: dict[str, str] = {
     # server_config: настройки программы и установка инструментов
     "adult_tab_hide": "server_config", "adult_tab_show": "server_config",
     "faces_enable": "server_config",
+    "faces_models_start": "server_config", "faces_models_stop": "server_config",
     "ffmpeg_start": "server_config", "ffmpeg_stop": "server_config",
     "rotate_log_file": "server_config", "subtitle_models_start": "server_config",
     "subtitle_models_stop": "server_config",

@@ -108,6 +108,8 @@ LICENSES_OF = {
     "Unicode": ("Unicode-3.0",),
     "libuuid": ("BSD",),
     "MSVC runtime": ("Microsoft",),
+    "OpenCV YuNet": ("MIT",),
+    "OpenCV SFace": ("Apache-2.0",),
 }
 
 # Прямые зависимости из requirements.txt обязаны быть в перечне: перечень по
@@ -281,6 +283,8 @@ TEXT_TOKENS = {
     "Unicode": ("UNICODE LICENSE",),
     "MSVC runtime": ("Microsoft Distributable Code",),
     "pyinstaller-hooks-contrib": APACHE_MARKER + ("Runtime hooks",),
+    "OpenCV YuNet": MIT_MARKER,
+    "OpenCV SFace": APACHE_MARKER,
 }
 
 # Компоненты, у которых текста лицензии нет или он лежит не в licenses/: причина

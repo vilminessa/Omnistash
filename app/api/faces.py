@@ -22,12 +22,12 @@ from pathlib import Path
 from .. import faces as faces_mod
 from .. import faces_cluster
 from .. import faces_index
+from .. import faces_models as faces_models_mod
 from .. import i18n as i18n_mod
 from .. import legal as legal_mod
 from .. import platforms as platforms_mod
 from .. import repo
 from ..http import context as serve_context
-from ..paths import profile_dir
 
 # Что человек вводит для необратимого стирания всех лиц.
 WIPE_CONFIRM = "УДАЛИТЬ"
@@ -41,13 +41,13 @@ FACE_THUMBS_MAX_BYTES = 16 * 1024 * 1024
 
 
 def _models_dir():
-    """Папка профиля, куда человек кладёт веса моделей лиц (сеть не нужна)."""
-    return profile_dir() / faces_mod.MODELS_DIR_NAME
+    """Папка профиля с весами моделей лиц (установка - кнопкой, см. faces_models)."""
+    return faces_models_mod.models_dir()
 
 
 def _missing_models() -> list[Path]:
-    """Каких весов моделей нет в папке профиля (пусто - все на месте)."""
-    return faces_mod.missing_model_files(_models_dir())
+    """Каких весов нет или какие не сходятся с пином (пусто - все на месте)."""
+    return faces_models_mod.missing_files(_models_dir())
 
 
 def _adult_platform_ids() -> set[str]:
@@ -164,9 +164,12 @@ class FacesMixin:
         poll лицевого домена): done/total файлов, текущий путь, кадры и
         найденные лица. running_reason называет, что мешает запуску, а
         не молчит. Отсутствие моделей или ffmpeg не ошибка чтения - это
-        поля статуса.
+        поля статуса. model_present считается по манифесту моделей
+        (app/faces_models.py): файл с верным именем, но битым хешем - не
+        «модель есть». Установка моделей - фоновый воркер
+        (faces_models_start/stop), её ход отдаётся полем models.
         """
-        model_present = not _missing_models()
+        model_present = faces_models_mod.model_present(_models_dir())
         row = self.db.conn.execute(
             "SELECT (SELECT COUNT(*) FROM persons) AS persons, "
             "(SELECT COUNT(*) FROM faces) AS faces, "
@@ -185,6 +188,7 @@ class FacesMixin:
             reason = ""
         with self._lock:
             state = dict(self._faces_state())
+            models_state = dict(self._faces_models_state())
         running = bool(state.get("running"))
         if running:
             running_reason = ""
@@ -201,6 +205,10 @@ class FacesMixin:
             "consent_at": consent_at,
             "consent_note": consent_at or "не настроено",
             "model_present": bool(model_present),
+            "models": {"running": bool(models_state.get("running")),
+                       "phase": str(models_state.get("phase") or ""),
+                       "pct": int(models_state.get("pct") or 0),
+                       "error": models_state.get("error")},
             "ffmpeg": bool(faces_index.find_ffmpeg()),
             "counts": {"persons": int(row["persons"]),
                        "faces": int(row["faces"]),
@@ -290,6 +298,88 @@ class FacesMixin:
             self._faces_stop = threading.Event()
             self._faces_thread: threading.Thread | None = None
         return state
+
+    # ------------------------------------------------------------------ #
+    #  Установка весов моделей: фоновый воркер по кнопке (как ffmpeg)
+    # ------------------------------------------------------------------ #
+
+    def _faces_models_state(self) -> dict:
+        """Живое состояние установки моделей; создаётся лениво (под _lock)."""
+        state = getattr(self, "_faces_models", None)
+        if state is None:
+            state = {"running": False, "phase": "", "pct": 0, "error": None}
+            self._faces_models = state
+            self._faces_models_stop = threading.Event()
+            self._faces_models_thread: threading.Thread | None = None
+        return state
+
+    def faces_models_start(self, request=None) -> dict:
+        """Скачать и поставить веса моделей лиц в профиль - явная кнопка.
+
+        Сеть трогает только app/faces_models.py: пины (размер и sha256),
+        staging и атомарная подмена папки - там. Здесь - фон, прогресс в
+        faces_status (поле models) и честные ответы: уже стоят - already
+        без сети; идёт - отказ; поток не поднялся - отказ. Право цели -
+        server_config: качает машина сервера.
+        """
+        if faces_models_mod.model_present(_models_dir()):
+            with self._lock:
+                self._faces_models_state().update(
+                    running=False, phase="found", pct=100, error=None)
+            return {"ok": True, "already": True, "model_present": True}
+        with self._lock:
+            state = self._faces_models_state()
+            if state.get("running"):
+                return {"ok": False, "error": "Установка моделей лиц уже идёт"}
+            state.update(running=True, phase="start", pct=0, error=None)
+            self._faces_models_stop.clear()
+            thread = threading.Thread(target=self._faces_models_worker,
+                                      name="omnistash-face-models", daemon=True)
+            self._faces_models_thread = thread
+        self._log("Установка моделей лиц запущена")
+        try:
+            thread.start()
+        except RuntimeError as exc:  # поток не поднялся - честный отказ
+            with self._lock:
+                state.update(running=False, phase="error", error=str(exc))
+            return {"ok": False, "error": f"поток не запустился: {exc}"}
+        return {"ok": True}
+
+    def faces_models_stop(self, request=None) -> dict:
+        """Отменить установку моделей (staging убирает воркер)."""
+        with self._lock:
+            state = self._faces_models_state()
+            thread = self._faces_models_thread
+        if not state.get("running") or thread is None or not thread.is_alive():
+            return {"ok": False, "error": "Установка моделей лиц не идёт"}
+        self._faces_models_stop.set()
+        self._log("Остановка установки моделей лиц запрошена")
+        return {"ok": True}
+
+    def _faces_models_worker(self) -> None:
+        """Фон: install(...) с прогрессом; итог - в состоянии models."""
+        def progress(phase: str, pct: float) -> None:
+            with self._lock:
+                self._faces_models_state().update(phase=phase, pct=int(pct))
+
+        try:
+            path = faces_models_mod.install(progress=progress, log=self._log,
+                                            stop=self._faces_models_stop)
+        except faces_models_mod.InstallCancelled:
+            with self._lock:
+                self._faces_models_state().update(
+                    running=False, phase="cancelled", pct=0)
+            self._log("Установка моделей лиц отменена")
+        except Exception as exc:  # noqa: BLE001 - фон не должен молча умереть
+            with self._lock:
+                self._faces_models_state().update(
+                    running=False, phase="error", error=str(exc))
+            self._log(f"Модели лиц не установлены: {exc}")
+        else:
+            with self._lock:
+                self._faces_models_state().update(
+                    running=False, phase="done", pct=100, error=None)
+            self._log(f"Модели лиц готовы: {path}")
 
     def faces_index_start(self, request=None) -> dict:
         """Запустить индексацию лиц в фоне - явная кнопка, не авто-старт.

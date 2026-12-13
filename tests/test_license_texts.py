@@ -106,8 +106,14 @@ class TestLicenseCard(unittest.TestCase):
         for entry in upstream:
             self.assertTrue(entry["source"]["detail"].startswith("https://"),
                             f"{entry['component']}: URL текста не назван")
-            self.assertEqual(entry["source"]["fetched"], collected,
-                             f"{entry['component']}: дата получения текста не названа")
+            fetched = entry["source"].get("fetched") or ""
+            self.assertRegex(
+                fetched, r"^\d{4}-\d{2}-\d{2}$",
+                f"{entry['component']}: дата получения текста не названа")
+            self.assertLessEqual(
+                fetched, collected,
+                f"{entry['component']}: дата получения позже даты сбора карты "
+                f"({collected}) - карта не описывает этот текст")
 
     def test_python_text_from_the_interpreter_that_builds_the_exe(self):
         entry = next(item for item in card()["entries"] if item["component"] == "Python")
