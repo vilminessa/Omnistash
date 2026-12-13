@@ -23,3 +23,13 @@ Finder barButton(String label) => find.byWidgetPredicate(
     (Widget widget) => widget is ButtonStyleButton &&
         widget.child is Text &&
         (widget.child as Text).data == label);
+
+/// Тап по цели в прокручиваемой шапке окна: цель сначала показывается
+/// (шапка библиотеки прокручивается, когда окно плотное), затем нажимается -
+/// тест меряет поведение цели, а не её позицию в кадре.
+Future<void> tapRevealed(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await tester.pump();
+}

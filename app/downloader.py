@@ -10,17 +10,25 @@
   * отмена - исключение DownloadCancelled прямо из хука прогресса:
     yt-dlp останавливается, оставляет `.part` и докачка потом продолжится;
   * итоговый путь читается из requested_downloads[].filepath - поле
-    info["filepath"] возвращается пустым, если не было постпроцессоров.
+    info["filepath"] возвращается пустым, если не было постпроцессоров;
+  * посты Kemono-семейства идут не через yt-dlp: адаптер app/sources.py уже
+    отдал метаданные и URL файлов, а медиахост отдаёт обычные файлы - их
+    качаем сами (Range-докачка в .part, повторы с backoff, <=1 rps).
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import http.client
 import os
 import re
 import shutil
 import subprocess
 import threading
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import yt_dlp
@@ -38,6 +46,7 @@ except ImportError:  # старые версии прятали PP в ffmpeg.py
 from . import aggregate, bypass, google_auth, metadata, sources
 from .indexer import SIDECAR_SUFFIX, build_sidecar, file_hash
 from .paths import base_dir
+from .util import sanitize_name
 
 # Ограничение по высоте: качество -> максимальная высота (None = без предела).
 HEIGHT_LIMIT = {"best": None, "high": 1080, "mid": 720, "low": 480}
@@ -553,6 +562,336 @@ def _cookie_browsers(settings: dict) -> list[str]:
     return bypass.browser_order(settings or {})
 
 
+# ---------------------------------------------------------------------- #
+#  Kemono-семейство: прямое HTTP-скачивание медиа (без yt-dlp)
+# ---------------------------------------------------------------------- #
+# Адаптер (app/sources.py) уже отдал метаданные поста и готовые URL файлов
+# (основной file, attachments и videos конверта): yt-dlp для этих постов не
+# нужен - медиахост отдаёт обычные файлы по HTTP. Политика файлов:
+#   * главный медиа-файл (порядок адаптера: video -> audio -> image -> text)
+#     качается всегда и становится дорожкой записи (kind='video');
+#   * вложения скачиваются все (без дублей по URL) тем же конвейером и
+#     ложатся в скрытую папку .attachments/<id поста>: скан не трогает
+#     скрытые каталоги, поэтому вложение не станет отдельной строкой
+#     библиотеки, а роль файла в индексе - 'sidecar' (единственная из
+#     четырёх ролей схемы без побочных эффектов: thumbnail уходит в архив
+#     обложек, subtitle отдаётся плееру, video получил бы хеш главного).
+# Вежливость площадки: <=1 запроса в секунду и <=KEMONO_MAX_PARALLEL
+# одновременных скачиваний (очередь однопоточная - потолок соблюдается сам).
+
+KEMONO_MEDIA_INTERVAL = 1.0    # секунд между запросами к медиахосту (<=1 rps)
+KEMONO_MAX_PARALLEL = 5        # потолок одновременных скачиваний площадки
+KEMONO_CHUNK = 256 * 1024      # чтение ответа кусками
+KEMONO_ATTEMPTS = 3           # попыток на файл: обрыв -> докачка с Range
+KEMONO_BACKOFF = 1.0           # базовая пауза между попытками (удваивается)
+
+_media_last_request = 0.0
+
+
+def _media_pause() -> None:
+    """Вежливая пауза перед запросом к медиахосту Kemono (<=1 rps)."""
+    global _media_last_request
+    if KEMONO_MEDIA_INTERVAL > 0:
+        wait = KEMONO_MEDIA_INTERVAL - (time.monotonic() - _media_last_request)
+        if wait > 0:
+            time.sleep(wait)
+    _media_last_request = time.monotonic()
+
+
+class _MediaRetry(Exception):
+    """Временный сбой файла: повтор с докачкой (обрыв, 429, 5xx)."""
+
+
+class _MediaRestart(Exception):
+    """Докачка невозможна (.part не тот диапазон): файл начинается заново."""
+
+
+def _range_start(header) -> int | None:
+    """Начало диапазона из Content-Range «bytes N-M/T»; None - нет/битый."""
+    text = str(header or "")
+    if not text.startswith("bytes "):
+        return None
+    first = text[len("bytes "):].partition("/")[0].partition("-")[0]
+    try:
+        return int(first)
+    except ValueError:
+        return None
+
+
+def _fetch_once(url: str, part: Path, *, stop, on_progress) -> int:
+    """Один HTTP-запрос файла с докачкой. Возвращает записанные байты.
+
+    Докачка - Range от размера .part: сервер либо продолжает (206 и верный
+    Content-Range), либо отдаёт файл целиком (200) - тогда .part начинается
+    заново, чтобы не смешать чужие байты.
+    """
+    existing = part.stat().st_size if part.exists() else 0
+    headers = dict(sources.kemono_media_headers())
+    if existing:
+        headers["Range"] = f"bytes={existing}-"
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        response = urllib.request.urlopen(request,
+                                          timeout=sources.HTTP_TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        exc.close()          # тело ошибки не читаем: не держим ответ открытым
+        if code == 403:
+            raise sources.FetchError(
+                "Медиахост отклонил запрос (403): подождите или смените сеть "
+                "- файл может быть доступен только из другой сети/страны",
+                kind="blocked") from exc
+        if code in (404, 410):
+            raise sources.FetchError(
+                "Недоступно на площадке (404): файл удалён с медиахоста",
+                kind="unavailable") from exc
+        if code == 416:
+            # Range за пределами файла: .part не от этого файла - заново.
+            raise _MediaRestart(f"медиахост не принял Range ({code})") from exc
+        raise _MediaRetry(f"медиахост ответил {code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        detail = getattr(exc, "reason", exc)
+        raise _MediaRetry(f"нет ответа: {detail}") from exc
+
+    with response:
+        status = int(getattr(response, "status", 200) or 200)
+        if existing and status == 206:
+            start = _range_start(response.headers.get("Content-Range"))
+            if start != existing:
+                raise _MediaRestart("медиахост отдал не тот диапазон")
+        elif existing:
+            existing = 0     # Range проигнорирован: пишем файл с нуля
+        length = response.headers.get("Content-Length")
+        total = existing + int(length) if length else None
+        written = existing
+        try:
+            with open(part, "ab" if existing else "wb") as out:
+                while True:
+                    if stop is not None and stop.is_set():
+                        raise DownloadCancelled("остановлено пользователем")
+                    chunk = response.read(KEMONO_CHUNK)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    written += len(chunk)
+                    if on_progress and total:
+                        on_progress({
+                            "stage": "файл",
+                            "percent": int(written * 100 / total),
+                            "downloaded": written, "total": total,
+                            "speed": None, "eta": None})
+        except (http.client.HTTPException, OSError) as exc:
+            raise _MediaRetry(f"обрыв: {exc}") from exc
+    if total is not None and written < total:
+        raise _MediaRetry("обрыв: файл не докачан")
+    return written
+
+
+def _download_file(url: str, final_path: Path, *, stop, on_progress,
+                   overwrite: bool = False) -> dict:
+    """Файл Kemono: .part + Range-докачка, повторы, атомарная замена.
+
+    Возвращает {path, skipped, size}. skipped - файл уже лежал на диске
+    (перекачивать нечего, если это не overwrite после проверки целостности).
+    """
+    part = final_path.with_name(final_path.name + ".part")
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    if final_path.exists() and not overwrite:
+        return {"path": str(final_path), "skipped": True,
+                "size": final_path.stat().st_size}
+    if overwrite:
+        for stale in (final_path, part):
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+    last = "не начато"
+    for attempt in range(KEMONO_ATTEMPTS):
+        _media_pause()
+        try:
+            written = _fetch_once(url, part, stop=stop,
+                                  on_progress=on_progress)
+            os.replace(part, final_path)
+            return {"path": str(final_path), "skipped": False,
+                    "size": written}
+        except _MediaRestart as exc:
+            last = str(exc)
+            try:
+                part.unlink()       # чужой диапазон: хвост не дописываем
+            except OSError:
+                pass
+        except _MediaRetry as exc:
+            last = str(exc)
+            if attempt + 1 < KEMONO_ATTEMPTS:
+                time.sleep(KEMONO_BACKOFF * (2 ** attempt))
+    raise sources.FetchError(
+        f"Файл не скачался за {KEMONO_ATTEMPTS} попытки: {last}", kind="network")
+
+
+def _kemono_targets(info: dict) -> list[tuple[dict, bool]]:
+    """Файлы поста к скачиванию: [(файл, главный?)].
+
+    Главный - по политике адаптера (video -> audio -> image -> text);
+    остальные - вложения и videos конверта, без дублей по URL.
+    """
+    files = [item for item in (info.get("files") or [])
+             if isinstance(item, dict) and item.get("url")]
+    if not files:
+        return []
+    primary = sources.kemono_primary(files)
+    out: list[tuple[dict, bool]] = []
+    seen: set[str] = set()
+    if primary is not None:
+        out.append((primary, True))
+        seen.add(str(primary["url"]))
+    for item in files:
+        url = str(item.get("url"))
+        if url in seen:
+            continue
+        seen.add(url)
+        out.append((item, False))
+    return out
+
+
+def _safe_ext(value) -> str:
+    """Расширение файла: только буквы/цифры (из пути площадки)."""
+    return re.sub(r"[^A-Za-z0-9]+", "", str(value or ""))[:10].lower()
+
+
+def _kemono_token(info: dict, limit: int = 40) -> str:
+    """Короткий уникальный токен поста для имён файлов и папок.
+
+    id составной («service:creator:post») и может быть длиннее лимита:
+    простая обрезка потеряла бы номер поста (он в конце) и два поста
+    слились бы в одно имя. Хвост хеша полного id это исключает.
+    """
+    remote = str(info.get("id") or "post")
+    base = sanitize_name(remote, limit=limit)
+    tail = hashlib.sha1(remote.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return f"{base}-{tail}"
+
+
+def _kemono_main_path(info: dict, item: dict, dest_dir: Path) -> Path:
+    """Имя главного файла: «Название [id поста].ext» (id - токен индекса)."""
+    title = sanitize_name(str(info.get("title") or "Пост"), limit=90)
+    token = _kemono_token(info)
+    ext = _safe_ext(item.get("ext"))
+    return dest_dir / (f"{title} [{token}]" + (f".{ext}" if ext else ""))
+
+
+def _kemono_attachment_path(info: dict, item: dict, index: int,
+                            dest_dir: Path) -> Path:
+    """Вложение: скрытая папка поста, имя с порядковым номером.
+
+    Скрытый каталог скан не обходит (он пропускает папки с точкой), поэтому
+    вложение не заводит отдельную строку библиотеки; номер впереди не даёт
+    одинаковым именам вложений затереть друг друга.
+    """
+    name = sanitize_name(str(item.get("name") or ""), limit=100)
+    ext = _safe_ext(item.get("ext"))
+    if ext and not name.lower().endswith("." + ext):
+        name = f"{name}.{ext}"
+    if name == "_":
+        name = f"file{index}"
+    return (dest_dir / ".attachments" / _kemono_token(info)
+            / f"{index:02d}-{name}")
+
+
+def _download_kemono(settings: dict, *, url: str, platform: str,
+                     dest_dir: Path, stop, on_progress=None,
+                     overwrite: bool = False, log=None) -> dict:
+    """Прямой HTTP-путь: пост Kemono-семейства без yt-dlp."""
+    def failed(exc: Exception) -> dict:
+        message = str(exc)
+        if getattr(exc, "kind", None) == "unavailable":
+            # Очередь узнаёт «удалено на площадке» по тексту (маркеры ниже):
+            # пост мог быть удалён ещё до скачивания файлов (404 API).
+            message = f"Недоступно на площадке: {message}"
+        return {"cancelled": False, "files": [], "info": {},
+                "error": message, "kind": getattr(exc, "kind", None)}
+
+    if stop is not None and stop.is_set():
+        return {"cancelled": True, "files": [], "info": {}, "error": None}
+    try:
+        info = sources.fetch_video(url, settings=settings, stop=stop)
+    except sources.Aborted:
+        return {"cancelled": True, "files": [], "info": {}, "error": None}
+    except sources.FetchError as exc:
+        return failed(exc)
+
+    targets = _kemono_targets(info)
+    if not targets:
+        return {"cancelled": False, "files": [], "info": info,
+                "error": "Пост не содержит файлов для скачивания",
+                "kind": "empty"}
+    if log:
+        log(f"Kemono: прямой HTTP-путь, файлов {len(targets)} ({platform})")
+
+    main_path = _kemono_main_path(info, targets[0][0], dest_dir)
+    downloaded: list[tuple[str, str]] = []
+    try:
+        for index, (item, is_main) in enumerate(targets):
+            if stop is not None and stop.is_set():
+                return {"cancelled": True, "files": [], "info": info,
+                        "error": None}
+            path = (main_path if is_main
+                    else _kemono_attachment_path(info, item, index, dest_dir))
+            got = _download_file(str(item["url"]), path, stop=stop,
+                                 on_progress=on_progress,
+                                 overwrite=overwrite)
+            downloaded.append((got["path"],
+                               "video" if is_main else "sidecar"))
+    except DownloadCancelled:
+        return {"cancelled": True, "files": [], "info": info, "error": None}
+    except sources.FetchError as exc:
+        return failed(exc)
+    except OSError as exc:
+        return {"cancelled": False, "files": [], "info": info,
+                "error": f"Не удалось записать файл: {exc}",
+                "kind": "network"}
+
+    if on_progress:
+        on_progress({"stage": "индексация", "percent": 100, "downloaded": 0,
+                     "total": 0, "speed": None, "eta": None})
+
+    main = Path(downloaded[0][0])
+    digest = None
+    if settings.get("compute_hash", True):
+        try:
+            digest = file_hash(main)
+        except OSError:
+            digest = None
+
+    # Сайдкар/агрегат - тот же конвейер, что у yt-dlp-пути: в режиме embed
+    # запись папки (и уборка устаревшего post.json), иначе пофайловый json.
+    if embed_mode(settings):
+        try:
+            aggregate.write_record(
+                main.parent, str(info.get("id") or ""),
+                aggregate.build_record(info, main, digest,
+                                       platform=platform))
+            stale = main.with_suffix(SIDECAR_SUFFIX)
+            if stale.exists():
+                stale.unlink()
+        except OSError:
+            pass
+    elif settings.get("keep_sidecar", True):
+        sidecar = main.with_suffix(SIDECAR_SUFFIX)
+        try:
+            sidecar.write_text(build_sidecar(info, main, digest,
+                                             platform=platform),
+                               encoding="utf-8")
+            downloaded.append((str(sidecar), "sidecar"))
+        except OSError:
+            pass
+
+    if on_progress:
+        on_progress({"stage": "готово", "percent": 100, "downloaded": 0,
+                     "total": 0, "speed": None, "eta": None})
+    return {"cancelled": False, "files": downloaded, "info": info,
+            "error": None, "hash": digest}
+
+
 def _download(video: dict, settings: dict, *, stop: threading.Event,
               on_progress=None, dest: str | None = None,
               overwrite: bool = False, cookiefile: "Path | None" = None,
@@ -561,6 +900,19 @@ def _download(video: dict, settings: dict, *, stop: threading.Event,
     dest_dir.mkdir(parents=True, exist_ok=True)
     url = video.get("webpage_url") or (
         "https://www.youtube.com/watch?v=" + str(video.get("remote_id") or ""))
+    # Площадка: из строки videos (реестр P1), иначе по домену ссылки - кэш
+    # выигравшей дороги и бот-дороги привязаны к площадке, а не к ссылке.
+    classified = metadata.classify_url(url)
+    platform = str(video.get("platform") or classified["platform"])
+    if (classified.get("platform") in metadata.KEMONO_PLATFORMS
+            and classified.get("kind") == "video"):
+        # Kemono-семейство: пост и файлы уже умеет адаптер sources, медиахост
+        # отдаёт обычные файлы - yt-dlp здесь не нужен вовсе.
+        return _download_kemono(settings, url=url,
+                                platform=str(classified["platform"]),
+                                dest_dir=dest_dir, stop=stop,
+                                on_progress=on_progress,
+                                overwrite=overwrite, log=log)
 
     opts = build_opts(settings, dest_dir, stop=stop, on_progress=on_progress,
                       overwrite=overwrite)
@@ -603,10 +955,6 @@ def _download(video: dict, settings: dict, *, stop: threading.Event,
                 ydl.add_post_processor(EmbedThumbnailPP(ydl), when="after_move")
             return ydl.extract_info(u, download=True)
 
-    # Площадка: из строки videos (реестр P1), иначе по домену ссылки - кэш
-    # выигравшей дороги и бот-дороги привязаны к площадке, а не к ссылке.
-    platform = str(video.get("platform")
-                   or metadata.classify_url(url)["platform"])
     limit = HEIGHT_LIMIT.get(str(settings.get("quality") or "high"), 1080)
     # Лестница качества для дороги «качество ниже» (перенос порядка кодеров
     # GPU -> CPU из Synfronia downloader.py:253-258).
@@ -749,6 +1097,8 @@ _UNAVAILABLE_MARKERS = (
     "no longer available", "been terminated", "copyright",
     # человеческий текст из _human_error (очередь классифицирует его)
     "видео недоступно",
+    # прямой HTTP-путь Kemono: файл или пост удалены с площадки (404)
+    "недоступно на площадке",
 )
 
 

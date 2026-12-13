@@ -142,8 +142,12 @@ class LibrariesApiCase(GuiCase):
         lid = self.api.library_create(
             {"name": "YT", "preset": "mixed", "filter": FILTER_YT})["id"]
         tree = self.api.poll(0)["tree"]
-        self.assertIn({"id": lid, "name": "YT", "preset": "mixed",
-                       "count": 2}, tree["libraries"])
+        self.assertIn({"id": lid, "name": "YT", "preset": "mixed"},
+                      tree["libraries"],
+                      "дерево - узел навигации без COUNT на каждый poll")
+        listed = self.api.libraries_list()["libraries"]
+        self.assertEqual(listed[0]["total"], 2,
+                         "счётчик остаётся у libraries_list (полоса чипсов)")
 
 
 if __name__ == "__main__":

@@ -16,9 +16,11 @@
 ///   колонкой `.tree`, app.css:553-560): список не теряет ни ширину, ни
 ///   раскладку строк на узком окне; полоса ограничена [kTreePanelMaxHeight]
 ///   и прокручивается сама;
-/// - группа медиатек: сервер отдаёт `tree.libraries` (app/repo.py:1211-1217),
-///   но браузерный канон этой ревизии её не рисует - группа построена здесь,
-///   подпись «Медиатеки» клиентская (названо в таблицах mirror-стража);
+/// - группа медиатек: сервер отдаёт `tree.libraries` только узлами навигации
+///   (id/name/preset - app/repo.py: tree), а счётчики и ошибки фильтра - из
+///   libraries_list (полоса чипсов, единственный источник COUNT); браузерный
+///   канон этой ревизии группу не рисует - она построена здесь, подпись
+///   «Медиатеки» клиентская (названо в таблицах mirror-стража);
 /// - «В коллекцию…» канона (диалог выбора папки, app.js:2908-2942) не
 ///   построено: добавление идёт в ОТКРЫТУЮ папку прямым `collection_edit`
 ///   с `add` - выбор папки диалогом назван не построенным;
@@ -197,10 +199,17 @@ class LibraryTree extends StatelessWidget {
     required this.onCreate,
     required this.facade,
     this.access,
+    this.libraries,
   });
 
   /// Снимок poll.tree; null - ещё не прочитан.
   final Map<String, Object?>? tree;
+
+  /// Строки `libraries_list` (id, name, total, error) - единственный источник
+  /// счётчиков и ошибок медиатек: дерево отдаёт только узлы навигации
+  /// (id/name/preset). null - ответ ещё не прочитан: счётчик не выдумывается
+  /// нулём (§8).
+  final List<Map<String, Object?>>? libraries;
 
   /// Текущая область списка (канон `state.scope`) - активный узел.
   final Map<String, Object?> scope;
@@ -228,6 +237,18 @@ class LibraryTree extends StatelessWidget {
           style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant)),
     );
+  }
+
+  /// Строка libraries_list узла медиатеки: счётчик и ошибка фильтра живут
+  /// только там (дерево - навигация без COUNT); неизвестный id - null, и
+  /// счётчик не выдумывается нулём.
+  Map<String, Object?>? _libraryRow(int? id) {
+    final List<Map<String, Object?>>? rows = libraries;
+    if (rows == null || id == null) return null;
+    for (final Map<String, Object?> row in rows) {
+      if (_int(row['id']) == id) return row;
+    }
+    return null;
   }
 
   /// Узлы группы: отсутствующее поле названо непрочитанным, пустой список -
@@ -350,13 +371,18 @@ class LibraryTree extends StatelessWidget {
             key: const ValueKey<String>('tree-group-libraries'),
             label: kTreeLibrariesLabel,
             children: _section(context, snapshot, 'libraries', kTreeNoLibraries,
-                (Map<String, Object?> lib) => _item(
-                    entry: scopeOf('library', lib['id']),
-                    icon: kTreeLibraryIcon,
-                    label: _name(lib['name']),
-                    total: _int(lib['count']),
-                    error:
-                        lib['error'] is String ? lib['error'] as String : null)),
+                (Map<String, Object?> lib) {
+              // Узел читает только навигацию (id/name); счётчик и ошибка
+              // фильтра - строка libraries_list, а не снимок дерева.
+              final Map<String, Object?>? row = _libraryRow(_int(lib['id']));
+              final Object? error = row?['error'];
+              return _item(
+                  entry: scopeOf('library', lib['id']),
+                  icon: kTreeLibraryIcon,
+                  label: _name(lib['name']),
+                  total: _int(row?['total']),
+                  error: error is String ? error : null);
+            }),
           ),
         ],
       );
@@ -852,9 +878,9 @@ class LibraryChips extends StatelessWidget {
 
   /// Подпись чипса: имя и счётчик строк; счётчика нет - только имя (ноль не
   /// выдумывается, §8).
-  String _labelOf(Map<String, Object?> lib) {
-    final String name = _name(lib['name']);
-    final int? total = _int(lib['total']);
+  String _labelOf(Map<String, Object?> row) {
+    final String name = _name(row['name']);
+    final int? total = _int(row['total']);
     return total == null ? name : '$name · $total';
   }
 
@@ -865,8 +891,8 @@ class LibraryChips extends StatelessWidget {
     if (scope['type'] != 'library' || items == null) return null;
     final int? id = _int(scope['id']);
     if (id == null) return null;
-    for (final Map<String, Object?> lib in items) {
-      if (_int(lib['id']) == id) return lib;
+    for (final Map<String, Object?> row in items) {
+      if (_int(row['id']) == id) return row;
     }
     return null;
   }
@@ -893,15 +919,15 @@ class LibraryChips extends StatelessWidget {
                 selected: scope['type'] == 'pool',
                 onTap: () => onScope(scopeOf('pool'))),
             if (items != null)
-              for (final Map<String, Object?> lib in items)
+              for (final Map<String, Object?> row in items)
                 _chip(context,
-                    label: _labelOf(lib),
+                    label: _labelOf(row),
                     selected: scope['type'] == 'library' &&
-                        _int(lib['id']) != null &&
-                        _int(lib['id']) == _int(scope['id']),
-                    onTap: () => onScope(scopeOf('library', lib['id'])),
-                    error: lib['error'] is String
-                        ? lib['error'] as String
+                        _int(row['id']) != null &&
+                        _int(row['id']) == _int(scope['id']),
+                    onTap: () => onScope(scopeOf('library', row['id'])),
+                    error: row['error'] is String
+                        ? row['error'] as String
                         : null)
             else
               Text(

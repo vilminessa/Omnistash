@@ -21,7 +21,7 @@ void main() {
     await tester.tap(boxes.first);
     await tester.tap(boxes.last);
     await pumpFrames(tester);
-    await tester.tap(barButton('Операции…'));
+    await tapRevealed(tester, barButton('Операции…'));
     await pumpFrames(tester);
 
     await tester.tap(find.text('Убрать строки из индекса'));
@@ -102,7 +102,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Операции…'));
+    await tapRevealed(tester, barButton('Операции…'));
     await pumpFrames(tester);
     await tester.tap(find.text('Убрать строки из индекса'));
     await pumpFrames(tester);
@@ -133,7 +133,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Скачать'));
+    await tapRevealed(tester, barButton('Скачать'));
     await pumpFrames(tester);
 
     expect(find.textContaining(kAdultGateText), findsOneWidget,
@@ -160,7 +160,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Операции…'));
+    await tapRevealed(tester, barButton('Операции…'));
     await pumpFrames(tester);
 
     final exitNode = tester.widget<IconButton>(

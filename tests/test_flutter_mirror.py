@@ -123,6 +123,17 @@
     целей - со SCOPE_OF; переименованный текст, смазанный kind, потерянная
     подсказка blocked, повтор при unsupported, выдуманное поле и
     непрочитанное, обещающее пустоту, дают отказ с текстом.
+  * фильтры библиотеки, счётчики шапки и бейдж очереди (W6, паритет-1):
+    поиск сверяется с debounce 260 мс поля #search, набор status/query/
+    rating_min/tag/media_kind обязан стоять в каждом запросе страницы
+    (первая, догрузка, перечитывание) вместе с exclude_adult: true; подписи
+    селектов - option канона index.html, чипсы тегов - tags_popular
+    {limit: 40} и подпись name (n); шесть подписей шапки - renderStats, их
+    поля - ключи repo.stats; бейдж очереди читает stats.queued и скрыт при
+    нуле; непрочитанные счётчики названы, а не выданы нулями; переименованная
+    подпись, потерянный фильтр, снятый exclude_adult, чужой лимит тегов,
+    разделитель разрядов не NBSP и подпись непрочитанного, обещающая пустоту,
+    дают отказ с текстом.
 """
 
 import pathlib
@@ -568,9 +579,21 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_tree_invented_node_field_is_named(self):
         tree = mirror.TREE_FILE.read_text(encoding="utf-8")
-        broken = _patch(tree, "lib['count']", "lib['reason']")
+        # Узел дерева: поле, которого нет в repo.tree.
+        broken = _patch(tree, "lib['name']", "lib['reason']")
         problems = mirror.tree_problems(broken)
         self.assertTrue(any("reason" in line for line in problems), problems)
+        # Строка libraries_list: поле, которого нет в libraries_list.
+        broken = _patch(tree, "row['total']", "row['reason']")
+        problems = mirror.tree_problems(broken)
+        self.assertTrue(any("reason" in line for line in problems), problems)
+
+    def test_tree_library_count_from_tree_is_named(self):
+        """COUNT вернулся в узел дерева - источник раздвоился, страж назовёт."""
+        tree = mirror.TREE_FILE.read_text(encoding="utf-8")
+        broken = _patch(tree, "lib['name']", "lib['count']")
+        problems = mirror.tree_problems(broken)
+        self.assertTrue(any("count" in line for line in problems), problems)
 
     def test_tree_create_body_drift_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
@@ -599,8 +622,11 @@ class FlutterMirrorTest(unittest.TestCase):
     def test_tree_reload_scope_lost_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
         broken = _patch(view, "{'scope': _scope, 'exclude_adult': true,\n"
+                              "              ..._filterArgs(),\n"
                               "              'offset': offset,",
-                        "{'exclude_adult': true,\n              'offset': offset,")
+                        "{'exclude_adult': true,\n"
+                        "              ..._filterArgs(),\n"
+                        "              'offset': offset,")
         problems = mirror.tree_problems(view_text=broken)
         self.assertTrue(any("_reloadLoadedPages" in line and "scope" in line
                             for line in problems), problems)
@@ -3488,6 +3514,104 @@ class PlatformTabsMirrorTest(unittest.TestCase):
         broken = _patch(self.tabs, "if (platform.adult) {", "if (false) {")
         problems = mirror.platform_problems(tabs_text=broken)
         self.assertTrue(any("гейт 18+" in line for line in problems), problems)
+
+
+class LibraryParityMirrorTest(unittest.TestCase):
+    """Фильтры библиотеки, счётчики шапки и бейдж очереди (W6, паритет-1):
+    канон toolbar/ensureRange/renderStats, поля repo.stats и непрочитанное."""
+
+    def setUp(self) -> None:
+        self.tabs = mirror.TABS_FILE.read_text(encoding="utf-8")
+
+    # -- фильтры библиотеки, шапка и бейдж очереди (W6, паритет-1) -----------
+
+    def _library(self) -> str:
+        return (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
+
+    def test_library_parity_matches_canon(self):
+        """Поиск, фильтры, чипсы тегов и счётчики шапки сверены с каноном."""
+        self.assertEqual(mirror.library_parity_problems(),
+                         [], mirror.library_parity_problems())
+        js = (SRC / "ui_src" / "app.js").read_text(encoding="utf-8")
+        self.assertEqual(mirror.js_library_search_debounce(js), 260,
+                         "источник задержки поиска #search не назван в app.js")
+        self.assertIn("const int kSearchDebounceMs = 260;", self._library(),
+                      "поиск библиотеки не повторяет debounce канона")
+
+    def test_search_debounce_drift_is_named(self):
+        broken = _patch(self._library(),
+                        "const int kSearchDebounceMs = 260;",
+                        "const int kSearchDebounceMs = 300;")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("kSearchDebounceMs" in line for line in problems),
+                        problems)
+
+    def test_query_lost_in_load_more_is_named(self):
+        broken = _patch(
+            self._library(),
+            "        'exclude_adult': true,\n        ..._filterArgs(),\n"
+            "        'offset': offset, 'limit': kPageLimit, 'order': _orderArg(),",
+            "        'exclude_adult': true,\n"
+            "        'offset': offset, 'limit': kPageLimit, 'order': _orderArg(),")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_loadMore" in line and "фильтр" in line
+                            for line in problems), problems)
+
+    def test_exclude_adult_lost_is_named(self):
+        broken = self._library().replace("'exclude_adult': true",
+                                         "'exclude_adult': false")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("exclude_adult" in line for line in problems),
+                        problems)
+
+    def test_rating_option_drift_is_named(self):
+        broken = _patch(self._library(), "'3': 'рейтинг ≥ 3',",
+                        "'3': 'рейтинг ≥ 2',")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("рейтинг" in line for line in problems), problems)
+
+    def test_tag_limit_drift_is_named(self):
+        broken = _patch(self._library(), "'limit': kTagsPopularLimit",
+                        "'limit': 10")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("_loadTags" in line or "лимит" in line
+                            for line in problems), problems)
+
+    def test_stat_label_renamed_is_named(self):
+        broken = _patch(self._library(),
+                        "(label: 'Каналов', key: 'channels')",
+                        "(label: 'Каналы', key: 'channels')")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("подписи шапки" in line for line in problems),
+                        problems)
+
+    def test_stat_invented_key_is_named(self):
+        broken = _patch(self._library(), "key: 'bytes'", "key: 'size'")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("size" in line for line in problems), problems)
+
+    def test_stats_unread_pretending_empty_is_named(self):
+        broken = _patch(
+            self._library(),
+            "const String kStatsUnread =\n"
+            "    'счётчики не прочитаны - жду ответ сервера (poll поле stats)';",
+            "const String kStatsUnread = 'нет данных';")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("kStatsUnread" in line for line in problems),
+                        problems)
+
+    def test_queue_badge_shown_at_zero_is_named(self):
+        broken = _patch(self.tabs, "queued <= 0", "queued < 0")
+        problems = mirror.library_parity_problems(tabs_text=broken)
+        self.assertTrue(any("бейдж" in line for line in problems), problems)
+
+    def test_group_separator_lost_is_named(self):
+        broken = _patch(self._library(),
+                        "const String kGroupSeparator = '\\u00A0';",
+                        "const String kGroupSeparator = ' ';")
+        problems = mirror.library_parity_problems(view_text=broken)
+        self.assertTrue(any("разделитель" in line or "kGroupSeparator" in line
+                            for line in problems), problems)
 
 
 if __name__ == "__main__":

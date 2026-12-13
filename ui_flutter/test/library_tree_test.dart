@@ -26,9 +26,10 @@ const String kChannelAvatarPngUri =
     'AAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
 
 /// Снимок repo.tree той же формы, что отдаёт сервер (app/repo.py: tree):
-/// пул со счётчиком, канал, плейлист, папка и медиатека. `channelHasAvatar`
-/// добавляет поле канала из контракта с бэкендом (`has_avatar`), не выдавая
-/// его за уже пришедшее, когда параметр не задан.
+/// пул со счётчиком, канал, плейлист, папка и узел медиатеки (id/name/preset -
+/// счётчика у неё в дереве нет: COUNT живёт в libraries_list).
+/// `channelHasAvatar` добавляет поле канала из контракта с бэкендом
+/// (`has_avatar`), не выдавая его за уже пришедшее, когда параметр не задан.
 Map<String, Object?> treeFixture({bool? channelHasAvatar}) => <String, Object?>{
   'pool': <String, Object?>{'total': 12},
   'channels': <Map<String, Object?>>[
@@ -47,7 +48,7 @@ Map<String, Object?> treeFixture({bool? channelHasAvatar}) => <String, Object?>{
   ],
   'libraries': <Map<String, Object?>>[
     <String, Object?>{
-      'id': 5, 'name': 'Медиатека В', 'preset': 'mixed', 'count': 9,
+      'id': 5, 'name': 'Медиатека В', 'preset': 'mixed',
     },
   ],
 };
@@ -86,11 +87,20 @@ Future<void> openCollection(WidgetTester tester) async {
   await tapVisible(tester, find.text('Папка А'));
 }
 
+/// Узел дерева по подписи: полоса чипсов называет медиатеку тем же именем
+/// (счётчик приходит только из libraries_list), и `find.text` был бы
+/// неоднозначен.
+Finder treeNode(String label) =>
+    find.descendant(of: find.byType(LibraryTree), matching: find.text(label));
+
 void main() {
   testWidgets('дерево рисует области poll.tree со счётчиками канона',
       (tester) async {
     final handle = tester.ensureSemantics();
-    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        libraries: <Map<String, Object?>>[
+          library(5, 'Медиатека В', total: 9),
+        ]);
     await pumpLibrary(tester, facade);
 
     for (final String group in <String>[
@@ -111,6 +121,74 @@ void main() {
     expect(find.bySemanticsLabel('Медиатека В, 9'), findsOneWidget,
         reason: 'счётчик медиатеки не из libraries_list total');
     handle.dispose();
+  });
+
+  testWidgets('счётчик медиатеки в дереве - из libraries_list, не из дерева',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    final Map<String, Object?> tree = treeFixture();
+    // Старое поле count дерево больше не отдаёт: даже если оно придёт,
+    // узел его не читает - счётчик называет libraries_list.
+    ((tree['libraries'] as List).first as Map<String, Object?>)['count'] = 99;
+    final facade = FakeFacade(tree: tree, total: 0,
+        libraries: <Map<String, Object?>>[
+          library(5, 'Медиатека В', total: 4),
+        ]);
+    await pumpLibrary(tester, facade);
+
+    expect(find.bySemanticsLabel('Медиатека В, 4'), findsOneWidget,
+        reason: 'узел не взял счётчик из libraries_list');
+    expect(find.bySemanticsLabel('Медиатека В, 99'), findsNothing,
+        reason: 'узел прочитал count из снимка дерева - источник раздвоился');
+    handle.dispose();
+  });
+
+  testWidgets('отказ libraries_list в дереве - не ноль, а текст полосы',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        librariesRefusal: 'база занята');
+    await pumpLibrary(tester, facade);
+
+    expect(
+        find.descendant(
+            of: find.byType(LibraryTree),
+            matching: find.bySemanticsLabel('Медиатека В')),
+        findsOneWidget,
+        reason: 'непрочитанный счётчик выдан за число или узел пропал');
+    expect(find.bySemanticsLabel('Медиатека В, 0'), findsNothing,
+        reason: 'отказ libraries_list выдан за ноль строк (§8)');
+    expect(find.textContaining('медиатеки не прочитаны: база занята'),
+        findsOneWidget,
+        reason: 'отказ libraries_list не назван текстом');
+    handle.dispose();
+  });
+
+  testWidgets('смена статусов пула перечитывает libraries_list',
+      (tester) async {
+    final Map<String, Object?> tree = treeFixture();
+    final facade = FakeFacade(tree: tree, total: 0,
+        libraries: <Map<String, Object?>>[
+          library(5, 'Медиатека В', total: 9),
+        ]);
+    await pumpLibrary(tester, facade);
+    final int before =
+        facade.calls.where((String name) => name == 'libraries_list').length;
+
+    // Скан добавил строки / загрузка сменила статус: дерево отдаёт новый
+    // снимок пула, а счётчики медиатек живут в libraries_list - он
+    // перечитывается, чтобы чипсы не отставали.
+    tree['pool'] = <String, Object?>{
+      'total': 13,
+      'by_status': <String, Object?>{'downloaded': 1, 'known': 12},
+    };
+    await tester.pump(const Duration(milliseconds: kPollIntervalMs));
+    await tester.pump();
+    await pumpFrames(tester);
+
+    expect(facade.calls.where((String name) => name == 'libraries_list').length,
+        greaterThan(before),
+        reason: 'счётчики медиатек не перечитаны после изменения статусов');
   });
 
   testWidgets('узлы дерева держат стабильные ключи между тиками poll',
@@ -430,7 +508,7 @@ void main() {
         <String, Object?>{'type': 'channel', 'id': 2},
         reason: 'выбор канала не изменил scope list_videos');
 
-    await tapVisible(tester, find.text('Медиатека В'));
+    await tapVisible(tester, treeNode('Медиатека В'));
     expect(facade.scopeRequests.last,
         <String, Object?>{'type': 'library', 'id': 5},
         reason: 'выбор медиатеки не изменил scope list_videos');
@@ -466,7 +544,11 @@ void main() {
     await pumpLibrary(tester, facade);
 
     await tapVisible(tester, find.byTooltip(kCollectionCreateTip));
-    await tester.enterText(find.byType(TextField), 'Новая папка');
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(CollectionNameDialog),
+            matching: find.byType(TextField)),
+        'Новая папка');
     await tester.tap(find.text(kCollectionCreateAccept));
     await pumpFrames(tester);
 
@@ -489,7 +571,11 @@ void main() {
     await openCollection(tester);
 
     await tapVisible(tester, find.text(kCollectionRenameLabel));
-    await tester.enterText(find.byType(TextField), 'Папка Б');
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(CollectionNameDialog),
+            matching: find.byType(TextField)),
+        'Папка Б');
     await tester.tap(find.text(kCollectionRenameAccept));
     await pumpFrames(tester);
 
@@ -594,7 +680,11 @@ void main() {
     await openCollection(tester);
 
     await tapVisible(tester, find.text(kCollectionRenameLabel));
-    await tester.enterText(find.byType(TextField), 'Папка А');
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(CollectionNameDialog),
+            matching: find.byType(TextField)),
+        'Папка А');
     await tester.tap(find.text(kCollectionRenameAccept));
     await pumpFrames(tester);
 
@@ -658,10 +748,13 @@ void main() {
   });
 
   testWidgets('выбор медиатеки в дереве подсвечивает чипс', (tester) async {
-    final facade = FakeFacade(tree: treeFixture(), total: 0);
+    final facade = FakeFacade(tree: treeFixture(), total: 0,
+        libraries: <Map<String, Object?>>[
+          library(5, 'Медиатека В', total: 9),
+        ]);
     await pumpLibrary(tester, facade);
 
-    await tapVisible(tester, find.text('Медиатека В'));
+    await tapVisible(tester, treeNode('Медиатека В'));
 
     final ChoiceChip chip = tester.widget<ChoiceChip>(
         find.widgetWithText(ChoiceChip, 'Медиатека В · 9'));
@@ -672,7 +765,7 @@ void main() {
   testWidgets('чипс «Все» возвращает область пула', (tester) async {
     final facade = FakeFacade(tree: treeFixture(), total: 0);
     await pumpLibrary(tester, facade);
-    await tapVisible(tester, find.text('Медиатека В'));
+    await tapVisible(tester, treeNode('Медиатека В'));
 
     await tapVisible(tester, find.widgetWithText(ChoiceChip, kChipsAll));
 
@@ -696,7 +789,7 @@ void main() {
           }),
         ]);
     await pumpLibrary(tester, facade);
-    await tapVisible(tester, find.text('Медиатека В'));
+    await tapVisible(tester, treeNode('Медиатека В'));
 
     expect(find.text(kLibraryEmptyText), findsOneWidget,
         reason: 'пустая медиатека не названа - пустой экран выглядит отказом');
@@ -711,7 +804,7 @@ void main() {
           library(5, 'Медиатека В', total: 0),
         ]);
     await pumpLibrary(tester, facade);
-    await tapVisible(tester, find.text('Медиатека В'));
+    await tapVisible(tester, treeNode('Медиатека В'));
 
     expect(find.textContaining(kLibraryFilterNone), findsOneWidget,
         reason: 'пустой фильтр не назван - непонятно, почему медиатека пуста');
@@ -743,7 +836,7 @@ void main() {
     final facade = FakeFacade(tree: treeFixture(), total: 0,
         refusal: 'Медиатека не найдена');
     await pumpLibrary(tester, facade);
-    await tapVisible(tester, find.text('Медиатека В'));
+    await tapVisible(tester, treeNode('Медиатека В'));
 
     expect(find.textContaining('Отказ: Медиатека не найдена'), findsOneWidget,
         reason: 'отказ сервера не назван - пустой список выглядел бы успехом');
@@ -762,7 +855,7 @@ void main() {
           List<Map<String, Object?>>.generate(10, (i) => row(kPageLimit + i)),
         ]);
     await pumpLibrary(tester, facade);
-    await tapVisible(tester, find.text('Медиатека В'));
+    await tapVisible(tester, treeNode('Медиатека В'));
     final int mark = facade.scopeRequests.length;
 
     // Перечитывание: выбор строки и «Скачать» перечитывают загруженные

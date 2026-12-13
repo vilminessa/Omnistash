@@ -48,7 +48,7 @@ Map<String, Object?> adaptiveTree() => <String, Object?>{
       ],
       'libraries': <Map<String, Object?>>[
         <String, Object?>{'id': 5, 'name': 'Медиатека с длинным названием',
-          'count': 9},
+          'preset': 'mixed'},
       ],
     };
 
@@ -232,7 +232,11 @@ void main() {
           reason: 'цель панели не достижима прокруткой шапки');
     }
 
-    final Size storage = tester.getSize(find.byType(DropdownButton<String>).first);
+    final Size storage = tester.getSize(find
+        .descendant(
+            of: find.byType(SelectionBar),
+            matching: find.byType(DropdownButton<String>))
+        .first);
     expect(storage.width, lessThanOrEqualTo(600),
         reason: 'селект хранилища шире окна: ряд целей переполнится');
   });

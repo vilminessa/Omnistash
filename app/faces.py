@@ -435,6 +435,19 @@ def _import_cv2():
     return cv2
 
 
+def missing_model_files(model_dir: str | Path) -> list[Path]:
+    """Каких весов моделей нет в папке: пути отсутствующих (пусто - все есть).
+
+    Один источник правды для faces_status, faces_enable и FaceModels.load:
+    включение распознавания без весов записало бы согласие, а индекс упал
+    бы на первом видео. Проверяются только файлы - cv2 может не быть, но
+    это отдельная причина отказа.
+    """
+    folder = Path(model_dir)
+    return [path for path in (folder / DETECTOR_MODEL, folder / EMBEDDER_MODEL)
+            if not path.is_file()]
+
+
 class FaceModels:
     """Детектор и эмбеддер лиц: инъекция подмен или загрузка из папки.
 
@@ -470,8 +483,7 @@ class FaceModels:
         folder = Path(model_dir)
         detector_path = folder / DETECTOR_MODEL
         embedder_path = folder / EMBEDDER_MODEL
-        missing = [path for path in (detector_path, embedder_path)
-                   if not path.is_file()]
+        missing = missing_model_files(folder)
         if missing:
             raise FaceModelError(
                 "модели лиц не найдены: "

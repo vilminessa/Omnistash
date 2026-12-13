@@ -10,19 +10,21 @@ import 'package:omnistash_ui/access.dart';
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/bulk_bar.dart' show kAcceptLabel;
 import 'package:omnistash_ui/library_filter.dart';
-import 'package:omnistash_ui/library_tree.dart' show kChipsCreate, kChipsEdit;
+import 'package:omnistash_ui/library_tree.dart' show LibraryTree, kChipsCreate, kChipsEdit;
 
 import 'fake_facade.dart';
 import 'harness.dart';
 
-/// Снимок repo.tree той же формы, что отдаёт сервер: пул и медиатека.
+/// Снимок repo.tree той же формы, что отдаёт сервер: пул и узел медиатеки
+/// (id/name/preset - счётчика у неё в дереве нет: COUNT живёт в
+/// libraries_list).
 Map<String, Object?> treeFixture() => <String, Object?>{
   'pool': <String, Object?>{'total': 12},
   'channels': <Object?>[],
   'playlists': <Object?>[],
   'collections': <Object?>[],
   'libraries': <Map<String, Object?>>[
-    <String, Object?>{'id': 5, 'name': 'Медиатека В', 'preset': 'mixed', 'count': 9},
+    <String, Object?>{'id': 5, 'name': 'Медиатека В', 'preset': 'mixed'},
   ],
 };
 
@@ -58,10 +60,16 @@ Future<void> openCreate(WidgetTester tester) async {
   await tapVisible(tester, find.text(kChipsCreate));
 }
 
+/// Узел дерева по подписи: полоса чипсов называет медиатеку тем же именем
+/// (счётчик приходит только из libraries_list), и find.text был бы
+/// неоднозначен.
+Finder treeNode(String label) =>
+    find.descendant(of: find.byType(LibraryTree), matching: find.text(label));
+
 /// Открыть редактор выбранной медиатеки: область выбирается в дереве, затем
 /// «Редактировать» на полосе.
 Future<void> openEdit(WidgetTester tester) async {
-  await tapVisible(tester, find.text('Медиатека В'));
+  await tapVisible(tester, treeNode('Медиатека В'));
   await tapVisible(tester, find.text(kChipsEdit));
 }
 
@@ -354,7 +362,7 @@ void main() {
     expect(find.text(kChipsEdit), findsNothing,
         reason: '«Редактировать» видна вне выбранной медиатеки');
 
-    await tapVisible(tester, find.text('Медиатека В'));
+    await tapVisible(tester, treeNode('Медиатека В'));
     expect(find.text(kChipsEdit), findsOneWidget,
         reason: '«Редактировать» не появилась у выбранной медиатеки');
   });

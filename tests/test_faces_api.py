@@ -94,6 +94,14 @@ class FacesApiCase(GuiCase):
         path.write_bytes(data)
         return str(path)
 
+    def add_models(self):
+        """Веса моделей в папке профиля: без них faces_enable отказывает."""
+        models = self.dir / "profile" / faces.MODELS_DIR_NAME
+        models.mkdir(parents=True, exist_ok=True)
+        for name in (faces.DETECTOR_MODEL, faces.EMBEDDER_MODEL):
+            (models / name).write_bytes(b"x")
+        return models
+
     def person(self, person_id):
         return self.conn.execute(
             "SELECT * FROM persons WHERE id=?", (person_id,)).fetchone()
@@ -129,6 +137,7 @@ class TestFacesStatus(FacesApiCase):
         self.assertEqual(got["consent_note"], got["consent_at"])
         self.assertIs(got["enabled"], False,
                       "согласие само включило распознавание")
+        self.add_models()
         enabled = self.api.faces_enable({})
         self.assertTrue(enabled["ok"], enabled)
         self.assertIs(self.api.faces_status()["enabled"], True)
@@ -164,6 +173,7 @@ class TestFacesConsent(FacesApiCase):
     """Ф8: согласие - явное действие, включение - у машины сервера."""
 
     def test_enable_without_consent_is_refused_with_reason(self):
+        self.add_models()
         got = self.api.faces_enable({})
         self.assertIs(got["ok"], False)
         self.assertIs(got.get("need_consent"), True)
@@ -174,7 +184,33 @@ class TestFacesConsent(FacesApiCase):
         self.assertEqual(legal_mod.state()["biometrics_ok"], "",
                          "отказ-гейт сам записал согласие - авто-accept")
 
+    def test_enable_without_models_is_refused_and_writes_no_consent(self):
+        """Без весов «успех» был бы ложью: индекс упал бы на первом видео."""
+        got = self.api.faces_enable({"biometrics": True})
+        self.assertIs(got["ok"], False)
+        self.assertIs(got.get("model_present"), False)
+        self.assertIn("модели", got["error"].lower())
+        self.assertIn("профил", got["error"].lower())
+        self.assertEqual(legal_mod.state()["biometrics_ok"], "",
+                         "отказ без моделей всё равно записал согласие")
+        self.assertIs(self.api.faces_status()["enabled"], False)
+
+    def test_enable_with_one_model_file_is_still_refused(self):
+        models = self.add_models()
+        (models / faces.EMBEDDER_MODEL).unlink()
+        got = self.api.faces_enable({"biometrics": True})
+        self.assertIs(got["ok"], False)
+        self.assertIn("модели", got["error"].lower())
+        self.assertIs(self.api.faces_status()["enabled"], False)
+
+    def test_enable_with_models_succeeds(self):
+        self.add_models()
+        got = self.api.faces_enable({"biometrics": True})
+        self.assertTrue(got["ok"], got)
+        self.assertIs(self.api.faces_status()["enabled"], True)
+
     def test_explicit_consent_enables_and_the_date_is_written_once(self):
+        self.add_models()
         stamps = ["2026-01-01T00:00:00", "2099-12-31T23:59:59"]
 
         def fake_stamp(_fmt: str) -> str:
@@ -205,6 +241,7 @@ class TestFacesConsent(FacesApiCase):
 
     def test_disable_keeps_faces_people_crops_and_consent(self):
         legal_mod.accept(biometrics=True)
+        self.add_models()
         video_id, file_id = self.add_video()
         person_id = self.add_person("Аня")
         self.add_face(video_id, file_id, person_id=person_id,
@@ -232,6 +269,7 @@ class TestFacesConsent(FacesApiCase):
 
     def test_enable_is_allowed_at_the_server_loopback(self):
         legal_mod.accept(biometrics=True)
+        self.add_models()
         with http_call(peer="127.0.0.1", scopes=("server_config",)):
             got = self.api.faces_enable({})
         self.assertTrue(got["ok"], got)
@@ -239,6 +277,7 @@ class TestFacesConsent(FacesApiCase):
 
     def test_disable_is_allowed_remotely(self):
         legal_mod.accept(biometrics=True)
+        self.add_models()
         self.assertTrue(self.api.faces_enable({})["ok"])
         with http_call(peer="10.9.8.7", scopes=("sources",)):
             got = self.api.faces_disable({})
@@ -247,6 +286,7 @@ class TestFacesConsent(FacesApiCase):
 
     def test_deletion_still_works_while_enabled(self):
         legal_mod.accept(biometrics=True)
+        self.add_models()
         video_id, file_id = self.add_video()
         person_id = self.add_person()
         self.add_face(video_id, file_id, person_id=person_id)
@@ -455,6 +495,27 @@ class TestFaceThumbs(FacesApiCase):
         face_id = self.add_face(self.video_yt, self.file_yt,
                                 person_id=person_id, crop=crop)
         got = self.api.get_face_thumbs({"ids": [face_id]})
+        self.assertTrue(got["ok"], got)
+        self.assertIn(str(face_id), got["thumbs"])
+
+    def test_total_crop_size_limit_is_named(self):
+        """Пачка крупных кропов сверх предела - отказ с названным лимитом."""
+        first = self.add_face(self.video_yt, self.file_yt,
+                              crop=self.add_crop("first.jpg", b"x" * 1000))
+        second = self.add_face(self.video_yt, self.file_yt,
+                               crop=self.add_crop("second.jpg", b"x" * 1000))
+        with mock.patch("app.api.faces.FACE_THUMBS_MAX_BYTES", 2000):
+            got = self.api.get_face_thumbs({"ids": [first, second]})
+        self.assertIs(got["ok"], False)
+        self.assertIn("2000", got["error"], "отказ не назвал лимит")
+        self.assertIn("кроп", got["error"].lower())
+        self.assertNotIn("thumbs", got, "отказ вернул часть кропов")
+
+    def test_small_crops_pass_under_the_total_limit(self):
+        face_id = self.add_face(self.video_yt, self.file_yt,
+                                crop=self.add_crop("small.jpg", b"x" * 100))
+        with mock.patch("app.api.faces.FACE_THUMBS_MAX_BYTES", 2000):
+            got = self.api.get_face_thumbs({"ids": [face_id]})
         self.assertTrue(got["ok"], got)
         self.assertIn(str(face_id), got["thumbs"])
 

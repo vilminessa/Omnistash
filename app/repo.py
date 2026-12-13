@@ -16,6 +16,8 @@ import json
 import os
 import re
 import sqlite3
+import threading
+from collections import OrderedDict
 from pathlib import Path
 
 from . import avatars
@@ -436,11 +438,66 @@ def _library_where(conn, library_id) -> tuple[str, list]:
     return library_filters.compile_filter(spec)
 
 
-def library_count(conn: sqlite3.Connection, library_id) -> int:
-    """Сколько строк подходит фильтру медиатеки (тот же фрагмент, что scope)."""
-    sql, args = _library_where(conn, library_id)
-    return int(conn.execute(
+# Кэш счётчиков медиатек: COUNT по фильтру - скан videos (для user_tag ещё и
+# UDF nlow на каждую строку), а звать его может полоса чипсов после каждого
+# изменения снимка. Ключ - само соединение: счётчик - свойство данных этого
+# соединения, а sqlite3.Connection не поддерживает ни атрибуты, ни weakref,
+# поэтому держим короткий FIFO ссылок (закрытое соединение занимает байты и
+# ничего не держит на диске).
+#
+# Версия кэша - (data_version, total_changes): data_version меняется от
+# коммитов ДРУГИХ соединений (скан, загрузчик, mesh), total_changes - от
+# записей этого. Любая запись в любую таблицу сбрасывает кэш целиком, и это
+# намеренно: фильтр медиатеки может зависеть от videos, files, video_tags,
+# playlist_items, collection_items и channels. Консервативная инвалидация
+# стоит одного COUNT после изменения, а не устаревшего счётчика в окне.
+_COUNT_CACHE_LIMIT = 8
+_count_cache: "OrderedDict[sqlite3.Connection, tuple[tuple[int, int], dict]]" = (
+    OrderedDict())
+_count_cache_lock = threading.Lock()
+
+
+def _count_version(conn: sqlite3.Connection) -> tuple[int, int]:
+    """Версия данных соединения: (data_version, total_changes)."""
+    return (int(conn.execute("PRAGMA data_version").fetchone()[0]),
+            int(conn.total_changes))
+
+
+def _cached_count(conn: sqlite3.Connection, sql: str, args) -> int:
+    """COUNT(*) по готовому фрагменту фильтра с кэшем на соединение."""
+    key = (sql, tuple(args))
+    version = _count_version(conn)
+    with _count_cache_lock:
+        entry = _count_cache.get(conn)
+        if entry is None or entry[0] != version:
+            entry = (version, {})
+            _count_cache[conn] = entry
+            while len(_count_cache) > _COUNT_CACHE_LIMIT:
+                _count_cache.popitem(last=False)
+        else:
+            _count_cache.move_to_end(conn)
+        counts = entry[1]
+        cached = counts.get(key)
+    if cached is not None:
+        return cached
+    n = int(conn.execute(
         f"SELECT COUNT(*) n FROM videos v WHERE {sql}", args).fetchone()["n"])
+    with _count_cache_lock:
+        entry = _count_cache.get(conn)
+        if entry is not None and entry[0] == version:
+            entry[1][key] = n
+    return n
+
+
+def library_count(conn: sqlite3.Connection, library_id) -> int:
+    """Сколько строк подходит фильтру медиатеки (тот же фрагмент, что scope).
+
+    Результат кэшируется до следующей записи в базу (см. _cached_count):
+    счётчик - производная от данных, а не от времени, и повторный вызов
+    на неизменной базе не должен снова сканировать videos.
+    """
+    sql, args = _library_where(conn, library_id)
+    return _cached_count(conn, sql, args)
 
 
 def _loads_json(text, default):
@@ -463,8 +520,11 @@ def _library_out(row) -> dict:
 def libraries_list(conn: sqlite3.Connection) -> list[dict]:
     """Медиатеки по порядку вкладок, с числом подходящих строк.
 
-    Счётчик - честный COUNT по фильтру каждой медиатеки (тем же фрагментом,
-    что list_videos): медиатек у человека единицы, а не тысячи. Битый
+    Единственный источник счётчиков медиатек: дерево (tree) отдаёт только
+    узлы навигации, без COUNT на каждый poll. Счётчик - честный COUNT по
+    фильтру каждой медиатеки (тем же фрагментом, что list_videos) через
+    кэш library_count: медиатек у человека единицы, а не тысячи, а повторный
+    снимок на неизменной базе не сканирует videos заново. Битый
     сохранённый фильтр не валит снимок окна: строка остаётся с total 0 и
     названной ошибкой.
     """
@@ -1302,15 +1362,15 @@ def tree(conn: sqlite3.Connection, *, pool: dict | None = None) -> dict:
             LIMIT 500""")]
     all_playlists = int(conn.execute(
         "SELECT COUNT(*) n FROM playlists").fetchone()["n"])
-    # Медиатеки - рядом с коллекциями: вкладки верхнего уровня со счётчиком
-    # подходящих строк (тот же фильтр, что открывает scope списка).
-    libraries = []
-    for row in libraries_list(conn):
-        node = {"id": row["id"], "name": row["name"],
-                "preset": row["preset"], "count": row["total"]}
-        if row.get("error"):
-            node["error"] = row["error"]
-        libraries.append(node)
+    # Медиатеки - рядом с коллекциями: узлы навигации верхнего уровня.
+    # Счётчика здесь нет намеренно: COUNT по фильтру каждой медиатеки -
+    # скан videos (на 100k строк сотни миллисекунд), а poll зовёт дерево
+    # каждую секунду. Счётчики читает libraries_list (полоса чипсов),
+    # когда они действительно нужны; библиотека при этом не теряет их -
+    # дерево остаётся источником состава вкладок, а не чисел.
+    libraries = [dict(row) for row in conn.execute(
+        "SELECT id, name, preset FROM libraries "
+        "ORDER BY position, name COLLATE NOCASE")]
     return {"pool": pool, "channels": channels, "playlists": playlists,
             "playlists_all": all_playlists,
             "collections": collection_list(conn),

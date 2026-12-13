@@ -1,6 +1,7 @@
 """План добавления и его принятие: счётчики, стадии, идемпотентность."""
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -689,8 +690,72 @@ class TestLibraries(RepoCase):
         lid = repo.library_create(self.conn, "YT", "mixed",
                                   self.platform_filter("youtube"))
         node = repo.tree(self.conn)["libraries"][0]
-        self.assertEqual(node, {"id": lid, "name": "YT", "preset": "mixed",
-                                "count": 2})
+        self.assertEqual(node, {"id": lid, "name": "YT", "preset": "mixed"},
+                         "дерево - узлы навигации без COUNT на каждый poll")
+
+    def test_chip_counter_matches_count_after_rows_change(self):
+        """Счётчик полосы чипсов = COUNT после добавления/удаления строк."""
+        lid = repo.library_create(self.conn, "YT", "mixed",
+                                  self.platform_filter("youtube"))
+        self.assertEqual(repo.libraries_list(self.conn)[0]["total"], 2)
+        # кэш первого COUNT не должен пережить добавление строки
+        extra, _ = repo.upsert_video(self.conn, {
+            "platform": "youtube", "remote_id": "vid000000009",
+            "title": "Ещё клип", "channel": None})
+        self.assertEqual(repo.libraries_list(self.conn)[0]["total"], 3)
+        self.conn.execute("DELETE FROM videos WHERE id=?", (extra,))
+        self.assertEqual(repo.libraries_list(self.conn)[0]["total"], 2)
+        self.conn.execute("DELETE FROM videos WHERE id=?", (self.yt,))
+        self.assertEqual(repo.libraries_list(self.conn)[0]["total"], 1)
+
+    def test_count_cache_invalidated_by_library_change(self):
+        lid = repo.library_create(self.conn, "YT", "mixed",
+                                  self.platform_filter("youtube"))
+        self.assertEqual(repo.library_count(self.conn, lid), 2)
+        # смена фильтра - новая выборка, а не старый счётчик
+        repo.library_edit(self.conn, lid, filter=self.platform_filter("pornhub"))
+        self.assertEqual(repo.library_count(self.conn, lid), 1)
+        # создание/удаление медиатеки не оставляет чужого счётчика её id
+        other = repo.library_create(self.conn, "PH", "mixed",
+                                    self.platform_filter("pornhub"))
+        self.assertEqual(repo.library_count(self.conn, other), 1)
+        self.assertTrue(repo.library_delete(self.conn, other))
+        with self.assertRaises(ValueError):
+            repo.library_count(self.conn, other)
+
+    def test_count_cache_sees_other_connection_commits(self):
+        """Запись из другого соединения сбрасывает кэш (data_version)."""
+        lid = repo.library_create(self.conn, "YT", "mixed",
+                                  self.platform_filter("youtube"))
+        self.assertEqual(repo.library_count(self.conn, lid), 2)
+        other = sqlite3.connect(str(self.db.path))
+        try:
+            other.execute(
+                "INSERT INTO videos (key, platform, remote_id, origin, status, "
+                "first_seen_at, updated_at, media_kind) "
+                "VALUES ('ext', 'youtube', 'ext1', 'yt-dlp', 'known', "
+                "'2026-01-01', '2026-01-01', 'video')")
+            other.commit()
+            self.assertEqual(repo.library_count(self.conn, lid), 3,
+                             "кэш не увидел коммит другого соединения")
+        finally:
+            other.close()
+
+    def test_count_cache_does_not_leak_between_databases(self):
+        """Кэш привязан к соединению: чужая база не отдаёт свой счётчик."""
+        lid = repo.library_create(self.conn, "YT", "mixed",
+                                  self.platform_filter("youtube"))
+        self.assertEqual(repo.library_count(self.conn, lid), 2)
+        with tempfile.TemporaryDirectory() as folder:
+            other_db = Database(Path(folder) / "other.db")
+            try:
+                other_lid = repo.library_create(
+                    other_db.conn, "YT", "mixed",
+                    self.platform_filter("youtube"))
+                self.assertEqual(repo.library_count(other_db.conn, other_lid),
+                                 0, "пустая база получила чужой счётчик")
+            finally:
+                other_db.close()
 
     def test_order_is_by_position(self):
         first = repo.library_create(self.conn, "Первая", "mixed", None)
@@ -708,7 +773,10 @@ class TestLibraries(RepoCase):
         rows = repo.libraries_list(self.conn)
         self.assertEqual(rows[0]["total"], 0)
         self.assertIn("не JSON", rows[0]["error"])
-        self.assertEqual(repo.tree(self.conn)["libraries"][0]["count"], 0)
+        # дерево - узлы навигации: битый фильтр называет libraries_list,
+        # а не каждый poll (дерево больше не считает COUNT)
+        self.assertEqual(repo.tree(self.conn)["libraries"][0],
+                         {"id": lid, "name": "Кино", "preset": "movies"})
 
 
 class TestChannelsRecent(RepoCase):

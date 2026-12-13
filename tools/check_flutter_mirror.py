@@ -621,6 +621,11 @@ ADULT_CLIENT_ONLY = ("kAdultTabSuffix", "kAdultConfirmLabel", "kAdultHideLabel")
 # Константы права: имя сверяется со SCOPE_OF бэкенда.
 ADULT_SCOPE_NAMES = ("kAdultReadScope", "kAdultAcceptScope", "kAdultConfigScope")
 
+# Константы tabs.dart вне взрослой вкладки, у которых есть пара в сверке
+# паритета библиотеки (бейдж очереди): adult_problems не считает их выдуманным
+# текстом состояния.
+TABS_MIRRORED_CONSTS = {"kQueueBadgeKey"}
+
 
 def adult_problems(tabs_text: str | None = None) -> list[str]:
     """Взрослая вкладка Flutter сверена с каноном (W6-параллель).
@@ -686,7 +691,8 @@ def adult_problems(tabs_text: str | None = None) -> list[str]:
                         "общий список не должен зависеть от вкладки")
     # Ни одна константа строки не стоит без пары в таблицах сверки.
     declared = re.findall(r"const String (\w+) =\s*r?'[^']*", tabs_text)
-    known = (set(ADULT_TEXT_KEYS) | set(ADULT_CLIENT_ONLY) | set(ADULT_SCOPE_NAMES))
+    known = (set(ADULT_TEXT_KEYS) | set(ADULT_CLIENT_ONLY) |
+             set(ADULT_SCOPE_NAMES) | TABS_MIRRORED_CONSTS)
     orphan = sorted(set(declared) - known)
     if orphan:
         problems.append(f"tabs.dart: константы {orphan} не имеют пары в таблицах "
@@ -3837,11 +3843,14 @@ def tree_problems(tree_text: str | None = None,
         "collection": _py_block(repo_src, "collection_list"),
         "library": _py_block(repo_src, "libraries_list"),
     }
+    # lib - узел снимка poll.tree (навигация: id/name/preset); row - строка
+    # libraries_list (счётчик и ошибка фильтра - единственный источник COUNT).
     node_source = {"pool": "tree", "ch": "tree", "pl": "tree",
                    "lib": "tree", "c": "collection",
-                   "item": "collection", "node": "collection"}
+                   "item": "collection", "node": "collection",
+                   "row": "library"}
     for variable, key in re.findall(
-            r"\b(pool|ch|pl|lib|c|item|node)\??\['([a-z_]+)'\]", tree_text):
+            r"\b(pool|ch|pl|lib|c|item|node|row)\??\['([a-z_]+)'\]", tree_text):
         source_name = node_source[variable]
         if not re.search(rf"\b{key}\b", sources[source_name]):
             problems.append(f"library_tree.dart читает {variable}['{key}'], "
@@ -4338,7 +4347,290 @@ def library_filter_problems(filter_text: str | None = None,
     return problems
 
 
-# -- флоу добавления источника и скан (W6) ------------------------------------
+# -- фильтры библиотеки, счётчики шапки и бейдж очереди (W6, паритет-1) --------
+
+LIBRARY_FILE = LIB / "library_view.dart"
+
+# Подписи панели фильтров: каждая константа Dart обязана повторить строку
+# канона (ui_src/index.html:95-136), а не выдумать свою (§8).
+LIBRARY_FILTER_TEXTS = {
+    "kSearchHint": "Поиск по названию, описанию, тегам…",
+    "kStatusFilterTitle": "Фильтр по статусу",
+    "kStatusFilterAny": "все статусы",
+    "kRatingFilterTitle": "Фильтр по рейтингу",
+    "kMediaFilterTitle": "Фильтр по типу дорожки",
+    "kLibTagsAria": "Фильтр по тегам",
+    "kLibTagsAll": "все",
+}
+
+
+def js_library_search_debounce(js: str) -> int:
+    """Задержка debounce поиска #search в каноне (app.js:7168-7171)."""
+    match = re.search(
+        r'\$\("search"\)\.addEventListener\("input", debounce\(function \(\) \{'
+        r"[\s\S]*?\}, (\d+)\)\);", js)
+    if not match:
+        raise AssertionError("в ui_src/app.js нет debounce поиска #search - "
+                             "сверка поиска потеряла канон")
+    return int(match.group(1))
+
+
+def js_select_options(html: str, select_id: str) -> list[tuple[str, str]]:
+    """Значения селекта канона: [(value, подпись)] из ui_src/index.html."""
+    block = re.search(rf'<select id="{select_id}"[^>]*>(.*?)</select>',
+                      html, flags=re.S)
+    if not block:
+        raise AssertionError(f"в ui_src/index.html нет селекта #{select_id} - "
+                             "сверка фильтров потеряла канон")
+    options = [(value, re.sub(r"\s+", " ", label).strip())
+               for value, label in re.findall(
+                   r'<option value="([^"]*)"[^>]*>(.*?)</option>',
+                   block.group(1), flags=re.S)]
+    if not options:
+        raise AssertionError(f"селект #{select_id} канона разобрался без option")
+    return options
+
+
+def js_stats_labels(js: str) -> list[str]:
+    """Подписи счётчиков шапки в порядке `renderStats` (app.js:1215-1231)."""
+    body = _js_body(js, "renderStats")
+    labels = [label.strip() for label in
+              re.findall(r"<span>([^<]+) <b>", body)]
+    if len(labels) != 6:
+        raise AssertionError(f"в renderStats канона найдено подписей {len(labels)}, "
+                             "ожидается 6 - сверка шапки потеряла источник")
+    return labels
+
+
+def repo_stats_keys(repo_src: str) -> set[str]:
+    """Ключи снимка repo.stats (app/repo.py: stats)."""
+    block = _py_block(repo_src, "stats")
+    ret = re.search(r"return \{([\s\S]*?)\}", block)
+    if not ret:
+        raise AssertionError("repo.stats не возвращает словарь - сверка "
+                             "счётчиков потеряла источник")
+    keys = set(re.findall(r'"([a-z_]+)":', ret.group(1)))
+    if not keys:
+        raise AssertionError("return repo.stats разобрался без ключей")
+    return keys
+
+
+def dart_stats_counters(view_text: str) -> list[tuple[str, str]]:
+    """Счётчики шапки Dart: [(подпись, поле снимка)] из kStatsCounters.
+
+    Шапка рисуется библиотекой (library_view.dart) - тем же снимком poll.stats,
+    что фильтр статусов; бейдж очереди в tabs.dart читает только `queued`.
+    """
+    match = re.search(
+        r"const List<\(\{String label, String key\}\)> kStatsCounters =\s*"
+        r"<\(\{String label, String key\}\)>\[(.*?)\];", view_text, flags=re.S)
+    if not match:
+        raise AssertionError("в library_view.dart нет kStatsCounters - счётчики "
+                             "шапки потеряны, сверка не имеет источника")
+    counters = re.findall(r"\(label:\s*'([^']*)', key:\s*'([a-z_]+)'\)",
+                          match.group(1))
+    if not counters:
+        raise AssertionError("kStatsCounters разобрался без счётчиков")
+    return counters
+
+
+def library_parity_problems(view_text: str | None = None,
+                            tabs_text: str | None = None,
+                            filter_text: str | None = None) -> list[str]:
+    """Фильтры библиотеки и счётчики шапки сверены с каноном (W6, паритет-1).
+
+    Поиск - тот же debounce 260 мс поля #search; фильтры status/query/
+    rating_min/tag/media_kind уходят в КАЖДЫЙ запрос страницы (первая,
+    догрузка, перечитывание) вместе с exclude_adult: true; подписи селектов -
+    option канона index.html; чипсы тегов - tags_popular {limit: 40} и подпись
+    name (n); счётчики шапки - шесть подписей renderStats из полей repo.stats;
+    бейдж очереди читает stats.queued и скрыт при нуле; непрочитанное названо,
+    а не выдано нулями.
+    """
+    view = (view_text if view_text is not None
+            else LIBRARY_FILE.read_text(encoding="utf-8"))
+    tabs = (tabs_text if tabs_text is not None
+            else TABS_FILE.read_text(encoding="utf-8"))
+    filter_dart = (filter_text if filter_text is not None
+                   else FILTER_FILE.read_text(encoding="utf-8"))
+    js = JS.read_text(encoding="utf-8")
+    html = HTML.read_text(encoding="utf-8")
+    repo_src = REPO.read_text(encoding="utf-8")
+    problems: list[str] = []
+
+    # Поиск: задержка канона и коалесинг ввода.
+    expected_debounce = js_library_search_debounce(js)
+    match = re.search(r"const int kSearchDebounceMs = (\d+);", view)
+    if not match:
+        problems.append("library_view.dart: нет kSearchDebounceMs - задержка "
+                        "поиска не названа")
+    elif int(match.group(1)) != expected_debounce:
+        problems.append(f"kSearchDebounceMs {match.group(1)} != debounce "
+                        f"{expected_debounce} мс канона (app.js:7168-7171): "
+                        "поиск шлёт чаще или реже браузера")
+    handler = _dart_body(view, "_searchChanged", "library_view.dart")
+    if "Timer(" not in handler or "kSearchDebounceMs" not in handler:
+        problems.append("library_view.dart: _searchChanged не коалесит ввод "
+                        "таймером kSearchDebounceMs - запрос на каждое нажатие")
+    if "_applyFilters()" not in handler:
+        problems.append("library_view.dart: _searchChanged не перезапрашивает "
+                        "список - поиск ничего не меняет")
+    if "onChanged: _searchChanged" not in view:
+        problems.append("library_view.dart: поле поиска не связано с "
+                        "_searchChanged - ввод не доходит до фильтра")
+
+    # Фильтры: весь набор полей ensureRange в каждом запросе страницы.
+    args_body = _dart_body(view, "_filterArgs", "library_view.dart")
+    for key in ("status", "query", "rating_min", "tag", "media_kind"):
+        if f"'{key}'" not in args_body:
+            problems.append(f"library_view.dart: _filterArgs не шлёт {key!r} - "
+                            "фильтр канона ensureRange потерян")
+    for body_name in ("_loadFirst", "_loadMore", "_reloadLoadedPages"):
+        body = _dart_body(view, body_name, "library_view.dart")
+        if "_filterArgs()" not in body:
+            problems.append(f"library_view.dart: {body_name} не передаёт "
+                            "фильтры (_filterArgs) - страница другого набора")
+        if "'exclude_adult': true" not in body:
+            problems.append(f"library_view.dart: {body_name} не шлёт "
+                            "exclude_adult: true (канон app.js:3354) - общий "
+                            "список открыл бы взрослое")
+
+    # Подписи панели фильтров - строки канона.
+    for name, needle in LIBRARY_FILTER_TEXTS.items():
+        if needle not in html and needle not in js:
+            problems.append(f"канон не содержит текст {needle!r} (константа "
+                            f"{name}) - сверка фильтров потеряла источник")
+            continue
+        if dart_text_constant(view, name, "library_view.dart") != needle:
+            problems.append(f"library_view.dart: {name} != канон ({needle!r}) - "
+                            "два клиента называют фильтр разными словами")
+    expected_rating = js_select_options(html, "rating-filter")
+    got_rating = list(dart_string_map(view, "kRatingFilterLabels",
+                                      "library_view.dart").items())
+    if got_rating != expected_rating:
+        problems.append(f"library_view.dart: подписи рейтинга {got_rating} != "
+                        f"option #rating-filter {expected_rating} - фильтр "
+                        "называет не те пороги")
+    expected_media = js_select_options(html, "media-filter")
+    got_media = list(dart_string_map(view, "kMediaFilterLabels",
+                                     "library_view.dart").items())
+    if got_media != expected_media:
+        problems.append(f"library_view.dart: подписи типа дорожки {got_media} "
+                        f"!= option #media-filter {expected_media}")
+    status_options = _dart_body(view, "_statusOptions", "library_view.dart")
+    for needle, reason in (
+        ("kStatusOrder", "не перебирает все статусы канона (STATUS_ORDER)"),
+        ("kStatusLabels", "не читает подписи статусов канона (statusLabel)"),
+        ("byStatus[status]", "не читает счётчик статуса из poll.stats"),
+        ("byStatus == null", "непрочитанный снимок не назван - счётчики "
+                             "выглядели бы нулями"),
+    ):
+        if needle not in status_options:
+            problems.append(f"library_view.dart: _statusOptions {reason}")
+
+    # Чипсы тегов: тот же вызов и подпись канона.
+    js_limit = re.search(r'call\("tags_popular", \{ limit: (\d+) \}\)', js)
+    if not js_limit:
+        problems.append("ui_src/app.js не зовёт tags_popular с limit - сверка "
+                        "чипсов тегов потеряла канон")
+    limit_match = re.search(r"const int kTagsPopularLimit = (\d+);",
+                            filter_dart)
+    if not limit_match:
+        problems.append("library_filter.dart: нет kTagsPopularLimit - лимит "
+                        "чипсов не назван")
+    elif js_limit and limit_match.group(1) != js_limit.group(1):
+        problems.append(f"kTagsPopularLimit {limit_match.group(1)} != limit "
+                        f"{js_limit.group(1)} канона - чипсы просят другой срез")
+    tags_body = _dart_body(view, "_loadTags", "library_view.dart")
+    if "'limit': kTagsPopularLimit" not in tags_body:
+        problems.append("library_view.dart: _loadTags не передаёт лимит "
+                        "канона - чипсы просят не тот срез тегов")
+    if "res['tags']" not in tags_body:
+        problems.append("library_view.dart: _loadTags не читает поле tags - "
+                        "ответ назван бы пустым списком")
+    chips = _dart_body(view, "_tagChips", "library_view.dart")
+    for needle, reason in (
+        ("tag['name']", "чипс не назван именем тега канона"),
+        ("tag['n']", "чипс не называет число строк канона"),
+        ("tags.isEmpty", "пустой ответ не прячет полосу (канон hidden)"),
+    ):
+        if needle not in chips:
+            problems.append(f"library_view.dart: _tagChips - {reason}")
+
+    # Счётчики шапки: подписи и поля снимка (рисует библиотека).
+    expected_labels = js_stats_labels(js)
+    counters = dart_stats_counters(view)
+    got_labels = [label for label, _key in counters]
+    if got_labels != expected_labels:
+        problems.append(f"library_view.dart: подписи шапки {got_labels} != "
+                        f"renderStats канона {expected_labels}: шапка двух "
+                        "клиентов разная")
+    stats_keys = repo_stats_keys(repo_src)
+    for label, key in counters:
+        if key not in stats_keys:
+            problems.append(f"library_view.dart: счётчик {label!r} читает "
+                            f"{key!r}, которого нет в repo.stats "
+                            f"{sorted(stats_keys)} - поле выдумано клиентом")
+    stat_text = _dart_body(view, "_statText", "library_view.dart")
+    if "humanSizeOf(raw)" not in stat_text:
+        problems.append("library_view.dart: объём не читает humanSize канона - "
+                        "единицы подписи выдуманы")
+    if "groupedCount(raw)" not in stat_text:
+        problems.append("library_view.dart: числа не группируются разделителем "
+                        "ru-RU")
+    if "kStatMissing" not in stat_text:
+        problems.append("library_view.dart: отсутствующее поле снимка не "
+                        "названо - ноль выдал бы непрочитанное за значение")
+    group_body = _dart_body(view, "groupedCount", "library_view.dart")
+    if "kGroupSeparator" not in group_body:
+        problems.append("library_view.dart: groupedCount не использует "
+                        "kGroupSeparator")
+    if "const String kGroupSeparator = '\\u00A0';" not in view:
+        problems.append("library_view.dart: разделитель разрядов не "
+                        "неразрывный пробел (toLocaleString ru-RU канона)")
+    if "_statsBar(context)" not in view:
+        problems.append("library_view.dart: шапка счётчиков не встроена в окно")
+    bar_body = _dart_body(view, "_statsBar", "library_view.dart")
+    if "kStatsUnread" not in bar_body:
+        problems.append("library_view.dart: непрочитанная шапка не названа")
+    unread = dart_text_constant(view, "kStatsUnread", "library_view.dart")
+    if "stats" not in unread or "не прочитан" not in unread:
+        problems.append("library_view.dart: kStatsUnread не называет источник "
+                        "(poll поле stats) - непрочитанное выглядело бы пустой "
+                        "шапкой или нулями (§8)")
+    poll_body = _dart_body(tabs, "_pollStats", "tabs.dart")
+    for needle, reason in (
+        ("res['stats']", "счётчики бейджа не читаются из poll"),
+        ("res['error']", "отказ снимка не назван текстом сервера"),
+    ):
+        if needle not in poll_body:
+            problems.append(f"tabs.dart: _pollStats - {reason}")
+
+    # Бейдж очереди: число из stats.queued, скрыт при нуле.
+    if "badge.textContent = stats.queued" not in js:
+        problems.append("ui_src/app.js не кладёт queued в бейдж - сверка "
+                        "потеряла канон")
+    badge = _dart_body(tabs, "_queueBadge", "tabs.dart")
+    if "'$queued'" not in badge:
+        problems.append("tabs.dart: бейдж не называет число строк очереди")
+    if "ValueKey<String>(kQueueBadgeKey)" not in badge:
+        problems.append("tabs.dart: бейдж без ключа kQueueBadgeKey - тест и "
+                        "AT не найдут его узлом")
+    tab_content = _dart_body(tabs, "_tabContent", "tabs.dart")
+    if "queued <= 0" not in tab_content:
+        problems.append("tabs.dart: бейдж строится и при нуле - канон прячет "
+                        "его (hidden = !stats.queued)")
+    queued_body = _dart_body(tabs, "_queuedCount", "tabs.dart")
+    if "_stats?['queued']" not in queued_body:
+        problems.append("tabs.dart: бейдж читает не stats.queued")
+
+    # Снимок stats библиотеки: статусы фильтра обновляются тем же poll.
+    journal = _dart_body(view, "_pollJournal", "library_view.dart")
+    if "res['stats']" not in journal:
+        problems.append("library_view.dart: _pollJournal не читает снимок "
+                        "stats - счётчики статусов не обновились бы")
+    return problems
+
 
 ADD_FILE = LIB / "add_flow.dart"
 ADD_SRC = ROOT / "app" / "api" / "add.py"
@@ -8008,6 +8300,7 @@ def problems() -> list[str]:
     out += first_run_problems()
     out += tree_problems()
     out += library_filter_problems()
+    out += library_parity_problems()
     out += add_problems()
     out += disk_ops_problems()
     out += native_problems()

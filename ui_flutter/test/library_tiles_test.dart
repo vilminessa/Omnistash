@@ -139,6 +139,10 @@ void main() {
     await boot(tester, facade);
     expect(crossAxisCount(tester), 3, reason: 'средняя плитка не medium по канону TILE');
 
+    // Шапка окна прокручивается (фильтры шага паритета): цель сначала
+    // показывается, потом нажимается - тест меряет поведение, не позицию.
+    await tester.ensureVisible(find.text(kSizeLargeLabel));
+    await tester.pump();
     await tester.tap(find.text(kSizeLargeLabel));
     await pumpFrames(tester);
     expect(crossAxisCount(tester), 2,
@@ -146,6 +150,8 @@ void main() {
     expect(facade.savedSettings.last, <String, Object?>{'key': 'tile_size', 'value': 'large'},
         reason: 'размер плитки сохранён не тем ключом, что канон (app.js:7216-7223)');
 
+    await tester.ensureVisible(find.text(kSizeSmallLabel));
+    await tester.pump();
     await tester.tap(find.text(kSizeSmallLabel));
     await pumpFrames(tester);
     expect(crossAxisCount(tester), 4,
@@ -405,6 +411,9 @@ void main() {
         engineFactory: () async => (engine: engine, textureId: null)));
     await pumpFrames(tester);
 
+    // Плитка в прокручиваемом списке: заголовок сначала показывается.
+    await tester.ensureVisible(find.text('Клип 0'));
+    await tester.pump();
     await tester.tap(find.text('Клип 0'));
     await tester.pump();
     await tester.pump(kDoubleTapTimeout);
@@ -418,6 +427,8 @@ void main() {
     expect(find.byType(VideoCardDialog), findsNothing,
         reason: 'выход карточки не закрыл диалог');
 
+    await tester.ensureVisible(find.text('Клип 1'));
+    await tester.pump();
     await tester.tap(find.text('Клип 1'));
     await tester.pump(const Duration(milliseconds: 80));
     await tester.tap(find.text('Клип 1'));

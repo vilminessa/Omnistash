@@ -691,6 +691,14 @@ def _kemono_primary(files: list[dict]) -> dict | None:
     return files[0] if files else None
 
 
+def kemono_primary(files: list[dict]) -> dict | None:
+    """Главный медиа-файл поста (публичная точка для качалки).
+
+    Порядок тот же, что у карточки поста: video -> audio -> image -> text.
+    """
+    return _kemono_primary(files)
+
+
 def _kemono_thumb(post: dict, platform: str) -> str | None:
     """Миниатюра: previews[0].server+path, иначе /thumbnail/data<path>."""
     previews = post.get("previews")

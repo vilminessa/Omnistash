@@ -19,7 +19,7 @@ void main() {
     await tester.tap(boxes.first);
     await tester.tap(boxes.last);
     await pumpFrames(tester);
-    await tester.tap(barButton('Операции…'));
+    await tapRevealed(tester, barButton('Операции…'));
     await pumpFrames(tester);
     expect(find.text('Операции: 2 строки'), findsOneWidget,
         reason: 'заголовок диалога не плюрализован канонно (pluralRows app.js:1553)');
@@ -74,7 +74,7 @@ void main() {
     await tester.tap(boxes.first);
     await tester.tap(boxes.last);
     await pumpFrames(tester);
-    await tester.tap(barButton('Операции…'));
+    await tapRevealed(tester, barButton('Операции…'));
     await pumpFrames(tester);
 
     expect(facade.calls, contains('collections_list'),
@@ -106,7 +106,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Операции…'));
+    await tapRevealed(tester, barButton('Операции…'));
     await pumpFrames(tester);
 
     expect(find.text('папок пока нет'), findsOneWidget,

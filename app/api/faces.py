@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from pathlib import Path
 
 from .. import faces as faces_mod
 from .. import faces_cluster
@@ -25,10 +26,22 @@ from ..paths import profile_dir
 # Что человек вводит для необратимого стирания всех лиц.
 WIPE_CONFIRM = "УДАЛИТЬ"
 
+# Суммарный предел кропов за один вызов get_face_thumbs. Один кроп 112x112
+# JPEG - единицы-десятки КБ, полная пачка (THUMB_BATCH_LIMIT = 100) - около
+# 1-2 МБ. 16 МиБ - запас на необычно крупные файлы; сверх него - честный
+# отказ: гигантский ответ в окно не нужен, окно дробит пачку само (как и
+# по числу id).
+FACE_THUMBS_MAX_BYTES = 16 * 1024 * 1024
+
 
 def _models_dir():
     """Папка профиля, куда человек кладёт веса моделей лиц (сеть не нужна)."""
     return profile_dir() / faces_mod.MODELS_DIR_NAME
+
+
+def _missing_models() -> list[Path]:
+    """Каких весов моделей нет в папке профиля (пусто - все на месте)."""
+    return faces_mod.missing_model_files(_models_dir())
 
 
 def _adult_platform_ids() -> set[str]:
@@ -145,10 +158,7 @@ class FacesMixin:
         running_reason это называет. Отсутствие моделей или ffmpeg не
         ошибка чтения - это поля статуса.
         """
-        models = _models_dir()
-        model_present = all(
-            (models / name).is_file()
-            for name in (faces_mod.DETECTOR_MODEL, faces_mod.EMBEDDER_MODEL))
+        model_present = not _missing_models()
         row = self.db.conn.execute(
             "SELECT (SELECT COUNT(*) FROM persons) AS persons, "
             "(SELECT COUNT(*) FROM faces) AS faces, "
@@ -189,16 +199,22 @@ class FacesMixin:
         сервера - тот же гейт, что у согласия «что уходит наружу» и кода
         привязки (app/http/context.py: процесс сервера или HTTP с loopback
         этой машины и правом server_config), а не удалённый клиент с любым
-        правом. Согласие само не появляется: без biometrics_ok - отказ с
-        названной причиной, а явный флаг человека из диалога
-        (`biometrics: true`) фиксирует дату через app/legal.py - один раз,
-        повтор её не откатывает. Выключение и удаление данных удалённо
-        разрешены (faces_disable, person_delete, faces_wipe_all).
+        правом. Веса моделей проверяются до согласия: без них включение
+        было бы «успехом», а индекс упал бы на первом видео, поэтому отказ
+        называет причину и НЕ пишет дату согласия. Согласие само не
+        появляется: без biometrics_ok - отказ с названной причиной, а
+        явный флаг человека из диалога (`biometrics: true`) фиксирует дату
+        через app/legal.py - один раз, повтор её не откатывает. Выключение
+        и удаление данных удалённо разрешены (faces_disable, person_delete,
+        faces_wipe_all).
         """
         request = request or {}
         if not serve_context.server_side():
             return {"ok": False, "code": "window",
                     "error": i18n_mod.t("faces.denied.remote", "ru")}
+        if _missing_models():
+            return {"ok": False, "model_present": False,
+                    "error": i18n_mod.t("faces.model_missing", "ru")}
         consent_at = str(legal_mod.state().get("biometrics_ok") or "")
         explicit = bool(request.get("biometrics") or request.get("biometrics_ok")
                         or request.get("consent"))
@@ -295,11 +311,12 @@ class FacesMixin:
     def get_face_thumbs(self, request=None) -> dict:
         """Пачка кропов лиц как data-URI: {"thumbs": {face_id: data}}.
 
-        Право - read (обложки - чтение, не байты медиа). Лимит тот же, что
-        у get_thumbs: сверх него - честный отказ, пусть окно дробит сам.
-        Кропы человека со взрослой площадки не отдаются до подтверждения
-        18+ (тот же adult_confirm, что у массовых операций); пути файлов
-        в ответ не попадают никогда.
+        Право - read (обложки - чтение, не байты медиа). Лимиты: число id
+        (тот же THUMB_BATCH_LIMIT, что у get_thumbs) и суммарный размер
+        отдаваемых кропов (FACE_THUMBS_MAX_BYTES); сверх любого - честный
+        отказ, пусть окно дробит само. Кропы человека со взрослой площадки
+        не отдаются до подтверждения 18+ (тот же adult_confirm, что у
+        массовых операций); пути файлов в ответ не попадают никогда.
         """
         request = request or {}
         try:
@@ -325,12 +342,21 @@ class FacesMixin:
         if gate:
             return gate
         thumbs = {}
+        total = 0
         for row in rows:
             if not row["crop_path"]:
                 continue
             data = _thumb_data_uri(row["crop_path"])
-            if data:
-                thumbs[str(row["id"])] = data
+            if not data:
+                continue
+            # data-URI - ASCII: длина строки и есть байты ответа.
+            total += len(data)
+            if total > FACE_THUMBS_MAX_BYTES:
+                return {"ok": False,
+                        "error": "слишком большой суммарный размер кропов: "
+                                 f"максимум {FACE_THUMBS_MAX_BYTES} байт "
+                                 "за раз - запросите меньше лиц"}
+            thumbs[str(row["id"])] = data
         return {"ok": True, "thumbs": thumbs}
 
     def _face_adult_gate(self, person_ids: Iterable[int]) -> dict | None:

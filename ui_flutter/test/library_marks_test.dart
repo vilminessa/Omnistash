@@ -19,7 +19,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Пометить…'));
+    await tapRevealed(tester, barButton('Пометить…'));
     await pumpFrames(tester);
 
     expect(find.text('Пометить: 1 строку'), findsOneWidget,
@@ -56,7 +56,7 @@ void main() {
         tester.widget<ButtonStyleButton>(barButton('Пометить…')).focusNode,
         reason: 'фокус не возвратился на цель панели (§3.8, dialogLeave app.js:4810-4816)');
 
-    await tester.tap(barButton('Пометить…'));
+    await tapRevealed(tester, barButton('Пометить…'));
     await pumpFrames(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await pumpFrames(tester);
@@ -74,7 +74,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Пометить…'));
+    await tapRevealed(tester, barButton('Пометить…'));
     await pumpFrames(tester);
 
     // Звёздный ряд канона (5 целей + сброс) переложен SegmentedButton из пяти
@@ -94,7 +94,7 @@ void main() {
       'ids': <int>[0], 'fields': <String, Object?>{'user_rating': 3},
     }, reason: 'тронутый рейтинг не записан ключом whitelist user_rating');
 
-    await tester.tap(barButton('Пометить…'));
+    await tapRevealed(tester, barButton('Пометить…'));
     await pumpFrames(tester);
     await tester.tap(find.descendant(of: find.byType(MarkDialog),
         matching: find.text('сбросить')));
@@ -116,7 +116,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Пометить…'));
+    await tapRevealed(tester, barButton('Пометить…'));
     await pumpFrames(tester);
     await tester.enterText(find.descendant(of: find.byType(MarkDialog),
         matching: find.byType(TextField)).first, 'музыка');

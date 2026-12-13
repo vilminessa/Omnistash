@@ -97,6 +97,97 @@ const int kPageLimit = 120;
 /// сверяется tools/check_flutter_mirror.py - молча не «по памяти клиента».
 const int kPollIntervalMs = 500;
 
+// -- фильтры списка (W6, паритет-1): канон toolbar ----------------------------
+// Канон - ряды `.toolbar` ui_src/index.html:94-136 и `ensureRange`
+// ui_src/app.js:3341-3365: поиск, статус, рейтинг, тип дорожки и тег уходят
+// ОДНИМ набором аргументов в каждый запрос страницы. Сверку текстов, задержки
+// поиска и полей запроса ведёт tools/check_flutter_mirror.py.
+
+/// Задержка поиска: тот же `debounce(..., 260)` поля `#search`
+/// (ui_src/app.js:7168-7171) - список перезапрашивается после паузы ввода,
+/// а не на каждое нажатие.
+const int kSearchDebounceMs = 260;
+
+/// Подписи панели фильтров - строки ui_src/index.html:95-108.
+const String kSearchHint = 'Поиск по названию, описанию, тегам…';
+const String kStatusFilterTitle = 'Фильтр по статусу';
+const String kStatusFilterAny = 'все статусы';
+const String kRatingFilterTitle = 'Фильтр по рейтингу';
+const String kMediaFilterTitle = 'Фильтр по типу дорожки';
+
+/// Ширина поля поиска: канон `flex: 1 1 220px` (ui_src/app.css:667-670);
+/// в Wrap поле не растягивается, поэтому ширина фиксирована базой канона.
+const double kSearchFieldWidth = 220;
+
+/// Значения селектов - те же `option` канона: рейтинг 1/3/5 (сервер сравнивает
+/// `>=`, поэтому подпись 5 у канона «= 5» - она сохранена как есть), тип
+/// дорожки video/audio.
+const Map<String, String> kRatingFilterLabels = <String, String>{
+  '': 'рейтинг: любой',
+  '1': 'рейтинг ≥ 1',
+  '3': 'рейтинг ≥ 3',
+  '5': 'рейтинг = 5',
+};
+const Map<String, String> kMediaFilterLabels = <String, String>{
+  '': 'тип: любой',
+  'video': 'только видео',
+  'audio': 'только аудио',
+};
+
+/// Чипсы тегов общей библиотеки - тот же toolbar `#lib-tags` канона
+/// (ui_src/index.html:136, `renderLibTags` ui_src/app.js:6035-6054): «все»
+/// снимает фильтр, чипс тега ставит `tag` в запрос.
+const String kLibTagsAria = 'Фильтр по тегам';
+const String kLibTagsAll = 'все';
+const String kLibTagsPending =
+    'теги библиотеки не прочитаны - жду ответ tags_popular';
+
+/// Пустой результат под фильтром - текст канона `paintGrid`
+/// (ui_src/app.js:3386-3392), а не пустое место.
+const String kLibraryNoMatches = 'Ничего не найдено.';
+const String kLibraryNoMatchesHint = 'Измените фильтр или запрос.';
+
+// -- счётчики шапки (W6, паритет-1): канон renderStats -------------------------
+// Канон - `renderStats` ui_src/app.js:1215-1231: шапка `#head-stats` из
+// poll.stats (repo.stats). Сверку подписей, порядка и полей ведёт
+// tools/check_flutter_mirror.py.
+
+/// Счётчики шапки в порядке канона: подпись и поле снимка `repo.stats`.
+const List<({String label, String key})> kStatsCounters =
+    <({String label, String key})>[
+  (label: 'Всего', key: 'total'),
+  (label: 'Скачано', key: 'downloaded'),
+  (label: 'В очереди', key: 'queued'),
+  (label: 'Плейлистов', key: 'playlists'),
+  (label: 'Каналов', key: 'channels'),
+  (label: 'Объём', key: 'bytes'),
+];
+
+/// Непрочитанный снимок назван источником, а не нулями (§8): до первого
+/// ответа poll шапка не выдаёт «0 файлов» за прочитанное.
+const String kStatsUnread =
+    'счётчики не прочитаны - жду ответ сервера (poll поле stats)';
+
+/// Поле снимка отсутствует - подпись называет это, ноль не выдумывается.
+const String kStatMissing = '?';
+
+/// Разделитель групп разрядов ru-RU - неразрывный пробел: та же форма, что
+/// `toLocaleString("ru-RU")` канона.
+const String kGroupSeparator = '\u00A0';
+
+/// Число счётчика в форме `toLocaleString("ru-RU")` канона: группы по три
+/// разряда разделены неразрывным пробелом ([kGroupSeparator]).
+String groupedCount(Object? value) {
+  final int number = value is num ? value.toInt() : 0;
+  final String digits = number.abs().toString();
+  final StringBuffer out = StringBuffer(number < 0 ? '-' : '');
+  for (int i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) out.write(kGroupSeparator);
+    out.write(digits[i]);
+  }
+  return out.toString();
+}
+
 // -- скан библиотеки и вход в добавление источника ------------------------------
 // Канон - кнопки шапки ui_src/index.html:25-29 и полоса `renderScan`
 // (ui_src/app.js:1243-1267); снимок - poll поле `scan` (app/api/scan.py),
@@ -167,6 +258,29 @@ String durationOf(Object? seconds) {
   final minutes = total ~/ 60;
   final rest = total % 60;
   return '$minutes:${rest.toString().padLeft(2, '0')}';
+}
+
+/// Глубокое равенство снимка poll: сервер собирает новый Map на каждый тик,
+/// и сравнение по ссылке перестраивало бы экран впустую. Вложенные Map/List
+/// сравниваются по содержимому, прочие значения - `==`. Одна реализация на
+/// тик библиотеки (дерево, скан, stats) и тик счётчиков шапки (tabs.dart).
+bool sameSnapshot(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final Object? key in a.keys) {
+      if (!b.containsKey(key) || !sameSnapshot(a[key], b[key])) return false;
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (!sameSnapshot(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
 }
 
 /// Строка состояния (полоса под шапкой): журнал дельтой от `poll`, последняя
@@ -241,6 +355,32 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// наслаивается сам на себя.
   bool _pollReading = false;
 
+  // -- фильтры списка (W6, паритет-1) -----------------------------------------
+
+  /// Поле поиска и его коалесинг: текст уходит в `query` через
+  /// [kSearchDebounceMs], как `debounce(..., 260)` канона.
+  final TextEditingController _searchText = TextEditingController();
+  Timer? _searchDebounce;
+  String _query = '';
+  String _status = '';
+  String _ratingMin = '';
+  String _mediaKind = '';
+  String _tag = '';
+
+  /// Чипсы тегов библиотеки - ответ `tags_popular {limit: 40}`
+  /// (app/api/library.py). null - ещё не прочитан (§8); отказ назван
+  /// в [_tagsError] текстом сервера.
+  List<Map<String, Object?>>? _tags;
+  String? _tagsError;
+
+  /// Снимок `poll.stats` (app/api/core.py: poll -> repo.stats): счётчики
+  /// статусов у селекта и подписи шапки. Отсутствие поля оставляет прежний
+  /// снимок - прочитанное не превращается в пустое (§8).
+  Map<String, Object?>? _stats;
+
+  /// Причина непрочитанной шапки: текст сервера или транспорта.
+  String? _statsError;
+
   /// Текущая область списка - тот же `state.scope` канона (ui_src/app.js:44):
   /// `{"type": "pool"|"channel"|"playlist"|"collection"|"library", "id": int}`.
   /// Дерево ([LibraryTree]) меняет её выбором узла, `list_videos` получает её
@@ -266,9 +406,10 @@ class _LibraryHomeState extends State<LibraryHome> {
   List<Map<String, Object?>>? _libraries;
   String? _librariesError;
 
-  /// Подпись снимка `tree.libraries` из poll: изменилась (создание, удаление,
-  /// новый счётчик) - полоса перечитывает libraries_list, чтобы чипсы не
-  /// расходились с деревом.
+  /// Подпись снимка медиатек: состав `tree.libraries` (id/name/preset) и
+  /// статусы пула. Изменилась (создание, удаление, скан, загрузка) - полоса
+  /// перечитывает libraries_list: дерево счётчиков не отдаёт (навигация без
+  /// COUNT), и чипсы не должны отставать от данных.
   String _librariesStamp = '';
 
   /// Права ключа (GET /whoami): плееру нужен `read` (путь файла читает
@@ -384,12 +525,15 @@ class _LibraryHomeState extends State<LibraryHome> {
     _loadAccess();
     _loadStorages();
     _loadLibraries();
+    _loadTags();
     _poll = Timer.periodic(Duration(milliseconds: kPollIntervalMs), (_) => _pollJournal());
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _searchDebounce?.cancel();
+    _searchText.dispose();
     _thumbTimer?.cancel();
     _journalLine.dispose();
     _treeSnapshot.dispose();
@@ -476,17 +620,63 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
   }
 
-  /// Снимок `tree.libraries` изменился - перечитать `libraries_list`:
-  /// чипсы называют те же медиатеки и счётчики, что дерево, а не старый ответ.
+  /// Чипсы тегов общей библиотеки: `tags_popular {limit: 40}` - тот же вызов
+  /// и лимит, что `renderLibTags` (ui_src/app.js:6037). Отказ сервера
+  /// называется его текстом, ответ без поля `tags` - непрочитанным, а не
+  /// пустой полосой (§8).
+  Future<void> _loadTags() async {
+    try {
+      final Map<String, Object?> res = await widget.facade.call(
+          'tags_popular', <String, Object?>{'limit': kTagsPopularLimit});
+      if (!mounted) return;
+      final String? refusal = _refusalOf(res);
+      if (refusal != null) {
+        setState(() => _tagsError = refusal);
+        return;
+      }
+      final Object? raw = res['tags'];
+      if (raw is! List) {
+        setState(() => _tagsError = '$kFilterNoFieldPrefix tags');
+        return;
+      }
+      setState(() {
+        _tags = <Map<String, Object?>>[
+          for (final Object? item in raw)
+            if (item is Map) Map<String, Object?>.from(item),
+        ];
+        _tagsError = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _tagsError = '$error');
+    }
+  }
+
+  /// Печать снимка медиатек изменилась - перечитать `libraries_list`:
+  /// дерево отдаёт только узлы навигации (id/name/preset), а счётчики и
+  /// ошибки фильтра живут в libraries_list (единственный источник COUNT).
+  /// Статусы пула входят в печать: скан добавляет строки, загрузка меняет их
+  /// статус - COUNT фильтра медиатеки мог измениться, а tree.libraries того
+  /// же состава. `total` отдельно не нужен: repo.stats считает его суммой
+  /// by_status, и без статусов он не меняется.
   void _syncLibrariesFromTree(Map<String, Object?> tree) {
     final Object? raw = tree['libraries'];
-    final String stamp = raw is List
+    final StringBuffer stamp = StringBuffer(raw is List
         ? raw.map((Object? node) => node is Map
-            ? '${node['id']}:${node['name']}:${node['count']}:${node['error'] ?? ''}'
+            ? '${node['id']}:${node['name']}:${node['preset']}'
             : '').join('|')
-        : '';
-    if (stamp == _librariesStamp) return;
-    _librariesStamp = stamp;
+        : '');
+    final Object? pool = tree['pool'];
+    final Object? byStatus = pool is Map ? pool['by_status'] : null;
+    if (byStatus is Map) {
+      final List<String> keys =
+          byStatus.keys.map((Object? key) => '$key').toList()..sort();
+      for (final String key in keys) {
+        stamp.write('|$key:${byStatus[key]}');
+      }
+    }
+    final String value = stamp.toString();
+    if (value == _librariesStamp) return;
+    _librariesStamp = value;
     _loadLibraries();
   }
 
@@ -523,6 +713,14 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// узлом, форма названа расхождением.
   void _rovingFocus() {
     if (_cardOpen > 0 || _focusedId != null || _rows.isEmpty) return;
+    // Фокус в поле поиска или другом контроле шапки: строку не перехватываем,
+    // иначе перезагрузка после debounce уводила бы фокус из набираемого поля
+    // (канон фокус на строки не переносит; roving здесь - вход в список).
+    final FocusNode? current = FocusManager.instance.primaryFocus;
+    if (current != null && current is! FocusScopeNode &&
+        !_rowNodes.containsValue(current)) {
+      return;
+    }
     final first = _rows.first;
     if (first['id'] is! num) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -569,11 +767,25 @@ class _LibraryHomeState extends State<LibraryHome> {
         _thumbQueue.clear();
         _thumbInFlight.clear();
         _thumbError = null;
+        // Фильтры и теги принадлежат фасаду: чужой запрос/тег отсекал бы
+        // строки нового сервера, а чипсы называли бы чужие теги.
+        _searchDebounce?.cancel();
+        _searchText.text = '';
+        _query = '';
+        _status = '';
+        _ratingMin = '';
+        _mediaKind = '';
+        _tag = '';
+        _tags = null;
+        _tagsError = null;
+        // Счётчики прежнего сервера не имеют смысла.
+        _stats = null;
       });
       _loadFirst();
       _loadAccess();
       _loadStorages();
       _loadLibraries();
+      _loadTags();
       return;
     }
     final col = widget.settings['sort_col'];
@@ -608,6 +820,20 @@ class _LibraryHomeState extends State<LibraryHome> {
       ? null
       : <String, Object?>{'col': _sortCol, 'dir': _sortDir};
 
+  /// Фильтры списка - те же поля запроса `ensureRange`
+  /// (ui_src/app.js:3348-3356): ключи присутствуют всегда, пустое значение
+  /// сервер читает как «без фильтра» (app/api/library.py: `request.get(...)
+  /// or ...`). `rating_min` - строка селекта канона (сервер приводит к int).
+  Map<String, Object?> _filterArgs() {
+    return <String, Object?>{
+      'status': _status,
+      'query': _query,
+      'rating_min': _ratingMin.isEmpty ? null : _ratingMin,
+      'tag': _tag,
+      'media_kind': _mediaKind,
+    };
+  }
+
   Future<void> _loadFirst() async {
     setState(() => _loading = true);
     try {
@@ -616,6 +842,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         // Взрослое - только на своей вкладке (P2, канон ensureRange
         // app.js:3349): общий список не зависит от вкладки 18+.
         'exclude_adult': true,
+        ..._filterArgs(),
         'offset': 0, 'limit': kPageLimit, 'order': _orderArg(),
       });
       final refusal = _refusalOf(res);
@@ -650,6 +877,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         'scope': _scope,
         // Взрослое - только на своей вкладке (P2, канон app.js:3349).
         'exclude_adult': true,
+        ..._filterArgs(),
         'offset': offset, 'limit': kPageLimit, 'order': _orderArg(),
       });
       final refusal = _refusalOf(res);
@@ -844,6 +1072,15 @@ class _LibraryHomeState extends State<LibraryHome> {
       if (!mounted) return;
       final Object? cursor = res['log_cursor'];
       if (cursor is num) _since = cursor.toInt();
+      // Отказ снимка (транспорт или права) называется его текстом, как
+      // `$("status").textContent = snap.error` канона (app.js:1052-1057):
+      // пустой снимок не выдумывается.
+      final Object? failure = res['error'];
+      if (failure is String && failure.isNotEmpty) {
+        _journalLine.value = failure;
+        if (mounted) setState(() => _statsError = failure);
+        return;
+      }
       final List<String> logs =
           (res['logs'] as List?)?.cast<String>() ?? const <String>[];
       // Курсор отдаёт только новые записи: пустая дельта не значит пустой
@@ -857,7 +1094,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       // превращается в пустое (§8). Новый Map того же содержимого не
       // перестраивает дерево: сравнивается снимок, а не ссылка.
       if (snapshot != null &&
-          !_sameSnapshot(snapshot, _treeSnapshot.value)) {
+          !sameSnapshot(snapshot, _treeSnapshot.value)) {
         _treeSnapshot.value = snapshot;
         _syncLibrariesFromTree(snapshot);
       }
@@ -868,39 +1105,30 @@ class _LibraryHomeState extends State<LibraryHome> {
         final Object? scan = res['scan'];
         final Map<String, Object?>? next =
             scan is Map ? Map<String, Object?>.from(scan) : null;
-        if (!_sameSnapshot(next, _scan)) setState(() => _scan = next);
+        if (!sameSnapshot(next, _scan)) setState(() => _scan = next);
       }
       // Mesh-запрос строки (канон state.mesh): карточка читает его при
       // открытии; на экране его нет - перестройка не нужна.
       final Object? mesh = res['mesh'];
       if (mesh is Map) _mesh = Map<String, Object?>.from(mesh);
+      // Счётчики шапки и фильтра статусов - тот же снимок stats (канон
+      // renderStats/app.js:1215-1231). Отсутствие поля оставляет прежний
+      // снимок: прочитанное не превращается в пустое (§8).
+      final Object? stats = res['stats'];
+      if (stats is Map) {
+        final Map<String, Object?> snapshot = Map<String, Object?>.from(stats);
+        if (!sameSnapshot(snapshot, _stats) || _statsError != null) {
+          setState(() {
+            _stats = snapshot;
+            _statsError = null;
+          });
+        }
+      }
     } catch (error) {
       if (mounted) _journalLine.value = 'журнал не прочитан: $error';
     } finally {
       _pollReading = false;
     }
-  }
-
-  /// Глубокое равенство снимка poll: сервер собирает новый Map на каждый
-  /// тик, и сравнение по ссылке перестраивало бы экран впустую. Вложенные
-  /// Map/List сравниваются позже по содержимому, прочие значения - `==`.
-  static bool _sameSnapshot(Object? a, Object? b) {
-    if (identical(a, b)) return true;
-    if (a is Map && b is Map) {
-      if (a.length != b.length) return false;
-      for (final Object? key in a.keys) {
-        if (!b.containsKey(key) || !_sameSnapshot(a[key], b[key])) return false;
-      }
-      return true;
-    }
-    if (a is List && b is List) {
-      if (a.length != b.length) return false;
-      for (int i = 0; i < a.length; i++) {
-        if (!_sameSnapshot(a[i], b[i])) return false;
-      }
-      return true;
-    }
-    return a == b;
   }
 
   /// Выбор области в дереве - тот же обработчик, что click по `.tree-item`
@@ -924,6 +1152,200 @@ class _LibraryHomeState extends State<LibraryHome> {
       _total = 0;
     });
     _loadFirst();
+  }
+
+  /// Смена фильтра - тот же сброс, что `renderGrid(true)` канона
+  /// (ui_src/app.js:3327-3337): страницы прежнего набора не имеют смысла,
+  /// выделение очищается (id другого набора в панели ничего не значат), край
+  /// списка показывается заново.
+  void _applyFilters() {
+    setState(() {
+      _selected.clear();
+      _rows = const <Map<String, Object?>>[];
+      _total = 0;
+    });
+    if (_listScroll.hasClients) _listScroll.jumpTo(0);
+    _loadFirst();
+  }
+
+  /// Ввод в поиск: коалесинг [kSearchDebounceMs] - тот же debounce канона
+  /// (ui_src/app.js:7168-7171): запрос уходит один раз после паузы.
+  void _searchChanged(String raw) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(Duration(milliseconds: kSearchDebounceMs), () {
+      if (!mounted) return;
+      _query = raw;
+      _applyFilters();
+    });
+  }
+
+  void _setStatus(String? value) {
+    setState(() => _status = value ?? '');
+    _applyFilters();
+  }
+
+  void _setRating(String? value) {
+    setState(() => _ratingMin = value ?? '');
+    _applyFilters();
+  }
+
+  void _setMediaKind(String? value) {
+    setState(() => _mediaKind = value ?? '');
+    _applyFilters();
+  }
+
+  /// Чипс тега: тот же обработчик, что delegated click `#lib-tags` канона
+  /// (ui_src/app.js:7112-7120) - выбранный slug уходит в `tag`, список
+  /// перечитывается с первой страницы.
+  void _pickTag(String slug) {
+    setState(() => _tag = slug);
+    _applyFilters();
+  }
+
+  /// Фильтр активен: подпись «Ничего не найдено» канона показывается только
+  /// под фильтром, а не на пустой библиотеке (у неё своя подпись).
+  bool get _filtersActive =>
+      _query.isNotEmpty ||
+      _status.isNotEmpty ||
+      _ratingMin.isNotEmpty ||
+      _mediaKind.isNotEmpty ||
+      _tag.isNotEmpty;
+
+  /// Счётчики статусов из снимка poll.stats.by_status (`renderStatusFilter`
+  /// канона, app.js:1233-1248); null - снимок не прочитан: подписи статусов
+  /// показываются без чисел, а не с нулями (§8).
+  Map<String, Object?>? get _byStatus {
+    final Object? raw = _stats?['by_status'];
+    return raw is Map ? Map<String, Object?>.from(raw) : null;
+  }
+
+  /// Значения селекта статуса: все статусы канона всегда (не только
+  /// встретившиеся - «файл пропал» выбирается и на чистой библиотеке),
+  /// счётчик в скобках - только из прочитанного снимка stats.
+  Map<String, String> _statusOptions() {
+    final Map<String, Object?>? byStatus = _byStatus;
+    return <String, String>{
+      '': kStatusFilterAny,
+      for (final String status in kStatusOrder)
+        status: byStatus == null
+            ? (kStatusLabels[status] ?? status)
+            : '${kStatusLabels[status] ?? status} '
+                '(${(byStatus[status] as num?)?.toInt() ?? 0})',
+    };
+  }
+
+  /// Шапка счётчиков: шесть значений канона из poll.stats. Непрочитанный
+  /// снимок назван, отказ сервера - его текстом; поля считаются только из
+  /// ответа, ноль не выдумывается (§8).
+  Widget _statsBar(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Map<String, Object?>? stats = _stats;
+    final String? error = _statsError;
+    return Padding(
+      key: const ValueKey<String>('head-stats'),
+      padding: EdgeInsets.symmetric(
+          horizontal: kMetrics.s4, vertical: kMetrics.s1),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (stats == null)
+            Text(error ?? kStatsUnread,
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: error == null
+                        ? theme.colorScheme.onSurfaceVariant
+                        : theme.colorScheme.error))
+          else
+            Wrap(
+              spacing: kMetrics.s3,
+              runSpacing: kMetrics.s1,
+              children: <Widget>[
+                for (final ({String label, String key}) counter
+                    in kStatsCounters)
+                  _statText(context, counter.label, counter.key, stats),
+              ],
+            ),
+          if (stats != null && error != null)
+            Text(error,
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error)),
+        ],
+      ),
+    );
+  }
+
+  /// Один счётчик: подпись и полужирное значение (канон `<span>Всего
+  /// <b>N</b></span>`); объём - в единицах humanSize, остальные - с
+  /// разделителем разрядов ru-RU.
+  Widget _statText(BuildContext context, String label, String key,
+      Map<String, Object?> stats) {
+    final ThemeData theme = Theme.of(context);
+    final Object? raw = stats[key];
+    final String value = key == 'bytes'
+        ? (raw == null ? kStatMissing : humanSizeOf(raw))
+        : (raw is num ? groupedCount(raw) : kStatMissing);
+    return Text.rich(
+      TextSpan(children: <InlineSpan>[
+        TextSpan(text: '$label '),
+        TextSpan(
+            text: value,
+            style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.onSurface)),
+      ]),
+      key: ValueKey<String>('stat-$key'),
+      style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant),
+    );
+  }
+
+  /// Полоса чипсов тегов (канон `#lib-tags`): ответ без поля и отказ названы,
+  /// пустой список прячет полосу (канон `hidden = true`), иначе «все» и по
+  /// чипсу на тег с числом строк.
+  Widget _tagChips(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final List<Map<String, Object?>>? tags = _tags;
+    if (tags == null) {
+      final String? error = _tagsError;
+      return Padding(
+        padding: EdgeInsets.symmetric(
+            horizontal: kMetrics.s4, vertical: kMetrics.s1),
+        child: Text(error ?? kLibTagsPending,
+            style: theme.textTheme.bodySmall?.copyWith(
+                color: error == null
+                    ? theme.colorScheme.onSurfaceVariant
+                    : theme.colorScheme.error)),
+      );
+    }
+    if (tags.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.symmetric(
+          horizontal: kMetrics.s4, vertical: kMetrics.s1),
+      child: Semantics(
+        container: true,
+        label: kLibTagsAria,
+        child: Wrap(
+          spacing: kMetrics.s2,
+          runSpacing: kMetrics.s2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            ChoiceChip(
+              label: const Text(kLibTagsAll),
+              selected: _tag.isEmpty,
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) => _pickTag(''),
+            ),
+            for (final Map<String, Object?> tag in tags)
+              ChoiceChip(
+                label: Text('${tag['name'] ?? tag['slug'] ?? ''}'
+                    '${tag['n'] is num ? ' (${(tag['n'] as num).toInt()})' : ''}'),
+                selected: _tag == '${tag['slug'] ?? ''}',
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _pickTag('${tag['slug'] ?? ''}'),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Фильтр медиатеки из libraries_list по id (null - строка не прочитана).
@@ -1003,6 +1425,29 @@ class _LibraryHomeState extends State<LibraryHome> {
     } else if (_scope['type'] == 'library' && _scope['id'] == editedId) {
       await _loadFirst();
     }
+  }
+
+  /// Пустой результат под фильтром - подпись канона `paintGrid`
+  /// (ui_src/app.js:3386-3392): «Ничего не найдено.» и совет изменить фильтр.
+  /// Показывается только когда фильтр активен: у пустой библиотеки и пустой
+  /// медиатеки свои подписи.
+  Widget _noMatches(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.all(kMetrics.s4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(kLibraryNoMatches, style: theme.textTheme.bodyMedium),
+            SizedBox(height: kMetrics.s1),
+            Text(kLibraryNoMatchesHint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant)),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Пустая медиатека: «ничего не подходит» и фильтр вместо пустого экрана.
@@ -1350,6 +1795,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       try {
         final Map<String, Object?> res = await widget.facade.call('list_videos',
             <String, Object?>{'scope': _scope, 'exclude_adult': true,
+              ..._filterArgs(),
               'offset': offset,
               'limit': kPageLimit, 'order': _orderArg()});
         final String? refusal = _refusalOf(res);
@@ -1371,6 +1817,10 @@ class _LibraryHomeState extends State<LibraryHome> {
     }
     setState(() => _rows = fresh);
     _dropStaleNodes();
+    // Теги библиотеки могли измениться операцией (пометки, папки, выкачка):
+    // полоса чипсов перечитывается, как `renderLibTags` канона после
+    // изменения списка. Один небольшой вызов на операцию, не на тик.
+    await _loadTags();
   }
 
   /// «Скачать» панели: ОДНО действие на всю группу (канон
@@ -2045,6 +2495,9 @@ class _LibraryHomeState extends State<LibraryHome> {
                       onCreate: _createCollection,
                       facade: widget.facade,
                       access: _access,
+                      // Счётчики и ошибки медиатек - из libraries_list
+                      // (дерево отдаёт только узлы навигации).
+                      libraries: _libraries,
                     ),
                   ),
                 ),
@@ -2079,6 +2532,88 @@ class _LibraryHomeState extends State<LibraryHome> {
                     ],
                   ),
                 ),
+                // Счётчики шапки канона (`.head-stats`, index.html:21):
+                // снимок stats из poll - всего/скачано/очередь/плейлисты/
+                // каналы/объём.
+                _statsBar(context),
+                // Панель фильтров канона (`.toolbar`, ui_src/index.html:94-108):
+                // поиск, статус, рейтинг, тип дорожки. Каждый фильтр уходит в
+                // list_videos тем же аргументом (`_filterArgs`), как
+                // `ensureRange` app.js:3348-3356.
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
+                  child: Wrap(
+                    spacing: kMetrics.s3,
+                    runSpacing: kMetrics.s2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      SizedBox(
+                        width: kSearchFieldWidth,
+                        child: TextField(
+                          key: const Key('library-search'),
+                          controller: _searchText,
+                          onChanged: _searchChanged,
+                          decoration: const InputDecoration(
+                            hintText: kSearchHint,
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      Tooltip(
+                        message: kStatusFilterTitle,
+                        child: DropdownButton<String>(
+                          key: const Key('filter-status'),
+                          value: _status,
+                          isDense: true,
+                          items: <DropdownMenuItem<String>>[
+                            for (final MapEntry<String, String> option
+                                in _statusOptions().entries)
+                              DropdownMenuItem<String>(
+                                  value: option.key,
+                                  child: Text(option.value)),
+                          ],
+                          onChanged: _setStatus,
+                        ),
+                      ),
+                      Tooltip(
+                        message: kRatingFilterTitle,
+                        child: DropdownButton<String>(
+                          key: const Key('filter-rating'),
+                          value: _ratingMin,
+                          isDense: true,
+                          items: <DropdownMenuItem<String>>[
+                            for (final MapEntry<String, String> option
+                                in kRatingFilterLabels.entries)
+                              DropdownMenuItem<String>(
+                                  value: option.key,
+                                  child: Text(option.value)),
+                          ],
+                          onChanged: _setRating,
+                        ),
+                      ),
+                      Tooltip(
+                        message: kMediaFilterTitle,
+                        child: DropdownButton<String>(
+                          key: const Key('filter-media'),
+                          value: _mediaKind,
+                          isDense: true,
+                          items: <DropdownMenuItem<String>>[
+                            for (final MapEntry<String, String> option
+                                in kMediaFilterLabels.entries)
+                              DropdownMenuItem<String>(
+                                  value: option.key,
+                                  child: Text(option.value)),
+                          ],
+                          onChanged: _setMediaKind,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Чипсы тегов общей библиотеки (канон `#lib-tags`,
+                // index.html:136): «все» снимает тег, чипс ставит `tag`.
+                _tagChips(context),
                 // Ряд вида библиотеки канона (`#view-toggle` и `#size-toggle`,
                 // ui_src/index.html:109-124): в DOM он стоит перед панелью
                 // мультивыбора (109 < 173) - здесь тем же порядком. Активная цель
@@ -2304,7 +2839,9 @@ class _LibraryHomeState extends State<LibraryHome> {
                                 style: theme.textTheme.bodySmall))
                         : libraryEmpty
                             ? _emptyLibrary(context)
-                            : ListView.builder(
+                            : (_rows.isEmpty && _filtersActive && _error == null
+                                ? _noMatches(context)
+                                : ListView.builder(
                                 controller: _listScroll,
                                 itemCount: _rows.length + (more ? 1 : 0),
                                 // Высота ряда - та же формула токенов, что в
@@ -2321,7 +2858,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                                   // окна, а не с шириной полотна строки.
                                   return _buildRow(context, index, viewport);
                                 },
-                              );
+                              ));
                     // Шапка колонок рисуется только в списке: тот же канон
                     // `$("grid-head").hidden = grid` (app.js:2974-2985) - в
                     // режиме плитки колонок нет, шапка не имеет смысла.
@@ -2350,7 +2887,9 @@ class _LibraryHomeState extends State<LibraryHome> {
                         ),
                       );
                     }
-                    return _loading || libraryEmpty
+                    return _loading ||
+                            libraryEmpty ||
+                            (_rows.isEmpty && _filtersActive && _error == null)
                         ? rowsOrState()
                         : _buildTiles(context, viewport);
                   },

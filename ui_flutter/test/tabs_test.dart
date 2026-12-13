@@ -119,4 +119,37 @@ void main() {
     expect(find.textContaining('не построен'), findsNothing,
         reason: 'заглушки рисуются поверх построенной библиотеки');
   });
+
+  // -- бейдж очереди (W6, паритет-1) ----------------------------------------
+
+  testWidgets('бейдж «Очередь» - число queued, при нуле скрыт', (tester) async {
+    final facade = FakeFacade(
+        total: 0, stats: statsFixture(queued: 3));
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await _pump(tester);
+
+    final Finder badge = find.byKey(const ValueKey<String>(kQueueBadgeKey));
+    expect(badge, findsOneWidget,
+        reason: 'бейдж очереди не появился при queued > 0');
+    expect(find.descendant(of: badge, matching: find.text('3')),
+        findsOneWidget,
+        reason: 'бейдж не называет число строк в очереди');
+
+    // Следующий снимок poll: очередь пуста - бейдж скрыт (канон hidden).
+    final empty = FakeFacade(total: 0, stats: statsFixture(queued: 0));
+    await tester.pumpWidget(OmnistashApp(facade: empty));
+    await _pump(tester);
+    expect(find.byKey(const ValueKey<String>(kQueueBadgeKey)), findsNothing,
+        reason: 'бейдж с нулём показан - канон прячет его (hidden = !queued)');
+  });
+
+  testWidgets('непрочитанный снимок не рисует бейдж', (tester) async {
+    // poll без поля stats: счётчик не прочитан - бейдж не выдумывается (§8).
+    final facade = FakeFacade(total: 0);
+    await tester.pumpWidget(OmnistashApp(facade: facade));
+    await _pump(tester);
+
+    expect(find.byKey(const ValueKey<String>(kQueueBadgeKey)), findsNothing,
+        reason: 'бейдж выдуман из непрочитанного снимка');
+  });
 }

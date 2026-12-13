@@ -37,6 +37,8 @@
 
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'access.dart';
@@ -82,6 +84,15 @@ const Map<String, String> kTabStubs = <String, String>{};
 const List<String> kTabsBuilt = <String>[
   'Библиотека', 'Синхронизация', 'Очередь', 'Настройки',
 ];
+
+// -- бейдж очереди (W6, паритет-1) --------------------------------------------
+// Канон - `renderStats` ui_src/app.js:1215-1231: бейдж `#queue-badge` на
+// вкладке «Очередь» из poll.stats. Счётчики шапки рисует библиотека
+// (library_view.dart) тем же снимком. Сверку ведёт tools/check_flutter_mirror.py.
+
+/// Бейдж вкладки «Очередь» - `#queue-badge` канона: число в очереди, скрыт
+/// при нуле (`badge.hidden = !stats.queued`).
+const String kQueueBadgeKey = 'queue-badge';
 
 // -- взрослая вкладка (W6-параллель): вид гейта 18+ ---------------------------
 
@@ -203,6 +214,20 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
 
+  /// Снимок счётчиков окна - поле `stats` ответа poll (канон `renderStats`):
+  /// бейдж очереди читает `queued`, счётчики шапки рисует библиотека тем же
+  /// снимком. null - ещё не прочитан (§8).
+  Map<String, Object?>? _stats;
+
+  /// Причина непрочитанных счётчиков: текст сервера или транспорта.
+  String _statsError = '';
+
+  /// Тик счётчиков в полёте - медленный poll не наслаивается сам на себя
+  /// (тот же `ticking` канона).
+  bool _statsReading = false;
+  int _statsSince = 0;
+  Timer? _statsPoll;
+
   /// Вкладка площадки выбрана: панель взрослой площадки видна вместо
   /// TabBarView (канон `switchTab("platform")` прячет прочие панели).
   bool _adultOpen = false;
@@ -231,11 +256,26 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     super.initState();
     _tabs = TabController(length: kTabLabels.length, vsync: this);
     _loadAccessAndPlatforms();
+    // Счётчики - отдельный тик: бейдж вкладки общий и обязан обновляться
+    // независимо от того, какая панель видна (канон держит один poll на всё
+    // окно; здесь у каждой панели свой - расхождение формы названо).
+    _statsPoll = Timer.periodic(
+        Duration(milliseconds: kPollIntervalMs), (_) => _pollStats());
   }
 
   @override
   void didUpdateWidget(OmnistashTabs oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.facade != oldWidget.facade) {
+      // Новый фасад: счётчики прежнего сервера не имеют смысла, курсор
+      // журнала тоже - шапка начинается с непрочитанного (§8).
+      setState(() {
+        _stats = null;
+        _statsError = '';
+        _statsSince = 0;
+      });
+      _pollStats();
+    }
     if (!widget.adultVisible && _adultOpen) {
       // Вкладка закрылась (скрытие или снятый флаг) - окно возвращается на
       // Библиотеку, а не висит на закрытой панели (канон syncAdultTab,
@@ -358,8 +398,51 @@ class _OmnistashTabsState extends State<OmnistashTabs>
 
   @override
   void dispose() {
+    _statsPoll?.cancel();
     _tabs.dispose();
     super.dispose();
+  }
+
+  /// Тик счётчиков: тот же poll с курсором журнала (журнал читает библиотека,
+  /// здесь курсор только чтобы сервер не отдавал записи заново). Ошибка
+  /// называется текстом, отсутствие поля stats оставляет прежний снимок -
+  /// прочитанное не превращается в пустое (§8).
+  Future<void> _pollStats() async {
+    if (_statsReading) return;
+    _statsReading = true;
+    try {
+      final Map<String, Object?> res =
+          await widget.facade.call('poll', <String, Object?>{'since': _statsSince});
+      if (!mounted) return;
+      final Object? cursor = res['log_cursor'];
+      if (cursor is num) _statsSince = cursor.toInt();
+      final Object? failure = res['error'];
+      if (failure is String && failure.isNotEmpty) {
+        setState(() => _statsError = failure);
+        return;
+      }
+      final Object? stats = res['stats'];
+      if (stats is Map) {
+        final Map<String, Object?> snapshot = Map<String, Object?>.from(stats);
+        if (!sameSnapshot(snapshot, _stats) || _statsError.isNotEmpty) {
+          setState(() {
+            _stats = snapshot;
+            _statsError = '';
+          });
+        }
+      }
+    } catch (error) {
+      if (mounted) setState(() => _statsError = '$error');
+    } finally {
+      _statsReading = false;
+    }
+  }
+
+  /// Число строк в очереди для бейджа: поле `queued` снимка stats (канон
+  /// `badge.textContent = stats.queued`); непрочитанное - 0, бейдж скрыт.
+  int _queuedCount() {
+    final Object? raw = _stats?['queued'];
+    return raw is num ? raw.toInt() : 0;
   }
 
   /// Переход на вкладку настроек: заметки очереди ведут к карточкам
@@ -370,6 +453,42 @@ class _OmnistashTabsState extends State<OmnistashTabs>
       _platformOpen = '';
       _tabs.index = kTabLabels.indexOf('Настройки');
     });
+  }
+
+  /// Подпись вкладки: у «Очереди» рядом бейдж с числом строк в очереди
+  /// (канон `#queue-badge`, renderStats app.js:1227-1229), при нуле его нет.
+  Widget _tabContent(BuildContext context, String label) {
+    final String text = tabLabel(context, label);
+    final int queued = _queuedCount();
+    if (label != 'Очередь' || queued <= 0) return Text(text);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(text),
+        SizedBox(width: kMetrics.s1),
+        _queueBadge(context, queued),
+      ],
+    );
+  }
+
+  /// Бейдж очереди: акцентная пилюля с числом - `.badge` канона
+  /// (app.css:594-601: фон accent, подпись on-accent, радиус полный).
+  Widget _queueBadge(BuildContext context, int queued) {
+    final ThemeData theme = Theme.of(context);
+    final String themeId = themeIdOf(context);
+    return Container(
+      key: const ValueKey<String>(kQueueBadgeKey),
+      padding: EdgeInsets.symmetric(horizontal: kMetrics.s1),
+      decoration: BoxDecoration(
+        color: roleColor(themeId, 'accent'),
+        borderRadius: BorderRadius.circular(kMetrics.rFull),
+      ),
+      child: Text('$queued',
+          style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: kMetrics.fsCap,
+              fontWeight: FontWeight.w700,
+              color: roleColor(themeId, 'on-accent'))),
+    );
   }
 
   @override
@@ -491,7 +610,7 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                   },
                   tabs: <Widget>[
                     for (final String label in kTabLabels)
-                      Tab(text: tabLabel(context, label)),
+                      Tab(child: _tabContent(context, label)),
                   ],
                 ),
               ),

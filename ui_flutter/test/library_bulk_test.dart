@@ -68,7 +68,7 @@ void main() {
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
 
-    await tester.tap(find.descendant(of: find.byType(SelectionBar),
+    await tapRevealed(tester, find.descendant(of: find.byType(SelectionBar),
         matching: find.text(kMoveLabel)));
     await pumpFrames(tester);
 
@@ -97,7 +97,7 @@ void main() {
     await pumpFrames(tester);
     expect(find.text('Выбрано: 2'), findsOneWidget);
 
-    await tester.tap(barButton('Скачать'));
+    await tapRevealed(tester, barButton('Скачать'));
     await pumpFrames(tester);
     expect(facade.bulkRequests, <Map<String, Object?>>[
       <String, Object?>{'name': 'bulk_download',
@@ -130,7 +130,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Скачать'));
+    await tapRevealed(tester, barButton('Скачать'));
     await pumpFrames(tester);
 
     expect(find.textContaining('Не выбрано хранилище - добавьте папку в настройках'),
@@ -152,7 +152,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(ListView),
         matching: find.byType(Checkbox)).first);
     await pumpFrames(tester);
-    await tester.tap(barButton('Скачать'));
+    await tapRevealed(tester, barButton('Скачать'));
     await pumpFrames(tester);
 
     expect(find.textContaining(kScopeDeniedText), findsOneWidget,

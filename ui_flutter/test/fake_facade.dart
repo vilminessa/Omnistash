@@ -93,6 +93,29 @@ const Map<String, Object?> kIdleSchedule = <String, Object?>{
   'sync': <String, Object?>{'interval': 0, 'next_in': null, 'last': null},
 };
 
+/// Снимок repo.stats той же формы, что отдаёт сервер (app/repo.py: stats):
+/// счётчики шапки и бейджа очереди, статусы фильтра. Поля, которых тест не
+/// назвал, - нули: сервер отдаёт их все одним проходом.
+Map<String, Object?> statsFixture({
+  int total = 3,
+  Map<String, Object?> byStatus = const <String, Object?>{'known': 3},
+  int downloaded = 0,
+  int queued = 0,
+  int playlists = 0,
+  int channels = 0,
+  int bytes = 0,
+}) =>
+    <String, Object?>{
+      'total': total,
+      'by_status': byStatus,
+      'downloaded': downloaded,
+      'queued': queued,
+      'playlists': playlists,
+      'channels': channels,
+      'files': downloaded,
+      'bytes': bytes,
+    };
+
 /// Отказ гейта 18+ - тот же текст и поле, что app/gui.py: _bulk_adult
 /// (772-775): бэкенд отказывает, окно (браузер) спрашивает и повторяет.
 const String kAdultGateText =
@@ -190,6 +213,9 @@ class FakeFacade implements Facade, MediaAccess {
     this.scanState,
     this.addFlowUnread = false,
     this.scanUnread = false,
+    this.stats,
+    this.statsUnread = false,
+    this.statsRefusal,
     this.addStartRefusal,
     this.addConfirmRefusal,
     this.scanRefusal,
@@ -531,6 +557,14 @@ class FakeFacade implements Facade, MediaAccess {
   Map<String, Object?>? scanState;
   bool addFlowUnread;
   bool scanUnread;
+
+  /// Снимок poll `stats` (app/api/core.py: poll -> repo.stats): счётчики
+  /// шапки и бейджа очереди, статусов фильтра. `statsUnread` оставляет поле
+  /// непрочитанным, как ответ без него; `statsRefusal` - отказ снимка
+  /// текстом сервера (poll отвечает полем error, как транспорт канона).
+  final Map<String, Object?>? stats;
+  final bool statsUnread;
+  final String? statsRefusal;
   final String? addStartRefusal;
   final String? addConfirmRefusal;
   final String? scanRefusal;
@@ -914,8 +948,9 @@ class FakeFacade implements Facade, MediaAccess {
   }
 
   /// Живой список медиатек: явный `libraries` или узлы переданного дерева -
-  /// один источник для libraries_list и chips (tree.libraries отдаёт `count`,
-  /// libraries_list - `total`; перевод назван здесь).
+  /// один источник для libraries_list и chips. Дерево отдаёт только
+  /// навигацию (id/name/preset): счётчик `total` называет libraries_list, и
+  /// мок не выдумывает его из старого поля `count`.
   static List<Map<String, Object?>> _initialLibraries(
       List<Map<String, Object?>>? given, Map<String, Object?>? tree) {
     if (given != null) {
@@ -928,11 +963,7 @@ class FakeFacade implements Facade, MediaAccess {
     if (nodes is! List) return <Map<String, Object?>>[];
     return <Map<String, Object?>>[
       for (final Object? item in nodes)
-        if (item is Map)
-          <String, Object?>{
-            ...Map<String, Object?>.from(item),
-            'total': item['count'] ?? item['total'] ?? 0,
-          },
+        if (item is Map) Map<String, Object?>.from(item),
     ];
   }
 
@@ -1065,6 +1096,11 @@ class FakeFacade implements Facade, MediaAccess {
         return <String, Object?>{'ok': true};
       case 'poll':
         pollRequests.add(arg);
+        if (statsRefusal != null) {
+          // Отказ снимка - тот же канон tick (app.js:1052-1057): ответ несёт
+          // только текст ошибки, пустых данных не выдумывает.
+          return <String, Object?>{'error': statsRefusal!};
+        }
         _pollCount += 1;
         final Map<String, Object?> ff =
             (_pollCount > 1 && ffmpegNext != null) ? ffmpegNext! : (_ffmpeg ?? <String, Object?>{});
@@ -1113,6 +1149,10 @@ class FakeFacade implements Facade, MediaAccess {
           // Mesh-запрос строки: карточка читает состояние из poll (канон
           // state.mesh) - отсутствие поля оставляет прежнее прочитанное.
           if (meshState != null) 'mesh': meshState,
+          // Счётчики шапки (W6, паритет-1): тот же снимок repo.stats, что у
+          // канона (app/api/core.py: poll -> heavy["stats"]). statsUnread
+          // оставляет поле непрочитанным - клиент обязан это назвать (§8).
+          if (!statsUnread && stats != null) 'stats': stats,
         };
       case 'ffmpeg_start': {
         ffmpegCalls.add('ffmpeg_start');
