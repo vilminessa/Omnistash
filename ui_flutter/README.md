@@ -469,7 +469,7 @@ ui_src/app.js`, бандл, юр-пак (41 файл), токены темы, `p
 больше не поднимается. Модель как в Jellyfin: `omnistash.py` - сервер «всё в
 одном» (headless: база, воркеры, HTTPS-фасад), окно программы -
 `omnistash_ui.exe` (пункт [I]), Stashroom - клиентский exe
-`stashroom.exe` (flavor-сборка того же пункта [I], W3d).
+`stashroom.exe` (flavor-сборка того же пункта [I]).
 `run(serve, dev_window)` в `app/gui.py`: `--dev-window` пишет
 `serve_enabled`/`serve_bind=loopback` до старта `Api` (согласие - флаг,
 который печатает человек; loopback наружу не требует согласия), ждёт
@@ -544,8 +544,9 @@ AT-активации (`Semantics(onTap:)`) в flutter_test не симулир�
 `packages/flutter_test`), это названо в тесте, а guard повторного открытия
 сверяется кодом; golden-тесты не построены (pixel-сверка зависит от GPU).
 Пункты консоли [3]-[6] запускают Stashroom через `tools/launch_ui.py`
-(flavor-сборка W3d: `stashroom.exe` рядом с `omnistash_ui.exe`, своя папка
-данных `data_stashroom`); снятие остатков старого пути окна (`app/ui.py`
+(flavor-сборка: `stashroom.exe` рядом с `omnistash_ui.exe`, своя папка
+данных `data_stashroom`; прогон 13.12.2026 - exe собран, smoke окна OK,
+[5]/[6] запускают клиента); снятие остатков старого пути окна (`app/ui.py`
 для окна, диалоги) - отдельный шаг после согласования scope чистки с
 человеком.
 

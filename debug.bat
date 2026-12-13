@@ -14,8 +14,9 @@ rem
 rem  Модель запуска от 09.11.2026 (решение человека): Omnistash - сервер
 rem  (всё в одном: база, воркеры, HTTPS-фасад), окно программы - Flutter
 rem  omnistash_ui.exe (пункт [I]), Stashroom - клиентский exe stashroom.exe
-rem  (flavor-сборка того же пункта [I], W3d; пункты [3]-[6] запускают его
-rem  через tools/launch_ui.py). Старое pywebview-окно больше не запускается.
+rem  (flavor-сборка того же пункта [I]: PRODUCT=stashroom и точка входа
+rem  lib\main_stashroom.dart; пункты [3]-[6] запускают его через
+rem  tools/launch_ui.py). Старое pywebview-окно больше не запускается.
 rem
 rem  Для [1]/[2]/[I] нужны: Flutter SDK в PATH, MPV_ROOT (или
 rem  vendor\choreia\mpv), junction для плагинов (Developer Mode не нужен -
@@ -122,7 +123,7 @@ if defined scripted (echo Неизвестный пункт: %~1 & exit /b 2)
 goto menu
 
 rem ---------------------------------------------------------------
-rem  Запуск (модель: сервер + Flutter-окно; Stashroom - волна W3)
+rem  Запуск (модель: сервер + Flutter-окно; Stashroom - flavor-сборка [I])
 rem ---------------------------------------------------------------
 
 :op_run
