@@ -1,7 +1,9 @@
 """Единый манифест упаковки Omnistash и сборка: portable ZIP и установщик Inno Setup (W5).
 
 Продукт - два бинаря на одном Python-бэкенде: Omnistash.exe (сервер) и
-omnistash_ui.exe (окно Flutter) со своим data/. Состав упаковки описан ОДНИМ
+omnistash_ui.exe (окно Flutter) со своим data/; клиент Stashroom
+(stashroom.exe со своей data_stashroom) уезжает тем же каталогом Release,
+если flavor собран. Состав упаковки описан ОДНИМ
 манифестом (PROGRAM_FILES, PROGRAM_DIRS, DOC_FILES, LEGAL_ZIP, SHORTCUTS,
 UNINSTALL_OPTIONS):
 
@@ -79,6 +81,13 @@ PROGRAM_FILES = (
 PROGRAM_DIRS = (
     ("ui_flutter/build/windows/x64/runner/Release", ""),
 )
+# Flavor Stashroom (W3d) кладёт в тот же Release свой exe и свою папку данных.
+# Каталог уезжает целиком, но потеря половины flavor-сборки не должна
+# проходить молча: guard в entries() называет её. Не собранный flavor -
+# не ошибка (окно сервера собирается и без клиента), но это печатается.
+STASHROOM_EXE = "stashroom.exe"
+STASHROOM_DATA = "data_stashroom"
+WINDOW_RELEASE = PROGRAM_DIRS[0][0]
 DOC_FILES = (
     ("README.md", "README.md"),
     ("LICENSE", "LICENSE"),
@@ -147,6 +156,27 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def stashroom_flavour(root: Path = ROOT) -> tuple[bool, list[str]]:
+    """Flavor Stashroom в собранном окне: (собран, отказы).
+
+    Release уезжает целиком, поэтому при собранном клиенте в поставку
+    обязаны попасть и `stashroom.exe`, и его `data_stashroom`: Dart-код
+    клиента лежит там, а не в `data/` окна сервера. Пустая папка данных -
+    та же потеря. Не собран flavor - не ошибка, вызывающий называет это.
+    """
+    release = root / WINDOW_RELEASE
+    if not (release / STASHROOM_EXE).is_file():
+        return False, []
+    data = release / STASHROOM_DATA
+    if not data.is_dir():
+        return True, [f"flavor Stashroom собран ({WINDOW_RELEASE}/{STASHROOM_EXE}), "
+                      f"но {STASHROOM_DATA}/ нет: клиент уехал бы без Dart-кода"]
+    if not any(path.is_file() for path in data.rglob("*")):
+        return True, [f"flavor Stashroom собран, но {STASHROOM_DATA}/ пуст: "
+                      "клиент уехал бы без Dart-кода"]
+    return True, []
+
+
 def entries(root: Path = ROOT) -> list[tuple[Path, str]]:
     """Развёрнутый состав упаковки: каждый файл и его путь назначения.
 
@@ -176,6 +206,18 @@ def entries(root: Path = ROOT) -> list[tuple[Path, str]]:
     if len(dests) != len(set(dests)):
         duplicated = sorted({dest for dest in dests if dests.count(dest) > 1})
         raise ValueError(f"состав упаковки дублирует пути: {duplicated}")
+    built, flavour_problems = stashroom_flavour(root)
+    if flavour_problems:
+        raise ValueError("; ".join(flavour_problems))
+    if built:
+        if STASHROOM_EXE not in dests:
+            raise ValueError(
+                f"flavor Stashroom собран, но {STASHROOM_EXE} не в составе "
+                "упаковки: клиент потерялся бы молча")
+        if not any(dest.startswith(STASHROOM_DATA + "/") for dest in dests):
+            raise ValueError(
+                f"flavor Stashroom собран, но файлы {STASHROOM_DATA}/ не в "
+                "составе упаковки: клиент уехал бы без Dart-кода")
     return out
 
 
@@ -188,6 +230,10 @@ def build_portable(zip_path: Path | None = None,
         return 1, [str(exc)]
     target = zip_path if zip_path is not None else PACKAGE_DIR / PORTABLE_ZIP
     target.parent.mkdir(parents=True, exist_ok=True)
+    built, _problems = stashroom_flavour(root)
+    if not built:
+        print(f"flavor Stashroom не собран ({WINDOW_RELEASE}/{STASHROOM_EXE}): "
+              "клиент в поставку не входит")
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as pack:
         for file, dest in files:
             pack.write(file, dest)

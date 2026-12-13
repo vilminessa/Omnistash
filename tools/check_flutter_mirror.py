@@ -8926,6 +8926,67 @@ def contract_problems() -> list[str]:
     return problems
 
 
+# -- Stashroom (W3d): второй клиент того же сервера ------------------------------
+
+STASHROOM_FILE = LIB / "stashroom_connect.dart"
+
+
+def stashroom_problems(connect_text: str | None = None) -> list[str]:
+    """Клиент Stashroom сверен с бэкендом: право чтения, профиль и привязка.
+
+    Профиль клиента - `%APPDATA%\\Stashroom` (docs/FLUTTER-TRANSITION.md §2),
+    не профиль сервера `%LOCALAPPDATA%\\Omnistash`: адрес и путь строятся из
+    APPDATA и имени продукта. Право `read` - имя из SCOPES, а не выдуманное
+    клиентом. Привязка - тот же `POST /pair`, что у окна (ApiClient.pair),
+    ключ и пин не печатаются toString (SEC-3), а сессия запечатана DPAPI.
+    """
+    if connect_text is None:
+        if not STASHROOM_FILE.is_file():
+            return ["stashroom_connect.dart не построен: клиент Stashroom (W3d) "
+                    "отсутствует - подключение и профиль не сверены"]
+        connect_text = STASHROOM_FILE.read_text(encoding="utf-8")
+    problems: list[str] = []
+    read_scope = dart_text_constant(connect_text, "kStashroomReadScope",
+                                   "stashroom_connect.dart")
+    if read_scope not in scopes.SCOPES:
+        problems.append(f"право чтения Stashroom {read_scope!r} не из SCOPES "
+                        f"{scopes.SCOPES} - сервер такого права не знает")
+    else:
+        expected = scopes.scope_for("get_initial")
+        if expected is not None and read_scope != expected:
+            problems.append(f"право чтения Stashroom {read_scope!r} != SCOPE_OF "
+                            f"get_initial {expected!r}: /whoami и список "
+                            "открывались бы под разными правами")
+    profile = _dart_body(connect_text, "stashroomProfileDir",
+                         "stashroom_connect.dart")
+    if "env['APPDATA']" not in profile:
+        problems.append("stashroomProfileDir не читает APPDATA - профиль "
+                        "клиента потерян или угадан")
+    if "env['LOCALAPPDATA']" in profile:
+        problems.append("stashroomProfileDir читает LOCALAPPDATA - это профиль "
+                        "сервера, клиент и сервер разные продукты (§2)")
+    if "kStashroomAppName" not in profile:
+        problems.append("stashroomProfileDir строит путь не из имени продукта - "
+                        "два имени разошлись бы")
+    if "kStashroomSessionFile" not in _dart_body(
+            connect_text, "stashroomSessionPath", "stashroom_connect.dart"):
+        problems.append("stashroomSessionPath не читает имя файла сессии из "
+                        "константы - путь выдуман второй раз")
+    if "facade.pair(code)" not in connect_text:
+        problems.append("экран подключения не зовёт POST /pair - привязка "
+                        "клиента потеряна")
+    elif "pair(" not in (LIB / "api_client.dart").read_text(encoding="utf-8"):
+        problems.append("api_client.dart не имеет pair() - вызов клиента не "
+                        "имеет транспорта")
+    if ("CryptProtectData" not in connect_text
+            or "CryptUnprotectData" not in connect_text):
+        problems.append("сессия Stashroom не запечатана DPAPI - ключ лежал бы "
+                        "открытым текстом в %APPDATA%")
+    if re.search(r"toString\(\)[^;]*\$(?:token|pin)", connect_text):
+        problems.append("toString Stashroom печатает ключ или пин (SEC-3)")
+    return problems
+
+
 def problems() -> list[str]:
     """Все сверки одним списком; каждая строка называет причину."""
     if not TOKENS.is_file():
@@ -8969,6 +9030,7 @@ def problems() -> list[str]:
     out += adult_shell_problems()
     out += platform_problems()
     out += people_problems()
+    out += stashroom_problems()
     out += token_usage_problems()
     out += veil_problems(parsed)
     out += l10n_problems()

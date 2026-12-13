@@ -3950,6 +3950,58 @@ class PeopleMirrorTest(unittest.TestCase):
         self.assertTrue(any("person_ids" in line for line in problems), problems)
 
 
+class StashroomMirrorTest(unittest.TestCase):
+    """Клиент Stashroom (W3d): право чтения - из SCOPES, профиль - %APPDATA%\\
+    Stashroom (не профиль сервера), привязка - POST /pair, секреты не
+    печатаются. Каждое расхождение называется текстом."""
+
+    def setUp(self) -> None:
+        self.connect = mirror.STASHROOM_FILE.read_text(encoding="utf-8")
+
+    def test_stashroom_client_matches_backend(self):
+        self.assertEqual(mirror.stashroom_problems(), [],
+                         mirror.stashroom_problems())
+
+    def test_missing_client_is_named(self):
+        with mock.patch.object(mirror, "STASHROOM_FILE",
+                               SRC / "ui_flutter" / "lib" / "нет.dart"):
+            problems = mirror.stashroom_problems()
+        self.assertTrue(any("не построен" in line for line in problems),
+                        problems)
+
+    def test_read_scope_drift_is_named(self):
+        broken = _patch(self.connect,
+                        "const String kStashroomReadScope = 'read';",
+                        "const String kStashroomReadScope = 'watch';")
+        problems = mirror.stashroom_problems(broken)
+        self.assertTrue(any("право чтения Stashroom" in line
+                            for line in problems), problems)
+
+    def test_profile_drift_to_server_dir_is_named(self):
+        broken = _patch(self.connect, "env['APPDATA']",
+                        "env['LOCALAPPDATA']")
+        problems = mirror.stashroom_problems(broken)
+        self.assertTrue(any("APPDATA" in line for line in problems), problems)
+        self.assertTrue(any("профиль сервера" in line for line in problems),
+                        problems)
+
+    def test_pair_lost_is_named(self):
+        broken = _patch(self.connect, "await facade.pair(code)",
+                        "await facade.call('poll')")
+        problems = mirror.stashroom_problems(broken)
+        self.assertTrue(any("POST /pair" in line for line in problems),
+                        problems)
+
+    def test_secret_in_to_string_is_named(self):
+        broken = _patch(
+            self.connect,
+            "String toString() => 'StashroomSession(${endpoint.authority})';",
+            "String toString() => 'StashroomSession(${endpoint.authority}, "
+            "$token)';")
+        problems = mirror.stashroom_problems(broken)
+        self.assertTrue(any("SEC-3" in line for line in problems), problems)
+
+
 class StripCommentsTest(unittest.TestCase):
     """Снятие комментариев для текстовых сверок: код без пояснений, но
     строковые литералы целиком - прежний regex резал строку на `//` внутри

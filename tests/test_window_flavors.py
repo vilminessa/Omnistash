@@ -54,6 +54,28 @@ class WindowFlavorCase(unittest.TestCase):
         self.assertIn('set "PRODUCT="', debug,
                       "flavor не сбрасывается - следующая сборка стала бы Stashroom")
 
+    def test_console_menu_runs_the_client(self):
+        debug = (ROOT / "debug.bat").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("python tools\\launch_ui.py --flavor stashroom", debug,
+                      "пункты [3]-[6] не запускают клиента через лаунчер")
+        for point, label in (("5", "op_stashroom"), ("6", "op_stashroom_logs")):
+            self.assertIn(f'if "%sel%"=="{point}" goto {label}', debug,
+                          f"пункт [{point}] не ведёт в {label}")
+
+    def test_data_dir_name_is_shared_with_the_installer_guard(self):
+        """Имя папки данных одно у раннера и у стража упаковки: разойдясь,
+        они молча оставили бы клиента без Dart-кода в поставке."""
+        spec = importlib.util.spec_from_file_location(
+            "omnistash_build_installer_flavors",
+            ROOT / "tools" / "build_installer.py")
+        assert spec and spec.loader, "tools/build_installer.py не загружается"
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        runner = (WINDOWS / "runner" / "main.cpp").read_text(encoding="utf-8")
+        self.assertIn(f'L"{module.STASHROOM_DATA}"', runner,
+                      "раннер пишет данные в другую папку, чем стережёт упаковка")
+        self.assertEqual(module.STASHROOM_EXE, "stashroom.exe")
+
     def test_launcher_looks_for_the_built_exe(self):
         spec = importlib.util.spec_from_file_location(
             "omnistash_launch_ui_flavors", ROOT / "tools" / "launch_ui.py")

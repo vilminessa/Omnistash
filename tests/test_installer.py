@@ -21,12 +21,14 @@
 """
 
 import importlib.util
+import io
 import json
 import os
 import shutil
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -140,6 +142,19 @@ class TestIssMatchesManifest(unittest.TestCase):
                           "data/ окна потеряется: каталог не рекурсивный")
         self.assertIn(f'Source: "..\\{BUILD.LEGAL_ZIP.replace("/", chr(92))}"',
                       text, "юр-пак не уезжает установщиком")
+
+    def test_files_section_takes_the_whole_release_dir(self):
+        """Flavor Stashroom уезжает тем же каталогом: .iss не выбирает файлы
+        окна поимённо и ничего не исключает - потеря stashroom.exe или
+        data_stashroom была бы молчаливой."""
+        text = ISS.read_text(encoding="utf-8-sig")
+        source = BUILD.PROGRAM_DIRS[0][0].replace("/", chr(92))
+        self.assertIn(f'Source: "..\\{source}\\*"; DestDir: "{{app}}"; '
+                      "Flags: ignoreversion recursesubdirs createallsubdirs",
+                      text)
+        self.assertNotIn("Excludes:", text,
+                         ".iss исключает файлы Release - состав поставки "
+                         "разошёлся с манифестом")
 
     def test_uninstall_checkboxes_are_separate_and_off_by_default(self):
         text = ISS.read_text(encoding="utf-8-sig")
@@ -320,6 +335,71 @@ class TestPortableZip(unittest.TestCase):
             code, errors = BUILD.build_portable(self.zip, root=self.root)
         self.assertEqual(code, 1)
         self.assertIn("дублирует пути", errors[0])
+
+    @property
+    def _ui(self) -> Path:
+        return (self.root / "ui_flutter" / "build" / "windows" / "x64"
+                / "runner" / "Release")
+
+    def _add_stashroom(self) -> None:
+        (self._ui / BUILD.STASHROOM_EXE).write_text("client")
+        (self._ui / BUILD.STASHROOM_DATA).mkdir()
+        (self._ui / BUILD.STASHROOM_DATA / "app.so").write_text("client app")
+
+    def test_stashroom_flavour_is_packaged_with_its_data(self):
+        """Собранный flavor уезжает целиком: exe клиента и его Dart-код."""
+        self._add_stashroom()
+        code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual((code, errors), (0, []), errors)
+        with zipfile.ZipFile(self.zip) as pack:
+            names = set(pack.namelist())
+        self.assertIn(BUILD.STASHROOM_EXE, names,
+                      "stashroom.exe не попал в архив")
+        self.assertIn(f"{BUILD.STASHROOM_DATA}/app.so", names,
+                      "data_stashroom не попал в архив: клиент не запустится")
+
+    def test_stashroom_exe_without_data_dir_is_named(self):
+        (self._ui / BUILD.STASHROOM_EXE).write_text("client")
+        code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual(code, 1)
+        self.assertIn(BUILD.STASHROOM_DATA, errors[0])
+        self.assertFalse(self.zip.exists(), "отказ, а архив записан")
+
+    def test_empty_stashroom_data_is_named(self):
+        (self._ui / BUILD.STASHROOM_EXE).write_text("client")
+        (self._ui / BUILD.STASHROOM_DATA).mkdir()
+        code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("пуст", errors[0])
+
+    def test_stashroom_lost_from_the_manifest_is_named(self):
+        """Каталог сузили поимённо - guard называет потерянного клиента."""
+        self._add_stashroom()
+        narrowed = ((f"{BUILD.WINDOW_RELEASE}/omnistash_ui.exe",
+                     "omnistash_ui.exe"),)
+        with mock.patch.object(BUILD, "PROGRAM_DIRS", narrowed):
+            code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual(code, 1)
+        self.assertIn(BUILD.STASHROOM_EXE, errors[0])
+
+    def test_stashroom_data_lost_from_the_manifest_is_named(self):
+        self._add_stashroom()
+        narrowed = ((f"{BUILD.WINDOW_RELEASE}/{BUILD.STASHROOM_EXE}",
+                     BUILD.STASHROOM_EXE),)
+        with mock.patch.object(BUILD, "PROGRAM_DIRS", narrowed):
+            code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual(code, 1)
+        self.assertIn(BUILD.STASHROOM_DATA, errors[0])
+
+    def test_absent_stashroom_flavour_is_named_not_an_error(self):
+        """Не собранный flavor - не ошибка: окно сервера ставится и без клиента,
+        но человек читает, что клиента в поставке нет."""
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code, errors = BUILD.build_portable(self.zip, root=self.root)
+        self.assertEqual((code, errors), (0, []), errors)
+        self.assertIn("flavor Stashroom не собран", out.getvalue())
+        self.assertTrue(self.zip.is_file())
 
 
 class TestWorkflows(unittest.TestCase):

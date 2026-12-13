@@ -179,7 +179,8 @@ python omnistash.py --scan         # переиндексация без окн�
 ```powershell
 python -m PyInstaller Omnistash.spec --distpath . --workpath build --noconfirm
 # Omnistash.exe (~30 МБ в CI): ui_src вшит, профиль в %LOCALAPPDATA%\Omnistash.
-# Omnistash.exe - процесс сервера; окно - omnistash_ui.exe (debug.bat [I]).
+# Omnistash.exe - процесс сервера; окно - omnistash_ui.exe, клиент Stashroom -
+# stashroom.exe (flavor-сборка debug.bat [I]).
 ```
 
 Иконка exe — `python tools/make_icon.py` из палитры темы «Бренд»
@@ -255,7 +256,7 @@ debug.bat D   # открыть папку профиля
 debug.bat F   # собрать exe и сверить состав по TOC
 debug.bat G   # flutter-страж: токены, колонки и табы
 debug.bat H   # flutter analyze + test (нужен SDK в PATH)
-debug.bat I   # flutter build windows --release (продуктовый exe, Skia)
+debug.bat I   # flutter build windows --release: окно и flavor Stashroom (Skia)
 debug.bat J   # ассеты: .ico, SVG-иконки, бренд-тема, токены
 debug.bat K   # бандл клиента и юр-пак (--check), сверка workflow
 debug.bat L   # link: супервизор канала (параметры в LINK_ARGS)
