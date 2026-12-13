@@ -27,6 +27,8 @@ import 'access.dart';
 import 'add_flow.dart';
 import 'api_client.dart';
 import 'catalog_view.dart';
+import 'library_view.dart'
+    show kFiltersCollapseGlyph, kFiltersExpandGlyph;
 import 'player.dart';
 import 'theme.dart';
 import 'video_card.dart'
@@ -318,6 +320,11 @@ class _PlatformPanelState extends State<PlatformPanel> {
   List<Map<String, Object?>>? _tags;
   String _tagsError = '';
 
+  /// Секция чипсов тегов свёрнута/раскрыта (M4): по умолчанию свёрнута,
+  /// чтобы ряд чипсов не отнимал окно у списка; выбранный тег держит её
+  /// раскрытой - активный фильтр не прячется.
+  bool _tagsOpen = false;
+
   List<Map<String, Object?>> _storages = const <Map<String, Object?>>[];
   String _storageId = '';
   String _storagesError = '';
@@ -608,6 +615,31 @@ class _PlatformPanelState extends State<PlatformPanel> {
     );
   }
 
+  /// Сворачиваемая секция чипсов тегов (M4): заголовок-кнопка с бейджем
+  /// (число чипсов), чипсы - под ним. Пока список не прочитан (или отказ),
+  /// секции нет - строка состояния видна всегда, свёрнутая секция спрятала бы
+  /// причину.
+  Widget _tagSection(BuildContext context) {
+    final List<Map<String, Object?>>? tags = _tags;
+    if (tags == null) return _tagChips(context);
+    final bool open = _tagsOpen || _tag.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
+          child: TextButton(
+            key: const ValueKey<String>('platform-tags-toggle'),
+            onPressed: () => setState(() => _tagsOpen = !_tagsOpen),
+            child: Text('$kPlatformTagsTitle (${tags.length}) '
+                '${open ? kFiltersCollapseGlyph : kFiltersExpandGlyph}'),
+          ),
+        ),
+        if (open) _tagChips(context),
+      ],
+    );
+  }
+
   Widget _libraryRows(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final List<Map<String, Object?>> rows =
@@ -689,33 +721,35 @@ class _PlatformPanelState extends State<PlatformPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        // Поиск видим всегда, сортировка рядом (M4): одна строка вместо
+        // трёх полос подряд; поле поиска тянется, сортировка держит свою
+        // ширину.
         Padding(
-          padding: EdgeInsets.all(kMetrics.s2),
-          child: TextField(
-            controller: _search,
-            decoration: InputDecoration(
-              hintText: platformSearchHint(widget.platform.label),
-              isDense: true,
-            ),
-            onChanged: _searchChanged,
-            onSubmitted: (String value) {
-              _debounce?.cancel();
-              _query = value.trim();
-              _loadFirst();
-            },
-          ),
-        ),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
-          child: Wrap(
-            spacing: kMetrics.s2,
-            runSpacing: kMetrics.s2,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          padding: EdgeInsets.symmetric(
+              horizontal: kMetrics.s2, vertical: kMetrics.s1),
+          child: Row(
             children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  decoration: InputDecoration(
+                    hintText: platformSearchHint(widget.platform.label),
+                    isDense: true,
+                  ),
+                  onChanged: _searchChanged,
+                  onSubmitted: (String value) {
+                    _debounce?.cancel();
+                    _query = value.trim();
+                    _loadFirst();
+                  },
+                ),
+              ),
+              SizedBox(width: kMetrics.s2),
               Semantics(
                 label: kPlatformSortTitle,
                 child: DropdownButton<String>(
                   value: _sort,
+                  isDense: true,
                   items: <DropdownMenuItem<String>>[
                     for (final String value in kPlatformSorts)
                       DropdownMenuItem<String>(
@@ -728,7 +762,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
             ],
           ),
         ),
-        _tagChips(context),
+        _tagSection(context),
         if (_notice.isNotEmpty)
           Padding(
             padding: EdgeInsets.symmetric(
@@ -750,15 +784,18 @@ class _PlatformPanelState extends State<PlatformPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        // Одна шапка панели (M4): название, сегмент вида и «Добавить» в
+        // одном ряду; на узком окне Wrap переносит их, а не обрезает.
         Padding(
           padding: EdgeInsets.all(kMetrics.s2),
-          child: Row(
+          child: Wrap(
+            spacing: kMetrics.s2,
+            runSpacing: kMetrics.s2,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              Expanded(
-                child: Text(widget.platform.label,
-                    style: theme.textTheme.titleLarge),
-              ),
-              if (hasCatalog) ...<Widget>[
+              Text(widget.platform.label,
+                  style: theme.textTheme.titleLarge),
+              if (hasCatalog)
                 Semantics(
                   label: kPlatformViewTitle,
                   child: SegmentedButton<String>(
@@ -778,8 +815,6 @@ class _PlatformPanelState extends State<PlatformPanel> {
                     },
                   ),
                 ),
-                SizedBox(width: kMetrics.s2),
-              ],
               Tooltip(
                 message: kPlatformAddTip,
                 child: OutlinedButton(

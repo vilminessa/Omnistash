@@ -17,6 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omnistash_ui/app.dart';
 import 'package:omnistash_ui/catalog_view.dart';
+import 'package:omnistash_ui/library_view.dart'
+    show kFiltersCollapseGlyph, kFiltersExpandGlyph;
 import 'package:omnistash_ui/platform_tabs.dart';
 
 import 'fake_facade.dart';
@@ -161,10 +163,52 @@ void main() {
     expect(facade.listRequests.last['query'], 'клип',
         reason: 'введённый запрос не ушёл в list_videos');
 
+    // Секция тегов свёрнута по умолчанию (M4): чипсы внутри неё.
+    expect(find.text('lofi (4)'), findsNothing,
+        reason: 'свёрнутая секция всё равно держит чипсы');
+    await tester.tap(
+        find.byKey(const ValueKey<String>('platform-tags-toggle')));
+    await tester.pump();
     await tester.tap(find.text('lofi (4)'));
     await _pump(tester);
     expect(facade.listRequests.last['tag'], 'lofi',
         reason: 'чипс тега не сузил список по тегу площадки');
+  });
+
+  testWidgets('секция тегов: бейдж числа и выбранный тег держит её открытой',
+      (tester) async {
+    final facade = await _openYouTube(tester, _facade(total: 1, pages: [
+      <Map<String, Object?>>[row(1)],
+    ]));
+    // Бейдж - число пришедших тегов, не обещание: чипсов внутри ещё нет.
+    expect(find.text('$kPlatformTagsTitle (2) $kFiltersExpandGlyph'),
+        findsOneWidget,
+        reason: 'заголовок секции не называет число тегов');
+    await tester.tap(
+        find.byKey(const ValueKey<String>('platform-tags-toggle')));
+    await tester.pump();
+    await tester.tap(find.text('lofi (4)'));
+    await _pump(tester);
+    // Выбранный тег не прячется при сворачивании.
+    await tester.tap(
+        find.byKey(const ValueKey<String>('platform-tags-toggle')));
+    await tester.pump();
+    expect(find.text('lofi (4)'), findsOneWidget,
+        reason: 'активный фильтр спрятан в свёрнутой секции');
+    expect(find.text('$kPlatformTagsTitle (2) $kFiltersCollapseGlyph'),
+        findsOneWidget);
+    expect(facade.listRequests.last['tag'], 'lofi');
+  });
+
+  testWidgets('поиск и сортировка - одна строка шапки', (tester) async {
+    await _openYouTube(tester, _facade());
+    final Rect search = tester.getRect(find.byType(TextField).first);
+    final Rect sort = tester.getRect(find.byType(DropdownButton<String>));
+    expect((search.center.dy - sort.center.dy).abs(),
+        lessThan(search.height),
+        reason: 'сортировка стоит отдельной полосой под поиском');
+    expect(search.right, lessThanOrEqualTo(sort.left),
+        reason: 'сортировка не рядом с поиском');
   });
 
   testWidgets('сортировка меняет order запроса', (tester) async {

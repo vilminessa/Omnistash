@@ -67,6 +67,13 @@ void main() {
     expect(find.text('Клип 0'), findsNothing,
         reason: 'панель библиотеки рисуется на вкладке очереди');
 
+    // Пустая очередь ведёт в библиотеку (M4): переход подключён оболочкой,
+    // а не оставлен мёртвой кнопкой.
+    await tester.tap(find.byKey(const ValueKey<String>('queue-open-library')));
+    await _pump(tester);
+    expect(find.text('Клип 0'), findsOneWidget,
+        reason: 'кнопка пустой очереди не вернула в библиотеку');
+
     await tester.tap(find.text('Синхронизация'));
     await _pump(tester);
     expect(find.byType(SyncHome), findsOneWidget,

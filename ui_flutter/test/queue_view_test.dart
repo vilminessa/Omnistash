@@ -60,6 +60,7 @@ Future<void> pumpQueue(
   FakeFacade facade, {
   VoidCallback? onOpenFfmpeg,
   VoidCallback? onOpenAccounts,
+  VoidCallback? onOpenLibrary,
 }) async {
   await tester.pumpWidget(MaterialApp(
     home: Scaffold(
@@ -67,6 +68,7 @@ Future<void> pumpQueue(
         facade: facade,
         onOpenFfmpeg: onOpenFfmpeg,
         onOpenAccounts: onOpenAccounts,
+        onOpenLibrary: onOpenLibrary,
       ),
     ),
   ));
@@ -108,6 +110,22 @@ void main() {
     expect(find.text(kQueueEmpty), findsOneWidget,
         reason: 'прочитанная пустая очередь не названа (index.html:354)');
     expect(find.text(kQueuePending), findsNothing);
+    // Подсказка входа и честный отказ перехода, если экран открыт вне
+    // оболочки вкладок (M4).
+    expect(find.text(kQueueEmptyHint), findsOneWidget);
+    expect(find.text(kQueueNoLibraryLink), findsOneWidget,
+        reason: 'бесполезная кнопка перехода нарисована без оболочки');
+  });
+
+  testWidgets('пустая очередь ведёт в библиотеку, когда переход есть',
+      (tester) async {
+    int opened = 0;
+    final facade = FakeFacade(scopes: kQueueScopes);
+    await pumpQueue(tester, facade, onOpenLibrary: () => opened += 1);
+    expect(find.text(kQueueNoLibraryLink), findsNothing);
+    await tester.tap(find.byKey(const ValueKey<String>('queue-open-library')));
+    await _pump(tester);
+    expect(opened, 1, reason: 'кнопка пустой очереди не позвала переход');
   });
 
   testWidgets('строки очереди: статус, название, причина падения, ключ',
@@ -255,6 +273,26 @@ void main() {
     expect(find.byType(NeumorphicProgress), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing,
         reason: 'Material-полоса осталась рядом с неоморфной');
+  });
+
+  testWidgets('ошибка воркера названа, повтор и «другая дорога» рядом с ней',
+      (tester) async {
+    final facade = FakeFacade(
+      scopes: kQueueScopes,
+      queueRows: kRows,
+      dlState: <String, Object?>{
+        ...kIdleDl, 'failed': 2, 'error': 'сеть недоступна',
+      },
+    );
+    await pumpQueue(tester, facade);
+    expect(find.text('сеть недоступна'), findsOneWidget,
+        reason: 'ошибка воркера из dl.error не показана');
+    expect(find.text(queueRetryLabel(2)), findsOneWidget,
+        reason: 'повтор упавших не стоит у ошибки');
+    expect(find.text(kQueueChain), findsOneWidget,
+        reason: 'флаг «другая дорога» не стоит у ошибки');
+    expect(find.text('скачано 0 · ошибок 2'), findsOneWidget,
+        reason: 'счётчики не одной строкой канона');
   });
 
   testWidgets('непрочитанная очередь названа источником, а не пустой',

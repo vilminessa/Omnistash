@@ -658,6 +658,8 @@ class _OmnistashTabsState extends State<OmnistashTabs>
             facade: widget.facade,
             onOpenFfmpeg: _openSettings,
             onOpenAccounts: _openSettings,
+            // Пустая очередь ведёт в библиотеку - откуда берутся строки (M4).
+            onOpenLibrary: () => _goMainTab('Библиотека'),
           ),
           'Синхронизация' => SyncHome(facade: widget.facade),
           'Настройки' => SettingsHome(
