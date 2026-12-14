@@ -26,6 +26,7 @@ import 'package:flutter/material.dart';
 
 import 'motion.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Ключи строки, по которым строится группировка: те же метки, что
 /// app/repo.py: AUDIO_TAG_KEYS (artist/album/track). Сезон/серия сюда не
@@ -63,11 +64,24 @@ const String kGroupPartialPrefix = '≥ ';
 const String kGroupSelectedPrefix = 'Выбрано строк группы: ';
 const String kGroupRowsSuffix = ' строк группы';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get groupHeadersLoadedPrefix => AppI18n.text((l10n) => l10n.uiGroupHeadersLoadedPrefix, kGroupLoadedPrefix);
+  static String get groupHeadersLoadedMiddle => AppI18n.text((l10n) => l10n.uiGroupHeadersLoadedMiddle, kGroupLoadedMiddle);
+  static String get groupHeadersLoadedSuffix => AppI18n.text((l10n) => l10n.uiGroupHeadersLoadedSuffix, kGroupLoadedSuffix);
+  static String get groupHeadersNoTags => AppI18n.text((l10n) => l10n.uiGroupHeadersNoTags, kGroupNoTags);
+  static String get groupHeadersNoAlbum => AppI18n.text((l10n) => l10n.uiGroupHeadersNoAlbum, kGroupNoAlbum);
+  static String get groupHeadersSelectLabel => AppI18n.text((l10n) => l10n.uiGroupHeadersSelectLabel, kGroupSelectLabel);
+  static String get groupHeadersCollectLabel => AppI18n.text((l10n) => l10n.uiGroupHeadersCollectLabel, kGroupCollectLabel);
+  static String get groupHeadersActionsLabel => AppI18n.text((l10n) => l10n.uiGroupHeadersActionsLabel, kGroupActionsLabel);
+}
+
 /// Подпись объёма: [shown] загруженных строк из [total] всего. Числа
 /// раздельные - загруженное не выдаётся за полный состав групп (сервер не
 /// отдаёт COUNT по меткам для подписи списка), и подпись читает оба.
 String groupLoadedLabel(int shown, int total) {
-  return '$kGroupLoadedPrefix$shown$kGroupLoadedMiddle$total$kGroupLoadedSuffix';
+  return '${_L10n.groupHeadersLoadedPrefix}$shown${_L10n.groupHeadersLoadedMiddle}$total${_L10n.groupHeadersLoadedSuffix}';
 }
 
 /// Ключ свёрнутой группы в состоянии экрана: СЫРЫЕ метки (артист и альбом
@@ -218,10 +232,10 @@ List<MusicGroupEntry> buildMusicGroups(
   }
   final List<String?> artistTags = artists.keys.toList()
     ..sort((String? a, String? b) => _compareGroupNames(
-        a ?? kGroupNoTags, b ?? kGroupNoTags, kGroupNoTags));
+        a ?? _L10n.groupHeadersNoTags, b ?? _L10n.groupHeadersNoTags, _L10n.groupHeadersNoTags));
   final List<MusicGroupEntry> entries = <MusicGroupEntry>[];
   for (final String? artistTag in artistTags) {
-    final String artist = artistTag ?? kGroupNoTags;
+    final String artist = artistTag ?? _L10n.groupHeadersNoTags;
     final Map<String?, List<int>> albums = artists[artistTag]!;
     final int artistCount = albums.values
         .fold(0, (int sum, List<int> indexes) => sum + indexes.length);
@@ -234,9 +248,9 @@ List<MusicGroupEntry> buildMusicGroups(
     if (!artistOpen) continue;
     final List<String?> albumTags = albums.keys.toList()
       ..sort((String? a, String? b) => _compareGroupNames(
-          a ?? kGroupNoAlbum, b ?? kGroupNoAlbum, kGroupNoAlbum));
+          a ?? _L10n.groupHeadersNoAlbum, b ?? _L10n.groupHeadersNoAlbum, _L10n.groupHeadersNoAlbum));
     for (final String? albumTag in albumTags) {
-      final String album = albumTag ?? kGroupNoAlbum;
+      final String album = albumTag ?? _L10n.groupHeadersNoAlbum;
       final List<int> indexes = albums[albumTag]!;
       final bool albumOpen =
           !collapsed.contains(albumGroupKey(artistTag, albumTag));
@@ -364,7 +378,7 @@ class MusicGroupHeader extends StatelessWidget {
           ),
         ),
         PopupMenuButton<MusicGroupAction>(
-          tooltip: kGroupActionsLabel,
+          tooltip: _L10n.groupHeadersActionsLabel,
           iconSize: kMetrics.s4,
           icon: Icon(Icons.more_vert,
               size: kMetrics.s4, color: theme.colorScheme.onSurfaceVariant),
@@ -378,10 +392,10 @@ class MusicGroupHeader extends StatelessWidget {
           itemBuilder: (BuildContext context) => <PopupMenuEntry<MusicGroupAction>>[
                 PopupMenuItem<MusicGroupAction>(
                     value: MusicGroupAction.select,
-                    child: const Text(kGroupSelectLabel)),
+                    child: Text(_L10n.groupHeadersSelectLabel)),
                 PopupMenuItem<MusicGroupAction>(
                     value: MusicGroupAction.collect,
-                    child: const Text(kGroupCollectLabel)),
+                    child: Text(_L10n.groupHeadersCollectLabel)),
               ],
         ),
       ],

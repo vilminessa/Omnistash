@@ -143,6 +143,18 @@ const String kAdultReadScope = 'read';
 const String kAdultAcceptScope = 'queue';
 const String kAdultConfigScope = 'server_config';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get platformTabsNoFieldPrefix => AppI18n.text((l10n) => l10n.uiPlatformTabsNoFieldPrefix, kPlatformNoFieldPrefix);
+  static String get adultSite => AppI18n.text((l10n) => l10n.adultSite, kAdultTabLabel);
+  static String get adultTabNote => AppI18n.text((l10n) => l10n.adultTabNote, kAdultNote);
+  static String get toastAdultHidden => AppI18n.text((l10n) => l10n.toastAdultHidden, kAdultHiddenNote);
+  static String get tabsConfirmLabel => AppI18n.text((l10n) => l10n.uiTabsConfirmLabel, kAdultConfirmLabel);
+  static String get tabsHideLabel => AppI18n.text((l10n) => l10n.uiTabsHideLabel, kAdultHideLabel);
+  static String get platformTabsPlatformsPending => AppI18n.text((l10n) => l10n.uiPlatformTabsPlatformsPending, kPlatformsPending);
+}
+
 /// Таб-панель окна поверх фасада: первая вкладка - библиотека (W2 шаг 1),
 /// «Синхронизация» - источники, расписание, ход синка, итог и журнал из
 /// poll (W6), «Очередь» - панель загрузки из poll (W6), «Настройки» -
@@ -335,7 +347,7 @@ class _OmnistashTabsState extends State<OmnistashTabs>
       if (error is String && error.isNotEmpty) {
         failure = error;
       } else if (raw is! List) {
-        failure = '$kPlatformNoFieldPrefix platforms';
+        failure = '${_L10n.platformTabsNoFieldPrefix} platforms';
       } else {
         next = <PlatformInfo>[];
         for (final Object? item in raw) {
@@ -585,19 +597,19 @@ class _OmnistashTabsState extends State<OmnistashTabs>
           activeId: _adultOpen ? '' : _platformOpen,
           onOpen: _openPlatform,
           adultLabel:
-              t(context, (l10n) => l10n.adultSite, kAdultTabLabel),
+              _L10n.adultSite,
           adultSuffix: kAdultTabSuffix,
           adultVisible: widget.adultVisible,
           adultActive: _adultOpen,
           adultTooltip:
-              t(context, (l10n) => l10n.adultTabNote, kAdultNote),
+              _L10n.adultTabNote,
           onAdult: _openAdult,
         ),
       ));
     } else if (_platformsError == null && _platformsWaiting) {
       rows.add(Padding(
         padding: EdgeInsets.symmetric(horizontal: kMetrics.s4),
-        child: Text(kPlatformsPending, style: theme.textTheme.bodySmall),
+        child: Text(_L10n.platformTabsPlatformsPending, style: theme.textTheme.bodySmall),
       ));
     }
     if (rows.isEmpty) return const SizedBox.shrink();
@@ -638,7 +650,7 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     final String gateText = widget.adultProblem ??
         (widget.adultNotice.isNotEmpty
             ? widget.adultNotice
-            : t(context, (l10n) => l10n.toastAdultHidden, kAdultHiddenNote));
+            : _L10n.toastAdultHidden);
     final panels = <Widget>[
       for (final label in kTabLabels)
         switch (label) {
@@ -680,7 +692,7 @@ class _OmnistashTabsState extends State<OmnistashTabs>
     final PlatformInfo? openPlatform =
         _platformById(visible, _platformOpen);
     final String adultLabel =
-        t(context, (l10n) => l10n.adultSite, kAdultTabLabel);
+        _L10n.adultSite;
     // Что названо открытым: панель взрослой или площадка. Эффективное
     // состояние - по факту показа, а не по stale id: площадка, исчезнувшая
     // из ответа, не держит основной ряд без выбора.
@@ -727,7 +739,7 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                     if (widget.adultShown && widget.adultConfirmedAt.isEmpty)
                       TextButton(
                         onPressed: widget.onAdultConfirm,
-                        child: const Text(kAdultConfirmLabel),
+                        child: Text(_L10n.tabsConfirmLabel),
                       ),
                   ],
                 ),
@@ -746,9 +758,9 @@ class _OmnistashTabsState extends State<OmnistashTabs>
                     facade: widget.facade,
                     platform: _adultPlatformOf(visible),
                     label: adultLabel,
-                    note: t(context, (l10n) => l10n.adultTabNote, kAdultNote),
+                    note: _L10n.adultTabNote,
                     confirmedAt: widget.adultConfirmedAt,
-                    hideLabel: kAdultHideLabel,
+                    hideLabel: _L10n.tabsHideLabel,
                     problem: widget.adultProblem,
                     onHide: widget.onAdultHide,
                     opener: widget.opener,

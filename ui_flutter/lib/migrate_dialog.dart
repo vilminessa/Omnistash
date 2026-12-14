@@ -29,6 +29,7 @@ import 'grid_cells.dart' show humanSizeOf;
 import 'library_view.dart' show kPollIntervalMs;
 import 'theme.dart';
 import 'video_card.dart' show kNoStoragesText, storageLabel;
+import 'i18n.dart';
 
 /// Заголовок оверлея канона (ui_src/index.html:571).
 const String kMigrateTitle = 'Перенос в другое хранилище';
@@ -78,6 +79,36 @@ const String kMigratePendingState = 'перенос не прочитан - хо
 const String kMigrateScope = 'sources';
 const String kMigrateReadScope = 'read';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get videoCardNoStoragesText => AppI18n.text((l10n) => l10n.uiVideoCardNoStoragesText, kNoStoragesText);
+  static String get migrateDialogMigrateProgressFiles => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateProgressFiles, kMigrateProgressFiles);
+  static String get migrateDialogMigrateProgressOf => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateProgressOf, kMigrateProgressOf);
+  static String get migrateDialogMigrateStartPrefix => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateStartPrefix, kMigrateStartPrefix);
+  static String get migrateDialogMigrateTitle => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateTitle, kMigrateTitle);
+  static String get migrateDialogMigrateTargetLabel => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateTargetLabel, kMigrateTargetLabel);
+  static String get migrateDialogMigratePending => AppI18n.text((l10n) => l10n.uiMigrateDialogMigratePending, kMigratePending);
+  static String get migrateDialogMigrateFactFiles => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateFactFiles, kMigrateFactFiles);
+  static String get migrateDialogMigrateFactBytes => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateFactBytes, kMigrateFactBytes);
+  static String get migrateDialogMigrateFactConflicts => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateFactConflicts, kMigrateFactConflicts);
+  static String get migrateDialogMigrateFactAlready => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateFactAlready, kMigrateFactAlready);
+  static String get migrateDialogMigrateFactMissing => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateFactMissing, kMigrateFactMissing);
+  static String get migrateDialogMigrateConflictNote => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateConflictNote, kMigrateConflictNote);
+  static String get migrateDialogMigrateMissingNote => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateMissingNote, kMigrateMissingNote);
+  static String get migrateDialogMigrateHint => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateHint, kMigrateHint);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kMigrateCancel);
+  static String get migrateDialogMigrateStop => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateStop, kMigrateStop);
+  static String get migrateDialogMigrateClose => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateClose, kMigrateClose);
+  static String get migrateDialogMigrateNoTarget => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateNoTarget, kMigrateNoTarget);
+  static String get migrateDialogMigrateConfirmHead => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateConfirmHead, kMigrateConfirmHead);
+  static String get migrateDialogMigrateConfirmTail => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateConfirmTail, kMigrateConfirmTail);
+  static String get migrateDialogMigrateConfirmCheck => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateConfirmCheck, kMigrateConfirmCheck);
+  static String get migrateDialogDiskAcceptLabel => AppI18n.text((l10n) => l10n.uiMigrateDialogDiskAcceptLabel, kDiskAcceptLabel);
+  static String get migrateDialogDiskDeclineLabel => AppI18n.text((l10n) => l10n.uiMigrateDialogDiskDeclineLabel, kDiskDeclineLabel);
+  static String get migrateDialogMigratePendingState => AppI18n.text((l10n) => l10n.uiMigrateDialogMigratePendingState, kMigratePendingState);
+}
+
 /// Прогон идёт: сервер отдаёт bool, подмена теста - 1.
 bool migrateRunning(Map<String, Object?>? state) =>
     state != null && (state['running'] == true || state['running'] == 1);
@@ -85,9 +116,9 @@ bool migrateRunning(Map<String, Object?>? state) =>
 /// Подпись хода канона (app.js:2430-2432): «done / total файл(ов) ·
 /// humanSize(bytes_done) из humanSize(bytes_total)».
 String migrateProgressText(Map<String, Object?> state) =>
-    '${state['done'] ?? 0} / ${state['total'] ?? 0}$kMigrateProgressFiles'
+    '${state['done'] ?? 0} / ${state['total'] ?? 0}${_L10n.migrateDialogMigrateProgressFiles}'
     '${humanSizeOf(state['bytes_done'])}'
-    '$kMigrateProgressOf${humanSizeOf(state['bytes_total'])}';
+    '${_L10n.migrateDialogMigrateProgressOf}${humanSizeOf(state['bytes_total'])}';
 
 class MigrateDialog extends StatefulWidget {
   const MigrateDialog({
@@ -205,11 +236,11 @@ class _MigrateDialogState extends State<MigrateDialog> {
       requestFocus: false,
       routeSettings: const RouteSettings(name: 'confirm-migrate'),
       builder: (BuildContext context) => DiskConfirmDialog(
-        title: kMigrateTitle,
-        head: kMigrateConfirmHead,
+        title: _L10n.migrateDialogMigrateTitle,
+        head: _L10n.migrateDialogMigrateConfirmHead,
         label: '$count',
-        tail: kMigrateConfirmTail,
-        checkLabel: kMigrateConfirmCheck,
+        tail: _L10n.migrateDialogMigrateConfirmTail,
+        checkLabel: _L10n.migrateDialogMigrateConfirmCheck,
       ),
     );
     if (accepted != true) return;
@@ -252,8 +283,8 @@ class _MigrateDialogState extends State<MigrateDialog> {
         preview?['count'] is num ? (preview!['count'] as num).toInt() : 0;
     final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[
       if (widget.storages.isEmpty)
-        const DropdownMenuItem<String>(
-            value: '', child: Text(kNoStoragesText))
+        DropdownMenuItem<String>(
+            value: '', child: Text(_L10n.videoCardNoStoragesText))
       else
         for (final Map<String, Object?> storage in widget.storages)
           DropdownMenuItem<String>(
@@ -265,7 +296,7 @@ class _MigrateDialogState extends State<MigrateDialog> {
             ? _target
             : (widget.storages.isEmpty ? '' : '${widget.storages.first['id']}');
     return DialogScaffold(
-      title: kMigrateTitle,
+      title: _L10n.migrateDialogMigrateTitle,
       exitName: 'exit',
       body: (BuildContext context, DialogTrap trap) => <Widget>[
         if (running) ...<Widget>[
@@ -286,7 +317,7 @@ class _MigrateDialogState extends State<MigrateDialog> {
         ] else ...<Widget>[
           Row(
             children: <Widget>[
-              Text(kMigrateTargetLabel,
+              Text(_L10n.migrateDialogMigrateTargetLabel,
                   style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant)),
               SizedBox(width: kMetrics.s2),
@@ -298,21 +329,21 @@ class _MigrateDialogState extends State<MigrateDialog> {
               ),
             ],
           ),
-          if (_state == null) dialogHint(context, kMigratePendingState),
+          if (_state == null) dialogHint(context, _L10n.migrateDialogMigratePendingState),
           if (_target.isEmpty)
-            dialogHint(context, kMigrateNoTarget)
+            dialogHint(context, _L10n.migrateDialogMigrateNoTarget)
           else if (preview == null)
-            dialogHint(context, kMigratePending)
+            dialogHint(context, _L10n.migrateDialogMigratePending)
           else ...<Widget>[
             _facts(context, <String, Object?>{
-              kMigrateFactFiles: preview['count'] ?? 0,
-              kMigrateFactBytes: humanSizeOf(preview['bytes']),
-              kMigrateFactConflicts: preview['conflict_total'] ?? 0,
-              kMigrateFactAlready: preview['already'] ?? 0,
-              kMigrateFactMissing: preview['missing_total'] ?? 0,
+              _L10n.migrateDialogMigrateFactFiles: preview['count'] ?? 0,
+              _L10n.migrateDialogMigrateFactBytes: humanSizeOf(preview['bytes']),
+              _L10n.migrateDialogMigrateFactConflicts: preview['conflict_total'] ?? 0,
+              _L10n.migrateDialogMigrateFactAlready: preview['already'] ?? 0,
+              _L10n.migrateDialogMigrateFactMissing: preview['missing_total'] ?? 0,
             }),
             if ((preview['conflict_total'] as num? ?? 0) > 0) ...<Widget>[
-              dialogNotice(context, kMigrateConflictNote),
+              dialogNotice(context, _L10n.migrateDialogMigrateConflictNote),
               for (final Object? row
                   in (preview['conflicts'] as List? ?? const <Object?>[]))
                 if (row is Map)
@@ -320,12 +351,12 @@ class _MigrateDialogState extends State<MigrateDialog> {
                       '${row['target'] ?? ''}'),
             ],
             if ((preview['missing_total'] as num? ?? 0) > 0) ...<Widget>[
-              dialogNotice(context, kMigrateMissingNote),
+              dialogNotice(context, _L10n.migrateDialogMigrateMissingNote),
               for (final Object? row
                   in (preview['missing'] as List? ?? const <Object?>[]))
                 if (row is Map) _line('${row['path'] ?? ''}'),
             ],
-            dialogHint(context, kMigrateHint),
+            dialogHint(context, _L10n.migrateDialogMigrateHint),
           ],
         ],
         if (_notice != null) dialogNotice(context, _notice!),
@@ -335,24 +366,24 @@ class _MigrateDialogState extends State<MigrateDialog> {
           OutlinedButton(
             focusNode: trap.node('stop'),
             onPressed: _stop,
-            child: const Text(kMigrateStop),
+            child: Text(_L10n.migrateDialogMigrateStop),
           )
         else if (finished)
           FilledButton(
             focusNode: trap.node('close'),
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text(kMigrateClose),
+            child: Text(_L10n.migrateDialogMigrateClose),
           )
         else ...<Widget>[
           OutlinedButton(
             focusNode: trap.node('close'),
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text(kMigrateCancel),
+            child: Text(_L10n.btnStop),
           ),
           FilledButton(
             focusNode: trap.node('start'),
             onPressed: preview != null && count > 0 ? _start : null,
-            child: Text('$kMigrateStartPrefix$count)'),
+            child: Text('${_L10n.migrateDialogMigrateStartPrefix}$count)'),
           ),
         ],
       ],
@@ -454,12 +485,12 @@ class _DiskConfirmDialogState extends State<DiskConfirmDialog> {
         FilledButton(
           focusNode: trap.node('accept'),
           onPressed: _checked ? () => Navigator.of(context).pop(true) : null,
-          child: const Text(kDiskAcceptLabel),
+          child: Text(_L10n.migrateDialogDiskAcceptLabel),
         ),
         OutlinedButton(
           focusNode: trap.node('decline'),
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text(kDiskDeclineLabel),
+          child: Text(_L10n.migrateDialogDiskDeclineLabel),
         ),
       ],
     );

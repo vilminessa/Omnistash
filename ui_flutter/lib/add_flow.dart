@@ -45,6 +45,7 @@ import 'library_view.dart' show kPollIntervalMs;
 import 'player.dart';
 import 'theme.dart';
 import 'video_card.dart' show defaultStorageId, humanDurationOf;
+import 'i18n.dart';
 
 /// Право целей флоу (app/http/scopes.py: add_start, add_confirm, add_close и
 /// legal_accept - queue). Подписывается до запроса (§4).
@@ -205,12 +206,104 @@ const String kAddDecline = 'Отмена';
 const String kAddFlowPending =
     'ход добавления не прочитан - жду ответ сервера (poll поле add_flow)';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get addFlowFetchGot => AppI18n.text((l10n) => l10n.uiAddFlowFetchGot, kAddFetchGot);
+  static String get addFlowNoteKnownChannels => AppI18n.text((l10n) => l10n.uiAddFlowNoteKnownChannels, kAddNoteKnownChannels);
+  static String get addFlowNoteInIndex => AppI18n.text((l10n) => l10n.uiAddFlowNoteInIndex, kAddNoteInIndex);
+  static String get addFlowNoteKnownVideos => AppI18n.text((l10n) => l10n.uiAddFlowNoteKnownVideos, kAddNoteKnownVideos);
+  static String get addFlowNoteLinked => AppI18n.text((l10n) => l10n.uiAddFlowNoteLinked, kAddNoteLinked);
+  static String get addFlowSkippedWarn => AppI18n.text((l10n) => l10n.uiAddFlowSkippedWarn, kAddSkippedWarn);
+  static String get addFlowCountSuffix => AppI18n.text((l10n) => l10n.uiAddFlowCountSuffix, kAddCountSuffix);
+  static String get addFlowDonePlaylist => AppI18n.text((l10n) => l10n.uiAddFlowDonePlaylist, kAddDonePlaylist);
+  static String get addFlowDoneNew => AppI18n.text((l10n) => l10n.uiAddFlowDoneNew, kAddDoneNew);
+  static String get addFlowDoneKnown => AppI18n.text((l10n) => l10n.uiAddFlowDoneKnown, kAddDoneKnown);
+  static String get addFlowDoneLinks => AppI18n.text((l10n) => l10n.uiAddFlowDoneLinks, kAddDoneLinks);
+  static String get addFlowDoneStorage => AppI18n.text((l10n) => l10n.uiAddFlowDoneStorage, kAddDoneStorage);
+  static String get addFlowDoneAccount => AppI18n.text((l10n) => l10n.uiAddFlowDoneAccount, kAddDoneAccount);
+  static String get addFlowDoneRemoved => AppI18n.text((l10n) => l10n.uiAddFlowDoneRemoved, kAddDoneRemoved);
+  static String get addFlowPickerGoCount => AppI18n.text((l10n) => l10n.uiAddFlowPickerGoCount, kAddPickerGoCount);
+  static String get addFlowPickerTitle => AppI18n.text((l10n) => l10n.uiAddFlowPickerTitle, kAddPickerTitle);
+  static String get addFlowPickerShown => AppI18n.text((l10n) => l10n.uiAddFlowPickerShown, kAddPickerShown);
+  static String get addFlowPickerOf => AppI18n.text((l10n) => l10n.uiAddFlowPickerOf, kAddPickerOf);
+  static String get addFlowPickerQueued => AppI18n.text((l10n) => l10n.uiAddFlowPickerQueued, kAddPickerQueued);
+  static String get addFlowQueuedPrefix => AppI18n.text((l10n) => l10n.uiAddFlowQueuedPrefix, kAddQueuedPrefix);
+  static String get addFlowTitle => AppI18n.text((l10n) => l10n.uiAddFlowTitle, kAddTitle);
+  static String get addFlowUrlLabel => AppI18n.text((l10n) => l10n.uiAddFlowUrlLabel, kAddUrlLabel);
+  static String get addFlowUrlPlaceholder => AppI18n.text((l10n) => l10n.uiAddFlowUrlPlaceholder, kAddUrlPlaceholder);
+  static String get addFlowUrlHint => AppI18n.text((l10n) => l10n.uiAddFlowUrlHint, kAddUrlHint);
+  static String get addFlowIndex => AppI18n.text((l10n) => l10n.uiAddFlowIndex, kAddIndex);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kAddDecline);
+  static String get addFlowClose => AppI18n.text((l10n) => l10n.uiAddFlowClose, kAddClose);
+  static String get btnAdd => AppI18n.text((l10n) => l10n.btnAdd, kAddConfirm);
+  static String get addFlowNoUrl => AppI18n.text((l10n) => l10n.uiAddFlowNoUrl, kAddNoUrl);
+  static String get addFlowModeLabel => AppI18n.text((l10n) => l10n.uiAddFlowModeLabel, kAddModeLabel);
+  static String get addFlowModePartial => AppI18n.text((l10n) => l10n.uiAddFlowModePartial, kAddModePartial);
+  static String get addFlowModePartialTip => AppI18n.text((l10n) => l10n.uiAddFlowModePartialTip, kAddModePartialTip);
+  static String get addFlowModeFull => AppI18n.text((l10n) => l10n.uiAddFlowModeFull, kAddModeFull);
+  static String get addFlowModeFullTip => AppI18n.text((l10n) => l10n.uiAddFlowModeFullTip, kAddModeFullTip);
+  static String get addFlowModeManual => AppI18n.text((l10n) => l10n.uiAddFlowModeManual, kAddModeManual);
+  static String get addFlowModeManualTip => AppI18n.text((l10n) => l10n.uiAddFlowModeManualTip, kAddModeManualTip);
+  static String get addFlowStorageLabel => AppI18n.text((l10n) => l10n.uiAddFlowStorageLabel, kAddStorageLabel);
+  static String get addFlowStorageAria => AppI18n.text((l10n) => l10n.uiAddFlowStorageAria, kAddStorageAria);
+  static String get addFlowStorageHint => AppI18n.text((l10n) => l10n.uiAddFlowStorageHint, kAddStorageHint);
+  static String get addFlowStorageNone => AppI18n.text((l10n) => l10n.uiAddFlowStorageNone, kAddStorageNone);
+  static String get secAccount => AppI18n.text((l10n) => l10n.secAccount, kAddAccountLabel);
+  static String get addFlowAccountAria => AppI18n.text((l10n) => l10n.uiAddFlowAccountAria, kAddAccountAria);
+  static String get addFlowAccountNone => AppI18n.text((l10n) => l10n.uiAddFlowAccountNone, kAddAccountNone);
+  static String get addFlowAccountHint => AppI18n.text((l10n) => l10n.uiAddFlowAccountHint, kAddAccountHint);
+  static String get addFlowAccountEmpty => AppI18n.text((l10n) => l10n.uiAddFlowAccountEmpty, kAddAccountEmpty);
+  static String get addFlowAccountsUnread => AppI18n.text((l10n) => l10n.uiAddFlowAccountsUnread, kAddAccountsUnread);
+  static String get addFlowFetchTitle => AppI18n.text((l10n) => l10n.uiAddFlowFetchTitle, kAddFetchTitle);
+  static String get addFlowFetchThen => AppI18n.text((l10n) => l10n.uiAddFlowFetchThen, kAddFetchThen);
+  static String get addFlowConfirmTitle => AppI18n.text((l10n) => l10n.uiAddFlowConfirmTitle, kAddConfirmTitle);
+  static String get addFlowCountPlaylist => AppI18n.text((l10n) => l10n.uiAddFlowCountPlaylist, kAddCountPlaylist);
+  static String get addFlowCountChannels => AppI18n.text((l10n) => l10n.uiAddFlowCountChannels, kAddCountChannels);
+  static String get addFlowCountVideos => AppI18n.text((l10n) => l10n.uiAddFlowCountVideos, kAddCountVideos);
+  static String get addFlowCountLinks => AppI18n.text((l10n) => l10n.uiAddFlowCountLinks, kAddCountLinks);
+  static String get addFlowCountSkipped => AppI18n.text((l10n) => l10n.uiAddFlowCountSkipped, kAddCountSkipped);
+  static String get addFlowCountDupes => AppI18n.text((l10n) => l10n.uiAddFlowCountDupes, kAddCountDupes);
+  static String get addFlowNoteNew => AppI18n.text((l10n) => l10n.uiAddFlowNoteNew, kAddNoteNew);
+  static String get addFlowNoteExists => AppI18n.text((l10n) => l10n.uiAddFlowNoteExists, kAddNoteExists);
+  static String get addFlowNoteNewChannels => AppI18n.text((l10n) => l10n.uiAddFlowNoteNewChannels, kAddNoteNewChannels);
+  static String get addFlowNoteCreate => AppI18n.text((l10n) => l10n.uiAddFlowNoteCreate, kAddNoteCreate);
+  static String get addFlowNoteSkipped => AppI18n.text((l10n) => l10n.uiAddFlowNoteSkipped, kAddNoteSkipped);
+  static String get addFlowNoteDupes => AppI18n.text((l10n) => l10n.uiAddFlowNoteDupes, kAddNoteDupes);
+  static String get addFlowMixWarn => AppI18n.text((l10n) => l10n.uiAddFlowMixWarn, kAddMixWarn);
+  static String get addFlowKindUploads => AppI18n.text((l10n) => l10n.uiAddFlowKindUploads, kAddKindUploads);
+  static String get addFlowKindPlaylist => AppI18n.text((l10n) => l10n.uiAddFlowKindPlaylist, kAddKindPlaylist);
+  static String get addFlowCommitTitle => AppI18n.text((l10n) => l10n.uiAddFlowCommitTitle, kAddCommitTitle);
+  static String get addFlowCommitText => AppI18n.text((l10n) => l10n.uiAddFlowCommitText, kAddCommitText);
+  static String get addFlowStageReady => AppI18n.text((l10n) => l10n.uiAddFlowStageReady, kAddStageReady);
+  static String get addFlowStagesUnread => AppI18n.text((l10n) => l10n.uiAddFlowStagesUnread, kAddStagesUnread);
+  static String get addFlowDoneTitle => AppI18n.text((l10n) => l10n.uiAddFlowDoneTitle, kAddDoneTitle);
+  static String get addFlowQueueJumpNotBuilt => AppI18n.text((l10n) => l10n.uiAddFlowQueueJumpNotBuilt, kAddQueueJumpNotBuilt);
+  static String get addFlowPickerAll => AppI18n.text((l10n) => l10n.uiAddFlowPickerAll, kAddPickerAll);
+  static String get addFlowPickerLater => AppI18n.text((l10n) => l10n.uiAddFlowPickerLater, kAddPickerLater);
+  static String get addFlowPickerGo => AppI18n.text((l10n) => l10n.uiAddFlowPickerGo, kAddPickerGo);
+  static String get addFlowErrorTitle => AppI18n.text((l10n) => l10n.uiAddFlowErrorTitle, kAddErrorTitle);
+  static String get addFlowErrorUnknown => AppI18n.text((l10n) => l10n.uiAddFlowErrorUnknown, kAddErrorUnknown);
+  static String get addFlowRetry => AppI18n.text((l10n) => l10n.uiAddFlowRetry, kAddRetry);
+  static String get addFlowMesh => AppI18n.text((l10n) => l10n.uiAddFlowMesh, kAddMesh);
+  static String get addFlowSite => AppI18n.text((l10n) => l10n.uiAddFlowSite, kAddSite);
+  static String get dlgAdultTitle => AppI18n.text((l10n) => l10n.dlgAdultTitle, kAddAdultTitle);
+  static String get dlgAddAdultText => AppI18n.text((l10n) => l10n.dlgAddAdultText, kAddAdultText);
+  static String get dlgAdultCheck => AppI18n.text((l10n) => l10n.dlgAdultCheck, kAddAdultCheck);
+  static String get toastAdultDenied => AppI18n.text((l10n) => l10n.toastAdultDenied, kAddAdultDenied);
+  static String get addFlowAccept => AppI18n.text((l10n) => l10n.uiAddFlowAccept, kAddAccept);
+  static String get addFlowFlowPending => AppI18n.text((l10n) => l10n.uiAddFlowFlowPending, kAddFlowPending);
+  static String get addFlowStorageNoMedia => AppI18n.text((l10n) => l10n.uiAddFlowStorageNoMedia, kAddStorageNoMedia);
+  static String get addFlowDoneStorageDefault => AppI18n.text((l10n) => l10n.uiAddFlowDoneStorageDefault, kAddDoneStorageDefault);
+  static String get addFlowDoneAccountNone => AppI18n.text((l10n) => l10n.uiAddFlowDoneAccountNone, kAddDoneAccountNone);
+}
+
 /// Режимы синхронизации в порядке канона: id, подпись, объяснение.
-const List<({String id, String label, String tip})> kAddModes =
+final List<({String id, String label, String tip})> kAddModes =
     <({String id, String label, String tip})>[
-      (id: 'partial', label: kAddModePartial, tip: kAddModePartialTip),
-      (id: 'full', label: kAddModeFull, tip: kAddModeFullTip),
-      (id: 'manual', label: kAddModeManual, tip: kAddModeManualTip),
+      (id: 'partial', label: _L10n.addFlowModePartial, tip: _L10n.addFlowModePartialTip),
+      (id: 'full', label: _L10n.addFlowModeFull, tip: _L10n.addFlowModeFullTip),
+      (id: 'manual', label: _L10n.addFlowModeManual, tip: _L10n.addFlowModeManualTip),
     ];
 
 /// Активные хранилища ответа `storages_list`: канон `activeStorages`
@@ -247,8 +340,8 @@ String addFetchText(Map<String, Object?>? fetch) {
   final int gotN = got is num ? got.toInt() : 0;
   final int totalN = total is num ? total.toInt() : 0;
   return totalN > 0
-      ? '$kAddFetchGot$gotN$kAddFetchSlash$totalN'
-      : '$kAddFetchGot$gotN';
+      ? '${_L10n.addFlowFetchGot}$gotN$kAddFetchSlash$totalN'
+      : '${_L10n.addFlowFetchGot}$gotN';
 }
 
 /// Строка счётчика плана: подпись, значение и примечание канона countRow.
@@ -265,40 +358,40 @@ List<AddPlanRow> addPlanRows(Map<String, Object?> plan) {
   final bool exists = plan['exists'] == true;
   final List<AddPlanRow> rows = <AddPlanRow>[
     (
-      label: kAddCountPlaylist,
+      label: _L10n.addFlowCountPlaylist,
       value: 1,
-      note: exists ? kAddNoteExists : kAddNoteNew,
+      note: exists ? _L10n.addFlowNoteExists : _L10n.addFlowNoteNew,
     ),
     (
-      label: kAddCountChannels,
+      label: _L10n.addFlowCountChannels,
       value: n('new_channels'),
       note: n('known_channels') > 0
-          ? '$kAddNoteKnownChannels${n('known_channels')}$kAddNoteInIndex'
-          : kAddNoteNewChannels,
+          ? '${_L10n.addFlowNoteKnownChannels}${n('known_channels')}${_L10n.addFlowNoteInIndex}'
+          : _L10n.addFlowNoteNewChannels,
     ),
     (
-      label: kAddCountVideos,
+      label: _L10n.addFlowCountVideos,
       value: n('new_videos'),
       note: n('known_videos') > 0
-          ? '$kAddNoteKnownVideos${n('known_videos')}'
-          : kAddNoteNew,
+          ? '${_L10n.addFlowNoteKnownVideos}${n('known_videos')}'
+          : _L10n.addFlowNoteNew,
     ),
     (
-      label: kAddCountLinks,
+      label: _L10n.addFlowCountLinks,
       value: n('links_to_create'),
       note: n('links_existing') > 0
-          ? '$kAddNoteLinked${n('links_existing')}'
-          : kAddNoteCreate,
+          ? '${_L10n.addFlowNoteLinked}${n('links_existing')}'
+          : _L10n.addFlowNoteCreate,
     ),
     (
-      label: kAddCountSkipped,
+      label: _L10n.addFlowCountSkipped,
       value: n('skipped'),
-      note: n('skipped') > 0 ? kAddNoteSkipped : '',
+      note: n('skipped') > 0 ? _L10n.addFlowNoteSkipped : '',
     ),
     (
-      label: kAddCountDupes,
+      label: _L10n.addFlowCountDupes,
       value: n('dupes'),
-      note: n('dupes') > 0 ? kAddNoteDupes : '',
+      note: n('dupes') > 0 ? _L10n.addFlowNoteDupes : '',
     ),
   ];
   return <AddPlanRow>[
@@ -316,19 +409,19 @@ List<String> addPlanWarnings(Map<String, Object?> plan) {
   final Object? skipped = counts['skipped'];
   final int skippedN = skipped is num ? skipped.toInt() : 0;
   return <String>[
-    if (plan['is_mix'] == true) kAddMixWarn,
-    if (skippedN > 0) '$skippedN$kAddSkippedWarn',
+    if (plan['is_mix'] == true) _L10n.addFlowMixWarn,
+    if (skippedN > 0) '$skippedN${_L10n.addFlowSkippedWarn}',
   ];
 }
 
 /// Хвост шапки плана: тип источника и число записей (app.js:5443-5445).
 String addPlanKindText(Map<String, Object?> plan) {
   final String kind = plan['kind'] == 'uploads'
-      ? kAddKindUploads
-      : kAddKindPlaylist;
+      ? _L10n.addFlowKindUploads
+      : _L10n.addFlowKindPlaylist;
   final Object? count = plan['item_count'];
   final int countN = count is num ? count.toInt() : 0;
-  return countN > 0 ? '$kind$kAddCountDot$countN$kAddCountSuffix' : kind;
+  return countN > 0 ? '$kind$kAddCountDot$countN${_L10n.addFlowCountSuffix}' : kind;
 }
 
 /// Строки итога фазы D - канон app.js:5480-5490: подпись плейлиста, счётчики
@@ -343,29 +436,29 @@ List<String> addResultLines(Map<String, Object?> result) {
   final Object? storage = result['storage_label'];
   final Object? account = result['account_label'];
   return <String>[
-    '$kAddDonePlaylist'
+    '${_L10n.addFlowDonePlaylist}'
         '${title is String && title.isNotEmpty ? title : kAddDoneDash}',
-    '$kAddDoneNew${n('new_videos')}',
-    '$kAddDoneKnown${n('known_videos')}',
-    '$kAddDoneLinks${n('links_to_create')}',
-    '$kAddDoneStorage'
-        '${storage is String && storage.isNotEmpty ? storage : kAddDoneStorageDefault}',
-    '$kAddDoneAccount'
-        '${account is String && account.isNotEmpty ? account : kAddDoneAccountNone}',
-    if (n('removed') > 0) '$kAddDoneRemoved${n('removed')}',
+    '${_L10n.addFlowDoneNew}${n('new_videos')}',
+    '${_L10n.addFlowDoneKnown}${n('known_videos')}',
+    '${_L10n.addFlowDoneLinks}${n('links_to_create')}',
+    '${_L10n.addFlowDoneStorage}'
+        '${storage is String && storage.isNotEmpty ? storage : _L10n.addFlowDoneStorageDefault}',
+    '${_L10n.addFlowDoneAccount}'
+        '${account is String && account.isNotEmpty ? account : _L10n.addFlowDoneAccountNone}',
+    if (n('removed') > 0) '${_L10n.addFlowDoneRemoved}${n('removed')}',
   ];
 }
 
 /// Подпись кнопки пикера - канон `updatePickCount` (app.js:5616-5626):
 /// число выбранных видно на кнопке, до выбора она неактивна.
 String addPickerGoLabel(int picked) =>
-    picked > 0 ? '$kAddPickerGoCount$picked$kAddPickerGoClose' : kAddPickerGo;
+    picked > 0 ? '${_L10n.addFlowPickerGoCount}$picked$kAddPickerGoClose' : _L10n.addFlowPickerGo;
 
 /// Заголовок пикера: всего строк и оговорка про показанные первые, если
 /// сервер отдал не все (PICKER_LIMIT app/gui.py).
 String addPickerTitleText(int total, int shown) =>
-    '$kAddPickerTitle$total'
-    '${total > shown ? '$kAddPickerShown$shown$kAddPickerOf$total)' : ''}';
+    '${_L10n.addFlowPickerTitle}$total'
+    '${total > shown ? '${_L10n.addFlowPickerShown}$shown${_L10n.addFlowPickerOf}$total)' : ''}';
 
 /// Открыть диалог добавления источника: тот же `add-overlay` канона,
 /// оформленный DialogScaffold §3.8. Возвращает true, если флоу дошёл до итога
@@ -573,7 +666,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     if (!_gate(kAddScope)) return;
     final String url = _url.text.trim();
     if (url.isEmpty) {
-      _notify(kAddNoUrl);
+      _notify(_L10n.addFlowNoUrl);
       return;
     }
     await _start(url);
@@ -598,7 +691,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       if (res['adult_confirm'] == true) {
         final bool? accepted = await _adultDialog();
         if (accepted != true) {
-          _notify(kAddAdultDenied);
+          _notify(_L10n.toastAdultDenied);
           return;
         }
         final Map<String, Object?> legal = await widget.facade.call(
@@ -640,12 +733,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       builder: (BuildContext dialogContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter setDialogState) =>
             DialogScaffold(
-              title: kAddAdultTitle,
+              title: _L10n.dlgAdultTitle,
               exitName: 'decline',
               showExitIcon: false,
               body: (BuildContext context, DialogTrap trap) => <Widget>[
                 Text(
-                  kAddAdultText,
+                  _L10n.dlgAddAdultText,
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 CheckboxListTile(
@@ -655,7 +748,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   contentPadding: EdgeInsets.zero,
                   onChanged: (bool? value) =>
                       setDialogState(() => checked = value ?? false),
-                  title: const Text(kAddAdultCheck),
+                  title: Text(_L10n.dlgAdultCheck),
                 ),
               ],
               actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -664,12 +757,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   onPressed: checked
                       ? () => Navigator.pop(context, true)
                       : null,
-                  child: const Text(kAddAccept),
+                  child: Text(_L10n.addFlowAccept),
                 ),
                 OutlinedButton(
                   focusNode: trap.node('decline'),
                   onPressed: () => Navigator.pop(context, false),
-                  child: const Text(kAddDecline),
+                  child: Text(_L10n.btnStop),
                 ),
               ],
             ),
@@ -749,7 +842,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
   Future<void> _openSite() async {
     final String url = '${_flow?['url'] ?? _url.text}'.trim();
     if (url.isEmpty) {
-      _notify(kAddNoUrl);
+      _notify(_L10n.addFlowNoUrl);
       return;
     }
     final String? failure = await (widget.opener ?? const BrowserOpener()).open(
@@ -765,7 +858,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     if (!_gate('mesh')) return;
     final String url = '${_flow?['url'] ?? _url.text}'.trim();
     if (url.isEmpty) {
-      _notify(kAddNoUrl);
+      _notify(_L10n.addFlowNoUrl);
       return;
     }
     try {
@@ -803,7 +896,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         return;
       }
       final Object? queued = res['queued'];
-      _notify('$kAddPickerQueued${queued is num ? queued.toInt() : 0}');
+      _notify('${_L10n.addFlowPickerQueued}${queued is num ? queued.toInt() : 0}');
       if (mounted) Navigator.of(context).pop(true);
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
@@ -878,7 +971,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
 
   Widget _storageSelect(BuildContext context) {
     if (_storages.isEmpty) {
-      return _muted(context, kAddStorageNone);
+      return _muted(context, _L10n.addFlowStorageNone);
     }
     final List<String> ids = <String>[
       for (final Map<String, Object?> storage in _storages) '${storage['id']}',
@@ -892,7 +985,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
             value: '${storage['id']}',
             child: Text(
               '${storage['label'] ?? storage['id']}'
-              '${storage['available'] == 1 || storage['available'] == true ? '' : kAddStorageNoMedia}',
+              '${storage['available'] == 1 || storage['available'] == true ? '' : _L10n.addFlowStorageNoMedia}',
             ),
           ),
       ],
@@ -903,7 +996,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
 
   Widget _accountSelect(BuildContext context) {
     final List<Map<String, Object?>>? accounts = _accounts;
-    if (accounts == null) return _muted(context, kAddAccountsUnread);
+    if (accounts == null) return _muted(context, _L10n.addFlowAccountsUnread);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -916,9 +1009,9 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
               : '',
           isExpanded: true,
           items: <DropdownMenuItem<String>>[
-            const DropdownMenuItem<String>(
+            DropdownMenuItem<String>(
               value: '',
-              child: Text(kAddAccountNone),
+              child: Text(_L10n.addFlowAccountNone),
             ),
             for (final Map<String, Object?> item in accounts)
               DropdownMenuItem<String>(
@@ -929,7 +1022,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           onChanged: (String? value) =>
               setState(() => _accountId = value ?? ''),
         ),
-        _muted(context, accounts.isEmpty ? kAddAccountEmpty : kAddAccountHint),
+        _muted(context, accounts.isEmpty ? _L10n.addFlowAccountEmpty : _L10n.addFlowAccountHint),
       ],
     );
   }
@@ -938,11 +1031,11 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        _fieldLabel(context, kAddStorageLabel),
-        Semantics(label: kAddStorageAria, child: _storageSelect(context)),
-        _muted(context, kAddStorageHint),
-        _fieldLabel(context, kAddAccountLabel),
-        Semantics(label: kAddAccountAria, child: _accountSelect(context)),
+        _fieldLabel(context, _L10n.addFlowStorageLabel),
+        Semantics(label: _L10n.addFlowStorageAria, child: _storageSelect(context)),
+        _muted(context, _L10n.addFlowStorageHint),
+        _fieldLabel(context, _L10n.secAccount),
+        Semantics(label: _L10n.addFlowAccountAria, child: _accountSelect(context)),
       ],
     );
   }
@@ -963,15 +1056,15 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         TextField(
           controller: _url,
           focusNode: trap.node('url'),
-          decoration: const InputDecoration(
-            labelText: kAddUrlLabel,
-            hintText: kAddUrlPlaceholder,
+          decoration: InputDecoration(
+            labelText: _L10n.addFlowUrlLabel,
+            hintText: _L10n.addFlowUrlPlaceholder,
           ),
           onSubmitted: (_) => _run(),
         ),
         SizedBox(height: kMetrics.s2),
-        _muted(context, kAddUrlHint),
-        _fieldLabel(context, kAddModeLabel),
+        _muted(context, _L10n.addFlowUrlHint),
+        _fieldLabel(context, _L10n.addFlowModeLabel),
         _modeChoice(context),
         _storageAccountFields(context),
       ],
@@ -992,7 +1085,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         _progressBar(context, percent / 100),
         SizedBox(height: kMetrics.s1),
         Text(addFetchText(fetch)),
-        _muted(context, kAddFetchThen),
+        _muted(context, _L10n.addFlowFetchThen),
       ],
     );
   }
@@ -1045,7 +1138,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
               ),
             ),
           ),
-        _fieldLabel(context, kAddModeLabel),
+        _fieldLabel(context, _L10n.addFlowModeLabel),
         _modeChoice(context),
         _storageAccountFields(context),
       ],
@@ -1059,10 +1152,10 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        _muted(context, kAddCommitText),
+        _muted(context, _L10n.addFlowCommitText),
         SizedBox(height: kMetrics.s2),
         if (raw is! List)
-          Text(kAddStagesUnread, style: theme.textTheme.bodySmall)
+          Text(_L10n.addFlowStagesUnread, style: theme.textTheme.bodySmall)
         else
           for (final Object? item in stages)
             if (item is Map)
@@ -1088,7 +1181,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         : kAddStageWait;
     final String count = hasTotal
         ? '$currentN$kAddStageSlash$totalN'
-        : (state == 'done' ? kAddStageReady : '');
+        : (state == 'done' ? _L10n.addFlowStageReady : '');
     return Padding(
       padding: EdgeInsets.symmetric(vertical: kMetrics.s1),
       child: Row(
@@ -1134,11 +1227,11 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         if (full) ...<Widget>[
           SizedBox(height: kMetrics.s2),
           Text(
-            '$kAddQueuedPrefix${queued is num ? queued.toInt() : 0}'
+            '${_L10n.addFlowQueuedPrefix}${queued is num ? queued.toInt() : 0}'
             '${storage is String && storage.isNotEmpty ? '$kAddQueuedArrow$storage' : ''}',
             style: theme.textTheme.bodyMedium,
           ),
-          _muted(context, kAddQueueJumpNotBuilt),
+          _muted(context, _L10n.addFlowQueueJumpNotBuilt),
         ] else if (pickerTotal > 0) ...<Widget>[
           _fieldLabel(context, addPickerTitleText(pickerTotal, picker.length)),
           for (final Map<String, Object?> item in picker)
@@ -1159,8 +1252,8 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 subtitle: Text(humanDurationOf(item['duration_s'])),
               ),
           SizedBox(height: kMetrics.s2),
-          _fieldLabel(context, kAddStorageLabel),
-          Semantics(label: kAddStorageAria, child: _storageSelect(context)),
+          _fieldLabel(context, _L10n.addFlowStorageLabel),
+          Semantics(label: _L10n.addFlowStorageAria, child: _storageSelect(context)),
         ],
       ],
     );
@@ -1173,7 +1266,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          error is String && error.isNotEmpty ? error : kAddErrorUnknown,
+          error is String && error.isNotEmpty ? error : _L10n.addFlowErrorUnknown,
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.error,
           ),
@@ -1192,7 +1285,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         OutlinedButton(
           focusNode: trap.node('cancel'),
           onPressed: _close,
-          child: const Text(kAddCancel),
+          child: Text(_L10n.btnStop),
         ),
       ];
     }
@@ -1204,7 +1297,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           OutlinedButton(
             focusNode: trap.node('cancel'),
             onPressed: _close,
-            child: const Text(kAddCancel),
+            child: Text(_L10n.btnStop),
           ),
         ];
       case 'confirm':
@@ -1212,12 +1305,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           OutlinedButton(
             focusNode: trap.node('cancel'),
             onPressed: _close,
-            child: const Text(kAddCancel),
+            child: Text(_L10n.btnStop),
           ),
           FilledButton(
             focusNode: trap.node('confirm'),
             onPressed: _confirm,
-            child: const Text(kAddConfirm),
+            child: Text(_L10n.btnAdd),
           ),
         ];
       case 'done':
@@ -1239,12 +1332,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   }
                 }
               }),
-              child: const Text(kAddPickerAll),
+              child: Text(_L10n.addFlowPickerAll),
             ),
             OutlinedButton(
               focusNode: trap.node('later'),
               onPressed: _close,
-              child: const Text(kAddPickerLater),
+              child: Text(_L10n.addFlowPickerLater),
             ),
             FilledButton(
               focusNode: trap.node('pick-go'),
@@ -1257,7 +1350,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           FilledButton(
             focusNode: trap.node('close'),
             onPressed: _close,
-            child: const Text(kAddClose),
+            child: Text(_L10n.addFlowClose),
           ),
         ];
       case 'error':
@@ -1268,24 +1361,24 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           OutlinedButton(
             focusNode: trap.node('close'),
             onPressed: _close,
-            child: const Text(kAddClose),
+            child: Text(_L10n.addFlowClose),
           ),
           if (mesh)
             OutlinedButton(
               focusNode: trap.node('mesh'),
               onPressed: _meshRequest,
-              child: const Text(kAddMesh),
+              child: Text(_L10n.addFlowMesh),
             ),
           if (site)
             OutlinedButton(
               focusNode: trap.node('site'),
               onPressed: _openSite,
-              child: const Text(kAddSite),
+              child: Text(_L10n.addFlowSite),
             ),
           FilledButton(
             focusNode: trap.node('retry'),
             onPressed: _retry,
-            child: const Text(kAddRetry),
+            child: Text(_L10n.addFlowRetry),
           ),
         ];
       default:
@@ -1293,12 +1386,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           OutlinedButton(
             focusNode: trap.node('cancel'),
             onPressed: _close,
-            child: const Text(kAddCancel),
+            child: Text(_L10n.btnStop),
           ),
           FilledButton(
             focusNode: trap.node('run'),
             onPressed: _run,
-            child: const Text(kAddIndex),
+            child: Text(_L10n.addFlowIndex),
           ),
         ];
     }
@@ -1308,12 +1401,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
   Widget build(BuildContext context) {
     final String phase = _flowUnread ? '' : _phase;
     final String title = switch (phase) {
-      'fetching' => kAddFetchTitle,
-      'confirm' => kAddConfirmTitle,
-      'committing' => kAddCommitTitle,
-      'done' => kAddDoneTitle,
-      'error' => kAddErrorTitle,
-      _ => kAddTitle,
+      'fetching' => _L10n.addFlowFetchTitle,
+      'confirm' => _L10n.addFlowConfirmTitle,
+      'committing' => _L10n.addFlowCommitTitle,
+      'done' => _L10n.addFlowDoneTitle,
+      'error' => _L10n.addFlowErrorTitle,
+      _ => _L10n.addFlowTitle,
     };
     return DialogScaffold(
       title: title,
@@ -1321,7 +1414,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       onExit: () => unawaited(_close()),
       body: (BuildContext context, DialogTrap trap) {
         if (_flowUnread) {
-          return <Widget>[Text(kAddFlowPending)];
+          return <Widget>[Text(_L10n.addFlowFlowPending)];
         }
         final List<Widget> content;
         switch (phase) {

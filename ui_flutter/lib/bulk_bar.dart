@@ -55,6 +55,7 @@ import 'api_client.dart';
 import 'dialog_trap.dart';
 import 'theme.dart';
 import 'video_card.dart';
+import 'i18n.dart';
 
 /// Подписи панели и диалогов - канонные строки (их сверяет страж против
 /// ui_src/app.js и ui_src/index.html; клиент не выдумывает слова).
@@ -110,7 +111,7 @@ String pluralRu(int n, List<String> forms) {
 String pluralRows(int n) => '$n ${pluralRu(n, kRowPlural)}';
 
 /// Заголовок диалога пометок - канонная особая форма («1 строку»).
-String markTitleFor(int n) => '$kMarkPrefix$n${n == 1 ? ' строку' : ' строк'}';
+String markTitleFor(int n) => '${_L10n.bulkBarMarkPrefix}$n${n == 1 ? ' строку' : ' строк'}';
 
 /// Подпись группы в диалоге операций: выбор - «N строка/строки/строк»
 /// (`pluralRows`), папка целиком - «папка «имя»» (канон `bulkLabel`
@@ -120,10 +121,10 @@ const String kFolderTargetSuffix = '»';
 
 String bulkLabelFor(int n) => pluralRows(n);
 
-String bulkTitleFor(int n) => '$kBulkPrefix${bulkLabelFor(n)}';
+String bulkTitleFor(int n) => '${_L10n.bulkBarBulkPrefix}${bulkLabelFor(n)}';
 
 String bulkFolderTitleFor(String name) =>
-    '$kBulkPrefix$kFolderTargetPrefix$name$kFolderTargetSuffix';
+    '${_L10n.bulkBarBulkPrefix}${_L10n.bulkBarFolderTargetPrefix}$name$kFolderTargetSuffix';
 
 /// Сводки канона (app.js): пропуск с причинами из бэка (`skipNote:1538`),
 /// «строк в индексе нет» (`goneNote:1547`), ответ выкачки («В очередь: N из
@@ -198,6 +199,64 @@ const String kRemoveConfirmCheck = 'Я понимаю и подтверждаю'
 const String kAcceptLabel = 'Принять';
 const String kDeclineLabel = 'Отклонить';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get videoCardNoStoragesText => AppI18n.text((l10n) => l10n.uiVideoCardNoStoragesText, kNoStoragesText);
+  static String get bulkBarMarkPrefix => AppI18n.text((l10n) => l10n.uiBulkBarMarkPrefix, kMarkPrefix);
+  static String get bulkBarBulkPrefix => AppI18n.text((l10n) => l10n.uiBulkBarBulkPrefix, kBulkPrefix);
+  static String get bulkBarFolderTargetPrefix => AppI18n.text((l10n) => l10n.uiBulkBarFolderTargetPrefix, kFolderTargetPrefix);
+  static String get bulkBarGonePrefix => AppI18n.text((l10n) => l10n.uiBulkBarGonePrefix, kGonePrefix);
+  static String get bulkBarSkipPrefix => AppI18n.text((l10n) => l10n.uiBulkBarSkipPrefix, kSkipPrefix);
+  static String get bulkBarAdultGateNotBuilt => AppI18n.text((l10n) => l10n.uiBulkBarAdultGateNotBuilt, kAdultGateNotBuilt);
+  static String get bulkBarSelCountPrefix => AppI18n.text((l10n) => l10n.uiBulkBarSelCountPrefix, kSelCountPrefix);
+  static String get bulkBarMarkedPrefix => AppI18n.text((l10n) => l10n.uiBulkBarMarkedPrefix, kMarkedPrefix);
+  static String get bulkBarFromPrefix => AppI18n.text((l10n) => l10n.uiBulkBarFromPrefix, kFromPrefix);
+  static String get bulkBarTagsLine => AppI18n.text((l10n) => l10n.uiBulkBarTagsLine, kTagsLine);
+  static String get bulkBarRatingLine => AppI18n.text((l10n) => l10n.uiBulkBarRatingLine, kRatingLine);
+  static String get bulkBarRemoveSuccessPrefix => AppI18n.text((l10n) => l10n.uiBulkBarRemoveSuccessPrefix, kRemoveSuccessPrefix);
+  static String get bulkBarFilesKeptNote => AppI18n.text((l10n) => l10n.uiBulkBarFilesKeptNote, kFilesKeptNote);
+  static String get bulkBarRemoveConfirmHead => AppI18n.text((l10n) => l10n.uiBulkBarRemoveConfirmHead, kRemoveConfirmHead);
+  static String get bulkBarRemoveConfirmTail => AppI18n.text((l10n) => l10n.uiBulkBarRemoveConfirmTail, kRemoveConfirmTail);
+  static String get bulkBarToolbarAria => AppI18n.text((l10n) => l10n.uiBulkBarToolbarAria, kToolbarAria);
+  static String get bulkBarStorageLabel => AppI18n.text((l10n) => l10n.uiBulkBarStorageLabel, kStorageLabel);
+  static String get bulkBarMarkLabel => AppI18n.text((l10n) => l10n.uiBulkBarMarkLabel, kMarkLabel);
+  static String get bulkBarBulkLabel => AppI18n.text((l10n) => l10n.uiBulkBarBulkLabel, kBulkLabel);
+  static String get bulkBarCollectLabel => AppI18n.text((l10n) => l10n.uiBulkBarCollectLabel, kCollectLabel);
+  static String get bulkBarDownloadLabel => AppI18n.text((l10n) => l10n.uiBulkBarDownloadLabel, kDownloadLabel);
+  static String get bulkBarClearLabel => AppI18n.text((l10n) => l10n.uiBulkBarClearLabel, kClearLabel);
+  static String get bulkBarMoveLabel => AppI18n.text((l10n) => l10n.uiBulkBarMoveLabel, kMoveLabel);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kCancelLabel);
+  static String get bulkBarCloseLabel => AppI18n.text((l10n) => l10n.uiBulkBarCloseLabel, kCloseLabel);
+  static String get bulkBarApplyLabel => AppI18n.text((l10n) => l10n.uiBulkBarApplyLabel, kApplyLabel);
+  static String get bulkBarResetLabel => AppI18n.text((l10n) => l10n.uiBulkBarResetLabel, kResetLabel);
+  static String get bulkBarUnmarkLabel => AppI18n.text((l10n) => l10n.uiBulkBarUnmarkLabel, kUnmarkLabel);
+  static String get bulkBarFolderAddLabel => AppI18n.text((l10n) => l10n.uiBulkBarFolderAddLabel, kFolderAddLabel);
+  static String get bulkBarFolderRemoveLabel => AppI18n.text((l10n) => l10n.uiBulkBarFolderRemoveLabel, kFolderRemoveLabel);
+  static String get bulkBarTagsAddLabel => AppI18n.text((l10n) => l10n.uiBulkBarTagsAddLabel, kTagsAddLabel);
+  static String get bulkBarTagsRemoveLabel => AppI18n.text((l10n) => l10n.uiBulkBarTagsRemoveLabel, kTagsRemoveLabel);
+  static String get bulkBarRatingLabel => AppI18n.text((l10n) => l10n.uiBulkBarRatingLabel, kRatingLabel);
+  static String get bulkBarFolderLabel => AppI18n.text((l10n) => l10n.uiBulkBarFolderLabel, kFolderLabel);
+  static String get bulkBarTagsLabel => AppI18n.text((l10n) => l10n.uiBulkBarTagsLabel, kTagsLabel);
+  static String get bulkBarNotesLabel => AppI18n.text((l10n) => l10n.uiBulkBarNotesLabel, kNotesLabel);
+  static String get bulkBarWatchedLabel => AppI18n.text((l10n) => l10n.uiBulkBarWatchedLabel, kWatchedLabel);
+  static String get bulkBarTagsAddPlaceholder => AppI18n.text((l10n) => l10n.uiBulkBarTagsAddPlaceholder, kTagsAddPlaceholder);
+  static String get bulkBarTagsRemovePlaceholder => AppI18n.text((l10n) => l10n.uiBulkBarTagsRemovePlaceholder, kTagsRemovePlaceholder);
+  static String get bulkBarTagsPlaceholder => AppI18n.text((l10n) => l10n.uiBulkBarTagsPlaceholder, kTagsPlaceholder);
+  static String get bulkBarCollectAddPrefix => AppI18n.text((l10n) => l10n.uiBulkBarCollectAddPrefix, kCollectAddPrefix);
+  static String get bulkBarCollectRemovePrefix => AppI18n.text((l10n) => l10n.uiBulkBarCollectRemovePrefix, kCollectRemovePrefix);
+  static String get bulkBarDeleteCancelled => AppI18n.text((l10n) => l10n.uiBulkBarDeleteCancelled, kDeleteCancelled);
+  static String get bulkBarNothingFilled => AppI18n.text((l10n) => l10n.uiBulkBarNothingFilled, kNothingFilled);
+  static String get bulkBarNoFoldersOption => AppI18n.text((l10n) => l10n.uiBulkBarNoFoldersOption, kNoFoldersOption);
+  static String get bulkBarFolderIdsUnread => AppI18n.text((l10n) => l10n.uiBulkBarFolderIdsUnread, kFolderIdsUnread);
+  static String get bulkBarMarkHint => AppI18n.text((l10n) => l10n.uiBulkBarMarkHint, kMarkHint);
+  static String get bulkBarBulkHint => AppI18n.text((l10n) => l10n.uiBulkBarBulkHint, kBulkHint);
+  static String get bulkBarRemoveConfirmTitle => AppI18n.text((l10n) => l10n.uiBulkBarRemoveConfirmTitle, kRemoveConfirmTitle);
+  static String get bulkBarRemoveConfirmCheck => AppI18n.text((l10n) => l10n.uiBulkBarRemoveConfirmCheck, kRemoveConfirmCheck);
+  static String get bulkBarAcceptLabel => AppI18n.text((l10n) => l10n.uiBulkBarAcceptLabel, kAcceptLabel);
+  static String get bulkBarDeclineLabel => AppI18n.text((l10n) => l10n.uiBulkBarDeclineLabel, kDeclineLabel);
+}
+
 /// Построенные цели панели в канонном порядке (`sel-bar` index.html:173-201:
 /// «В коллекцию…», «Пометить…», «Перенести…», «Операции…», «Скачать», «Снять
 /// выбор»; папочные цели скрыты каноном до области коллекции - они живут в
@@ -229,7 +288,7 @@ const List<String> kMarkFieldKeys = <String>['user_rating', 'user_tags', 'notes'
 
 String goneNoteOf(Map<String, Object?> res) {
   final Object? gone = res['gone'];
-  return gone is num && gone > 0 ? '$kGonePrefix${gone.toInt()}' : '';
+  return gone is num && gone > 0 ? '${_L10n.bulkBarGonePrefix}${gone.toInt()}' : '';
 }
 
 /// Ряд рейтинга - канонные звёздные цели (`stars` app.js:1378-1386: пять
@@ -271,7 +330,7 @@ Widget ratingRow(BuildContext context, DialogTrap trap, int? rating,
       TextButton(
         focusNode: trap.node('ratingReset'),
         onPressed: () => onChange(null),
-        child: const Text(kResetLabel),
+        child: Text(_L10n.bulkBarResetLabel),
       ),
     ],
   );
@@ -287,7 +346,7 @@ String skipNoteOf(Map<String, Object?> res) {
   for (final MapEntry<Object?, Object?> entry in reasons.entries) {
     parts.add('${entry.key}: ${entry.value}');
   }
-  return parts.isEmpty ? '' : '$kSkipPrefix${parts.join(kSkipJoin)}';
+  return parts.isEmpty ? '' : '${_L10n.bulkBarSkipPrefix}${parts.join(kSkipJoin)}';
 }
 
 /// Массовый вызов с гейтом 18+: отказ сервера с полем `adult_confirm`
@@ -305,7 +364,7 @@ Future<Map<String, Object?>?> bulkCall(Facade facade, Access access, String name
     final Map<String, Object?> res = await facade.call(name, payload);
     if (res['adult_confirm'] == true) {
       final Object? error = res['error'];
-      notice('${error is String ? error : 'отказ 18+ не назван'} · $kAdultGateNotBuilt');
+      notice('${error is String ? error : 'отказ 18+ не назван'} · ${_L10n.bulkBarAdultGateNotBuilt}');
       return null;
     }
     final Object? refusal = res['error'];
@@ -364,7 +423,7 @@ class SelectionBar extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[
       if (storages.isEmpty)
-        const DropdownMenuItem<String>(value: '', child: Text(kNoStoragesText))
+        DropdownMenuItem<String>(value: '', child: Text(_L10n.videoCardNoStoragesText))
       else
         for (final Map<String, Object?> storage in storages)
           DropdownMenuItem<String>(value: '${storage['id']}', child: Text(storageLabel(storage))),
@@ -382,7 +441,7 @@ class SelectionBar extends StatelessWidget {
       // merge'ится в ancestors и точный bySemanticsLabel теряет панель
       // (факт прогона widget-теста).
       container: true,
-      label: kToolbarAria,
+      label: _L10n.bulkBarToolbarAria,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: kMetrics.s4, vertical: kMetrics.s2),
         child: Column(
@@ -397,15 +456,15 @@ class SelectionBar extends StatelessWidget {
                   // Живый регион счётчика (aria-live у sel-count канона).
                   liveRegion: true,
                   container: true,
-                  label: '$kSelCountPrefix$count',
+                  label: '${_L10n.bulkBarSelCountPrefix}$count',
                   child: Semantics(
                     excludeSemantics: true,
-                    child: Text('$kSelCountPrefix$count',
+                    child: Text('${_L10n.bulkBarSelCountPrefix}$count',
                         style: theme.textTheme.bodySmall?.copyWith(
                             fontFeatures: const <FontFeature>[FontFeature.tabularFigures()])),
                   ),
                 ),
-                Text(kStorageLabel, style: theme.textTheme.bodySmall?.copyWith(
+                Text(_L10n.bulkBarStorageLabel, style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant)),
                 // Нативный select канона сжимается CSS-шириной панели;
                 // Row DropdownButton даёт подписи неограниченную ширину, и
@@ -423,12 +482,12 @@ class SelectionBar extends StatelessWidget {
                     onChanged: onStorage,
                   ),
                 ),
-                OutlinedButton(focusNode: nodes['collect'], onPressed: onCollect, child: const Text(kCollectLabel)),
-                OutlinedButton(focusNode: nodes['mark'], onPressed: onMark, child: const Text(kMarkLabel)),
-                OutlinedButton(focusNode: nodes['migrate'], onPressed: onMove, child: const Text(kMoveLabel)),
-                OutlinedButton(focusNode: nodes['bulk'], onPressed: onBulk, child: const Text(kBulkLabel)),
-                FilledButton(focusNode: nodes['download'], onPressed: onDownload, child: const Text(kDownloadLabel)),
-                OutlinedButton(focusNode: nodes['clear'], onPressed: onClear, child: const Text(kClearLabel)),
+                OutlinedButton(focusNode: nodes['collect'], onPressed: onCollect, child: Text(_L10n.bulkBarCollectLabel)),
+                OutlinedButton(focusNode: nodes['mark'], onPressed: onMark, child: Text(_L10n.bulkBarMarkLabel)),
+                OutlinedButton(focusNode: nodes['migrate'], onPressed: onMove, child: Text(_L10n.bulkBarMoveLabel)),
+                OutlinedButton(focusNode: nodes['bulk'], onPressed: onBulk, child: Text(_L10n.bulkBarBulkLabel)),
+                FilledButton(focusNode: nodes['download'], onPressed: onDownload, child: Text(_L10n.bulkBarDownloadLabel)),
+                OutlinedButton(focusNode: nodes['clear'], onPressed: onClear, child: Text(_L10n.bulkBarClearLabel)),
               ],
             ),
             // Цели канона без дома: подпись и причина с волной, а не
@@ -496,7 +555,7 @@ class _MarkDialogState extends State<MarkDialog> {
   Future<void> _apply() async {
     final Map<String, Object?> fields = _fields();
     if (fields.isEmpty) {
-      setState(() => _notice = kNothingFilled);
+      setState(() => _notice = _L10n.bulkBarNothingFilled);
       return;
     }
     if (!widget.access.has('mark')) {
@@ -512,7 +571,7 @@ class _MarkDialogState extends State<MarkDialog> {
         return;
       }
       if (!mounted) return;
-      Navigator.of(context).pop('$kMarkedPrefix${res['updated'] ?? 0}');
+      Navigator.of(context).pop('${_L10n.bulkBarMarkedPrefix}${res['updated'] ?? 0}');
     } on ApiFailure catch (failure) {
       setState(() => _notice = failure.reason);
     } catch (error) {
@@ -526,33 +585,33 @@ class _MarkDialogState extends State<MarkDialog> {
       title: markTitleFor(widget.ids.length),
       exitName: 'exit',
       body: (BuildContext context, DialogTrap trap) => <Widget>[
-        dialogField(context, kRatingLabel, ratingRow(
+        dialogField(context, _L10n.bulkBarRatingLabel, ratingRow(
           context, trap, _rating,
           (int? value) => setState(() {
             _rating = value;
             _ratingTouched = true;
           }),
         )),
-        dialogField(context, kTagsLabel, TextField(
+        dialogField(context, _L10n.bulkBarTagsLabel, TextField(
           focusNode: trap.node('tags'),
           controller: _tags,
           // Подсказка канона «через запятую» - через InputDecoration:
           // `placeholder` и `hintText` как shortcut-параметры TextField
           // в этом SDK (3.47) не определены (факт flutter analyze),
           // форма названа расхождением, текст - канонный.
-          decoration: InputDecoration(hintText: kTagsPlaceholder),
+          decoration: InputDecoration(hintText: _L10n.bulkBarTagsPlaceholder),
         )),
-        dialogField(context, kNotesLabel, TextField(
+        dialogField(context, _L10n.bulkBarNotesLabel, TextField(
           focusNode: trap.node('notes'),
           controller: _notes,
           maxLines: 2,
         )),
-        dialogField(context, kWatchedLabel, Wrap(
+        dialogField(context, _L10n.bulkBarWatchedLabel, Wrap(
           spacing: kMetrics.s2,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             Semantics(
-              label: kWatchedLabel,
+              label: _L10n.bulkBarWatchedLabel,
               checked: _watched,
               child: Checkbox(
                 focusNode: trap.node('watched'),
@@ -569,11 +628,11 @@ class _MarkDialogState extends State<MarkDialog> {
                 _watched = false;
                 _watchedTouched = true;
               }),
-              child: const Text(kUnmarkLabel),
+              child: Text(_L10n.bulkBarUnmarkLabel),
             ),
           ],
         )),
-        dialogHint(context, kMarkHint),
+        dialogHint(context, _L10n.bulkBarMarkHint),
         if (_notice != null) dialogNotice(context, _notice!),
       ],
       actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -582,12 +641,12 @@ class _MarkDialogState extends State<MarkDialog> {
           // Отмена = выход канона (hidden overlay без записи;
           // не-разрушительный дефолт - §3.8).
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text(kCancelLabel),
+          child: Text(_L10n.btnStop),
         ),
         FilledButton(
           focusNode: trap.node('apply'),
           onPressed: _apply,
-          child: const Text(kApplyLabel),
+          child: Text(_L10n.bulkBarApplyLabel),
         ),
       ],
     );
@@ -711,7 +770,7 @@ class _BulkDialogState extends State<BulkDialog> {
   /// «папка «имя»» (канон `bulkLabel` app.js:1513-1521).
   String get _groupLabel => widget.collectionId == null
       ? bulkLabelFor(widget.ids.length)
-      : '$kFolderTargetPrefix${widget.collectionName ?? widget.collectionId}'
+      : '${_L10n.bulkBarFolderTargetPrefix}${widget.collectionName ?? widget.collectionId}'
           '$kFolderTargetSuffix';
 
   Future<void> _collect(String action) async {
@@ -726,7 +785,7 @@ class _BulkDialogState extends State<BulkDialog> {
     final List<int>? ids =
         widget.collectionId == null ? widget.ids : await widget.folderIds?.call();
     if (ids == null) {
-      setState(() => _notice = kFolderIdsUnread);
+      setState(() => _notice = _L10n.bulkBarFolderIdsUnread);
       return;
     }
     final Map<String, Object?> payload = <String, Object?>{
@@ -738,9 +797,9 @@ class _BulkDialogState extends State<BulkDialog> {
     if (res == null) return;
     final Object? movedRaw = action == 'add' ? res['added'] : res['removed'];
     final int moved = movedRaw is num ? movedRaw.toInt() : 0;
-    final String prefix = action == 'add' ? kCollectAddPrefix : kCollectRemovePrefix;
+    final String prefix = action == 'add' ? _L10n.bulkBarCollectAddPrefix : _L10n.bulkBarCollectRemovePrefix;
     setState(() {
-      _notice = '$prefix${res['collection_name'] ?? ''}$kCollectSuffix$moved$kFromPrefix'
+      _notice = '$prefix${res['collection_name'] ?? ''}$kCollectSuffix$moved${_L10n.bulkBarFromPrefix}'
           '${res['total'] ?? 0}${goneNoteOf(res)}';
     });
     // Канон renderGrid после сводки: диалог остаётся открытым, строки
@@ -758,7 +817,7 @@ class _BulkDialogState extends State<BulkDialog> {
     if (add.isNotEmpty || remove.isNotEmpty) steps.add('tags');
     if (_ratingTouched) steps.add('rating');
     if (steps.isEmpty) {
-      setState(() => _notice = kNothingFilled);
+      setState(() => _notice = _L10n.bulkBarNothingFilled);
       return;
     }
     for (final String step in steps) {
@@ -768,7 +827,7 @@ class _BulkDialogState extends State<BulkDialog> {
             'mark', (String text) => setState(() => _notice = text));
         if (res == null) return;
         final Object? updated = res['updated'];
-        lines.add('$kTagsLine${pluralRows(updated is num ? updated.toInt() : 0)}${goneNoteOf(res)}');
+        lines.add('${_L10n.bulkBarTagsLine}${pluralRows(updated is num ? updated.toInt() : 0)}${goneNoteOf(res)}');
       } else {
         final int rating = _rating ?? 0;
         final Map<String, Object?>? res = await bulkCall(widget.facade, widget.access,
@@ -776,7 +835,7 @@ class _BulkDialogState extends State<BulkDialog> {
             'mark', (String text) => setState(() => _notice = text));
         if (res == null) return;
         final Object? updated = res['updated'];
-        lines.add('$kRatingLine$rating: ${pluralRows(updated is num ? updated.toInt() : 0)}${goneNoteOf(res)}');
+        lines.add('${_L10n.bulkBarRatingLine}$rating: ${pluralRows(updated is num ? updated.toInt() : 0)}${goneNoteOf(res)}');
       }
     }
     widget.onReload();
@@ -805,9 +864,9 @@ class _BulkDialogState extends State<BulkDialog> {
       ),
       routeSettings: const RouteSettings(name: 'confirm-remove'),
       builder: (BuildContext context) => ConfirmDialog(
-        title: kRemoveConfirmTitle,
+        title: _L10n.bulkBarRemoveConfirmTitle,
         label: _groupLabel,
-        checkLabel: kRemoveConfirmCheck,
+        checkLabel: _L10n.bulkBarRemoveConfirmCheck,
       ),
     );
     // Возврат фокуса на инициатор (dialogLeave): отказ/Escape возвращают
@@ -817,7 +876,7 @@ class _BulkDialogState extends State<BulkDialog> {
       if (danger != null && danger.parent != null) danger.requestFocus();
     });
     if (accepted != true) {
-      setState(() => _notice = kDeleteCancelled);
+      setState(() => _notice = _L10n.bulkBarDeleteCancelled);
       return;
     }
     final Map<String, Object?>? res = await bulkCall(widget.facade, widget.access,
@@ -826,8 +885,8 @@ class _BulkDialogState extends State<BulkDialog> {
     if (res == null) return;
     if (!mounted) return;
     final Object? removed = res['removed'];
-    Navigator.of(context).pop('$kRemoveSuccessPrefix${removed is num ? removed.toInt() : 0}'
-        '$kFromPrefix${res['total'] ?? 0}$kFilesKeptNote${goneNoteOf(res)}');
+    Navigator.of(context).pop('${_L10n.bulkBarRemoveSuccessPrefix}${removed is num ? removed.toInt() : 0}'
+        '${_L10n.bulkBarFromPrefix}${res['total'] ?? 0}${_L10n.bulkBarFilesKeptNote}${goneNoteOf(res)}');
   }
 
   @override
@@ -835,7 +894,7 @@ class _BulkDialogState extends State<BulkDialog> {
     final ThemeData theme = Theme.of(context);
     final List<DropdownMenuItem<String>> folderItems = <DropdownMenuItem<String>>[
       if (_collections.isEmpty)
-        const DropdownMenuItem<String>(value: '', child: Text(kNoFoldersOption))
+        DropdownMenuItem<String>(value: '', child: Text(_L10n.bulkBarNoFoldersOption))
       else
         for (final Map<String, Object?> folder in _collections)
           DropdownMenuItem<String>(
@@ -851,24 +910,24 @@ class _BulkDialogState extends State<BulkDialog> {
       body: (BuildContext context, DialogTrap trap) {
         _dangerNode = trap.node('danger');
         return <Widget>[
-          dialogField(context, kTagsAddLabel, TextField(
+          dialogField(context, _L10n.bulkBarTagsAddLabel, TextField(
             focusNode: trap.node('tagsAdd'),
             controller: _tagsAdd,
-            decoration: InputDecoration(hintText: kTagsAddPlaceholder),
+            decoration: InputDecoration(hintText: _L10n.bulkBarTagsAddPlaceholder),
           )),
-          dialogField(context, kTagsRemoveLabel, TextField(
+          dialogField(context, _L10n.bulkBarTagsRemoveLabel, TextField(
             focusNode: trap.node('tagsRemove'),
             controller: _tagsRemove,
-            decoration: InputDecoration(hintText: kTagsRemovePlaceholder),
+            decoration: InputDecoration(hintText: _L10n.bulkBarTagsRemovePlaceholder),
           )),
-          dialogField(context, kRatingLabel, ratingRow(
+          dialogField(context, _L10n.bulkBarRatingLabel, ratingRow(
             context, trap, _rating,
             (int? value) => setState(() {
               _rating = value;
               _ratingTouched = true;
             }),
           )),
-          dialogField(context, kFolderLabel, Wrap(
+          dialogField(context, _L10n.bulkBarFolderLabel, Wrap(
             spacing: kMetrics.s2,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
@@ -888,16 +947,16 @@ class _BulkDialogState extends State<BulkDialog> {
               OutlinedButton(
                 focusNode: trap.node('collectAdd'),
                 onPressed: () => _collect('add'),
-                child: const Text(kFolderAddLabel),
+                child: Text(_L10n.bulkBarFolderAddLabel),
               ),
               OutlinedButton(
                 focusNode: trap.node('collectRemove'),
                 onPressed: () => _collect('remove'),
-                child: const Text(kFolderRemoveLabel),
+                child: Text(_L10n.bulkBarFolderRemoveLabel),
               ),
             ],
           )),
-          dialogHint(context, kBulkHint),
+          dialogHint(context, _L10n.bulkBarBulkHint),
           if (_notice != null) dialogNotice(context, _notice!),
         ];
       },
@@ -911,17 +970,17 @@ class _BulkDialogState extends State<BulkDialog> {
               side: BorderSide(color: theme.colorScheme.error),
             ),
             onPressed: _removeRows,
-            child: const Text(kRemoveConfirmTitle),
+            child: Text(_L10n.bulkBarRemoveConfirmTitle),
           ),
           OutlinedButton(
             focusNode: trap.node('close'),
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text(kCloseLabel),
+            child: Text(_L10n.bulkBarCloseLabel),
           ),
           FilledButton(
             focusNode: trap.node('apply'),
             onPressed: _apply,
-            child: const Text(kApplyLabel),
+            child: Text(_L10n.bulkBarApplyLabel),
           ),
         ],
       );
@@ -965,7 +1024,7 @@ class _ConfirmDialogState extends State<ConfirmDialog> {
       body: (BuildContext context, DialogTrap trap) => <Widget>[
         Padding(
           padding: EdgeInsets.only(bottom: kMetrics.s3),
-          child: Text('$kRemoveConfirmHead${widget.label}$kRemoveConfirmTail',
+          child: Text('${_L10n.bulkBarRemoveConfirmHead}${widget.label}${_L10n.bulkBarRemoveConfirmTail}',
               style: theme.textTheme.bodySmall),
         ),
         Wrap(
@@ -995,12 +1054,12 @@ class _ConfirmDialogState extends State<ConfirmDialog> {
           // обходом пропускается (тот же фильтр dialogTargets -
           // :not([disabled])).
           onPressed: _checked ? () => Navigator.of(context).pop(true) : null,
-          child: const Text(kAcceptLabel),
+          child: Text(_L10n.bulkBarAcceptLabel),
         ),
         OutlinedButton(
           focusNode: trap.node('decline'),
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text(kDeclineLabel),
+          child: Text(_L10n.bulkBarDeclineLabel),
         ),
       ],
     );

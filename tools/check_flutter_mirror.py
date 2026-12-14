@@ -2398,7 +2398,8 @@ def storages_problems(card_text: str | None = None,
         problems.append("карточка хранилищ не называет, что проводник решает сервер "
                         "(i18n storage.path.tip) - поле пути выглядело бы диалогом")
     apply_block = _dart_body(card_text, "_applyPath", "storages_card.dart")
-    none_at = apply_block.find("kStoragePathNone")
+    none_at = max(apply_block.find("kStoragePathNone"),
+                  apply_block.find("_L10n.storagePathNone"))
     call_at = apply_block.find("'storage_set_path'")
     if none_at < 0:
         problems.append("storages_card.dart: пустой путь не назван вовсе - "
@@ -2423,7 +2424,8 @@ def storages_problems(card_text: str | None = None,
     if "humanSizeOf" not in card_text:
         problems.append("карточка хранилищ не читает humanSize канона - размер "
                         "свободного места был бы выдуман числом")
-    if re.search(r"\$kFreeSuffix", card_text) is None:
+    if re.search(r"(\$kFreeSuffix|\$\{_L10n\.storagesCardFreeSuffix\})",
+                 card_text) is None:
         problems.append("карточка хранилищ не называет суффикс канона « свободно» - "
                         "число без подписи читалось бы как размер файла")
 
@@ -2767,8 +2769,11 @@ def account_problems(card_text: str | None = None,
     # Фазы OAuth: тот же порядок веток канона (waiting/exchanging/done по
     # фазе, затем отказ сервера, затем reason) - молчания нет (§8).
     line_body = _dart_body(card_text, "accountOAuthLine", "account_card.dart")
-    for branch in ("kAccountWaitingLine", "kAccountExchanging", "kAccountDone"):
-        if branch not in line_body:
+    for branch, local in (
+            ("kAccountWaitingLine", "_L10n.accountCardAccountWaitingLine"),
+            ("kAccountExchanging", "_L10n.accountCardAccountExchanging"),
+            ("kAccountDone", "_L10n.accountCardAccountDone")):
+        if branch not in line_body and local not in line_body:
             problems.append(f"account_card.dart: фаза {branch} не названа веткой - "
                             "ход цикла канона (app.js:2256-2264) потерян")
     if "return error" not in line_body or "return reason" not in line_body:
@@ -2881,7 +2886,8 @@ def account_problems(card_text: str | None = None,
     if "liveRegion: true" not in card_text:
         problems.append("карточка аккаунтов не live-region - фаза входа AT не "
                         "прочитает (канон notice и account-list)")
-    if "label: kCookiesAriaLabel" not in card_text:
+    if ("label: kCookiesAriaLabel" not in card_text
+            and "label: _L10n.accountCardCookiesAriaLabel" not in card_text):
         problems.append("карточка аккаунтов не подписывает поле куков для AT "
                         "(канон aria-label app.js:2289) - поле нечитаемо")
 
@@ -3019,14 +3025,18 @@ def refresh_problems(card_text: str | None = None,
 
     # Подпись поля и хода по канону; сводка бэкенка печатается как есть.
     state_fn = _dart_body(card_text, "refreshStateText", "refresh_card.dart")
-    if "kRefreshRunningPrefix" not in state_fn or "kRefreshSlash" not in state_fn:
+    if (("kRefreshRunningPrefix" not in state_fn
+         and "_L10n.refreshCardRunningPrefix" not in state_fn)
+            or "kRefreshSlash" not in state_fn):
         problems.append("refresh_card.dart: состояние идущего обхода не названо "
                         "канонным «идёт N / M» (app.js:1307-1308)")
     if "summary" not in state_fn:
         problems.append("refresh_card.dart: сводка после обхода не печатается "
                         "текстом бэкенка - завершение молчало бы (§8)")
     progress_fn = _dart_body(card_text, "refreshProgressText", "refresh_card.dart")
-    if "kRefreshErrorsPrefix" not in progress_fn or "current" not in progress_fn:
+    if (("kRefreshErrorsPrefix" not in progress_fn
+         and "_L10n.refreshCardErrorsPrefix" not in progress_fn)
+            or "current" not in progress_fn):
         problems.append("refresh_card.dart: ход прогона не называет текущую строку "
                         "и ошибки по канону (app.js:1291-1294)")
 
@@ -3879,7 +3889,8 @@ def first_run_problems(first_run_text: str | None = None,
     if "if (_aupAsked) return;" not in ask_body:
         problems.append("app.dart: _askAup не помнит, что вопрос задан - диалог "
                         "правил повторялся бы")
-    denied_at = ask_body.find("kAupDenied")
+    denied_at = max(ask_body.find("kAupDenied"),
+                    ask_body.find("_L10n.firstRunAupDenied"))
     accept_at = ask_body.find("_acceptAup()")
     if ("accepted != true" not in ask_body or denied_at < 0 or accept_at < 0
             or denied_at > accept_at):
@@ -4281,7 +4292,9 @@ def tree_problems(tree_text: str | None = None,
         if empty in unread:
             problems.append(f"library_tree.dart: непрочитанное дерево обещает "
                             f"{empty!r} - молчание прочиталось бы пустым списком (§8)")
-    if "kTreeUnread" not in _dart_body(tree_text, "build", "library_tree.dart"):
+    if ("kTreeUnread" not in _dart_body(tree_text, "build", "library_tree.dart")
+            and "_L10n.libraryTreeTreeUnread"
+            not in _dart_body(tree_text, "build", "library_tree.dart")):
         problems.append("library_tree.dart: ветка непрочитанного дерева не "
                         "названа в build - пустые группы выглядели бы ответом")
     field_unread = dart_text_constant(tree_text, "kTreeFieldUnreadPrefix",
@@ -4295,9 +4308,14 @@ def tree_problems(tree_text: str | None = None,
         problems.append("library_tree.dart: непрочитанный счётчик папки не "
                         "назван - ноль выглядел бы пустой папкой (§8)")
     title_body = _dart_body(view, "_collectionTitle", "library_view.dart")
-    for needle in ("kCollectionTitlePrefix", "kCollectionCountPending",
-                   "pluralRows"):
-        if needle not in title_body:
+    for needle, localized in (
+            ("kCollectionTitlePrefix",
+             "_L10n.libraryTreeCollectionTitlePrefix"),
+            ("kCollectionCountPending",
+             "_L10n.libraryTreeCollectionCountPending"),
+            ("pluralRows", None)):
+        if needle not in title_body and not (localized
+                                             and localized in title_body):
             problems.append(f"library_view.dart: заголовок папки не читает "
                             f"{needle} - канон updateCollectionBar потерян")
     if f'aria-label="{dart_text_constant(tree_text, "kTreeAria", "library_tree.dart")}"' not in html:
@@ -4331,7 +4349,9 @@ def tree_problems(tree_text: str | None = None,
         ("'add': ids", "collection_edit не шлёт add"),
         ("kCollectionNoSelection", "пустой выбор не назван причиной"),
     ):
-        if needle not in collect_body:
+        if needle not in collect_body and not (
+                needle == "kCollectionNoSelection"
+                and "_L10n.libraryTreeCollectionNoSelection" in collect_body):
             problems.append(f"library_view.dart: _collectAdd - {reason} ({needle})")
     # Выбор папки общий для трёх входов (выделение, папка, группа): список,
     # создание и непрочитанное живут там, а не в _collectAdd.
@@ -4375,8 +4395,10 @@ def tree_problems(tree_text: str | None = None,
         problems.append("library_view.dart: пустая медиатека не имеет вида "
                         "(нет _emptyLibrary) - пустой экран выглядел бы ответом")
     else:
-        for needle in ("kLibraryEmptyText", "kLibraryFilterPrefix"):
-            if needle not in empty_body:
+        for needle, localized in (
+                ("kLibraryEmptyText", "_L10n.libraryViewLibraryEmptyText"),
+                ("kLibraryFilterPrefix", "_L10n.libraryViewLibraryFilterPrefix")):
+            if needle not in empty_body and localized not in empty_body:
                 problems.append(f"library_view.dart: пустая медиатека не читает "
                                 f"{needle} - пусто не отличить от «не подходит»")
 
@@ -4686,14 +4708,17 @@ def library_filter_problems(filter_text: str | None = None,
         ("_previewError", "отказ превью не выводится в подпись"),
         ("seq != _previewSeq", "ответ старого запроса затирает новый"),
     ):
-        if needle not in preview:
+        if needle not in preview and not (
+                needle == "kFilterPreviewNoCount"
+                and "_L10n.libraryFilterPreviewNoCount" in preview):
             problems.append(f"library_filter.dart: _runPreview - {reason}")
     changed = _dart_body(filter_text, "_changed", "library_filter.dart")
     if "kPreviewDebounceMs" not in changed or "Timer(" not in changed:
         problems.append("library_filter.dart: правка не коалесится "
                         "debounce-таймером - превью на каждое нажатие")
     line = _dart_body(filter_text, "_previewLine", "library_filter.dart")
-    if "kFilterPreviewPending" not in line:
+    if ("kFilterPreviewPending" not in line
+            and "_L10n.libraryFilterPreviewPending" not in line):
         problems.append("library_filter.dart: ожидание превью не названо - "
                         "пустота выглядела бы нулём")
 
@@ -4718,7 +4743,9 @@ def library_filter_problems(filter_text: str | None = None,
     tree_build = _dart_body(tree, "build", "library_tree.dart")
     for needle in ("onCreateLibrary", "onEditLibrary",
                    "kLibraryCreateLabel", "kLibraryEditLabel"):
-        if needle not in tree_build:
+        alt = {"kLibraryCreateLabel": "_L10n.libraryTreeLibraryCreateLabel",
+               "kLibraryEditLabel": "_L10n.libraryTreeLibraryEditLabel"}.get(needle)
+        if needle not in tree_build and not (alt and alt in tree_build):
             problems.append(f"library_tree.dart: заголовок группы медиатек не "
                             f"держит {needle} - редактор не открыть")
     editor = _dart_body(view, "_openLibraryEditor", "library_view.dart")
@@ -4729,8 +4756,14 @@ def library_filter_problems(filter_text: str | None = None,
         ("kFilterDeleted", "удаление не названо"),
         ("kFilterSavedPrefix", "сохранение не названо"),
     ):
-        if needle not in editor:
-            problems.append(f"library_view.dart: _openLibraryEditor - {reason}")
+        if needle in editor:
+            continue
+        if needle == "kFilterDeleted" and "_L10n.libraryFilterDeleted" in editor:
+            continue
+        if needle == "kFilterSavedPrefix" and \
+                "_L10n.libraryFilterSavedPrefix" in editor:
+            continue
+        problems.append(f"library_view.dart: _openLibraryEditor - {reason}")
     for needle in ("onCreateLibrary: () => _openLibraryEditor()",
                    "onEditLibrary: (Map<String, Object?> library) =>"):
         if needle not in view:
@@ -5018,7 +5051,8 @@ def library_parity_problems(view_text: str | None = None,
     if "_statsBar(context)" not in view:
         problems.append("library_view.dart: шапка счётчиков не встроена в окно")
     bar_body = _dart_body(view, "_statsBar", "library_view.dart")
-    if "kStatsUnread" not in bar_body:
+    if ("kStatsUnread" not in bar_body
+            and "_L10n.libraryViewStatsUnread" not in bar_body):
         problems.append("library_view.dart: непрочитанная шапка не названа")
     unread = dart_text_constant(view, "kStatsUnread", "library_view.dart")
     if "stats" not in unread or "не прочитан" not in unread:
@@ -5095,7 +5129,13 @@ def library_parity_problems(view_text: str | None = None,
         ("kFiltersResetLabel", "кнопки «Сбросить» нет"),
         ("_resetFilters", "«Сбросить» не сбрасывает фильтры"),
     ):
-        if needle not in chips:
+        alt = {"kFilterChipStatus": "_L10n.libraryViewFilterChipStatus",
+               "kFilterChipRating": "_L10n.libraryViewFilterChipRating",
+               "kFilterChipMedia": "_L10n.libraryViewFilterChipMedia",
+               "kFilterChipTag": "_L10n.libraryViewFilterChipTag",
+               "kFiltersResetLabel": "_L10n.libraryViewFiltersResetLabel",
+               }.get(needle)
+        if needle not in chips and not (alt and alt in chips):
             problems.append(f"library_view.dart: _activeFilters - {reason}")
     reset = _dart_body(view, "_resetFilters", "library_view.dart")
     for needle, reason in (
@@ -5148,14 +5188,17 @@ def library_parity_problems(view_text: str | None = None,
 
     # Пустые состояния: пул ведёт к добавлению, пустой фильтр - к сбросу.
     empty_pool = _dart_body(view, "_emptyPool", "library_view.dart")
-    if "kLibraryPoolEmpty" not in empty_pool:
+    if ("kLibraryPoolEmpty" not in empty_pool
+            and "_L10n.libraryViewLibraryPoolEmpty" not in empty_pool):
         problems.append("library_view.dart: пустой пул не назван подписью - "
                         "пустое место выглядит ответом")
     if "_openAdd" not in empty_pool:
         problems.append("library_view.dart: пустой пул без кнопки добавления - "
                         "нет пути к первому источнику")
     no_matches = _dart_body(view, "_noMatches", "library_view.dart")
-    if "kResetFiltersLabel" not in no_matches or "_resetFilters" not in no_matches:
+    if (("kResetFiltersLabel" not in no_matches
+         and "_L10n.libraryViewResetFiltersLabel" not in no_matches)
+            or "_resetFilters" not in no_matches):
         problems.append("library_view.dart: пустой фильтр без сброса - "
                         "«Ничего не найдено» не имеет пути назад")
 
@@ -5166,7 +5209,9 @@ def library_parity_problems(view_text: str | None = None,
         problems.append("library_view.dart: _loadFirst не отличает ответ без rows "
                         "от пустого списка - молчание станет пустой библиотекой (§8)")
     state_body = _dart_body(view, "rowsOrState", "library_view.dart")
-    if "kRowsUnread" not in state_body or "_rowsRead" not in state_body:
+    if (("kRowsUnread" not in state_body
+         and "_L10n.libraryViewRowsUnread" not in state_body)
+            or "_rowsRead" not in state_body):
         problems.append("library_view.dart: ответ без rows не назван до пустых "
                         "состояний - пустота выдана за прочитанную (§8)")
 
@@ -5189,13 +5234,20 @@ def library_parity_problems(view_text: str | None = None,
         ("kCrumbFolderOpen", "область папки не названа крошкой"),
         ("_scopeName()", "имя области не читается из снимка дерева"),
     ):
-        if needle not in crumb:
+        alt = {"kCrumbRoot": "_L10n.tabLibrary",
+               "kCrumbFolderOpen": "_L10n.libraryViewCrumbFolderOpen"}.get(needle)
+        if needle not in crumb and not (alt and alt in crumb):
             problems.append(f"library_view.dart: _breadcrumb - {reason}")
     toolbar = _dart_body(view, "_toolbar", "library_view.dart")
-    for needle in ("kAddSourceLabel", "kRescanLabel", "kVerifyButton",
-                   "kRepackToolbarLabel", "kDedupeToolbarLabel",
-                   "kMigrateToolbarLabel", "MenuAnchor("):
-        if needle not in toolbar:
+    for needle, localized in (
+            ("kAddSourceLabel", "_L10n.btnAdd"),
+            ("kRescanLabel", "_L10n.btnRescan"),
+            ("kVerifyButton", "_L10n.dedupeDialogVerifyButton"),
+            ("kRepackToolbarLabel", "_L10n.repackDialogToolbarLabel"),
+            ("kDedupeToolbarLabel", "_L10n.dedupeDialogDedupeToolbarLabel"),
+            ("kMigrateToolbarLabel", "_L10n.migrateDialogMigrateToolbarLabel"),
+            ("MenuAnchor(", None)):
+        if needle not in toolbar and not (localized and localized in toolbar):
             problems.append(f"library_view.dart: _toolbar не держит {needle} - "
                             "плотный ряд канонных целей потерян")
     if "ScanBar(" in view:
@@ -5317,8 +5369,9 @@ def group_problems(group_text: str | None = None,
             problems.append(f"group_headers.dart: {name} != названную подпись "
                             f"({needle!r}) - клиент выдумал текст (§8)")
     grouping = _dart_body(group, "buildMusicGroups", "group_headers.dart")
-    for missing in ("kGroupNoTags", "kGroupNoAlbum"):
-        if missing not in grouping:
+    for missing, local in (("kGroupNoTags", "_L10n.groupHeadersNoTags"),
+                           ("kGroupNoAlbum", "_L10n.groupHeadersNoAlbum")):
+        if missing not in grouping and local not in grouping:
             problems.append(f"group_headers.dart: отсутствие метки не названо "
                             f"({missing}) - пустое имя выглядело бы артистом (§8)")
     label = _dart_body(group, "groupLoadedLabel", "group_headers.dart")
@@ -5327,11 +5380,15 @@ def group_problems(group_text: str | None = None,
         ("$total", "полное Y списка не называется"),
         ("kGroupLoadedPrefix", "подпись не читает названный текст"),
     ):
-        if needle not in label:
+        if needle not in label and not (needle == "kGroupLoadedPrefix"
+                                        and "_L10n.groupHeadersLoadedPrefix"
+                                        in label):
             problems.append(f"group_headers.dart: groupLoadedLabel - {reason} - "
                             "объём выдан за полный состав групп")
     filter_row = _dart_body(view, "_filterRow", "library_view.dart")
-    if "'group-toggle'" not in filter_row or "kGroupToggleLabel" not in filter_row:
+    if ("'group-toggle'" not in filter_row
+            or ("kGroupToggleLabel" not in filter_row
+                and "_L10n.groupHeadersToggleLabel" not in filter_row)):
         problems.append("library_view.dart: переключателя группировки нет в "
                         "строке фильтров")
     if not re.search(r"_viewMode != 'grid'[\s\S]{0,220}group-toggle",
@@ -5786,7 +5843,8 @@ def add_problems(add_text: str | None = None,
             or "await _start(url);" not in start_body):
         problems.append("add_flow.dart: отказ от подтверждения 18+ не "
                         "останавливает повтор - запуск прошёл бы без галки")
-    if "kAddAdultDenied" not in start_body:
+    if ("kAddAdultDenied" not in start_body
+            and "_L10n.toastAdultDenied" not in start_body):
         problems.append("add_flow.dart: отказ 18+ не назван текстом словаря")
 
     # Отказ сервера не дублируется текстом клиента (§8).
@@ -6716,6 +6774,11 @@ def peers_problems(card_text: str | None = None,
                     "(W3c, шаг 1) отсутствует - §8: профиль, ник и поиск "
                     "не видны у сервера"]
         card_text = PEERS_FILE.read_text(encoding="utf-8")
+    # Карточка читает подписи словарём (_L10n.peersCardX): сверки канона ниже
+    # ищут канонные имена констант, поэтому локализованная форма возвращается
+    # к kPeerX - таблицы канона остаются одним источником, а сам перевод
+    # проверяют ARB-проверки (l10n_problems/l10n_usage_problems).
+    card_text = re.sub(r"_L10n\.peersCard(\w+)", r"kPeer\1", card_text)
     settings = (settings_text if settings_text is not None
                 else SETTINGS_FILE.read_text(encoding="utf-8"))
     js_text = JS.read_text(encoding="utf-8")
@@ -7569,6 +7632,14 @@ SEL_BAR_COLLECTION_TARGETS: dict[str, tuple[str, str]] = {
     "Удалить папку": ("library_tree.dart", "kCollectionDeleteLabel"),
 }
 
+# Те же подписи, прочитанные окном через словарь (_L10n): страж ищет и
+# локализованную форму, иначе перевод выглядел бы потерянной кнопкой.
+SEL_BAR_COLLECTION_LOCAL: dict[str, str] = {
+    "kCollectionRemoveLabel": "_L10n.libraryTreeCollectionRemoveLabel",
+    "kCollectionRenameLabel": "_L10n.libraryTreeCollectionRenameLabel",
+    "kCollectionDeleteLabel": "_L10n.libraryTreeCollectionDeleteLabel",
+}
+
 
 def toolbar_problems(bulk_text: str | None = None, html_text: str | None = None,
                      tree_text: str | None = None) -> list[str]:
@@ -7616,7 +7687,10 @@ def toolbar_problems(bulk_text: str | None = None, html_text: str | None = None,
                             f"{file_name} {const_name} = {found!r} - полоса "
                             "выглядит полной, а кнопки отсутствуют молча")
             continue
-        if collection_bar is None or const_name not in collection_bar.group(0):
+        local_name = SEL_BAR_COLLECTION_LOCAL.get(const_name, '')
+        if collection_bar is None or (
+                const_name not in collection_bar.group(0)
+                and (not local_name or local_name not in collection_bar.group(0))):
             problems.append(f"цель {label!r}: {const_name} объявлена, но "
                             "CollectionBar её не строит - панель папки выглядит "
                             "полной молча")
@@ -8635,18 +8709,21 @@ def platform_problems(platform_text: str | None = None,
             problems.append(f"catalog_view.dart: {name} = {got!r} != kind {kind!r} "
                             "- отказ назван не тем видом")
     if not re.search(r"!known && _kind\.isNotEmpty[\s\S]{0,300}?"
-                     r"kCatalogKindUnknownPrefix", catalog_text):
+                     r"(kCatalogKindUnknownPrefix|_L10n\.catalogViewKindUnknownPrefix)",
+                     catalog_text):
         problems.append("catalog_view.dart: неизвестный kind не печатается как "
                         "есть - он выглядел бы empty")
 
     # Вид отказа решает, что предложить: blocked - подсказка канона и повтор,
     # unsupported - без повтора, empty/unsupported - поиск.
     if not re.search(r"if \(_kind == kCatalogKindBlocked\)[\s\S]{0,400}?"
-                     r"kCatalogBlockedHint", catalog_text):
+                     r"(kCatalogBlockedHint|_L10n\.catalogViewBlockedHint)",
+                     catalog_text):
         problems.append("catalog_view.dart: blocked не отличает подсказку "
                         "VPN/прокси канона - вид отказа потерян")
     if not re.search(r"if \(_kind != kCatalogKindUnsupported\)[\s\S]{0,400}?"
-                     r"kCatalogRetry", catalog_text):
+                     r"(kCatalogRetry|_L10n\.catalogViewRetry)",
+                     catalog_text):
         problems.append("catalog_view.dart: повтор предлагается и при "
                         "unsupported (или не предлагается вовсе)")
     if not re.search(r"_kind == kCatalogKindEmpty \|\|\s*"
@@ -9361,6 +9438,32 @@ def l10n_usage_problems(files: dict[str, str] | None = None) -> list[str]:
         ):
             if needle not in app_text:
                 problems.append(f"app.dart: {reason}")
+    # Каждый локализованный геттер файла `_L10n` читает ресурс словаря, а не
+    # выдуманное имя: `_L10n.x` объявлен в этом же файле и его тело называет
+    # `l10n.<getter>` из getter_map(). Это держит перевод всех экранов, а не
+    # только названных в L10N_CONSUMED.
+    for path in sorted((ROOT / "ui_flutter" / "lib").glob("*.dart")):
+        text = source(path.name)
+        if text is None:
+            continue
+        used = set(re.findall(r"_L10n\.(\w+)", text))
+        if not used:
+            continue
+        helper = re.search(r"abstract final class _L10n \{(.*?)\n\}", text, re.S)
+        declared: dict[str, str] = {}
+        if helper:
+            for m in re.finditer(r"static String get (\w+) => [^;]*?l10n\.(\w+)",
+                                 helper.group(1)):
+                declared[m.group(1)] = m.group(2)
+        missing = sorted(used - set(declared))
+        if missing:
+            problems.append(f"{path.name}: _L10n.{missing[0]} не объявлен в "
+                            "файле - подпись не прочитается словарём")
+        for local, getter in declared.items():
+            if getter not in known:
+                problems.append(f"{path.name}: _L10n.{local} читает "
+                                f"l10n.{getter}, которого нет в getter_map() - "
+                                "перевод потерял источник словаря")
     return problems
 
 

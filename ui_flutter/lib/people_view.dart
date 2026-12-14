@@ -98,6 +98,37 @@ const String kPeopleAdultDialogText =
 const String kPeopleAdultDialogCheck = 'Мне есть 18 лет - подтверждаю';
 const String kPeopleAdultDenied = 'Подтверждение 18+ не получено';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get peopleViewPeopleFacesPrefix => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleFacesPrefix, kPeopleFacesPrefix);
+  static String get peopleViewPeopleUnassigned => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleUnassigned, kPeopleUnassigned);
+  static String get peopleViewPeopleTitle => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleTitle, kPeopleTitle);
+  static String get peopleViewPeopleUnnamed => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleUnnamed, kPeopleUnnamed);
+  static String get peopleViewPeopleSearchHint => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleSearchHint, kPeopleSearchHint);
+  static String get peopleViewPeopleShowHidden => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleShowHidden, kPeopleShowHidden);
+  static String get peopleViewPeopleRecluster => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleRecluster, kPeopleRecluster);
+  static String get peopleViewPeopleEmpty => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleEmpty, kPeopleEmpty);
+  static String get peopleViewPeopleNoMatches => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleNoMatches, kPeopleNoMatches);
+  static String get peopleViewPeopleUnread => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleUnread, kPeopleUnread);
+  static String get peopleViewPeopleHiddenBadge => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleHiddenBadge, kPeopleHiddenBadge);
+  static String get peopleViewPeopleAdultHidden => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleAdultHidden, kPeopleAdultHidden);
+  static String get peopleViewPeopleAdultConfirm => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleAdultConfirm, kPeopleAdultConfirm);
+  static String get peopleViewPeopleAdultKept => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleAdultKept, kPeopleAdultKept);
+  static String get peopleViewPeopleFeatureOff => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleFeatureOff, kPeopleFeatureOff);
+  static String get peopleViewPeopleModelsMissing => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleModelsMissing, kPeopleModelsMissing);
+  static String get peopleViewPeopleFfmpegMissing => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleFfmpegMissing, kPeopleFfmpegMissing);
+  static String get peopleViewPeopleIndexHint => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleIndexHint, kPeopleIndexHint);
+  static String get peopleViewPeopleUnassignedDone => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleUnassignedDone, kPeopleUnassignedDone);
+  static String get peopleViewPeopleReclusterDone => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleReclusterDone, kPeopleReclusterDone);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kPeopleCancel);
+  static String get peopleViewPeopleClose => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleClose, kPeopleClose);
+  static String get dlgAdultTitle => AppI18n.text((l10n) => l10n.dlgAdultTitle, kPeopleAdultDialogTitle);
+  static String get dlgAdultText => AppI18n.text((l10n) => l10n.dlgAdultText, kPeopleAdultDialogText);
+  static String get dlgAdultCheck => AppI18n.text((l10n) => l10n.dlgAdultCheck, kPeopleAdultDialogCheck);
+  static String get toastAdultDenied => AppI18n.text((l10n) => l10n.toastAdultDenied, kPeopleAdultDenied);
+}
+
 /// Экран «Люди»: сетка карточек, поиск, скрытые, неразобранные и пересборка.
 class PeopleView extends StatefulWidget {
   const PeopleView({super.key, required this.facade, this.access});
@@ -244,7 +275,7 @@ class _PeopleViewState extends State<PeopleView> {
 
   String _displayName(Map<String, Object?> person) {
     final String name = '${person['name'] ?? ''}'.trim();
-    return name.isEmpty ? kPeopleUnnamed : name;
+    return name.isEmpty ? _L10n.peopleViewPeopleUnnamed : name;
   }
 
   int _faceCount(Map<String, Object?> person) =>
@@ -272,14 +303,12 @@ class _PeopleViewState extends State<PeopleView> {
       builder: (BuildContext dialogContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter setDialogState) =>
             DialogScaffold(
-          title: t(context, (AppLocalizations l10n) => l10n.dlgAdultTitle,
-              kPeopleAdultDialogTitle),
+          title: _L10n.dlgAdultTitle,
           exitName: 'decline',
           showExitIcon: false,
           body: (BuildContext context, DialogTrap trap) => <Widget>[
             Text(
-                t(context, (AppLocalizations l10n) => l10n.dlgAdultText,
-                    kPeopleAdultDialogText),
+                _L10n.dlgAdultText,
                 style: Theme.of(context).textTheme.bodyMedium),
             CheckboxListTile(
               key: const ValueKey<String>('people-adult-check'),
@@ -289,8 +318,7 @@ class _PeopleViewState extends State<PeopleView> {
               onChanged: (bool? value) =>
                   setDialogState(() => checked = value ?? false),
               title: Text(
-                  t(context, (AppLocalizations l10n) => l10n.dlgAdultCheck,
-                      kPeopleAdultDialogCheck)),
+                  _L10n.dlgAdultCheck),
             ),
           ],
           actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -300,13 +328,12 @@ class _PeopleViewState extends State<PeopleView> {
               onPressed: checked
                   ? () => Navigator.of(dialogContext).pop(true)
                   : null,
-              child: const Text(kPeopleAdultConfirm),
+              child: Text(_L10n.peopleViewPeopleAdultConfirm),
             ),
             OutlinedButton(
               focusNode: trap.node('decline'),
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(t(context,
-                  (AppLocalizations l10n) => l10n.btnStop, kPeopleCancel)),
+              child: Text(_L10n.btnStop),
             ),
           ],
         ),
@@ -318,13 +345,13 @@ class _PeopleViewState extends State<PeopleView> {
       final Map<String, Object?>? res =
           await _read('legal_accept', <String, Object?>{'adult': true});
       if (res == null) {
-        _notify(kPeopleAdultKept);
+        _notify(_L10n.peopleViewPeopleAdultKept);
         return;
       }
       final Map<String, Object?>? legal = await _read('legal_state');
       if (!mounted) return;
       setState(() => _adultOk = '${legal?['adult_ok'] ?? _adultOk}');
-      if (_adultOk.isEmpty) _notify(kPeopleAdultDenied);
+      if (_adultOk.isEmpty) _notify(_L10n.toastAdultDenied);
       await _loadCovers();
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -346,8 +373,8 @@ class _PeopleViewState extends State<PeopleView> {
           'faces_recluster', <String, Object?>{'mode': mode});
       if (res != null) {
         _notify(mode == 'cluster'
-            ? kPeopleUnassignedDone
-            : kPeopleReclusterDone);
+            ? _L10n.peopleViewPeopleUnassignedDone
+            : _L10n.peopleViewPeopleReclusterDone);
         await _load();
       }
     } finally {
@@ -428,7 +455,7 @@ class _PeopleViewState extends State<PeopleView> {
                       Positioned(
                         left: kMetrics.s1,
                         top: kMetrics.s1,
-                        child: _badge(context, kPeopleHiddenBadge),
+                        child: _badge(context, _L10n.peopleViewPeopleHiddenBadge),
                       ),
                   ],
                 ),
@@ -443,7 +470,7 @@ class _PeopleViewState extends State<PeopleView> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyMedium),
-                  Text('$kPeopleFacesPrefix${_faceCount(person)}',
+                  Text('${_L10n.peopleViewPeopleFacesPrefix}${_faceCount(person)}',
                       style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant)),
                 ],
@@ -484,9 +511,9 @@ class _PeopleViewState extends State<PeopleView> {
   /// ничего по фильтру), а не выданы пустой сеткой (§8).
   Widget _grid(BuildContext context) {
     final List<Map<String, Object?>> shown = _visiblePeople;
-    if (_people == null) return _note(context, kPeopleUnread);
-    if (_people!.isEmpty) return _note(context, kPeopleEmpty);
-    if (shown.isEmpty) return _note(context, kPeopleNoMatches);
+    if (_people == null) return _note(context, _L10n.peopleViewPeopleUnread);
+    if (_people!.isEmpty) return _note(context, _L10n.peopleViewPeopleEmpty);
+    if (shown.isEmpty) return _note(context, _L10n.peopleViewPeopleNoMatches);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double maxWidth = constraints.maxWidth;
@@ -516,12 +543,12 @@ class _PeopleViewState extends State<PeopleView> {
         _status ?? const <String, Object?>{};
     final List<Widget> notes = <Widget>[];
     if (_status == null) return notes;
-    if (status['enabled'] != true) notes.add(_note(context, kPeopleFeatureOff));
+    if (status['enabled'] != true) notes.add(_note(context, _L10n.peopleViewPeopleFeatureOff));
     if (status['model_present'] != true) {
-      notes.add(_note(context, kPeopleModelsMissing));
+      notes.add(_note(context, _L10n.peopleViewPeopleModelsMissing));
     }
-    if (status['ffmpeg'] != true) notes.add(_note(context, kPeopleFfmpegMissing));
-    notes.add(_note(context, kPeopleIndexHint));
+    if (status['ffmpeg'] != true) notes.add(_note(context, _L10n.peopleViewPeopleFfmpegMissing));
+    notes.add(_note(context, _L10n.peopleViewPeopleIndexHint));
     return notes;
   }
 
@@ -529,7 +556,7 @@ class _PeopleViewState extends State<PeopleView> {
   Widget build(BuildContext context) {
     final bool adultHidden = _anyAdult && _adultOk.isEmpty;
     return Scaffold(
-      appBar: AppBar(title: Text(kPeopleTitle)),
+      appBar: AppBar(title: Text(_L10n.peopleViewPeopleTitle)),
       body: ListView(
         padding: EdgeInsets.all(kMetrics.s5),
         children: <Widget>[
@@ -543,8 +570,8 @@ class _PeopleViewState extends State<PeopleView> {
                 child: TextField(
                   key: const Key('people-search'),
                   onChanged: (String value) => setState(() => _query = value),
-                  decoration: const InputDecoration(
-                    hintText: kPeopleSearchHint,
+                  decoration: InputDecoration(
+                    hintText: _L10n.peopleViewPeopleSearchHint,
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
@@ -552,7 +579,7 @@ class _PeopleViewState extends State<PeopleView> {
               ),
               FilterChip(
                 key: const Key('people-show-hidden'),
-                label: const Text(kPeopleShowHidden),
+                label: Text(_L10n.peopleViewPeopleShowHidden),
                 selected: _showHidden,
                 onSelected: (bool value) {
                   setState(() => _showHidden = value);
@@ -572,23 +599,23 @@ class _PeopleViewState extends State<PeopleView> {
               OutlinedButton(
                 key: const Key('people-unassigned'),
                 onPressed: _busy ? null : () => _recluster('cluster'),
-                child: Text('$kPeopleUnassigned'
+                child: Text('${_L10n.peopleViewPeopleUnassigned}'
                     '${_unassigned == null ? '' : ' ($_unassigned)'}'),
               ),
               OutlinedButton(
                 key: const Key('people-recluster'),
                 onPressed: _busy ? null : () => _recluster('rebuild'),
-                child: const Text(kPeopleRecluster),
+                child: Text(_L10n.peopleViewPeopleRecluster),
               ),
             ],
           ),
           if (adultHidden) ...<Widget>[
             SizedBox(height: kMetrics.s2),
-            _note(context, kPeopleAdultHidden),
+            _note(context, _L10n.peopleViewPeopleAdultHidden),
             TextButton(
               key: const Key('people-adult-confirm'),
               onPressed: _busy ? null : _confirmAdult,
-              child: const Text(kPeopleAdultConfirm),
+              child: Text(_L10n.peopleViewPeopleAdultConfirm),
             ),
           ],
           ..._statusNotes(context),
@@ -600,7 +627,7 @@ class _PeopleViewState extends State<PeopleView> {
             alignment: Alignment.centerLeft,
             child: TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: Text(kPeopleClose),
+              child: Text(_L10n.peopleViewPeopleClose),
             ),
           ),
         ],

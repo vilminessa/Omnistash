@@ -36,6 +36,7 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 import 'video_card.dart';
+import 'i18n.dart';
 
 /// Колонки канона `LIST_COLS`: ключ ячейки, подпись шапки (для чекбокса -
 /// пустая, как канон `label: ""`), настройка-гейт (`''` без гейта) и веса
@@ -64,6 +65,26 @@ const Map<String, String> kCellSortKeys = <String, String>{
   'channel': 'channel', 'duration': 'duration', 'date': 'date',
   'size': 'size', 'views': 'views', 'likes': 'likes',
   'comments': 'comments', 'tags': 'tag', 'sync': 'sync',
+};
+
+/// Подпись шапки ячейки из словаря окна (i18n.dart): kRowCells остаётся
+/// каноническим источником порядка, ключей и весов (его сверяет страж
+/// LIST_COLS), а перевод берётся по русской подписи. Без словаря - та же
+/// русская подпись.
+String cellLabel(BuildContext context, String label) => switch (label) {
+  'Статус' => t(context, (l) => l.colStatus, label),
+  'Тип' => t(context, (l) => l.colMedia, label),
+  'Название' => t(context, (l) => l.colTitle, label),
+  'Канал' => t(context, (l) => l.colChannel, label),
+  'Время' => t(context, (l) => l.colDur, label),
+  'Дата' => t(context, (l) => l.colDate, label),
+  'Размер' => t(context, (l) => l.colSize, label),
+  'Просмотры' => t(context, (l) => l.colViews, label),
+  'Лайки' => t(context, (l) => l.colLikes, label),
+  'Комменты' => t(context, (l) => l.colComments, label),
+  'Теги' => t(context, (l) => l.colTags, label),
+  'Синк' => t(context, (l) => l.colSync, label),
+  _ => label,
 };
 
 /// Роль цвета статуса строки - тот же источник, что `.status[data-s=...]`
@@ -107,6 +128,14 @@ const String kSelectRowAria = 'Выбрать строку';
 const String kSelectAllAria = 'Выбрать всё';
 /// Подсказка чекбокса «выбрать всё» канона (`title` в index.html:220).
 const String kSelectAllTitle = 'Выбрать всё на странице';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get gridCellsAllAria => AppI18n.text((l10n) => l10n.uiGridCellsAllAria, kSelectAllAria);
+  static String get gridCellsAllTitle => AppI18n.text((l10n) => l10n.uiGridCellsAllTitle, kSelectAllTitle);
+  static String get gridCellsRowAria => AppI18n.text((l10n) => l10n.uiGridCellsRowAria, kSelectRowAria);
+}
 
 /// Видимость колонки - тот же `colVisible` (ui_src/app.js:3192): колонка
 /// скрыта только при значении настройки `false`; без гейта видима всегда.
@@ -198,7 +227,7 @@ Widget cellText(BuildContext context, String text, {Color? color}) {
 Widget rowCheck(BuildContext context, bool checked, VoidCallback onToggle) {
   return Semantics(
     container: true,
-    label: kSelectRowAria,
+    label: _L10n.gridCellsRowAria,
     checked: checked,
     child: Checkbox(
       value: checked,
@@ -221,10 +250,10 @@ Widget selectAllCheck(BuildContext context, bool allChecked,
     ValueChanged<bool?> onChanged) {
   return Semantics(
     container: true,
-    label: '$kSelectAllAria · $kSelectAllTitle',
+    label: '${_L10n.gridCellsAllAria} · ${_L10n.gridCellsAllTitle}',
     checked: allChecked,
     child: Tooltip(
-      message: kSelectAllTitle,
+      message: _L10n.gridCellsAllTitle,
       child: Checkbox(
         value: allChecked,
         onChanged: onChanged,
@@ -377,7 +406,7 @@ Widget headerCells(BuildContext context, Map<String, Object?> settings,
           onPressed: () => onSort(col),
           child: Semantics(
             header: true,
-            child: Text('${cell.label}$arrow',
+            child: Text('${cellLabel(context, cell.label)}$arrow',
                 style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: active ? FontWeight.w600 : null),
                 maxLines: 1,

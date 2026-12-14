@@ -688,7 +688,7 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_tree_empty_library_unnamed_is_named(self):
         view = (mirror.LIB / "library_view.dart").read_text(encoding="utf-8")
-        broken = _patch(view, "Text(kLibraryEmptyText,",
+        broken = _patch(view, "Text(_L10n.libraryViewLibraryEmptyText,",
                         "Text('',")
         problems = mirror.tree_problems(view_text=broken)
         self.assertTrue(any("kLibraryEmptyText" in line for line in problems),
@@ -768,7 +768,8 @@ class FlutterMirrorTest(unittest.TestCase):
 
     def test_library_filter_missing_total_as_zero_is_named(self):
         text = mirror.FILTER_FILE.read_text(encoding="utf-8")
-        broken = _patch(text, "_previewError = kFilterPreviewNoCount;",
+        broken = _patch(text,
+                        "_previewError = _L10n.libraryFilterPreviewNoCount;",
                         "_previewTotal = 0;")
         problems = mirror.library_filter_problems(filter_text=broken)
         self.assertTrue(any("total" in line for line in problems), problems)
@@ -1575,7 +1576,7 @@ class FlutterMirrorTest(unittest.TestCase):
     def test_toolbar_collection_target_not_wired_is_named(self):
         """Подпись объявлена, но CollectionBar её не строит - панель молчит."""
         tree = (mirror.LIB / "library_tree.dart").read_text(encoding="utf-8")
-        patched = _patch(tree, "child: const Text(kCollectionDeleteLabel),",
+        patched = _patch(tree, "child: Text(_L10n.libraryTreeCollectionDeleteLabel),",
                          "child: const Text('Удалить'),")
         problems = mirror.toolbar_problems(tree_text=patched)
         self.assertTrue(any("CollectionBar её не строит" in line
@@ -1702,8 +1703,8 @@ class FlutterMirrorTest(unittest.TestCase):
     def test_adult_confirm_repeat_is_named(self):
         """После adult_confirm цель не повторяется: спрашивание «мне есть 18» - W3."""
         bulk = (mirror.LIB / "bulk_bar.dart").read_text(encoding="utf-8")
-        patched = _patch(bulk, "· $kAdultGateNotBuilt');\n      return null;",
-                         "· $kAdultGateNotBuilt');\n      return res;")
+        patched = _patch(bulk, "· ${_L10n.bulkBarAdultGateNotBuilt}');\n      return null;",
+                         "· ${_L10n.bulkBarAdultGateNotBuilt}');\n      return res;")
         problems = mirror.payload_problems(bulk_text=patched)
         self.assertTrue(any("повторяет цель" in line for line in problems), problems)
 
@@ -2280,7 +2281,7 @@ class StoragesMirrorTest(unittest.TestCase):
         body = mirror._dart_body(self.card, "_applyPath", "storages_card.dart")
         moved = body.replace("    if (path.isEmpty) {\n"
                              "      // Тот же канон: пустой путь назван причиной до запроса (§8).\n"
-                             "      _notify(kStoragePathNone);\n"
+                             "      _notify(_L10n.storagePathNone);\n"
                              "      return;\n"
                              "    }\n", "")
         broken = self.card.replace(body, moved)
@@ -2484,7 +2485,9 @@ class AccountMirrorTest(unittest.TestCase):
                          "список целей карточки разошёлся с каноном app/gui.py")
         line_body = mirror._dart_body(self.card, "accountOAuthLine",
                                       "account_card.dart")
-        for branch in ("kAccountWaitingLine", "kAccountExchanging", "kAccountDone"):
+        for branch in ("_L10n.accountCardAccountWaitingLine",
+                       "_L10n.accountCardAccountExchanging",
+                       "_L10n.accountCardAccountDone"):
             self.assertIn(branch, line_body, f"фаза {branch} не названа веткой")
         self.assertIn("return error", line_body)
         self.assertIn("return reason", line_body)
@@ -2581,7 +2584,8 @@ class AccountMirrorTest(unittest.TestCase):
         self.assertTrue(any("«Закрыть»" in line for line in problems), problems)
 
     def test_cookies_field_without_label_is_named(self):
-        broken = _patch(self.card, "label: kCookiesAriaLabel,", "label: 'куки',")
+        broken = _patch(self.card, "label: _L10n.accountCardCookiesAriaLabel,",
+                        "label: 'куки',")
         problems = mirror.account_problems(broken)
         self.assertTrue(any("не подписывает поле куков" in line for line in problems),
                         problems)
@@ -2694,9 +2698,9 @@ class RefreshMirrorTest(unittest.TestCase):
         broken = _patch(self.card,
                         "          if (running)\n"
                         "            TextButton(onPressed: _stop,"
-                        " child: const Text(kRefreshStop)),",
+                        " child: Text(_L10n.refreshCardStop)),",
                         "          TextButton(onPressed: _stop,"
-                        " child: const Text(kRefreshStop)),")
+                        " child: Text(_L10n.refreshCardStop)),")
         problems = mirror.refresh_problems(broken)
         self.assertTrue(any("не под веткой running" in line for line in problems),
                         problems)
@@ -2779,6 +2783,16 @@ class PeersMirrorTest(unittest.TestCase):
         self.card = mirror.PEERS_FILE.read_text(encoding="utf-8")
         self.settings = mirror.SETTINGS_FILE.read_text(encoding="utf-8")
 
+    @property
+    def card_plain(self) -> str:
+        """Исходник с локализованными подписями, приведёнными к kPeer-именам.
+
+        Окно читает подписи через _L10n (словарь gen_l10n), а guard-тесты
+        патчат канонные имена констант; страж нормализует так же, поэтому
+        подмена снова попадает в сверяемый код. Сам перевод проверяют
+        ARB-тесты (l10n_problems/l10n_usage_problems)."""
+        return re.sub(r"_L10n\.peersCard(\w+)", r"kPeer\1", self.card)
+
     def test_peers_card_matches_canonical(self):
         self.assertEqual(mirror.peers_problems(), [], mirror.peers_problems())
         peer_flat = mirror.peer_plain(mirror.JS.read_text(encoding="utf-8"))
@@ -2822,8 +2836,8 @@ class PeersMirrorTest(unittest.TestCase):
         self.assertIn("liveRegion: true", self.card)
         results_body = mirror._dart_body(self.card, "_searchResults",
                                          "peers_card.dart")
-        self.assertIn("kPeerFoundNoChannelPrefix", results_body)
-        self.assertIn("kPeerNoAddresses", results_body)
+        self.assertIn("_L10n.peersCardFoundNoChannelPrefix", results_body)
+        self.assertIn("_L10n.peersCardNoAddresses", results_body)
         self.assertIn("_searched", self.card,
                       "«не искали» и «адресов нет» не различены (§8)")
         # Остатков нет: wormhole (шаг 4) - последний, и он построен.
@@ -2893,7 +2907,7 @@ class PeersMirrorTest(unittest.TestCase):
 
     def test_wormhole_setup_without_consent_is_named(self):
         """§3.7: установка качает пакеты - только по согласию человека."""
-        broken = _patch(self.card,
+        broken = _patch(self.card_plain,
                         "    if (!await _ask(kPeerWormholeSetupButton, kPeerWormholeSetupQuestion)) {\n"
                         "      return;\n"
                         "    }\n",
@@ -2922,14 +2936,14 @@ class PeersMirrorTest(unittest.TestCase):
 
     def test_wormhole_receive_code_echo_is_named(self):
         """Код передачи уходит только телом запроса, не сводкой (§8)."""
-        broken = _patch(self.card,
+        broken = _patch(self.card_plain,
                         "          : kPeerWormholeReceiveStarted);",
                         "          : '$kPeerWormholeReceiveStarted $code');")
         problems = mirror.peers_problems(broken)
         self.assertTrue(any("код передачи" in line for line in problems), problems)
 
     def test_wormhole_busy_branch_lost_is_named(self):
-        broken = _patch(self.card,
+        broken = _patch(self.card_plain,
                         "    if (busy) {\n"
                         "      children.add(Semantics(liveRegion: true, label: kPeerWormholeBusy,\n"
                         "          child: Text(kPeerWormholeBusy,\n"
@@ -3051,9 +3065,9 @@ class PeersMirrorTest(unittest.TestCase):
 
     def test_found_branch_merged_is_named(self):
         """§8: «адреса даны, канал не прошёл» и «адресов нет» - разные болезни."""
-        broken = _patch(self.card,
+        broken = _patch(self.card_plain,
                         "      parts.add(_found > 0\n"
-                        "          ? Text('$kPeerFoundNoChannelPrefix$_found$kPeerFoundNoChannelSuffix',\n"
+                        "          ? Text('${kPeerFoundNoChannelPrefix}$_found${kPeerFoundNoChannelSuffix}',\n"
                         "              style: theme.textTheme.bodySmall)\n"
                         "          : Text(kPeerNoAddresses, style: theme.textTheme.bodySmall));",
                         "      parts.add(Text(kPeerNoAddresses,\n"
@@ -3077,9 +3091,9 @@ class PeersMirrorTest(unittest.TestCase):
         self.assertTrue(any("trust_op" in line for line in problems), problems)
 
     def test_profile_refusal_silent_is_named(self):
-        broken = _patch(self.card,
+        broken = _patch(self.card_plain,
                         "    } on ApiFailure catch (failure) {\n"
-                        "      _updateDialog(() => _dialogNotice = '$kPeerProfileError · ${failure.reason}');\n"
+                        "      _updateDialog(() => _dialogNotice = '${kPeerProfileError} · ${failure.reason}');\n"
                         "    }",
                         "    } on ApiFailure catch (failure) {\n"
                         "      _updateDialog(() => {});\n"
@@ -3090,7 +3104,7 @@ class PeersMirrorTest(unittest.TestCase):
     def test_search_empty_answer_silent_is_named(self):
         """§8: пустой ответ поиска без отказа - канон называет «Поиск не
         удался» (app.js:7408), молча пустой список прочитался бы «не нашли»."""
-        broken = _patch(self.card,
+        broken = _patch(self.card_plain,
                         "        } else if (res.isEmpty) {\n"
                         "          // Пустой ответ без отказа - канон называет «Поиск не удался»\n"
                         "          // (app.js:7408-7409), а не молча пустым списком (§8).\n"
@@ -3105,7 +3119,7 @@ class PeersMirrorTest(unittest.TestCase):
     def test_probe_empty_answer_silent_is_named(self):
         """§8: пустой ответ пробы без отказа - «нет ответа» (app.js:7428),
         молчание прочиталось бы открытым каналом."""
-        broken = _patch(self.card,
+        broken = _patch(self.card_plain,
                         "        _probes[addr] = refusal is String && refusal.isNotEmpty\n"
                         "            ? <String, Object?>{'error': refusal}\n"
                         "            : (res.isEmpty ? <String, Object?>{'error': kPeerNoResponse} : res);",
@@ -3824,7 +3838,7 @@ class LibraryParityMirrorTest(unittest.TestCase):
     def test_library_active_filter_chip_lost_is_named(self):
         broken = _patch(
             self._library(),
-            "if (_tag.isNotEmpty) ('$kFilterChipTag$_tag', () => _pickTag('')),",
+            "if (_tag.isNotEmpty) ('${_L10n.libraryViewFilterChipTag}$_tag', () => _pickTag('')),",
             "")
         problems = mirror.library_parity_problems(view_text=broken)
         self.assertTrue(any("kFilterChipTag" in line or "чипсом" in line
@@ -3888,13 +3902,14 @@ class LibraryParityMirrorTest(unittest.TestCase):
 
     def test_library_toolbar_menu_target_lost_is_named(self):
         broken = _patch(self._library(),
-                        "child: const Text(kDedupeToolbarLabel),",
+                        "child: Text(_L10n.dedupeDialogDedupeToolbarLabel),",
                         "child: const Text('x'),")
         problems = mirror.library_parity_problems(view_text=broken)
         self.assertTrue(any("_toolbar" in line for line in problems), problems)
 
     def test_library_breadcrumb_folder_lost_is_named(self):
-        broken = _patch(self._library(), "kCrumbFolderOpen", "kCrumbRoot")
+        broken = _patch(self._library(), "_L10n.libraryViewCrumbFolderOpen",
+                        "_L10n.tabLibrary")
         problems = mirror.library_parity_problems(view_text=broken)
         self.assertTrue(any("_breadcrumb" in line for line in problems),
                         problems)
@@ -3935,8 +3950,8 @@ class GroupMirrorTest(unittest.TestCase):
         self.assertTrue(any("artist" in line for line in problems), problems)
 
     def test_dishonest_volume_label_is_named(self):
-        broken = _patch(self.group, "$kGroupLoadedPrefix$shown",
-                        "$kGroupLoadedPrefix$total")
+        broken = _patch(self.group, "${_L10n.groupHeadersLoadedPrefix}$shown",
+                        "${_L10n.groupHeadersLoadedPrefix}$total")
         problems = mirror.group_problems(group_text=broken)
         self.assertTrue(any("groupLoadedLabel" in line for line in problems),
                         problems)
@@ -4104,8 +4119,8 @@ class PeopleMirrorTest(unittest.TestCase):
 
     def test_delete_confirm_without_count_is_named(self):
         broken = _patch(self.person,
-                        r"'$count$kPersonDeleteTail'",
-                        "kPersonDeleteTail")
+                        r"'$count${_L10n.personDetailDeleteTail}'",
+                        "_L10n.personDetailDeleteTail")
         problems = mirror.people_problems(person_text=broken)
         self.assertTrue(any("N лиц" in line for line in problems), problems)
 

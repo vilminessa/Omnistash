@@ -73,6 +73,12 @@ abstract class Facade {
 const String kAvatarHistoryVideo = 'video';
 const String kAvatarHistoryChannel = 'channel';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get httpPairing => AppI18n.text((l10n) => l10n.httpPairing, kUnpairedText);
+}
+
 /// Типизированные обёртки целей фасада: та же проводка [Facade.call], но
 /// аргумент назван полем, а не собран на месте вызова.
 extension FacadeTargets on Facade {
@@ -186,7 +192,7 @@ class ApiClient implements Facade, MediaAccess {
       final response = await request.close();
       final text = await utf8.decoder.bind(response).join();
       if (response.statusCode == 401) {
-        return Access(refusal: kUnpairedText);
+        return Access(refusal: _L10n.httpPairing);
       }
       if (response.statusCode != 200) {
         return Access(refusal: 'сервер ответил ${response.statusCode}: '

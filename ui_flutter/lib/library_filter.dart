@@ -54,6 +54,7 @@ import 'bulk_bar.dart' show kAcceptLabel, kDeclineLabel, pluralRows;
 import 'dialog_trap.dart';
 import 'theme.dart';
 import 'video_card.dart' show kNoStoragesText, storageLabel;
+import 'i18n.dart';
 
 // -- спецификация фильтра (app/library_filters.py) ---------------------------
 
@@ -194,6 +195,56 @@ const String kFilterCountPending = 'счётчик не прочитан';
 const String kFilterDeleted = 'Медиатека удалена';
 const String kFilterSavedPrefix = 'Медиатека сохранена: ';
 const String kFilterDeleteCancelled = 'Удаление медиатеки отменено';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get videoCardNoStoragesText => AppI18n.text((l10n) => l10n.uiVideoCardNoStoragesText, kNoStoragesText);
+  static String get libraryFilterNoFieldPrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterNoFieldPrefix, kFilterNoFieldPrefix);
+  static String get libraryFilterPreviewPrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterPreviewPrefix, kFilterPreviewPrefix);
+  static String get libraryFilterPreviewAriaPrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterPreviewAriaPrefix, kFilterPreviewAriaPrefix);
+  static String get libraryFilterGroupTitlePrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterGroupTitlePrefix, kFilterGroupTitlePrefix);
+  static String get libraryFilterOtherRulesPrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterOtherRulesPrefix, kFilterOtherRulesPrefix);
+  static String get libraryFilterDeleteTitlePrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterDeleteTitlePrefix, kFilterDeleteTitlePrefix);
+  static String get libraryFilterDeleteBodyPrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterDeleteBodyPrefix, kFilterDeleteBodyPrefix);
+  static String get libraryFilterCreateTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterCreateTitle, kFilterCreateTitle);
+  static String get libraryFilterEditTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterEditTitle, kFilterEditTitle);
+  static String get colTitle => AppI18n.text((l10n) => l10n.colTitle, kFilterNameLabel);
+  static String get libraryFilterNameHint => AppI18n.text((l10n) => l10n.uiLibraryFilterNameHint, kFilterNameHint);
+  static String get libraryFilterMediaTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterMediaTitle, kFilterMediaTitle);
+  static String get libraryFilterPlatformTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterPlatformTitle, kFilterPlatformTitle);
+  static String get libraryFilterStorageTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterStorageTitle, kFilterStorageTitle);
+  static String get colStatus => AppI18n.text((l10n) => l10n.colStatus, kFilterStatusTitle);
+  static String get libraryFilterPlatformTagsTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterPlatformTagsTitle, kFilterPlatformTagsTitle);
+  static String get libraryFilterLocalTagsTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterLocalTagsTitle, kFilterLocalTagsTitle);
+  static String get libraryFilterLocalTagsHint => AppI18n.text((l10n) => l10n.uiLibraryFilterLocalTagsHint, kFilterLocalTagsHint);
+  static String get libraryFilterRatingTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterRatingTitle, kFilterRatingTitle);
+  static String get libraryFilterWatchedTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterWatchedTitle, kFilterWatchedTitle);
+  static String get libraryFilterQueryTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterQueryTitle, kFilterQueryTitle);
+  static String get libraryFilterQueryHint => AppI18n.text((l10n) => l10n.uiLibraryFilterQueryHint, kFilterQueryHint);
+  static String get libraryFilterAny => AppI18n.text((l10n) => l10n.uiLibraryFilterAny, kFilterAny);
+  static String get libraryFilterWatchedAny => AppI18n.text((l10n) => l10n.uiLibraryFilterWatchedAny, kFilterWatchedAny);
+  static String get libraryFilterWatchedYes => AppI18n.text((l10n) => l10n.uiLibraryFilterWatchedYes, kFilterWatchedYes);
+  static String get libraryFilterWatchedNo => AppI18n.text((l10n) => l10n.uiLibraryFilterWatchedNo, kFilterWatchedNo);
+  static String get libraryFilterSaveLabel => AppI18n.text((l10n) => l10n.uiLibraryFilterSaveLabel, kFilterSaveLabel);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kFilterCancelLabel);
+  static String get libraryFilterDeleteLabel => AppI18n.text((l10n) => l10n.uiLibraryFilterDeleteLabel, kFilterDeleteLabel);
+  static String get libraryFilterNoPlatforms => AppI18n.text((l10n) => l10n.uiLibraryFilterNoPlatforms, kFilterNoPlatforms);
+  static String get libraryFilterNoTags => AppI18n.text((l10n) => l10n.uiLibraryFilterNoTags, kFilterNoTags);
+  static String get libraryFilterMatchTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterMatchTitle, kFilterMatchTitle);
+  static String get libraryFilterMatchAll => AppI18n.text((l10n) => l10n.uiLibraryFilterMatchAll, kFilterMatchAll);
+  static String get libraryFilterMatchAny => AppI18n.text((l10n) => l10n.uiLibraryFilterMatchAny, kFilterMatchAny);
+  static String get libraryFilterGroupAddLabel => AppI18n.text((l10n) => l10n.uiLibraryFilterGroupAddLabel, kFilterGroupAddLabel);
+  static String get libraryFilterGroupRemoveLabel => AppI18n.text((l10n) => l10n.uiLibraryFilterGroupRemoveLabel, kFilterGroupRemoveLabel);
+  static String get libraryFilterGroupMatchTitle => AppI18n.text((l10n) => l10n.uiLibraryFilterGroupMatchTitle, kFilterGroupMatchTitle);
+  static String get libraryFilterPreviewPending => AppI18n.text((l10n) => l10n.uiLibraryFilterPreviewPending, kFilterPreviewPending);
+  static String get libraryFilterPreviewNoCount => AppI18n.text((l10n) => l10n.uiLibraryFilterPreviewNoCount, kFilterPreviewNoCount);
+  static String get libraryFilterDeleteCheck => AppI18n.text((l10n) => l10n.uiLibraryFilterDeleteCheck, kFilterDeleteCheck);
+  static String get libraryFilterCountPending => AppI18n.text((l10n) => l10n.uiLibraryFilterCountPending, kFilterCountPending);
+  static String get libraryFilterDeleteCancelled => AppI18n.text((l10n) => l10n.uiLibraryFilterDeleteCancelled, kFilterDeleteCancelled);
+  static String get bulkBarAcceptLabel => AppI18n.text((l10n) => l10n.uiBulkBarAcceptLabel, kAcceptLabel);
+  static String get bulkBarDeclineLabel => AppI18n.text((l10n) => l10n.uiBulkBarDeclineLabel, kDeclineLabel);
+}
 
 /// Отказ фасада лежит в ответе 200 полем `error` (тот же канон, что у папок):
 /// причина называется текстом сервера.
@@ -552,7 +603,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
         return;
       }
       if (res['platforms'] is! List) {
-        setState(() => _platformsError = '$kFilterNoFieldPrefix platforms');
+        setState(() => _platformsError = '${_L10n.libraryFilterNoFieldPrefix} platforms');
         return;
       }
       setState(() {
@@ -575,7 +626,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
         return;
       }
       if (res['tags'] is! List) {
-        setState(() => _tagsError = '$kFilterNoFieldPrefix tags');
+        setState(() => _tagsError = '${_L10n.libraryFilterNoFieldPrefix} tags');
         return;
       }
       setState(() {
@@ -633,7 +684,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
           _previewError = null;
         } else {
           _previewTotal = null;
-          _previewError = kFilterPreviewNoCount;
+          _previewError = _L10n.libraryFilterPreviewNoCount;
         }
       });
     } catch (error) {
@@ -718,7 +769,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
       ),
     );
     if (ok != true) {
-      if (mounted) setState(() => _notice = kFilterDeleteCancelled);
+      if (mounted) setState(() => _notice = _L10n.libraryFilterDeleteCancelled);
       return;
     }
     if (!mounted) return;
@@ -817,11 +868,11 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
     final String? error = _previewError;
     final int? total = _previewTotal;
     final String text = error ??
-        (total != null ? '$kFilterPreviewPrefix$total' : kFilterPreviewPending);
+        (total != null ? '${_L10n.libraryFilterPreviewPrefix}$total' : _L10n.libraryFilterPreviewPending);
     return Semantics(
       liveRegion: true,
       container: true,
-      label: '$kFilterPreviewAriaPrefix$text',
+      label: '${_L10n.libraryFilterPreviewAriaPrefix}$text',
       child: Semantics(
         excludeSemantics: true,
         child: Text(text,
@@ -871,12 +922,12 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
       runSpacing: kMetrics.s2,
       children: <Widget>[
         ChoiceChip(
-          label: const Text(kFilterMatchAll),
+          label: Text(_L10n.libraryFilterMatchAll),
           selected: current == kSpecMatch,
           onSelected: (_) => onChanged(kSpecMatch),
         ),
         ChoiceChip(
-          label: const Text(kFilterMatchAny),
+          label: Text(_L10n.libraryFilterMatchAny),
           selected: current == kSpecMatchAny,
           onSelected: (_) => onChanged(kSpecMatchAny),
         ),
@@ -919,7 +970,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
         runSpacing: kMetrics.s2,
         children: <Widget>[
           ChoiceChip(
-            label: const Text(kFilterAny),
+            label: Text(_L10n.libraryFilterAny),
             selected: node.ratingMin == null,
             onSelected: (_) => _changed(() => node.ratingMin = null),
           ),
@@ -940,9 +991,9 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
           for (final String value in kWatchedValues)
             ChoiceChip(
               label: Text(switch (value) {
-                'yes' => kFilterWatchedYes,
-                'no' => kFilterWatchedNo,
-                _ => kFilterWatchedAny,
+                'yes' => _L10n.libraryFilterWatchedYes,
+                'no' => _L10n.libraryFilterWatchedNo,
+                _ => _L10n.libraryFilterWatchedAny,
               }),
               selected: node.watched == value,
               onSelected: (_) => _changed(() => node.watched = value),
@@ -963,40 +1014,40 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
     return <Widget>[
       _chipSection(
         context,
-        kFilterMediaTitle,
+        _L10n.libraryFilterMediaTitle,
         <({String value, String label})>[
           for (final String value in kMediaTypeOrder)
             (value: value, label: kMediaTypeLabels[value] ?? value),
         ],
         node.mediaTypes,
       ),
-      _chipSection(context, kFilterPlatformTitle, _platformOptions(),
+      _chipSection(context, _L10n.libraryFilterPlatformTitle, _platformOptions(),
           node.platforms,
-          emptyText: kFilterNoPlatforms, errorText: _platformsError),
-      _chipSection(context, kFilterStorageTitle, _storageOptions(),
-          node.storages, emptyText: kNoStoragesText),
+          emptyText: _L10n.libraryFilterNoPlatforms, errorText: _platformsError),
+      _chipSection(context, _L10n.libraryFilterStorageTitle, _storageOptions(),
+          node.storages, emptyText: _L10n.videoCardNoStoragesText),
       _chipSection(
         context,
-        kFilterStatusTitle,
+        _L10n.colStatus,
         <({String value, String label})>[
           for (final String value in kStatusOrder)
             (value: value, label: kStatusLabels[value] ?? value),
         ],
         node.statuses,
       ),
-      _chipSection(context, kFilterPlatformTagsTitle, _tagOptions(),
+      _chipSection(context, _L10n.libraryFilterPlatformTagsTitle, _tagOptions(),
           node.platformTags,
-          emptyText: kFilterNoTags, errorText: _tagsError),
+          emptyText: _L10n.libraryFilterNoTags, errorText: _tagsError),
       _section(
         context,
-        kFilterLocalTagsTitle,
+        _L10n.libraryFilterLocalTagsTitle,
         root
             ? TextField(
                 key: const Key('library-filter-local-tags'),
                 controller: _localTags,
                 focusNode: trap.node('localTags'),
                 decoration: InputDecoration(
-                  hintText: kFilterLocalTagsHint,
+                  hintText: _L10n.libraryFilterLocalTagsHint,
                   border: const OutlineInputBorder(),
                 ),
                 onChanged: (String raw) => _changed(() {
@@ -1009,7 +1060,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
                 key: ObjectKey((node, 'local-tags')),
                 initialValue: node.localTags.join(', '),
                 decoration: InputDecoration(
-                  hintText: kFilterLocalTagsHint,
+                  hintText: _L10n.libraryFilterLocalTagsHint,
                   border: const OutlineInputBorder(),
                 ),
                 onChanged: (String raw) => _changed(() {
@@ -1019,18 +1070,18 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
                 }),
               ),
       ),
-      _section(context, kFilterRatingTitle, _ratingChips(node)),
-      _section(context, kFilterWatchedTitle, _watchedChips(node)),
+      _section(context, _L10n.libraryFilterRatingTitle, _ratingChips(node)),
+      _section(context, _L10n.libraryFilterWatchedTitle, _watchedChips(node)),
       _section(
         context,
-        kFilterQueryTitle,
+        _L10n.libraryFilterQueryTitle,
         root
             ? TextField(
                 key: const Key('library-filter-query'),
                 controller: _query,
                 focusNode: trap.node('query'),
                 decoration: InputDecoration(
-                  hintText: kFilterQueryHint,
+                  hintText: _L10n.libraryFilterQueryHint,
                   border: const OutlineInputBorder(),
                 ),
                 onChanged: (String value) =>
@@ -1040,7 +1091,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
                 key: ObjectKey((node, 'query')),
                 initialValue: node.query,
                 decoration: InputDecoration(
-                  hintText: kFilterQueryHint,
+                  hintText: _L10n.libraryFilterQueryHint,
                   border: const OutlineInputBorder(),
                 ),
                 onChanged: (String value) =>
@@ -1068,11 +1119,11 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
           Row(
             children: <Widget>[
               Expanded(
-                child: Text('$kFilterGroupTitlePrefix${index + 1}',
+                child: Text('${_L10n.libraryFilterGroupTitlePrefix}${index + 1}',
                     style: theme.textTheme.labelLarge),
               ),
               IconButton(
-                tooltip: kFilterGroupRemoveLabel,
+                tooltip: _L10n.libraryFilterGroupRemoveLabel,
                 onPressed: () =>
                     _changed(() => _filter.groups.remove(group)),
                 icon: const Icon(Icons.delete_outline),
@@ -1081,7 +1132,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
           ),
           _section(
             context,
-            kFilterGroupMatchTitle,
+            _L10n.libraryFilterGroupMatchTitle,
             _matchChips(group.match,
                 (String value) => _changed(() => group.match = value)),
           ),
@@ -1096,7 +1147,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
     final ThemeData theme = Theme.of(context);
     final bool editing = widget.library != null;
     return DialogScaffold(
-        title: editing ? kFilterEditTitle : kFilterCreateTitle,
+        title: editing ? _L10n.libraryFilterEditTitle : _L10n.libraryFilterCreateTitle,
         exitName: 'decline',
         showExitIcon: false,
         onExit: () => Navigator.of(context).pop(),
@@ -1106,8 +1157,8 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
             controller: _name,
             focusNode: trap.node('name'),
             decoration: InputDecoration(
-              labelText: kFilterNameLabel,
-              hintText: kFilterNameHint,
+              labelText: _L10n.colTitle,
+              hintText: _L10n.libraryFilterNameHint,
               border: const OutlineInputBorder(),
             ),
           ),
@@ -1117,12 +1168,12 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
             Padding(
               padding: EdgeInsets.only(top: kMetrics.s1),
               child: _muted(context,
-                  '$kFilterOtherRulesPrefix${_filter.otherRuleCount}'),
+                  '${_L10n.libraryFilterOtherRulesPrefix}${_filter.otherRuleCount}'),
             ),
           Divider(color: theme.colorScheme.outlineVariant),
           _section(
             context,
-            kFilterMatchTitle,
+            _L10n.libraryFilterMatchTitle,
             _matchChips(
               _filter.match,
               (String value) => _changed(() => _filter.match = value),
@@ -1137,7 +1188,7 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
               onPressed: () =>
                   _changed(() => _filter.groups.add(LibraryFilterNode())),
               icon: const Icon(Icons.add),
-              label: const Text(kFilterGroupAddLabel),
+              label: Text(_L10n.libraryFilterGroupAddLabel),
             ),
           ),
           SizedBox(height: kMetrics.s3),
@@ -1150,17 +1201,17 @@ class _LibraryFilterDialogState extends State<LibraryFilterDialog> {
               style: OutlinedButton.styleFrom(
                   foregroundColor: theme.colorScheme.error),
               onPressed: _busy ? null : _delete,
-              child: const Text(kFilterDeleteLabel),
+              child: Text(_L10n.libraryFilterDeleteLabel),
             ),
           FilledButton(
             focusNode: trap.node('accept'),
             onPressed: _busy ? null : _save,
-            child: const Text(kFilterSaveLabel),
+            child: Text(_L10n.libraryFilterSaveLabel),
           ),
           OutlinedButton(
             focusNode: trap.node('decline'),
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text(kFilterCancelLabel),
+            child: Text(_L10n.btnStop),
           ),
         ],
     );
@@ -1190,16 +1241,16 @@ class _LibraryDeleteDialogState extends State<LibraryDeleteDialog> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final String count = widget.total == null
-        ? kFilterCountPending
+        ? _L10n.libraryFilterCountPending
         : pluralRows(widget.total!);
     return DialogScaffold(
-      title: '$kFilterDeleteTitlePrefix${widget.name}'
+      title: '${_L10n.libraryFilterDeleteTitlePrefix}${widget.name}'
           '$kFilterDeleteTitleSuffix',
       exitName: 'decline',
       showExitIcon: false,
       onExit: () => Navigator.of(context).pop(false),
       body: (BuildContext context, DialogTrap trap) => <Widget>[
-        Text('$kFilterDeleteBodyPrefix$count$kFilterDeleteBodyTail',
+        Text('${_L10n.libraryFilterDeleteBodyPrefix}$count$kFilterDeleteBodyTail',
             style: theme.textTheme.bodySmall),
         SizedBox(height: kMetrics.s3),
         Row(
@@ -1212,7 +1263,7 @@ class _LibraryDeleteDialogState extends State<LibraryDeleteDialog> {
                   setState(() => _checked = value ?? false),
             ),
             Expanded(
-              child: Text(kFilterDeleteCheck,
+              child: Text(_L10n.libraryFilterDeleteCheck,
                   style: theme.textTheme.bodySmall),
             ),
           ],
@@ -1222,12 +1273,12 @@ class _LibraryDeleteDialogState extends State<LibraryDeleteDialog> {
         FilledButton(
           focusNode: trap.node('accept'),
           onPressed: _checked ? () => Navigator.of(context).pop(true) : null,
-          child: const Text(kAcceptLabel),
+          child: Text(_L10n.bulkBarAcceptLabel),
         ),
         OutlinedButton(
           focusNode: trap.node('decline'),
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text(kDeclineLabel),
+          child: Text(_L10n.bulkBarDeclineLabel),
         ),
       ],
     );

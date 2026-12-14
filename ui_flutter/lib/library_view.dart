@@ -104,6 +104,7 @@ import 'shortcuts.dart';
 import 'theme.dart';
 import 'tiles.dart';
 import 'video_card.dart';
+import 'i18n.dart';
 
 /// Форма ответа списка строк - один источник правды: app/repo.py: list_videos.
 const String kRowsKey = 'rows';
@@ -374,6 +375,104 @@ const String kColumnsPresetFull = 'Полные';
 const String kColumnsPresetCustom = 'Свои';
 const String kColumnsSelectionLabel = 'Выбор строк';
 const String kColumnsLockedHint = 'не скрывается';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get groupHeadersSelectedPrefix => AppI18n.text((l10n) => l10n.uiGroupHeadersSelectedPrefix, kGroupSelectedPrefix);
+  static String get groupHeadersRowsSuffix => AppI18n.text((l10n) => l10n.uiGroupHeadersRowsSuffix, kGroupRowsSuffix);
+  static String get groupHeadersToggleLabel => AppI18n.text((l10n) => l10n.uiGroupHeadersToggleLabel, kGroupToggleLabel);
+  static String get peopleViewPeopleUnnamed => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleUnnamed, kPeopleUnnamed);
+  static String get peopleViewPersonSearch => AppI18n.text((l10n) => l10n.uiPeopleViewPersonSearch, kPersonSearch);
+  static String get peopleViewPeopleRightsPending => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleRightsPending, kPeopleRightsPending);
+  static String get dedupeDialogDedupeToolbarLabel => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeToolbarLabel, kDedupeToolbarLabel);
+  static String get dedupeDialogVerifyButton => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyButton, kVerifyButton);
+  static String get migrateDialogMigrateToolbarLabel => AppI18n.text((l10n) => l10n.uiMigrateDialogMigrateToolbarLabel, kMigrateToolbarLabel);
+  static String get repackDialogToolbarLabel => AppI18n.text((l10n) => l10n.uiRepackDialogToolbarLabel, kRepackToolbarLabel);
+  static String get libraryFilterNoFieldPrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterNoFieldPrefix, kFilterNoFieldPrefix);
+  static String get libraryFilterSavedPrefix => AppI18n.text((l10n) => l10n.uiLibraryFilterSavedPrefix, kFilterSavedPrefix);
+  static String get libraryFilterDeleted => AppI18n.text((l10n) => l10n.uiLibraryFilterDeleted, kFilterDeleted);
+  static String get libraryTreeTreePoolLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeTreePoolLabel, kTreePoolLabel);
+  static String get libraryTreeCollectionTitlePrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionTitlePrefix, kCollectionTitlePrefix);
+  static String get libraryTreeCollectionCreatedPrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionCreatedPrefix, kCollectionCreatedPrefix);
+  static String get libraryTreeCollectionRenamedPrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionRenamedPrefix, kCollectionRenamedPrefix);
+  static String get libraryTreeCollectionAddedPrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionAddedPrefix, kCollectionAddedPrefix);
+  static String get bulkBarFromPrefix => AppI18n.text((l10n) => l10n.uiBulkBarFromPrefix, kFromPrefix);
+  static String get bulkBarNoStorageText => AppI18n.text((l10n) => l10n.uiBulkBarNoStorageText, kNoStorageText);
+  static String get bulkBarNoSettingsJump => AppI18n.text((l10n) => l10n.uiBulkBarNoSettingsJump, kNoSettingsJump);
+  static String get bulkBarQueuedPrefix => AppI18n.text((l10n) => l10n.uiBulkBarQueuedPrefix, kQueuedPrefix);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kCancelLabel);
+  static String get bulkBarRemoveSuccessPrefix => AppI18n.text((l10n) => l10n.uiBulkBarRemoveSuccessPrefix, kRemoveSuccessPrefix);
+  static String get bulkBarNoSelectionText => AppI18n.text((l10n) => l10n.uiBulkBarNoSelectionText, kNoSelectionText);
+  static String get libraryTreeTreeUnnamed => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeUnnamed, kTreeUnnamed);
+  static String get libraryTreeCollectionCountPending => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionCountPending, kCollectionCountPending);
+  static String get libraryTreeCollectionCreatePrompt => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionCreatePrompt, kCollectionCreatePrompt);
+  static String get libraryTreeCollectionRenamePrompt => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionRenamePrompt, kCollectionRenamePrompt);
+  static String get libraryTreeCollectionCreateAccept => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionCreateAccept, kCollectionCreateAccept);
+  static String get libraryTreeCollectionRenameAccept => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionRenameAccept, kCollectionRenameAccept);
+  static String get libraryTreeCollectionDeleted => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionDeleted, kCollectionDeleted);
+  static String get libraryTreeCollectionDeleteCancelled => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionDeleteCancelled, kCollectionDeleteCancelled);
+  static String get libraryTreeCollectionNoSelection => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionNoSelection, kCollectionNoSelection);
+  static String get tabLibrary => AppI18n.text((l10n) => l10n.tabLibrary, kCrumbRoot);
+  static String get libraryViewCrumbFolderOpen => AppI18n.text((l10n) => l10n.uiLibraryViewCrumbFolderOpen, kCrumbFolderOpen);
+  static String get libraryViewFiltersToggleLabel => AppI18n.text((l10n) => l10n.uiLibraryViewFiltersToggleLabel, kFiltersToggleLabel);
+  static String get libraryViewPeopleFilterTitle => AppI18n.text((l10n) => l10n.uiLibraryViewPeopleFilterTitle, kPeopleFilterTitle);
+  static String get libraryViewFilterChipStatus => AppI18n.text((l10n) => l10n.uiLibraryViewFilterChipStatus, kFilterChipStatus);
+  static String get libraryViewFilterChipRating => AppI18n.text((l10n) => l10n.uiLibraryViewFilterChipRating, kFilterChipRating);
+  static String get libraryViewFilterChipMedia => AppI18n.text((l10n) => l10n.uiLibraryViewFilterChipMedia, kFilterChipMedia);
+  static String get libraryViewFilterChipTag => AppI18n.text((l10n) => l10n.uiLibraryViewFilterChipTag, kFilterChipTag);
+  static String get libraryViewFilterChipPeople => AppI18n.text((l10n) => l10n.uiLibraryViewFilterChipPeople, kFilterChipPeople);
+  static String get libraryViewLibraryFilterPrefix => AppI18n.text((l10n) => l10n.uiLibraryViewLibraryFilterPrefix, kLibraryFilterPrefix);
+  static String get libraryViewReindexConfirmQueueHead => AppI18n.text((l10n) => l10n.uiLibraryViewReindexConfirmQueueHead, kReindexConfirmQueueHead);
+  static String get libraryViewReindexConfirmQueueTail => AppI18n.text((l10n) => l10n.uiLibraryViewReindexConfirmQueueTail, kReindexConfirmQueueTail);
+  static String get libraryViewScanRunningPrefix => AppI18n.text((l10n) => l10n.uiLibraryViewScanRunningPrefix, kScanRunningPrefix);
+  static String get libraryViewMoreActionsLabel => AppI18n.text((l10n) => l10n.uiLibraryViewMoreActionsLabel, kMoreActionsLabel);
+  static String get libraryViewTreeShowLabel => AppI18n.text((l10n) => l10n.uiLibraryViewTreeShowLabel, kTreeShowLabel);
+  static String get libraryViewTreeHideLabel => AppI18n.text((l10n) => l10n.uiLibraryViewTreeHideLabel, kTreeHideLabel);
+  static String get libraryViewTreeCollapseLabel => AppI18n.text((l10n) => l10n.uiLibraryViewTreeCollapseLabel, kTreeCollapseLabel);
+  static String get libraryViewTreeExpandLabel => AppI18n.text((l10n) => l10n.uiLibraryViewTreeExpandLabel, kTreeExpandLabel);
+  static String get phSearch => AppI18n.text((l10n) => l10n.phSearch, kSearchHint);
+  static String get libraryViewStatusFilterTitle => AppI18n.text((l10n) => l10n.uiLibraryViewStatusFilterTitle, kStatusFilterTitle);
+  static String get libraryViewStatusFilterAny => AppI18n.text((l10n) => l10n.uiLibraryViewStatusFilterAny, kStatusFilterAny);
+  static String get libraryViewRatingFilterTitle => AppI18n.text((l10n) => l10n.uiLibraryViewRatingFilterTitle, kRatingFilterTitle);
+  static String get libraryViewMediaFilterTitle => AppI18n.text((l10n) => l10n.uiLibraryViewMediaFilterTitle, kMediaFilterTitle);
+  static String get libraryViewLibTagsAria => AppI18n.text((l10n) => l10n.uiLibraryViewLibTagsAria, kLibTagsAria);
+  static String get libraryViewLibTagsAll => AppI18n.text((l10n) => l10n.uiLibraryViewLibTagsAll, kLibTagsAll);
+  static String get libraryViewLibTagsPending => AppI18n.text((l10n) => l10n.uiLibraryViewLibTagsPending, kLibTagsPending);
+  static String get libraryViewPeopleFilterAnyMode => AppI18n.text((l10n) => l10n.uiLibraryViewPeopleFilterAnyMode, kPeopleFilterAnyMode);
+  static String get libraryViewPeopleFilterAllMode => AppI18n.text((l10n) => l10n.uiLibraryViewPeopleFilterAllMode, kPeopleFilterAllMode);
+  static String get libraryViewPeopleFilterUnread => AppI18n.text((l10n) => l10n.uiLibraryViewPeopleFilterUnread, kPeopleFilterUnread);
+  static String get libraryViewPeopleFilterApply => AppI18n.text((l10n) => l10n.uiLibraryViewPeopleFilterApply, kPeopleFilterApply);
+  static String get libraryViewPeopleFilterClear => AppI18n.text((l10n) => l10n.uiLibraryViewPeopleFilterClear, kPeopleFilterClear);
+  static String get libraryViewLibraryNoMatches => AppI18n.text((l10n) => l10n.uiLibraryViewLibraryNoMatches, kLibraryNoMatches);
+  static String get libraryViewLibraryNoMatchesHint => AppI18n.text((l10n) => l10n.uiLibraryViewLibraryNoMatchesHint, kLibraryNoMatchesHint);
+  static String get libraryViewResetFiltersLabel => AppI18n.text((l10n) => l10n.uiLibraryViewResetFiltersLabel, kResetFiltersLabel);
+  static String get libraryViewFiltersResetLabel => AppI18n.text((l10n) => l10n.uiLibraryViewFiltersResetLabel, kFiltersResetLabel);
+  static String get libraryViewLibraryPoolEmpty => AppI18n.text((l10n) => l10n.uiLibraryViewLibraryPoolEmpty, kLibraryPoolEmpty);
+  static String get libraryViewRowsUnread => AppI18n.text((l10n) => l10n.uiLibraryViewRowsUnread, kRowsUnread);
+  static String get libraryViewJournalMoreLabel => AppI18n.text((l10n) => l10n.uiLibraryViewJournalMoreLabel, kJournalMoreLabel);
+  static String get libraryViewJournalLessLabel => AppI18n.text((l10n) => l10n.uiLibraryViewJournalLessLabel, kJournalLessLabel);
+  static String get libraryViewStatsUnread => AppI18n.text((l10n) => l10n.uiLibraryViewStatsUnread, kStatsUnread);
+  static String get btnRescan => AppI18n.text((l10n) => l10n.btnRescan, kRescanLabel);
+  static String get btnAdd => AppI18n.text((l10n) => l10n.btnAdd, kAddSourceLabel);
+  static String get btnAddTip => AppI18n.text((l10n) => l10n.btnAddTip, kAddSourceTip);
+  static String get libraryViewScanNotRunning => AppI18n.text((l10n) => l10n.uiLibraryViewScanNotRunning, kScanNotRunning);
+  static String get libraryViewReindexConfirmTitle => AppI18n.text((l10n) => l10n.uiLibraryViewReindexConfirmTitle, kReindexConfirmTitle);
+  static String get libraryViewReindexConfirmScanText => AppI18n.text((l10n) => l10n.uiLibraryViewReindexConfirmScanText, kReindexConfirmScanText);
+  static String get libraryViewDiskNoSelection => AppI18n.text((l10n) => l10n.uiLibraryViewDiskNoSelection, kDiskNoSelection);
+  static String get libraryViewLibraryEmptyText => AppI18n.text((l10n) => l10n.uiLibraryViewLibraryEmptyText, kLibraryEmptyText);
+  static String get libraryViewLibraryFilterNone => AppI18n.text((l10n) => l10n.uiLibraryViewLibraryFilterNone, kLibraryFilterNone);
+  static String get libraryViewLibraryFilterUnread => AppI18n.text((l10n) => l10n.uiLibraryViewLibraryFilterUnread, kLibraryFilterUnread);
+  static String get libraryViewLibrariesNoField => AppI18n.text((l10n) => l10n.uiLibraryViewLibrariesNoField, kLibrariesNoField);
+  static String get libraryViewColumnsButtonLabel => AppI18n.text((l10n) => l10n.uiLibraryViewColumnsButtonLabel, kColumnsButtonLabel);
+  static String get libraryViewColumnsMenuAria => AppI18n.text((l10n) => l10n.uiLibraryViewColumnsMenuAria, kColumnsMenuAria);
+  static String get libraryViewColumnsPresetMain => AppI18n.text((l10n) => l10n.uiLibraryViewColumnsPresetMain, kColumnsPresetMain);
+  static String get libraryViewColumnsPresetFull => AppI18n.text((l10n) => l10n.uiLibraryViewColumnsPresetFull, kColumnsPresetFull);
+  static String get libraryViewColumnsPresetCustom => AppI18n.text((l10n) => l10n.uiLibraryViewColumnsPresetCustom, kColumnsPresetCustom);
+  static String get libraryViewColumnsSelectionLabel => AppI18n.text((l10n) => l10n.uiLibraryViewColumnsSelectionLabel, kColumnsSelectionLabel);
+  static String get libraryViewColumnsLockedHint => AppI18n.text((l10n) => l10n.uiLibraryViewColumnsLockedHint, kColumnsLockedHint);
+  static String get libraryTreeCollectionRemovedPrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionRemovedPrefix, kCollectionRemovedPrefix);
+}
 
 /// Гейты необязательных колонок в порядке строки: пресеты и сохранение ходят
 /// по ним, а не по выдуманному списку.
@@ -799,7 +898,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       }
       final Object? raw = res['libraries'];
       if (raw is! List) {
-        if (mounted) setState(() => _librariesError = kLibrariesNoField);
+        if (mounted) setState(() => _librariesError = _L10n.libraryViewLibrariesNoField);
         return;
       }
       final List<Map<String, Object?>> items = <Map<String, Object?>>[
@@ -833,7 +932,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       }
       final Object? raw = res['tags'];
       if (raw is! List) {
-        setState(() => _tagsError = '$kFilterNoFieldPrefix tags');
+        setState(() => _tagsError = '${_L10n.libraryFilterNoFieldPrefix} tags');
         return;
       }
       setState(() {
@@ -864,7 +963,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       }
       final Object? raw = res['people'];
       if (raw is! List) {
-        setState(() => _peopleError = '$kFilterNoFieldPrefix people');
+        setState(() => _peopleError = '${_L10n.libraryFilterNoFieldPrefix} people');
         return;
       }
       setState(() {
@@ -886,7 +985,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         in _peopleRows ?? const <Map<String, Object?>>[]) {
       if (person['id'] is num && (person['id']! as num).toInt() == id) {
         final String name = '${person['name'] ?? ''}'.trim();
-        return name.isEmpty ? kPeopleUnnamed : name;
+        return name.isEmpty ? _L10n.peopleViewPeopleUnnamed : name;
       }
     }
     return '$id';
@@ -897,7 +996,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// запроса people_list; отказ бэкенка называется текстом.
   Future<void> _pickPeople() async {
     final Access access = _access ?? Access(
-        refusal: kPeopleRightsPending);
+        refusal: _L10n.peopleViewPeopleRightsPending);
     if (!access.has(kPeopleReadScope)) {
       setState(() => _peopleError = access.denial(kPeopleReadScope));
       return;
@@ -926,26 +1025,26 @@ class _LibraryHomeState extends State<LibraryHome> {
                 person,
           ];
           return DialogScaffold(
-            title: kPeopleFilterTitle,
+            title: _L10n.libraryViewPeopleFilterTitle,
             exitName: 'close',
             body: (BuildContext context, DialogTrap trap) => <Widget>[
               if (_peopleRows == null)
-                Text(_peopleError ?? kPeopleFilterUnread,
+                Text(_peopleError ?? _L10n.libraryViewPeopleFilterUnread,
                     style: Theme.of(context).textTheme.bodySmall)
               else ...<Widget>[
                 TextField(
-                  key: const ValueKey<String>('people-picker-search'),
+                  key: ValueKey<String>('people-picker-search'),
                   onChanged: (String value) =>
                       setDialogState(() => query = value),
-                  decoration: const InputDecoration(hintText: kPersonSearch),
+                  decoration: InputDecoration(hintText: _L10n.peopleViewPersonSearch),
                 ),
                 SizedBox(height: kMetrics.s2),
                 SegmentedButton<String>(
-                  segments: const <ButtonSegment<String>>[
+                  segments: <ButtonSegment<String>>[
                     ButtonSegment<String>(
-                        value: 'any', label: Text(kPeopleFilterAnyMode)),
+                        value: 'any', label: Text(_L10n.libraryViewPeopleFilterAnyMode)),
                     ButtonSegment<String>(
-                        value: 'all', label: Text(kPeopleFilterAllMode)),
+                        value: 'all', label: Text(_L10n.libraryViewPeopleFilterAllMode)),
                   ],
                   selected: <String>{mode},
                   showSelectedIcon: false,
@@ -983,7 +1082,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                 onPressed: _peopleRows == null
                     ? null
                     : () => Navigator.of(dialogContext).pop(true),
-                child: const Text(kPeopleFilterApply),
+                child: Text(_L10n.libraryViewPeopleFilterApply),
               ),
               TextButton(
                 key: const ValueKey<String>('people-picker-clear'),
@@ -991,7 +1090,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                   selected.clear();
                   Navigator.of(dialogContext).pop(true);
                 },
-                child: const Text(kPeopleFilterClear),
+                child: Text(_L10n.libraryViewPeopleFilterClear),
               ),
             ],
           );
@@ -1655,7 +1754,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         }
       }
     }
-    return wanted == null ? kTreeUnnamed : '$wanted';
+    return wanted == null ? _L10n.libraryTreeTreeUnnamed : '$wanted';
   }
 
   /// Хлебная крошка области (M1): «Библиотека / Пул», «Библиотека / Папка
@@ -1664,13 +1763,13 @@ class _LibraryHomeState extends State<LibraryHome> {
   String _breadcrumb() {
     final String type = '${_scope['type'] ?? 'pool'}';
     if (type == 'pool') {
-      return '$kCrumbRoot$kCrumbSeparator$kTreePoolLabel';
+      return '${_L10n.tabLibrary}$kCrumbSeparator${_L10n.libraryTreeTreePoolLabel}';
     }
     if (type == 'collection') {
-      return '$kCrumbRoot$kCrumbSeparator$kCrumbFolderOpen'
+      return '${_L10n.tabLibrary}$kCrumbSeparator${_L10n.libraryViewCrumbFolderOpen}'
           '${_scopeName()}$kCrumbFolderClose';
     }
-    return '$kCrumbRoot$kCrumbSeparator${_scopeName()}';
+    return '${_L10n.tabLibrary}$kCrumbSeparator${_scopeName()}';
   }
 
   /// Смена фильтра - тот же сброс, что `renderGrid(true)` канона
@@ -1782,7 +1881,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   Map<String, String> _statusOptions() {
     final Map<String, Object?>? byStatus = _byStatus;
     return <String, String>{
-      '': kStatusFilterAny,
+      '': _L10n.libraryViewStatusFilterAny,
       for (final String status in kStatusOrder)
         status: byStatus == null
             ? (kStatusLabels[status] ?? status)
@@ -1817,7 +1916,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       padding: EdgeInsets.symmetric(
           horizontal: kMetrics.s4, vertical: kMetrics.s1),
       child: stats == null
-          ? Text(kStatsUnread,
+          ? Text(_L10n.libraryViewStatsUnread,
               style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant))
           : Wrap(
@@ -2004,7 +2103,7 @@ class _LibraryHomeState extends State<LibraryHome> {
       return Padding(
         padding: EdgeInsets.symmetric(
             horizontal: kMetrics.s4, vertical: kMetrics.s1),
-        child: Text(kLibTagsPending,
+        child: Text(_L10n.libraryViewLibTagsPending,
             style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant)),
       );
@@ -2015,14 +2114,14 @@ class _LibraryHomeState extends State<LibraryHome> {
           horizontal: kMetrics.s4, vertical: kMetrics.s1),
       child: Semantics(
         container: true,
-        label: kLibTagsAria,
+        label: _L10n.libraryViewLibTagsAria,
         child: Wrap(
           spacing: kMetrics.s2,
           runSpacing: kMetrics.s2,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             ChoiceChip(
-              label: const Text(kLibTagsAll),
+              label: Text(_L10n.libraryViewLibTagsAll),
               selected: _tag.isEmpty,
               visualDensity: VisualDensity.compact,
               onSelected: (_) => _pickTag(''),
@@ -2059,8 +2158,8 @@ class _LibraryHomeState extends State<LibraryHome> {
               controller: _searchText,
               focusNode: _searchNode,
               onChanged: _searchChanged,
-              decoration: const InputDecoration(
-                hintText: kSearchHint,
+              decoration: InputDecoration(
+                hintText: _L10n.phSearch,
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
@@ -2069,7 +2168,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           TextButton(
             key: const Key('filters-toggle'),
             onPressed: () => setState(() => _filtersOpen = !_filtersOpen),
-            child: Text('$kFiltersToggleLabel ($_activeFilterCount) '
+            child: Text('${_L10n.libraryViewFiltersToggleLabel} ($_activeFilterCount) '
                 '${_filtersOpen ? kFiltersCollapseGlyph : kFiltersExpandGlyph}'),
           ),
           viewToggle(context, _viewMode, (String mode) => _setViewMode(mode)),
@@ -2080,7 +2179,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           if (_viewMode != 'grid')
             FilterChip(
               key: const Key('group-toggle'),
-              label: const Text(kGroupToggleLabel),
+              label: Text(_L10n.groupHeadersToggleLabel),
               selected: _grouped,
               visualDensity: VisualDensity.compact,
               onSelected: (bool on) => setState(() {
@@ -2119,16 +2218,16 @@ class _LibraryHomeState extends State<LibraryHome> {
               children: <Widget>[
                 Semantics(
                   container: true,
-                  label: kColumnsMenuAria,
+                  label: _L10n.libraryViewColumnsMenuAria,
                   child: Wrap(
                     spacing: kMetrics.s2,
                     runSpacing: kMetrics.s2,
                     children: <Widget>[
                       for (final ({String id, String label}) preset
-                          in const <({String id, String label})>[
-                        (id: 'main', label: kColumnsPresetMain),
-                        (id: 'full', label: kColumnsPresetFull),
-                        (id: 'custom', label: kColumnsPresetCustom),
+                          in <({String id, String label})>[
+                        (id: 'main', label: _L10n.libraryViewColumnsPresetMain),
+                        (id: 'full', label: _L10n.libraryViewColumnsPresetFull),
+                        (id: 'custom', label: _L10n.libraryViewColumnsPresetCustom),
                       ])
                         ChoiceChip(
                           key: Key('column-preset-${preset.id}'),
@@ -2156,7 +2255,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         key: const Key('columns-button'),
         onPressed: () =>
             controller.isOpen ? controller.close() : controller.open(),
-        child: const Text(kColumnsButtonLabel),
+        child: Text(_L10n.libraryViewColumnsButtonLabel),
       ),
     );
   }
@@ -2166,10 +2265,12 @@ class _LibraryHomeState extends State<LibraryHome> {
   Widget _columnCheck(
       ({String key, String label, String gate, double wide, double narrow}) cell) {
     final String label =
-        cell.key == 'check' ? kColumnsSelectionLabel : cell.label;
+        cell.key == 'check'
+            ? _L10n.libraryViewColumnsSelectionLabel
+            : cellLabel(context, cell.label);
     if (cell.gate.isEmpty) {
       return Tooltip(
-        message: kColumnsLockedHint,
+        message: _L10n.libraryViewColumnsLockedHint,
         child: MergeSemantics(
           child: Padding(
             padding: EdgeInsets.symmetric(vertical: kMetrics.s1),
@@ -2217,7 +2318,7 @@ class _LibraryHomeState extends State<LibraryHome> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Tooltip(
-                message: kStatusFilterTitle,
+                message: _L10n.libraryViewStatusFilterTitle,
                 child: DropdownButton<String>(
                   key: const Key('filter-status'),
                   value: _status,
@@ -2232,7 +2333,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                 ),
               ),
               Tooltip(
-                message: kRatingFilterTitle,
+                message: _L10n.libraryViewRatingFilterTitle,
                 child: DropdownButton<String>(
                   key: const Key('filter-rating'),
                   value: _ratingMin,
@@ -2247,7 +2348,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                 ),
               ),
               Tooltip(
-                message: kMediaFilterTitle,
+                message: _L10n.libraryViewMediaFilterTitle,
                 child: DropdownButton<String>(
                   key: const Key('filter-media'),
                   value: _mediaKind,
@@ -2274,7 +2375,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                 ActionChip(
                   key: const Key('filter-people'),
                   avatar: Icon(Icons.people_outline, size: kMetrics.s5),
-                  label: Text('$kPeopleFilterTitle (${_personIds.length})'),
+                  label: Text('${_L10n.libraryViewPeopleFilterTitle} (${_personIds.length})'),
                   visualDensity: VisualDensity.compact,
                   onPressed: _pickPeople,
                 ),
@@ -2291,18 +2392,18 @@ class _LibraryHomeState extends State<LibraryHome> {
   Widget _activeFilters(BuildContext context) {
     final List<(String, VoidCallback)> entries = <(String, VoidCallback)>[
       if (_status.isNotEmpty)
-        ('$kFilterChipStatus${kStatusLabels[_status] ?? _status}',
+        ('${_L10n.libraryViewFilterChipStatus}${kStatusLabels[_status] ?? _status}',
             () => _setStatus('')),
       if (_ratingMin.isNotEmpty)
-        ('$kFilterChipRating${kRatingFilterLabels[_ratingMin] ?? _ratingMin}',
+        ('${_L10n.libraryViewFilterChipRating}${kRatingFilterLabels[_ratingMin] ?? _ratingMin}',
             () => _setRating('')),
       if (_mediaKind.isNotEmpty)
-        ('$kFilterChipMedia${kMediaFilterLabels[_mediaKind] ?? _mediaKind}',
+        ('${_L10n.libraryViewFilterChipMedia}${kMediaFilterLabels[_mediaKind] ?? _mediaKind}',
             () => _setMediaKind('')),
-      if (_tag.isNotEmpty) ('$kFilterChipTag$_tag', () => _pickTag('')),
+      if (_tag.isNotEmpty) ('${_L10n.libraryViewFilterChipTag}$_tag', () => _pickTag('')),
       if (_personIds.isNotEmpty)
-        ('$kFilterChipPeople${_personIds.map(_personLabel).join(', ')}'
-            ' (${_personMode == 'all' ? kPeopleFilterAllMode : kPeopleFilterAnyMode})',
+        ('${_L10n.libraryViewFilterChipPeople}${_personIds.map(_personLabel).join(', ')}'
+            ' (${_personMode == 'all' ? _L10n.libraryViewPeopleFilterAllMode : _L10n.libraryViewPeopleFilterAnyMode})',
             _clearPeople),
     ];
     if (entries.isEmpty) return const SizedBox.shrink();
@@ -2322,7 +2423,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           TextButton(
             key: const Key('clear-filters'),
             onPressed: _resetFilters,
-            child: const Text(kFiltersResetLabel),
+            child: Text(_L10n.libraryViewFiltersResetLabel),
           ),
         ],
       ),
@@ -2345,9 +2446,9 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// нельзя. Пустой фильтр назван: медиатека показывает все строки, и
   /// пустой список значит пустую библиотеку, а не отсечённый фильтр.
   String _filterSummary(Object? filter) {
-    if (filter is! Map) return kLibraryFilterUnread;
+    if (filter is! Map) return _L10n.libraryViewLibraryFilterUnread;
     final Object? rules = filter['rules'];
-    if (rules is! List || rules.isEmpty) return kLibraryFilterNone;
+    if (rules is! List || rules.isEmpty) return _L10n.libraryViewLibraryFilterNone;
     final List<String> parts = <String>[];
     for (final Object? rule in rules) {
       if (rule is! Map) {
@@ -2392,13 +2493,13 @@ class _LibraryHomeState extends State<LibraryHome> {
     if (!mounted) return;
     final Object? editedId = library?['id'];
     if (outcome.action == LibraryFilterAction.deleted) {
-      setState(() => _notice = kFilterDeleted);
+      setState(() => _notice = _L10n.libraryFilterDeleted);
       if (_scope['type'] == 'library' && _scope['id'] == outcome.id) {
         _openScope(<String, Object?>{'type': 'pool'});
       }
       return;
     }
-    setState(() => _notice = '$kFilterSavedPrefix${outcome.name}');
+    setState(() => _notice = '${_L10n.libraryFilterSavedPrefix}${outcome.name}');
     if (outcome.id == null) return;
     if (library == null) {
       // Новая медиатека открывается сразу - человек видит то, что создал.
@@ -2422,9 +2523,9 @@ class _LibraryHomeState extends State<LibraryHome> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(kLibraryNoMatches, style: theme.textTheme.bodyMedium),
+              Text(_L10n.libraryViewLibraryNoMatches, style: theme.textTheme.bodyMedium),
               SizedBox(height: kMetrics.s1),
-              Text(kLibraryNoMatchesHint,
+              Text(_L10n.libraryViewLibraryNoMatchesHint,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant)),
@@ -2432,7 +2533,7 @@ class _LibraryHomeState extends State<LibraryHome> {
               TextButton(
                 key: const Key('reset-filters'),
                 onPressed: _resetFilters,
-                child: const Text(kResetFiltersLabel),
+                child: Text(_L10n.libraryViewResetFiltersLabel),
               ),
             ],
           ),
@@ -2452,14 +2553,14 @@ class _LibraryHomeState extends State<LibraryHome> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(kLibraryPoolEmpty,
+              Text(_L10n.libraryViewLibraryPoolEmpty,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium),
               SizedBox(height: kMetrics.s2),
               FilledButton(
                 key: const Key('empty-pool-add'),
                 onPressed: _openAdd,
-                child: const Text(kAddSourceLabel),
+                child: Text(_L10n.btnAdd),
               ),
             ],
           ),
@@ -2486,10 +2587,10 @@ class _LibraryHomeState extends State<LibraryHome> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(kLibraryEmptyText, style: theme.textTheme.bodyMedium),
+              Text(_L10n.libraryViewLibraryEmptyText, style: theme.textTheme.bodyMedium),
               SizedBox(height: kMetrics.s1),
               Text(
-                  '$kLibraryFilterPrefix'
+                  '${_L10n.libraryViewLibraryFilterPrefix}'
                   '${_filterSummary(_libraryFilterOf(libraryId))}',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -2521,8 +2622,8 @@ class _LibraryHomeState extends State<LibraryHome> {
     final String name = title is String && title.isNotEmpty ? title : '${id ?? ''}';
     final Object? total = node?['total'];
     final String count =
-        total is num ? pluralRows(total.toInt()) : kCollectionCountPending;
-    return '$kCollectionTitlePrefix$name$kCollectionTitleSuffix$count';
+        total is num ? pluralRows(total.toInt()) : _L10n.libraryTreeCollectionCountPending;
+    return '${_L10n.libraryTreeCollectionTitlePrefix}$name$kCollectionTitleSuffix$count';
   }
 
   /// Право операций папки подписано ДО запроса (§4): без `sources` отказ
@@ -2556,13 +2657,13 @@ class _LibraryHomeState extends State<LibraryHome> {
     final Access? access = _signedForCollection();
     if (access == null) return;
     final String? name = await _askCollectionName(
-        kCollectionCreatePrompt, kCollectionCreateAccept, 'collection-create');
+        _L10n.libraryTreeCollectionCreatePrompt, _L10n.libraryTreeCollectionCreateAccept, 'collection-create');
     if (name == null || !mounted) return;
     final Map<String, Object?>? res = await _collectionCall(
         access, 'collection_create', <String, Object?>{'name': name});
     if (res == null || !mounted) return;
     final Object? id = res['id'];
-    setState(() => _notice = '$kCollectionCreatedPrefix$name');
+    setState(() => _notice = '${_L10n.libraryTreeCollectionCreatedPrefix}$name');
     if (id is num) {
       _openScope(<String, Object?>{'type': 'collection', 'id': id.toInt()});
     } else {
@@ -2577,12 +2678,12 @@ class _LibraryHomeState extends State<LibraryHome> {
     if (access == null) return;
     final int id = _collectionId();
     final String? name = await _askCollectionName(
-        kCollectionRenamePrompt, kCollectionRenameAccept, 'collection-rename');
+        _L10n.libraryTreeCollectionRenamePrompt, _L10n.libraryTreeCollectionRenameAccept, 'collection-rename');
     if (name == null || !mounted) return;
     final Map<String, Object?>? res = await _collectionCall(
         access, 'collection_rename', <String, Object?>{'id': id, 'name': name});
     if (res == null || !mounted) return;
-    setState(() => _notice = '$kCollectionRenamedPrefix$name');
+    setState(() => _notice = '${_L10n.libraryTreeCollectionRenamedPrefix}$name');
     await _pollJournal();
   }
 
@@ -2609,13 +2710,13 @@ class _LibraryHomeState extends State<LibraryHome> {
       ),
     );
     if (ok != true) {
-      if (mounted) setState(() => _notice = kCollectionDeleteCancelled);
+      if (mounted) setState(() => _notice = _L10n.libraryTreeCollectionDeleteCancelled);
       return;
     }
     final Map<String, Object?>? res = await _collectionCall(
         access, 'collection_delete', <String, Object?>{'id': id});
     if (res == null || !mounted) return;
-    setState(() => _notice = kCollectionDeleted);
+    setState(() => _notice = _L10n.libraryTreeCollectionDeleted);
     _openScope(<String, Object?>{'type': 'pool'});
     await _pollJournal();
   }
@@ -2627,7 +2728,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     final Access? access = _signedForCollection();
     if (access == null) return;
     if (_selected.isEmpty) {
-      setState(() => _notice = kCollectionNoSelection);
+      setState(() => _notice = _L10n.libraryTreeCollectionNoSelection);
       return;
     }
     final int id = _collectionId();
@@ -2639,7 +2740,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     if (res == null || !mounted) return;
     final Object? changed = add ? res['added'] : res['removed'];
     setState(() {
-      _notice = '${add ? kCollectionAddedPrefix : kCollectionRemovedPrefix}'
+      _notice = '${add ? _L10n.libraryTreeCollectionAddedPrefix : _L10n.libraryTreeCollectionRemovedPrefix}'
           '${changed is num ? changed.toInt() : 0}';
       _selected.clear();
     });
@@ -2695,7 +2796,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// причина названа текстом канона, а не молчанием.
   Future<void> _collectSelected() async {
     if (_selected.isEmpty) {
-      setState(() => _notice = kCollectionNoSelection);
+      setState(() => _notice = _L10n.libraryTreeCollectionNoSelection);
       return;
     }
     await _collectAdd(_selected.toList(), clearSelection: true);
@@ -2717,7 +2818,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     // Канон сначала называет пустой выбор (collectAdd app.js:2925-2926) - до
     // запроса списка папок и подписи права.
     if (ids.isEmpty) {
-      setState(() => _notice = kCollectionNoSelection);
+      setState(() => _notice = _L10n.libraryTreeCollectionNoSelection);
       return;
     }
     final Access? access = _signedForCollection();
@@ -2729,7 +2830,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     if (res == null || !mounted) return;
     final Object? added = res['added'];
     setState(() {
-      _notice = '$kCollectionAddedPrefix${added is num ? added.toInt() : 0}';
+      _notice = '${_L10n.libraryTreeCollectionAddedPrefix}${added is num ? added.toInt() : 0}';
       if (clearSelection) _selected.clear();
     });
     await _reloadLoadedPages();
@@ -2819,7 +2920,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     if (ids == null || !mounted) return;
     setState(() {
       _selected.addAll(ids);
-      _notice = '$kGroupSelectedPrefix${ids.length}';
+      _notice = '${_L10n.groupHeadersSelectedPrefix}${ids.length}';
     });
   }
 
@@ -2889,8 +2990,8 @@ class _LibraryHomeState extends State<LibraryHome> {
     final Object? added = res['added'];
     final Object? groupTotal = res['group_total'];
     setState(() {
-      _notice = '$kCollectionAddedPrefix${added is num ? added.toInt() : 0}'
-          '${groupTotal is num ? '$kFromPrefix${groupTotal.toInt()}$kGroupRowsSuffix' : ''}';
+      _notice = '${_L10n.libraryTreeCollectionAddedPrefix}${added is num ? added.toInt() : 0}'
+          '${groupTotal is num ? '${_L10n.bulkBarFromPrefix}${groupTotal.toInt()}${_L10n.groupHeadersRowsSuffix}' : ''}';
     });
     await _reloadLoadedPages();
     await _pollJournal();
@@ -2903,7 +3004,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   Future<void> _downloadFolder() async {
     if (_scope['type'] != 'collection') return;
     if (_storageId.isEmpty) {
-      setState(() => _notice = '$kNoStorageText · $kNoSettingsJump');
+      setState(() => _notice = '${_L10n.bulkBarNoStorageText} · ${_L10n.bulkBarNoSettingsJump}');
       return;
     }
     final Map<String, Object?>? res = await bulkCall(
@@ -2918,8 +3019,8 @@ class _LibraryHomeState extends State<LibraryHome> {
         (String text) => setState(() => _notice = text));
     if (res == null) return;
     final Object? queued = res['queued'];
-    setState(() => _notice = '$kQueuedPrefix${queued is num ? queued.toInt() : 0}'
-        '$kFromPrefix${res['total'] ?? 0}${skipNoteOf(res)}');
+    setState(() => _notice = '${_L10n.bulkBarQueuedPrefix}${queued is num ? queued.toInt() : 0}'
+        '${_L10n.bulkBarFromPrefix}${res['total'] ?? 0}${skipNoteOf(res)}');
     await _reloadLoadedPages();
   }
 
@@ -2954,7 +3055,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     );
     // Удаление строк не зовёт onReload само (сводка - результат диалога):
     // после него список и выделение перечитываются, как в _openBulk.
-    if (result != null && result.startsWith(kRemoveSuccessPrefix)) {
+    if (result != null && result.startsWith(_L10n.bulkBarRemoveSuccessPrefix)) {
       setState(() => _selected.clear());
       await _reloadLoadedPages();
     }
@@ -3124,15 +3225,15 @@ class _LibraryHomeState extends State<LibraryHome> {
       barrierColor: veilColor(themeIdOf(context)),
       routeSettings: const RouteSettings(name: 'reindex-confirm'),
       builder: (BuildContext context) => DialogScaffold(
-        title: kReindexConfirmTitle,
+        title: _L10n.libraryViewReindexConfirmTitle,
         exitName: 'decline',
         showExitIcon: false,
         body: (BuildContext context, DialogTrap trap) => <Widget>[
           Text(
             _scanRunning
-                ? kReindexConfirmScanText
-                : '$kReindexConfirmQueueHead${pluralRows(queued)}'
-                    '$kReindexConfirmQueueTail',
+                ? _L10n.libraryViewReindexConfirmScanText
+                : '${_L10n.libraryViewReindexConfirmQueueHead}${pluralRows(queued)}'
+                    '${_L10n.libraryViewReindexConfirmQueueTail}',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
         ],
@@ -3140,12 +3241,12 @@ class _LibraryHomeState extends State<LibraryHome> {
           FilledButton(
             focusNode: trap.node('accept'),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(kRescanLabel),
+            child: Text(_L10n.btnRescan),
           ),
           OutlinedButton(
             focusNode: trap.node('decline'),
             onPressed: () => Navigator.pop(context, false),
-            child: const Text(kCancelLabel),
+            child: Text(_L10n.btnStop),
           ),
         ],
       ),
@@ -3241,7 +3342,7 @@ class _LibraryHomeState extends State<LibraryHome> {
           return;
         }
         if (res[kRowsKey] is! List) {
-          setState(() => _error = kRowsUnread);
+          setState(() => _error = _L10n.libraryViewRowsUnread);
           return;
         }
         final List<Map<String, Object?>> page = _rowsOf(res);
@@ -3277,11 +3378,11 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// теряется вместе с панелью при переключении.
   Future<void> _downloadSelected() async {
     if (_selected.isEmpty) {
-      setState(() => _notice = kNoSelectionText);
+      setState(() => _notice = _L10n.bulkBarNoSelectionText);
       return;
     }
     if (_storageId.isEmpty) {
-      setState(() => _notice = '$kNoStorageText · $kNoSettingsJump');
+      setState(() => _notice = '${_L10n.bulkBarNoStorageText} · ${_L10n.bulkBarNoSettingsJump}');
       return;
     }
     final Map<String, Object?>? res = await bulkCall(
@@ -3294,7 +3395,7 @@ class _LibraryHomeState extends State<LibraryHome> {
     if (res == null) return;
     final Object? queued = res['queued'];
     setState(() {
-      _notice = '$kQueuedPrefix${queued is num ? queued.toInt() : 0}$kFromPrefix'
+      _notice = '${_L10n.bulkBarQueuedPrefix}${queued is num ? queued.toInt() : 0}${_L10n.bulkBarFromPrefix}'
           '${res['total'] ?? 0}${skipNoteOf(res)}';
       _selected.clear();
     });
@@ -3351,7 +3452,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         onReload: _reloadLoadedPages,
       ),
     );
-    if (result != null && result.startsWith(kRemoveSuccessPrefix)) {
+    if (result != null && result.startsWith(_L10n.bulkBarRemoveSuccessPrefix)) {
       setState(() => _selected.clear());
       await _reloadLoadedPages();
     }
@@ -3426,7 +3527,7 @@ class _LibraryHomeState extends State<LibraryHome> {
   /// свой): возврат фокуса после диалога ведёт обход на нажатый узел (§3.8).
   Future<void> _openMigrate(String opener) async {
     if (_selected.isEmpty) {
-      setState(() => _notice = kDiskNoSelection);
+      setState(() => _notice = _L10n.libraryViewDiskNoSelection);
       return;
     }
     await _openDiskDialog(
@@ -3633,7 +3734,7 @@ class _LibraryHomeState extends State<LibraryHome> {
         return;
       }
       if (res['ok'] != true) {
-        setState(() => _notice = kScanNotRunning);
+        setState(() => _notice = _L10n.libraryViewScanNotRunning);
       }
       await _pollJournal();
     } on ApiFailure catch (failure) {
@@ -4099,12 +4200,12 @@ class _LibraryHomeState extends State<LibraryHome> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
           Tooltip(
-            message: kAddSourceTip,
+            message: _L10n.btnAddTip,
             child: FilledButton.icon(
               key: const Key('add-source'),
               onPressed: _openAdd,
               icon: Icon(Icons.add, size: kMetrics.s4),
-              label: const Text(kAddSourceLabel),
+              label: Text(_L10n.btnAdd),
             ),
           ),
           MenuAnchor(
@@ -4113,28 +4214,28 @@ class _LibraryHomeState extends State<LibraryHome> {
               MenuItemButton(
                 key: const Key('menu-rescan'),
                 onPressed: _scanRunning ? null : _startScan,
-                child: const Text(kRescanLabel),
+                child: Text(_L10n.btnRescan),
               ),
               if (_scanRunning)
                 MenuItemButton(
                   key: const Key('menu-stop-scan'),
                   onPressed: _stopScan,
-                  child: const Text(kScanCancelLabel),
+                  child: Text(_L10n.btnStop),
                 ),
               MenuItemButton(
                 key: const Key('menu-verify'),
                 onPressed: () => _openDedupe(autoVerify: true),
-                child: const Text(kVerifyButton),
+                child: Text(_L10n.dedupeDialogVerifyButton),
               ),
               MenuItemButton(
                 key: const Key('menu-repack'),
                 onPressed: _openRepack,
-                child: const Text(kRepackToolbarLabel),
+                child: Text(_L10n.repackDialogToolbarLabel),
               ),
               MenuItemButton(
                 key: const Key('menu-dedupe'),
                 onPressed: _openDedupe,
-                child: const Text(kDedupeToolbarLabel),
+                child: Text(_L10n.dedupeDialogDedupeToolbarLabel),
               ),
               MenuItemButton(
                 key: const Key('menu-migrate'),
@@ -4142,13 +4243,13 @@ class _LibraryHomeState extends State<LibraryHome> {
                 // «Сначала выберите строки» - честный отказ, а не мёртвая
                 // кнопка.
                 onPressed: () => _openMigrate('menu'),
-                child: const Text(kMigrateToolbarLabel),
+                child: Text(_L10n.migrateDialogMigrateToolbarLabel),
               ),
             ],
             builder:
                 (BuildContext context, MenuController controller, Widget? _) =>
                     Tooltip(
-              message: kMoreActionsLabel,
+              message: _L10n.libraryViewMoreActionsLabel,
               child: OutlinedButton(
                 key: const Key('library-menu'),
                 focusNode: _barNode('menu'),
@@ -4255,10 +4356,10 @@ class _LibraryHomeState extends State<LibraryHome> {
                     children: <Widget>[
                       Tooltip(
                         message: narrow
-                            ? (_drawerOpen ? kTreeHideLabel : kTreeShowLabel)
+                            ? (_drawerOpen ? _L10n.libraryViewTreeHideLabel : _L10n.libraryViewTreeShowLabel)
                             : (_railOpen
-                                ? kTreeCollapseLabel
-                                : kTreeExpandLabel),
+                                ? _L10n.libraryViewTreeCollapseLabel
+                                : _L10n.libraryViewTreeExpandLabel),
                         child: IconButton(
                           key: const Key('tree-toggle'),
                           onPressed: () => setState(() {
@@ -4338,7 +4439,7 @@ class _LibraryHomeState extends State<LibraryHome> {
                       }
                       if (!_rowsRead && _error == null) {
                         return Center(
-                            child: Text(kRowsUnread,
+                            child: Text(_L10n.libraryViewRowsUnread,
                                 style: theme.textTheme.bodySmall?.copyWith(
                                     color:
                                         theme.colorScheme.onSurfaceVariant)));
@@ -4454,8 +4555,8 @@ class _LibraryHomeState extends State<LibraryHome> {
                         onPressed: () =>
                             setState(() => _journalOpen = !_journalOpen),
                         child: Text(_journalOpen
-                            ? kJournalLessLabel
-                            : kJournalMoreLabel),
+                            ? _L10n.libraryViewJournalLessLabel
+                            : _L10n.libraryViewJournalMoreLabel),
                       ),
                       // Нативная цель open_log канона (#log-open, index.html:499):
                       // файл журнала открывает само окно (native.dart), отказ
@@ -4500,7 +4601,7 @@ String? scanStatusText(Map<String, Object?>? scan) {
   final Object? path = scan['path'];
   final Object? summary = scan['summary'];
   if (running) {
-    return '$kScanRunningPrefix$doneN$kScanSlash$totalN'
+    return '${_L10n.libraryViewScanRunningPrefix}$doneN$kScanSlash$totalN'
         '${path is String && path.isNotEmpty ? '$kScanPathPrefix$path' : ''}';
   }
   if (summary is String && summary.isNotEmpty) return summary;

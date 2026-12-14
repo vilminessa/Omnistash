@@ -107,6 +107,14 @@ const String kExposeConsentRemote =
 /// (i18n access.unknown, app.js:706) - своих слов клиент не добавляет.
 const String kRightsPending = 'права ключа не прочитаны';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get httpPairing => AppI18n.text((l10n) => l10n.httpPairing, kUnpairedText);
+  static String get bulkBarAcceptLabel => AppI18n.text((l10n) => l10n.uiBulkBarAcceptLabel, kAcceptLabel);
+  static String get bulkBarDeclineLabel => AppI18n.text((l10n) => l10n.uiBulkBarDeclineLabel, kDeclineLabel);
+}
+
 /// Сколько минут живёт active-код - тот же `minutesLeft` app.js:4445:
 /// Math.max(1, round) по остающемуся времени, истёкший - 0.
 int minutesLeft(Object? epochSeconds) {
@@ -337,12 +345,12 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
                 onPressed: checked
                     ? () => Navigator.pop(context, true)
                     : null,
-                child: const Text(kAcceptLabel),
+                child: Text(_L10n.bulkBarAcceptLabel),
               ),
               OutlinedButton(
                 focusNode: trap.node('decline'),
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text(kDeclineLabel),
+                child: Text(_L10n.bulkBarDeclineLabel),
               ),
             ],
           );
@@ -417,7 +425,7 @@ class _ServeAccessCardState extends State<ServeAccessCard> {
     final String pairingText =
         t(context, (l10n) => l10n.pairPairing, kPairPairing);
     final String unpairedText =
-        t(context, (l10n) => l10n.httpPairing, kUnpairedText);
+        _L10n.httpPairing;
     final String code = _code.text.trim();
     if (code.isEmpty) {
       _notify(t(context, (l10n) => l10n.httpPairEmpty, kPairEmpty));

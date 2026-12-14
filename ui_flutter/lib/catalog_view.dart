@@ -34,6 +34,7 @@ import 'grid_cells.dart' show bigCountOf;
 import 'library_view.dart'
     show kPollIntervalMs, kFiltersCollapseGlyph, kFiltersExpandGlyph;
 import 'theme.dart';
+import 'i18n.dart';
 import 'video_card.dart'
     show activeStorages, defaultStorageId, humanDurationOf, shortDateOf;
 
@@ -234,6 +235,68 @@ const String kCatalogAddErrorPrefix = 'Не удалось добавить: ';
 const String kCatalogAdultNeedsTab =
     'Подтверждение 18+ принимается в диалоге взрослой вкладки';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get catalogViewCardsPrefix => AppI18n.text((l10n) => l10n.uiCatalogViewCardsPrefix, kCatalogCardsPrefix);
+  static String get catalogViewProgressOf => AppI18n.text((l10n) => l10n.uiCatalogViewProgressOf, kCatalogProgressOf);
+  static String get catalogViewTotalUnknown => AppI18n.text((l10n) => l10n.uiCatalogViewTotalUnknown, kCatalogTotalUnknown);
+  static String get catalogViewChannelsSuffix => AppI18n.text((l10n) => l10n.uiCatalogViewChannelsSuffix, kCatalogChannelsSuffix);
+  static String get catalogViewCardsSuffix => AppI18n.text((l10n) => l10n.uiCatalogViewCardsSuffix, kCatalogCardsSuffix);
+  static String get catalogViewPagesPrefix => AppI18n.text((l10n) => l10n.uiCatalogViewPagesPrefix, kCatalogPagesPrefix);
+  static String get catalogViewPagesOf => AppI18n.text((l10n) => l10n.uiCatalogViewPagesOf, kCatalogPagesOf);
+  static String get catalogViewSortPrefix => AppI18n.text((l10n) => l10n.uiCatalogViewSortPrefix, kCatalogSortPrefix);
+  static String get catalogViewViewsSuffix => AppI18n.text((l10n) => l10n.uiCatalogViewViewsSuffix, kCatalogViewsSuffix);
+  static String get catalogViewPeoplePrefix => AppI18n.text((l10n) => l10n.uiCatalogViewPeoplePrefix, kCatalogPeoplePrefix);
+  static String get catalogViewAlready => AppI18n.text((l10n) => l10n.uiCatalogViewAlready, kCatalogAlready);
+  static String get catalogViewAddedQueuedPrefix => AppI18n.text((l10n) => l10n.uiCatalogViewAddedQueuedPrefix, kCatalogAddedQueuedPrefix);
+  static String get catalogViewNoFieldPrefix => AppI18n.text((l10n) => l10n.uiCatalogViewNoFieldPrefix, kCatalogNoFieldPrefix);
+  static String get catalogViewAddErrorPrefix => AppI18n.text((l10n) => l10n.uiCatalogViewAddErrorPrefix, kCatalogAddErrorPrefix);
+  static String get catalogViewKindUnknownPrefix => AppI18n.text((l10n) => l10n.uiCatalogViewKindUnknownPrefix, kCatalogKindUnknownPrefix);
+  static String get catalogViewModeChannelsLabel => AppI18n.text((l10n) => l10n.uiCatalogViewModeChannelsLabel, kCatalogModeChannelsLabel);
+  static String get catalogViewModeTrendingLabel => AppI18n.text((l10n) => l10n.uiCatalogViewModeTrendingLabel, kCatalogModeTrendingLabel);
+  static String get catalogViewNotLoaded => AppI18n.text((l10n) => l10n.uiCatalogViewNotLoaded, kCatalogNotLoaded);
+  static String get catalogViewCardsEmpty => AppI18n.text((l10n) => l10n.uiCatalogViewCardsEmpty, kCatalogCardsEmpty);
+  static String get catalogViewCancelled => AppI18n.text((l10n) => l10n.uiCatalogViewCancelled, kCatalogCancelled);
+  static String get catalogViewBlockedHint => AppI18n.text((l10n) => l10n.uiCatalogViewBlockedHint, kCatalogBlockedHint);
+  static String get catalogViewRetry => AppI18n.text((l10n) => l10n.uiCatalogViewRetry, kCatalogRetry);
+  static String get catalogViewSearchButton => AppI18n.text((l10n) => l10n.uiCatalogViewSearchButton, kCatalogSearchButton);
+  static String get catalogViewRightsPending => AppI18n.text((l10n) => l10n.uiCatalogViewRightsPending, kCatalogRightsPending);
+  static String get catalogViewStatusPending => AppI18n.text((l10n) => l10n.uiCatalogViewStatusPending, kCatalogStatusPending);
+  static String get catalogViewItemsNoField => AppI18n.text((l10n) => l10n.uiCatalogViewItemsNoField, kCatalogItemsNoField);
+  static String get catalogViewLoading => AppI18n.text((l10n) => l10n.uiCatalogViewLoading, kCatalogLoading);
+  static String get catalogViewLoadingMore => AppI18n.text((l10n) => l10n.uiCatalogViewLoadingMore, kCatalogLoadingMore);
+  static String get catalogViewLoadingSort => AppI18n.text((l10n) => l10n.uiCatalogViewLoadingSort, kCatalogLoadingSort);
+  static String get catalogViewProgressAria => AppI18n.text((l10n) => l10n.uiCatalogViewProgressAria, kCatalogProgressAria);
+  static String get catalogViewPartialChannels => AppI18n.text((l10n) => l10n.uiCatalogViewPartialChannels, kCatalogPartialChannels);
+  static String get catalogViewPartialPages => AppI18n.text((l10n) => l10n.uiCatalogViewPartialPages, kCatalogPartialPages);
+  static String get catalogViewDateMissing => AppI18n.text((l10n) => l10n.uiCatalogViewDateMissing, kCatalogDateMissing);
+  static String get catalogViewViewsMissing => AppI18n.text((l10n) => l10n.uiCatalogViewViewsMissing, kCatalogViewsMissing);
+  static String get catalogViewInLibrary => AppI18n.text((l10n) => l10n.uiCatalogViewInLibrary, kCatalogInLibrary);
+  static String get catalogViewUnavailable => AppI18n.text((l10n) => l10n.uiCatalogViewUnavailable, kCatalogUnavailable);
+  static String get catalogViewAdding => AppI18n.text((l10n) => l10n.uiCatalogViewAdding, kCatalogAdding);
+  static String get catalogViewCommitting => AppI18n.text((l10n) => l10n.uiCatalogViewCommitting, kCatalogCommitting);
+  static String get catalogViewAddLabel => AppI18n.text((l10n) => l10n.uiCatalogViewAddLabel, kCatalogAddLabel);
+  static String get catalogViewMoreBroken => AppI18n.text((l10n) => l10n.uiCatalogViewMoreBroken, kCatalogMoreBroken);
+  static String get catalogViewMoreChannelsBroken => AppI18n.text((l10n) => l10n.uiCatalogViewMoreChannelsBroken, kCatalogMoreChannelsBroken);
+  static String get catalogViewMoreCapped => AppI18n.text((l10n) => l10n.uiCatalogViewMoreCapped, kCatalogMoreCapped);
+  static String get catalogViewMoreChannels => AppI18n.text((l10n) => l10n.uiCatalogViewMoreChannels, kCatalogMoreChannels);
+  static String get catalogViewChipAll => AppI18n.text((l10n) => l10n.uiCatalogViewChipAll, kCatalogChipAll);
+  static String get catalogViewAllChannels => AppI18n.text((l10n) => l10n.uiCatalogViewAllChannels, kCatalogAllChannels);
+  static String get catalogViewChannelsPending => AppI18n.text((l10n) => l10n.uiCatalogViewChannelsPending, kCatalogChannelsPending);
+  static String get catalogViewChannelsTitle => AppI18n.text((l10n) => l10n.uiCatalogViewChannelsTitle, kCatalogChannelsTitle);
+  static String get catalogViewTagsTitle => AppI18n.text((l10n) => l10n.uiCatalogViewTagsTitle, kCatalogTagsTitle);
+  static String get catalogViewSortTitle => AppI18n.text((l10n) => l10n.uiCatalogViewSortTitle, kCatalogSortTitle);
+  static String get catalogViewNoUrl => AppI18n.text((l10n) => l10n.uiCatalogViewNoUrl, kCatalogNoUrl);
+  static String get catalogViewFailedToast => AppI18n.text((l10n) => l10n.uiCatalogViewFailedToast, kCatalogFailedToast);
+  static String get catalogViewAddBusy => AppI18n.text((l10n) => l10n.uiCatalogViewAddBusy, kCatalogAddBusy);
+  static String get catalogViewAddedManual => AppI18n.text((l10n) => l10n.uiCatalogViewAddedManual, kCatalogAddedManual);
+  static String get catalogViewAdultNeedsTab => AppI18n.text((l10n) => l10n.uiCatalogViewAdultNeedsTab, kCatalogAdultNeedsTab);
+  static String get catalogViewSortAll => AppI18n.text((l10n) => l10n.uiCatalogViewSortAll, kCatalogSortAll);
+  static String get catalogViewSortLoaded => AppI18n.text((l10n) => l10n.uiCatalogViewSortLoaded, kCatalogSortLoaded);
+  static String get catalogViewAddFailed => AppI18n.text((l10n) => l10n.uiCatalogViewAddFailed, kCatalogAddFailed);
+}
+
 /// Ответ сервера без нужного поля - непрочитанный, а не пустой (§8).
 String? _refusalOf(Map<String, Object?> res) {
   final Object? error = res['error'];
@@ -287,10 +350,10 @@ String catalogProgressText(Map<String, Object?> progress,
   final Object? cards = progress['cards'];
   final bool known = total is num && total > 0;
   final String cardsText =
-      cards is num && cards > 0 ? '$kCatalogCardsPrefix$cards' : '';
+      cards is num && cards > 0 ? '${_L10n.catalogViewCardsPrefix}$cards' : '';
   // Канон: label + (known ? " · " + done + " из " + total : "") + cards.
   final String count =
-      known ? '$kCatalogCaptionDot${done is num ? done : 0}$kCatalogProgressOf$total' : '';
+      known ? '$kCatalogCaptionDot${done is num ? done : 0}${_L10n.catalogViewProgressOf}$total' : '';
   return '$label$count$cardsText';
 }
 
@@ -304,11 +367,11 @@ String catalogProgressValue(Map<String, Object?> progress,
   final Object? cards = progress['cards'];
   final bool known = total is num && total > 0;
   final String cardsText =
-      cards is num && cards > 0 ? '$kCatalogCardsPrefix$cards' : '';
+      cards is num && cards > 0 ? '${_L10n.catalogViewCardsPrefix}$cards' : '';
   return known
       ? '$label$kCatalogCaptionDotполучено ${done is num ? done : 0}'
-          '$kCatalogProgressOf$total$cardsText'
-      : '$label$cardsText$kCatalogCaptionDot$kCatalogTotalUnknown';
+          '${_L10n.catalogViewProgressOf}$total$cardsText'
+      : '$label$cardsText$kCatalogCaptionDot${_L10n.catalogViewTotalUnknown}';
 }
 
 /// Сводка прогона - канон catCaption (app.js:6307-6337): режим, каналы,
@@ -325,20 +388,20 @@ String catalogCaption({
 }) {
   final List<String> bits = <String>[kCatalogModeNames[mode] ?? mode];
   if (mode == kCatalogModeChannels) {
-    bits.add('${channels ?? 0}$kCatalogChannelsSuffix');
+    bits.add('${channels ?? 0}${_L10n.catalogViewChannelsSuffix}');
   }
-  bits.add('$items$kCatalogCardsSuffix');
+  bits.add('$items${_L10n.catalogViewCardsSuffix}');
   if (pages > 0 && mode != kCatalogModeChannels) {
-    bits.add('$kCatalogPagesPrefix$pages'
-        '${ended ? '' : '$kCatalogPagesOf$maxPages'}');
+    bits.add('${_L10n.catalogViewPagesPrefix}$pages'
+        '${ended ? '' : '${_L10n.catalogViewPagesOf}$maxPages'}');
   }
   final String col = sort.split(':').first;
-  bits.add('$kCatalogSortPrefix${kCatalogSortNames[col] ?? col}'
-      '${ended && !partial ? kCatalogSortAll : kCatalogSortLoaded}');
+  bits.add('${_L10n.catalogViewSortPrefix}${kCatalogSortNames[col] ?? col}'
+      '${ended && !partial ? _L10n.catalogViewSortAll : _L10n.catalogViewSortLoaded}');
   if (partial) {
     bits.add(mode == kCatalogModeChannels
-        ? kCatalogPartialChannels
-        : kCatalogPartialPages);
+        ? _L10n.catalogViewPartialChannels
+        : _L10n.catalogViewPartialPages);
   }
   return bits.join(kCatalogCaptionDot);
 }
@@ -349,17 +412,17 @@ String catalogCardMeta(Map<String, Object?> item) {
   final Object? uploaded = item['uploaded_at'];
   final String date = uploaded is String && uploaded.isNotEmpty
       ? shortDateOf(uploaded)
-      : kCatalogDateMissing;
+      : _L10n.catalogViewDateMissing;
   final Object? views = item['views'];
   final String viewsText =
-      views == null ? kCatalogViewsMissing : '${bigCountOf(views)}$kCatalogViewsSuffix';
+      views == null ? _L10n.catalogViewViewsMissing : '${bigCountOf(views)}${_L10n.catalogViewViewsSuffix}';
   final String author = '${item['author'] ?? ''}';
   final List<String> people = <String>[
     for (final Object? person in (item['people'] as List? ?? const <Object?>[]))
       if (person != null && '$person'.isNotEmpty) '$person',
   ];
   final String peopleText =
-      people.isEmpty ? '' : '$kCatalogPeoplePrefix${people.take(2).join(', ')}';
+      people.isEmpty ? '' : '${_L10n.catalogViewPeoplePrefix}${people.take(2).join(', ')}';
   return <String>[date, viewsText, author, peopleText]
       .where((String part) => part.isNotEmpty)
       .join(kCatalogMetaDot);
@@ -373,14 +436,14 @@ String catalogAddResultText({
   Object? queued,
   String storageLabel = '',
 }) {
-  if (already) return '$kCatalogAlready: $title';
+  if (already) return '${_L10n.catalogViewAlready}: $title';
   final int count = queued is num ? queued.toInt() : 0;
   if (count > 0) {
-    return '$kCatalogAddedQueuedPrefix$count'
+    return '${_L10n.catalogViewAddedQueuedPrefix}$count'
         '${storageLabel.isEmpty ? '' : '$kCatalogAddedQueuedStoragePrefix'
             '$storageLabel$kCatalogAddedQueuedStorageSuffix'}';
   }
-  return kCatalogAddedManual;
+  return _L10n.catalogViewAddedManual;
 }
 
 /// Чипсы одной карты счётчиков: имя -> сколько, популярные первыми, не более
@@ -474,7 +537,7 @@ class CatalogProgressBar extends StatelessWidget {
         children: <Widget>[
           LinearProgressIndicator(
             value: value,
-            semanticsLabel: kCatalogProgressAria,
+            semanticsLabel: _L10n.catalogViewProgressAria,
             // semanticsValue у полосы - числовое значение (aria-valuenow),
             // а не свободный текст: полный ход называет подпись ниже
             // (aria-valuetext канона передан текстом, форма названа).
@@ -611,7 +674,7 @@ class _CatalogViewState extends State<CatalogView> {
   /// честное «права не прочитаны», пока /whoami не ответил).
   String? _denial(String scope) {
     final Access? access = _access;
-    if (access == null) return kCatalogRightsPending;
+    if (access == null) return _L10n.catalogViewRightsPending;
     return access.has(scope) ? null : access.denial(scope);
   }
 
@@ -626,7 +689,7 @@ class _CatalogViewState extends State<CatalogView> {
       }
       if (res['storages'] is! List) {
         if (mounted) {
-          setState(() => _storagesError = '$kCatalogNoFieldPrefix storages');
+          setState(() => _storagesError = '${_L10n.catalogViewNoFieldPrefix} storages');
         }
         return;
       }
@@ -659,7 +722,7 @@ class _CatalogViewState extends State<CatalogView> {
       final Object? raw = res['channels'];
       if (raw is! List) {
         if (mounted) {
-          setState(() => _channelsError = '$kCatalogNoFieldPrefix channels');
+          setState(() => _channelsError = '${_L10n.catalogViewNoFieldPrefix} channels');
         }
         return;
       }
@@ -707,8 +770,8 @@ class _CatalogViewState extends State<CatalogView> {
       _kind = '';
       _notice = '';
       _stage = forSort
-          ? kCatalogLoadingSort
-          : (reset ? kCatalogLoading : kCatalogLoadingMore);
+          ? _L10n.catalogViewLoadingSort
+          : (reset ? _L10n.catalogViewLoading : _L10n.catalogViewLoadingMore);
     });
     try {
       final Map<String, Object?> res =
@@ -736,9 +799,9 @@ class _CatalogViewState extends State<CatalogView> {
       final String text = '${res['error'] ?? ''}'.trim();
       setState(() {
         _loading = false;
-        _error = text.isEmpty ? kCatalogNotLoaded : text;
+        _error = text.isEmpty ? _L10n.catalogViewNotLoaded : text;
         _kind = '';
-        _notice = kCatalogAdultNeedsTab;
+        _notice = _L10n.catalogViewAdultNeedsTab;
       });
       return;
     }
@@ -751,7 +814,7 @@ class _CatalogViewState extends State<CatalogView> {
       return;
     }
     final String message = '${res['error'] ?? ''}'.trim();
-    _fail(message.isEmpty ? kCatalogNotLoaded : message,
+    _fail(message.isEmpty ? _L10n.catalogViewNotLoaded : message,
         '${res['kind'] ?? ''}', null, seq);
   }
 
@@ -770,7 +833,7 @@ class _CatalogViewState extends State<CatalogView> {
         // остаются, причина названа.
         setState(() {
           _loading = false;
-          _stage = kCatalogStatusPending;
+          _stage = _L10n.catalogViewStatusPending;
         });
         return;
       }
@@ -801,7 +864,7 @@ class _CatalogViewState extends State<CatalogView> {
         final String kind = '${res['kind'] ?? ''}';
         final List<Map<String, Object?>>? items =
             res['items'] is List ? _rowsOf(res['items']) : null;
-        _fail(kind == kCatalogKindCancelled ? kCatalogCancelled : error,
+        _fail(kind == kCatalogKindCancelled ? _L10n.catalogViewCancelled : error,
             kind, items, seq);
         return;
       }
@@ -814,7 +877,7 @@ class _CatalogViewState extends State<CatalogView> {
     if (seq != _seq) return;
     final Object? items = res['items'];
     if (items is! List) {
-      _fail(kCatalogItemsNoField, '', null, seq);
+      _fail(_L10n.catalogViewItemsNoField, '', null, seq);
       return;
     }
     final Object? pages = res['pages'];
@@ -864,11 +927,11 @@ class _CatalogViewState extends State<CatalogView> {
 
   String get _moreText => _partial
       ? (widget.hasChannels && _mode == kCatalogModeChannels
-          ? kCatalogMoreChannelsBroken
-          : kCatalogMoreBroken)
+          ? _L10n.catalogViewMoreChannelsBroken
+          : _L10n.catalogViewMoreBroken)
       : (widget.hasChannels && _mode == kCatalogModeChannels
-          ? kCatalogMoreChannels
-          : kCatalogMoreCapped);
+          ? _L10n.catalogViewMoreChannels
+          : _L10n.catalogViewMoreCapped);
 
   void _searchChanged(String raw) {
     _debounce?.cancel();
@@ -958,7 +1021,7 @@ class _CatalogViewState extends State<CatalogView> {
     }
     try {
       await widget.facade.call(kSiteCatalogCancelTarget, null);
-      if (mounted) setState(() => _stage = kCatalogCancelled);
+      if (mounted) setState(() => _stage = _L10n.catalogViewCancelled);
     } catch (error) {
       _notify('$error');
     }
@@ -971,19 +1034,19 @@ class _CatalogViewState extends State<CatalogView> {
   Future<void> _add(Map<String, Object?> item) async {
     final String url = '${item['url'] ?? ''}';
     if (url.isEmpty) {
-      _notify(kCatalogNoUrl);
+      _notify(_L10n.catalogViewNoUrl);
       return;
     }
     if (item['failed'] == true) {
-      _notify(kCatalogFailedToast);
+      _notify(_L10n.catalogViewFailedToast);
       return;
     }
     if (item['added'] == true) {
-      _notify(kCatalogAlready);
+      _notify(_L10n.catalogViewAlready);
       return;
     }
     if (_addingUrl.isNotEmpty) {
-      _notify(kCatalogAddBusy);
+      _notify(_L10n.catalogViewAddBusy);
       return;
     }
     final String? denial = _denial(kCatalogAddScope);
@@ -1012,7 +1075,7 @@ class _CatalogViewState extends State<CatalogView> {
       final String? refusal = _refusalOf(res);
       if (res['adult_confirm'] == true || res['need_adult'] == true) {
         _finishAdd(
-            <String>[?refusal, kCatalogAdultNeedsTab].join(' · '));
+            <String>[?refusal, _L10n.catalogViewAdultNeedsTab].join(' · '));
         return;
       }
       if (refusal != null) {
@@ -1021,7 +1084,7 @@ class _CatalogViewState extends State<CatalogView> {
       }
       _startAddPoll();
     } catch (error) {
-      if (mounted) _finishAdd('$kCatalogAddErrorPrefix$error');
+      if (mounted) _finishAdd('${_L10n.catalogViewAddErrorPrefix}$error');
     }
   }
 
@@ -1069,7 +1132,7 @@ class _CatalogViewState extends State<CatalogView> {
         added: result['already'] == true || result['queued'] != null,
       );
     } else if (phase == 'error') {
-      _finishAdd('${flow['error'] ?? kCatalogAddFailed}');
+      _finishAdd('${flow['error'] ?? _L10n.catalogViewAddFailed}');
     } else {
       setState(() => _addPhase = phase);
     }
@@ -1125,17 +1188,17 @@ class _CatalogViewState extends State<CatalogView> {
             _errorText(context, _error),
             if (!known && _kind.isNotEmpty) ...<Widget>[
               SizedBox(height: kMetrics.s1),
-              _muted(context, '$kCatalogKindUnknownPrefix$_kind'),
+              _muted(context, '${_L10n.catalogViewKindUnknownPrefix}$_kind'),
             ],
             if (_kind == kCatalogKindBlocked) ...<Widget>[
               SizedBox(height: kMetrics.s1),
-              _muted(context, kCatalogBlockedHint),
+              _muted(context, _L10n.catalogViewBlockedHint),
             ],
             if (_kind != kCatalogKindUnsupported) ...<Widget>[
               SizedBox(height: kMetrics.s2),
               OutlinedButton(
                 onPressed: () => _load(reset: true, force: true),
-                child: const Text(kCatalogRetry),
+                child: Text(_L10n.catalogViewRetry),
               ),
             ],
             if (_kind == kCatalogKindEmpty ||
@@ -1143,7 +1206,7 @@ class _CatalogViewState extends State<CatalogView> {
               SizedBox(height: kMetrics.s1),
               OutlinedButton(
                 onPressed: () => _searchFocus.requestFocus(),
-                child: const Text(kCatalogSearchButton),
+                child: Text(_L10n.catalogViewSearchButton),
               ),
             ],
           ],
@@ -1206,13 +1269,13 @@ class _CatalogViewState extends State<CatalogView> {
     return _chipSection(
       context,
       id: 'catalog-chips',
-      title: kCatalogTagsTitle,
+      title: _L10n.catalogViewTagsTitle,
       count: chips.people.length + chips.tags.length,
       open: open,
       onToggle: () => setState(() => _chipsOpen = !_chipsOpen),
       child: _chipsRow(context, <Widget>[
         ChoiceChip(
-          label: const Text(kCatalogChipAll),
+          label: Text(_L10n.catalogViewChipAll),
           selected: _query.isEmpty && _tag.isEmpty,
           onSelected: (_) => _clearChips(),
         ),
@@ -1243,13 +1306,13 @@ class _CatalogViewState extends State<CatalogView> {
         padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
         child: _channelsError.isNotEmpty
             ? _errorText(context, _channelsError)
-            : _muted(context, kCatalogChannelsPending),
+            : _muted(context, _L10n.catalogViewChannelsPending),
       );
     }
     if (channels.isEmpty) return const SizedBox.shrink();
     final List<Widget> chips = <Widget>[
       ChoiceChip(
-        label: const Text(kCatalogAllChannels),
+        label: Text(_L10n.catalogViewAllChannels),
         selected: _channel.isEmpty,
         onSelected: (_) => _pickChannel(''),
       ),
@@ -1269,7 +1332,7 @@ class _CatalogViewState extends State<CatalogView> {
     return _chipSection(
       context,
       id: 'catalog-channels',
-      title: kCatalogChannelsTitle,
+      title: _L10n.catalogViewChannelsTitle,
       count: channels.length,
       open: open,
       onToggle: () => setState(() => _channelsOpen = !_channelsOpen),
@@ -1284,15 +1347,15 @@ class _CatalogViewState extends State<CatalogView> {
         duration is num && duration > 0 ? humanDurationOf(duration) : '';
     final bool pending = _addingUrl.isNotEmpty && _addingUrl == '${item['url']}';
     final Widget action = item['failed'] == true
-        ? _muted(context, kCatalogUnavailable)
+        ? _muted(context, _L10n.catalogViewUnavailable)
         : item['added'] == true
-            ? _muted(context, kCatalogInLibrary)
+            ? _muted(context, _L10n.catalogViewInLibrary)
             : pending
                 ? _muted(context,
-                    _addPhase == 'committing' ? kCatalogCommitting : kCatalogAdding)
+                    _addPhase == 'committing' ? _L10n.catalogViewCommitting : _L10n.catalogViewAdding)
                 : OutlinedButton(
                     onPressed: () => _add(item),
-                    child: const Text(kCatalogAddLabel),
+                    child: Text(_L10n.catalogViewAddLabel),
                   );
     return Card(
       margin: EdgeInsets.symmetric(
@@ -1379,7 +1442,7 @@ class _CatalogViewState extends State<CatalogView> {
               // Сортировка рядом с поиском (M4): одна строка, а не полоса
               // селектов под ней.
               Semantics(
-                label: kCatalogSortTitle,
+                label: _L10n.catalogViewSortTitle,
                 child: DropdownButton<String>(
                   value: _sort,
                   isDense: true,
@@ -1409,13 +1472,13 @@ class _CatalogViewState extends State<CatalogView> {
                   value: _mode == kCatalogModeChannels
                       ? kCatalogModeChannels
                       : kCatalogModeTrending,
-                  items: const <DropdownMenuItem<String>>[
+                  items: <DropdownMenuItem<String>>[
                     DropdownMenuItem<String>(
                         value: kCatalogModeChannels,
-                        child: Text(kCatalogModeChannelsLabel)),
+                        child: Text(_L10n.catalogViewModeChannelsLabel)),
                     DropdownMenuItem<String>(
                         value: kCatalogModeTrending,
-                        child: Text(kCatalogModeTrendingLabel)),
+                        child: Text(_L10n.catalogViewModeTrendingLabel)),
                   ],
                   onChanged: _setMode,
                 ),
@@ -1443,7 +1506,7 @@ class _CatalogViewState extends State<CatalogView> {
             padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
             child: CatalogProgressBar(
               progress: _progress,
-              label: _stage.isEmpty ? kCatalogLoading : _stage,
+              label: _stage.isEmpty ? _L10n.catalogViewLoading : _stage,
             ),
           ),
         Padding(
@@ -1463,13 +1526,13 @@ class _CatalogViewState extends State<CatalogView> {
         if (_items == null)
           Padding(
             padding: EdgeInsets.all(kMetrics.s3),
-            child: _muted(context, kCatalogStatusPending),
+            child: _muted(context, _L10n.catalogViewStatusPending),
           )
         else ...<Widget>[
           if (items.isEmpty && !_loading && _error.isEmpty)
             Padding(
               padding: EdgeInsets.all(kMetrics.s3),
-              child: _muted(context, kCatalogCardsEmpty),
+              child: _muted(context, _L10n.catalogViewCardsEmpty),
             ),
           for (final Map<String, Object?> item in items)
             _card(context, item),

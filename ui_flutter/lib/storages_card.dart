@@ -29,6 +29,7 @@ import 'bulk_bar.dart' show kDeclineLabel;
 import 'dialog_trap.dart';
 import 'grid_cells.dart' show humanSizeOf;
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Право мутаций виджета (app/http/scopes.py: storage_* = sources).
 const String kStorageScope = 'sources';
@@ -114,6 +115,57 @@ const String kStoragesPending =
     'хранилища не прочитаны - список пуст до ответа сервера (цель '
     'storages_list)';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get storagesCardFreeSuffix => AppI18n.text((l10n) => l10n.uiStoragesCardFreeSuffix, kFreeSuffix);
+  static String get storagesCardMoved => AppI18n.text((l10n) => l10n.uiStoragesCardMoved, kMoved);
+  static String get storagesCardMovedPresent => AppI18n.text((l10n) => l10n.uiStoragesCardMovedPresent, kMovedPresent);
+  static String get storagesCardDetachPromptHead => AppI18n.text((l10n) => l10n.uiStoragesCardDetachPromptHead, kDetachPromptHead);
+  static String get storagesCardDetachPromptFiles => AppI18n.text((l10n) => l10n.uiStoragesCardDetachPromptFiles, kDetachPromptFiles);
+  static String get storagesCardDetachPromptDetached => AppI18n.text((l10n) => l10n.uiStoragesCardDetachPromptDetached, kDetachPromptDetached);
+  static String get storagesCardDetachPromptLocal => AppI18n.text((l10n) => l10n.uiStoragesCardDetachPromptLocal, kDetachPromptLocal);
+  static String get storagesCardDetachPromptKept => AppI18n.text((l10n) => l10n.uiStoragesCardDetachPromptKept, kDetachPromptKept);
+  static String get storagesCardDetachPromptAsk => AppI18n.text((l10n) => l10n.uiStoragesCardDetachPromptAsk, kDetachPromptAsk);
+  static String get storagesCardDetachedToastHead => AppI18n.text((l10n) => l10n.uiStoragesCardDetachedToastHead, kDetachedToastHead);
+  static String get storagesCardDetachedToastRemoved => AppI18n.text((l10n) => l10n.uiStoragesCardDetachedToastRemoved, kDetachedToastRemoved);
+  static String get storagesCardRestorePromptHead => AppI18n.text((l10n) => l10n.uiStoragesCardRestorePromptHead, kRestorePromptHead);
+  static String get storagesCardRestorePromptTail => AppI18n.text((l10n) => l10n.uiStoragesCardRestorePromptTail, kRestorePromptTail);
+  static String get storagesCardRestoredNamedTail => AppI18n.text((l10n) => l10n.uiStoragesCardRestoredNamedTail, kRestoredNamedTail);
+  static String get storagesCardMovedPromptHead => AppI18n.text((l10n) => l10n.uiStoragesCardMovedPromptHead, kMovedPromptHead);
+  static String get storagesCardMovedPromptMiddle => AppI18n.text((l10n) => l10n.uiStoragesCardMovedPromptMiddle, kMovedPromptMiddle);
+  static String get storagesCardMovedPromptTail => AppI18n.text((l10n) => l10n.uiStoragesCardMovedPromptTail, kMovedPromptTail);
+  static String get storagesCardAddedToast => AppI18n.text((l10n) => l10n.uiStoragesCardAddedToast, kAddedToast);
+  static String get storagesCardStoragesEmpty => AppI18n.text((l10n) => l10n.uiStoragesCardStoragesEmpty, kStoragesEmpty);
+  static String get storageClientNote => AppI18n.text((l10n) => l10n.storageClientNote, kStorageClientNote);
+  static String get storagePathLabel => AppI18n.text((l10n) => l10n.storagePathLabel, kStoragePathLabel);
+  static String get storagePathApply => AppI18n.text((l10n) => l10n.storagePathApply, kStoragePathApply);
+  static String get storagePathNone => AppI18n.text((l10n) => l10n.storagePathNone, kStoragePathNone);
+  static String get storagePathTip => AppI18n.text((l10n) => l10n.storagePathTip, kStoragePathTip);
+  static String get storageAddLabel => AppI18n.text((l10n) => l10n.storageAddLabel, kStorageAdd);
+  static String get storageCheckLabel => AppI18n.text((l10n) => l10n.storageCheckLabel, kStorageCheck);
+  static String get storagesCardStorageEnableOn => AppI18n.text((l10n) => l10n.uiStoragesCardStorageEnableOn, kStorageEnableOn);
+  static String get storagesCardStorageEnableOff => AppI18n.text((l10n) => l10n.uiStoragesCardStorageEnableOff, kStorageEnableOff);
+  static String get storagesCardStorageDefault => AppI18n.text((l10n) => l10n.uiStoragesCardStorageDefault, kStorageDefault);
+  static String get storagesCardStorageDetach => AppI18n.text((l10n) => l10n.uiStoragesCardStorageDetach, kStorageDetach);
+  static String get storagesCardStorageRestore => AppI18n.text((l10n) => l10n.uiStoragesCardStorageRestore, kStorageRestore);
+  static String get storagesCardStorageForget => AppI18n.text((l10n) => l10n.uiStoragesCardStorageForget, kStorageForget);
+  static String get storagesCardStateAvailable => AppI18n.text((l10n) => l10n.uiStoragesCardStateAvailable, kStateAvailable);
+  static String get storagesCardStateUnavailable => AppI18n.text((l10n) => l10n.uiStoragesCardStateUnavailable, kStateUnavailable);
+  static String get storagesCardStateDetached => AppI18n.text((l10n) => l10n.uiStoragesCardStateDetached, kStateDetached);
+  static String get storagesCardNoMedium => AppI18n.text((l10n) => l10n.uiStoragesCardNoMedium, kNoMedium);
+  static String get storagesCardChecking => AppI18n.text((l10n) => l10n.uiStoragesCardChecking, kChecking);
+  static String get storagesCardRestoredToast => AppI18n.text((l10n) => l10n.uiStoragesCardRestoredToast, kRestoredToast);
+  static String get storagesCardAlreadyAdded => AppI18n.text((l10n) => l10n.uiStoragesCardAlreadyAdded, kAlreadyAdded);
+  static String get storagesCardForgetPrompt => AppI18n.text((l10n) => l10n.uiStoragesCardForgetPrompt, kForgetPrompt);
+  static String get storagesCardTracePrompt => AppI18n.text((l10n) => l10n.uiStoragesCardTracePrompt, kTracePrompt);
+  static String get storagesCardTraceAccept => AppI18n.text((l10n) => l10n.uiStoragesCardTraceAccept, kTraceAccept);
+  static String get storagesCardTraceDecline => AppI18n.text((l10n) => l10n.uiStoragesCardTraceDecline, kTraceDecline);
+  static String get storagesCardForgetAccept => AppI18n.text((l10n) => l10n.uiStoragesCardForgetAccept, kForgetAccept);
+  static String get storagesCardStoragesPending => AppI18n.text((l10n) => l10n.uiStoragesCardStoragesPending, kStoragesPending);
+  static String get bulkBarDeclineLabel => AppI18n.text((l10n) => l10n.uiBulkBarDeclineLabel, kDeclineLabel);
+}
+
 /// Мутации карточки (страж сверяет право каждой цели со SCOPE_OF).
 const List<String> kStorageWriteTargets = <String>[
   'storage_add', 'storage_check', 'storage_enable', 'storage_set_default',
@@ -135,17 +187,17 @@ bool _truthy(Object? value) {
 
 /// Подпись свободного места строки - тот же канон `humanSize` + « свободно».
 String storageFreeText(Map<String, Object?> storage) {
-  if (storage['status'] != 'active') return kStateDetached;
-  if (!_truthy(storage['available'])) return kNoMedium;
+  if (storage['status'] != 'active') return _L10n.storagesCardStateDetached;
+  if (!_truthy(storage['available'])) return _L10n.storagesCardNoMedium;
   final Object? free = storage['free_bytes'];
   if (!_truthy(free)) return kNoSize;
-  return '${humanSizeOf(free)}$kFreeSuffix';
+  return '${humanSizeOf(free)}${_L10n.storagesCardFreeSuffix}';
 }
 
 /// Подпись состояния строки: то же, что `title` точки канона.
 String storageStateText(Map<String, Object?> storage) {
-  if (storage['status'] != 'active') return kStateDetached;
-  return _truthy(storage['available']) ? kStateAvailable : kStateUnavailable;
+  if (storage['status'] != 'active') return _L10n.storagesCardStateDetached;
+  return _truthy(storage['available']) ? _L10n.storagesCardStateAvailable : _L10n.storagesCardStateUnavailable;
 }
 
 class StoragesCard extends StatefulWidget {
@@ -286,7 +338,7 @@ class _StoragesCardState extends State<StoragesCard> {
         .text.trim();
     if (path.isEmpty) {
       // Тот же канон: пустой путь назван причиной до запроса (§8).
-      _notify(kStoragePathNone);
+      _notify(_L10n.storagePathNone);
       return;
     }
     if (!await _gateSources()) return;
@@ -298,7 +350,7 @@ class _StoragesCardState extends State<StoragesCard> {
       // молча «переехало» без перечитывания зависло бы на старом пути,
       // а перечитывание без сводки выглядело молчанием (канон 5116).
       await _read();
-      _notify('$kMoved${res['files'] ?? 0}$kMovedPresent${res['present'] ?? 0}');
+      _notify('${_L10n.storagesCardMoved}${res['files'] ?? 0}${_L10n.storagesCardMovedPresent}${res['present'] ?? 0}');
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
     }
@@ -331,7 +383,7 @@ class _StoragesCardState extends State<StoragesCard> {
           OutlinedButton(
             focusNode: trap.node('decline'),
             onPressed: () => Navigator.pop(context, false),
-            child: Text(decline ?? kDeclineLabel),
+            child: Text(decline ?? _L10n.bulkBarDeclineLabel),
           ),
         ],
       ),
@@ -357,21 +409,21 @@ class _StoragesCardState extends State<StoragesCard> {
     }
     if (_refused(preview)) return;
     final String label = '${preview['label'] ?? ''}';
-    final String summary = '$kDetachPromptHead$label$kDetachPromptFiles'
-        '${preview['files'] ?? 0}$kDetachPromptDetached${preview['detached'] ?? 0}'
-        '$kDetachPromptLocal${preview['local_deleted'] ?? 0}'
-        '$kDetachPromptKept${preview['kept_elsewhere'] ?? 0}$kDetachPromptAsk';
+    final String summary = '${_L10n.storagesCardDetachPromptHead}$label${_L10n.storagesCardDetachPromptFiles}'
+        '${preview['files'] ?? 0}${_L10n.storagesCardDetachPromptDetached}${preview['detached'] ?? 0}'
+        '${_L10n.storagesCardDetachPromptLocal}${preview['local_deleted'] ?? 0}'
+        '${_L10n.storagesCardDetachPromptKept}${preview['kept_elsewhere'] ?? 0}${_L10n.storagesCardDetachPromptAsk}';
     final bool decided = await _askDialog(
-      title: '$kDetachPromptHead$label$kDetachPromptAsk',
+      title: '${_L10n.storagesCardDetachPromptHead}$label${_L10n.storagesCardDetachPromptAsk}',
       text: summary,
-      accept: kStorageDetach,
+      accept: _L10n.storagesCardStorageDetach,
     );
     if (!decided) return;
     final bool keepTrace = await _askDialog(
       title: 'Оставить след папки?',
-      text: kTracePrompt,
-      accept: kTraceAccept,
-      decline: kTraceDecline,
+      text: _L10n.storagesCardTracePrompt,
+      accept: _L10n.storagesCardTraceAccept,
+      decline: _L10n.storagesCardTraceDecline,
     );
     if (!await _gateSources()) return;
     try {
@@ -379,8 +431,8 @@ class _StoragesCardState extends State<StoragesCard> {
           'storage_detach',
           <String, Object?>{'id': storage['id'], 'keep_trace': keepTrace});
       if (_refused(res)) return;
-      final String summary = '$kDetachedToastHead${res['label'] ?? ''}'
-          '$kDetachedToastRemoved${res['files_removed'] ?? 0}'
+      final String summary = '${_L10n.storagesCardDetachedToastHead}${res['label'] ?? ''}'
+          '${_L10n.storagesCardDetachedToastRemoved}${res['files_removed'] ?? 0}'
           '${_truthy(res['kept_trace']) ? kKeptTrace : ''}';
       await _read();
       _notify(summary);
@@ -396,7 +448,7 @@ class _StoragesCardState extends State<StoragesCard> {
           'storage_restore', <String, Object?>{'id': storage['id']});
       if (_refused(res)) return;
       await _read();
-      _notify(kRestoredToast);
+      _notify(_L10n.storagesCardRestoredToast);
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
     }
@@ -405,8 +457,8 @@ class _StoragesCardState extends State<StoragesCard> {
   Future<void> _forget(Map<String, Object?> storage) async {
     final bool decided = await _askDialog(
       title: 'Удалить след папки совсем?',
-      text: kForgetPrompt,
-      accept: kForgetAccept,
+      text: _L10n.storagesCardForgetPrompt,
+      accept: _L10n.storagesCardForgetAccept,
     );
     if (!decided) return;
     if (!await _gateSources()) return;
@@ -427,7 +479,7 @@ class _StoragesCardState extends State<StoragesCard> {
     try {
       final Map<String, Object?> res = await widget.facade.call('storage_check', null);
       if (_refused(res)) return;
-      _notify(kChecking);
+      _notify(_L10n.storagesCardChecking);
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
     }
@@ -439,7 +491,7 @@ class _StoragesCardState extends State<StoragesCard> {
   Future<void> _add() async {
     final String path = _newPath.text.trim();
     if (path.isEmpty) {
-      _notify(kStoragePathNone);
+      _notify(_L10n.storagePathNone);
       return;
     }
     if (!await _gateSources()) return;
@@ -455,15 +507,15 @@ class _StoragesCardState extends State<StoragesCard> {
       final Object? hint = res['hint'];
       if (hint == 'already') {
         await _read();
-        _notify(kAlreadyAdded);
+        _notify(_L10n.storagesCardAlreadyAdded);
         return;
       }
       if (hint == 'detached' ||
           (hint == 'known_root' && storage['status'] != 'active')) {
         final String prompt =
-            '$kRestorePromptHead$label$kRestorePromptTail';
+            '${_L10n.storagesCardRestorePromptHead}$label${_L10n.storagesCardRestorePromptTail}';
         if (!await _askDialog(
-            title: prompt, text: prompt, accept: kStorageRestore)) {
+            title: prompt, text: prompt, accept: _L10n.storagesCardStorageRestore)) {
           return;
         }
         if (!await _gateSources()) return;
@@ -471,14 +523,14 @@ class _StoragesCardState extends State<StoragesCard> {
             'storage_restore', <String, Object?>{'id': storage['id']});
         if (_refused(back)) return;
         await _read();
-        _notify('$kRestorePromptHead$label$kRestoredNamedTail');
+        _notify('${_L10n.storagesCardRestorePromptHead}$label${_L10n.storagesCardRestoredNamedTail}');
         return;
       }
       if (hint == 'known_root' && '${storage['path'] ?? ''}' != path) {
-        final String prompt = '$kMovedPromptHead$label$kMovedPromptMiddle'
-            '${storage['path'] ?? ''}$kMovedPromptTail';
+        final String prompt = '${_L10n.storagesCardMovedPromptHead}$label${_L10n.storagesCardMovedPromptMiddle}'
+            '${storage['path'] ?? ''}${_L10n.storagesCardMovedPromptTail}';
         if (!await _askDialog(
-            title: prompt, text: prompt, accept: kStoragePathApply)) {
+            title: prompt, text: prompt, accept: _L10n.storagePathApply)) {
           return;
         }
         if (!await _gateSources()) return;
@@ -487,11 +539,11 @@ class _StoragesCardState extends State<StoragesCard> {
             <String, Object?>{'id': storage['id'], 'path': path});
         if (_refused(moved)) return;
         await _read();
-        _notify('$kMoved${moved['files'] ?? 0}$kMovedPresent${moved['present'] ?? 0}');
+        _notify('${_L10n.storagesCardMoved}${moved['files'] ?? 0}${_L10n.storagesCardMovedPresent}${moved['present'] ?? 0}');
         return;
       }
       await _read();
-      _notify('$kAddedToast$label');
+      _notify('${_L10n.storagesCardAddedToast}$label');
       widget.onReload?.call();
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
@@ -547,13 +599,13 @@ class _StoragesCardState extends State<StoragesCard> {
         groupValue: _defaultId,
         onChanged: (String? value) => _setDefault(storage),
         child: Semantics(
-          label: kStorageDefault,
+          label: _L10n.storagesCardStorageDefault,
           child: Radio<String>(value: id),
         ),
       ));
       actions.add(TextButton(
         onPressed: () => _toggle(storage),
-        child: Text(_truthy(storage['enabled']) ? kStorageEnableOff : kStorageEnableOn),
+        child: Text(_truthy(storage['enabled']) ? _L10n.storagesCardStorageEnableOff : _L10n.storagesCardStorageEnableOn),
       ));
       actions.add(ConstrainedBox(
         constraints: BoxConstraints(minWidth: kMetrics.target * 4),
@@ -561,20 +613,20 @@ class _StoragesCardState extends State<StoragesCard> {
           controller: _editor(id, '${storage['path'] ?? ''}'),
           onSubmitted: (String text) => _applyPath(storage),
           decoration: InputDecoration(
-            labelText: kStoragePathLabel,
-            hintText: kStoragePathTip,
+            labelText: _L10n.storagePathLabel,
+            hintText: _L10n.storagePathTip,
           ),
         ),
       ));
       actions.add(TextButton(onPressed: () => _applyPath(storage),
-          child: const Text(kStoragePathApply)));
+          child: Text(_L10n.storagePathApply)));
       actions.add(TextButton(onPressed: () => _detach(storage),
-          child: const Text(kStorageDetach)));
+          child: Text(_L10n.storagesCardStorageDetach)));
     } else {
       actions.add(TextButton(onPressed: () => _restore(storage),
-          child: const Text(kStorageRestore)));
+          child: Text(_L10n.storagesCardStorageRestore)));
       actions.add(TextButton(onPressed: () => _forget(storage),
-          child: const Text(kStorageForget)));
+          child: Text(_L10n.storagesCardStorageForget)));
     }
     return Padding(
       padding: EdgeInsets.only(top: kMetrics.s3),
@@ -635,8 +687,8 @@ class _StoragesCardState extends State<StoragesCard> {
   Widget _heading(BuildContext context) {
     final List<Map<String, Object?>>? rows = _storages;
     final String caption = rows == null
-        ? (_notice.isNotEmpty ? _notice : kStoragesPending)
-        : (rows.isEmpty ? '$kStoragesEmpty $kStorageClientNote' : '');
+        ? (_notice.isNotEmpty ? _notice : _L10n.storagesCardStoragesPending)
+        : (rows.isEmpty ? '${_L10n.storagesCardStoragesEmpty} ${_L10n.storageClientNote}' : '');
     if (caption.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -658,7 +710,7 @@ class _StoragesCardState extends State<StoragesCard> {
         for (final Map<String, Object?> row in rows) _row(context, row),
       ]);
     }
-    children.add(dialogHint(context, kStoragePathTip));
+    children.add(dialogHint(context, _L10n.storagePathTip));
     children.add(Wrap(
       spacing: kMetrics.gapCta,
       runSpacing: kMetrics.s2,
@@ -670,13 +722,13 @@ class _StoragesCardState extends State<StoragesCard> {
             controller: _newPath,
             onSubmitted: (String text) => _add(),
             decoration: InputDecoration(
-              labelText: kStoragePathLabel,
-              hintText: kStoragePathLabel.toLowerCase(),
+              labelText: _L10n.storagePathLabel,
+              hintText: _L10n.storagePathLabel.toLowerCase(),
             ),
           ),
         ),
-        OutlinedButton(onPressed: _add, child: const Text(kStorageAdd)),
-        OutlinedButton(onPressed: _check, child: const Text(kStorageCheck)),
+        OutlinedButton(onPressed: _add, child: Text(_L10n.storageAddLabel)),
+        OutlinedButton(onPressed: _check, child: Text(_L10n.storageCheckLabel)),
       ],
     ));
     if (_notice.isNotEmpty && rows != null) {

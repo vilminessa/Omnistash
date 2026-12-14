@@ -13,6 +13,7 @@ library;
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Форматы сверки (app/mesh/sas.py: METHODS).
 const List<String> kSasMethods = <String>['words', 'emoji', 'icons', 'digits'];
@@ -52,6 +53,17 @@ const String kSasNoAddr = 'Нет адреса устройства - снача
 const String kSasStartButton = 'Сверить…';
 const String kSasBusy = 'Сверяю…';
 const String kSasFormatLabel = 'Формат сверки';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get sasPanelTitlePrefix => AppI18n.text((l10n) => l10n.uiSasPanelTitlePrefix, kSasTitlePrefix);
+  static String get sasPanelTitleMiddle => AppI18n.text((l10n) => l10n.uiSasPanelTitleMiddle, kSasTitleMiddle);
+  static String get sasPanelQuestion => AppI18n.text((l10n) => l10n.uiSasPanelQuestion, kSasQuestion);
+  static String get sasPanelConfirmPrefix => AppI18n.text((l10n) => l10n.uiSasPanelConfirmPrefix, kSasConfirmPrefix);
+  static String get sasPanelConfirmButton => AppI18n.text((l10n) => l10n.uiSasPanelConfirmButton, kSasConfirmButton);
+  static String get sasPanelCancelButton => AppI18n.text((l10n) => l10n.uiSasPanelCancelButton, kSasCancelButton);
+}
 
 /// Иконка по индексу 0..63 (та же геометрия 64x64, что sas.svg_icon).
 class SasIconPainter extends CustomPainter {
@@ -230,10 +242,10 @@ class SasPanel extends StatelessWidget {
     if (shown != null) {
       final String method = '${shown['method'] ?? 'words'}';
       parts.add(Text(
-          '$kSasTitlePrefix${kSasMethodLabels[method] ?? method}$kSasTitleMiddle',
+          '${_L10n.sasPanelTitlePrefix}${kSasMethodLabels[method] ?? method}${_L10n.sasPanelTitleMiddle}',
           style: text.titleSmall));
       parts.add(SasShow(result: shown));
-      parts.add(Text('$kSasQuestion $kSasConfirmPrefix'
+      parts.add(Text('${_L10n.sasPanelQuestion} ${_L10n.sasPanelConfirmPrefix}'
           '${shown['fingerprint'] ?? ''}', style: text.bodySmall));
       parts.add(Wrap(
         spacing: kMetrics.s2,
@@ -242,11 +254,11 @@ class SasPanel extends StatelessWidget {
           FilledButton(
               key: const ValueKey<String>('sas-confirm'),
               onPressed: busy ? null : onConfirm,
-              child: const Text(kSasConfirmButton)),
+              child: Text(_L10n.sasPanelConfirmButton)),
           OutlinedButton(
               key: const ValueKey<String>('sas-cancel'),
               onPressed: busy ? null : onCancel,
-              child: const Text(kSasCancelButton)),
+              child: Text(_L10n.sasPanelCancelButton)),
         ],
       ));
     }

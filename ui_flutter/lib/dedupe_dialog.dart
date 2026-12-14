@@ -31,6 +31,7 @@ import 'library_view.dart' show kPollIntervalMs;
 import 'migrate_dialog.dart' show DiskConfirmDialog;
 import 'repack_dialog.dart' show repackRequestFor;
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Заголовок оверлея канона (ui_src/index.html:582).
 const String kDedupeTitle = 'Сверка и дубликаты';
@@ -103,13 +104,49 @@ const String kDuplicatesNoField = 'ответ сервера без поля gro
 /// Право чтения списка копий (app/http/scopes.py: duplicates - read).
 const String kDedupeReadScope = 'read';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get dedupeDialogVerifyProgressPrefix => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyProgressPrefix, kVerifyProgressPrefix);
+  static String get dedupeDialogVerifyQueuedPrefix => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyQueuedPrefix, kVerifyQueuedPrefix);
+  static String get dedupeDialogDedupeKeptPrefix => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeKeptPrefix, kDedupeKeptPrefix);
+  static String get dedupeDialogDedupeConfirmCountPrefix => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeConfirmCountPrefix, kDedupeConfirmCountPrefix);
+  static String get dedupeDialogVerifyHashMismatch => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyHashMismatch, kVerifyHashMismatch);
+  static String get dedupeDialogVerifyRepairPrefix => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyRepairPrefix, kVerifyRepairPrefix);
+  static String get dedupeDialogDedupeSectionTitle => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeSectionTitle, kDedupeSectionTitle);
+  static String get dedupeDialogDedupeGroupsMiddle => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeGroupsMiddle, kDedupeGroupsMiddle);
+  static String get dedupeDialogDedupeGroupsSuffix => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeGroupsSuffix, kDedupeGroupsSuffix);
+  static String get dedupeDialogDedupeMovesPrefix => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeMovesPrefix, kDedupeMovesPrefix);
+  static String get dedupeDialogDedupeFromPrefix => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeFromPrefix, kDedupeFromPrefix);
+  static String get dedupeDialogDedupeTitle => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeTitle, kDedupeTitle);
+  static String get dedupeDialogVerifyButton => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyButton, kVerifyButton);
+  static String get dedupeDialogVerifyStopLabel => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyStopLabel, kVerifyStopLabel);
+  static String get dedupeDialogVerifyHide => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyHide, kVerifyHide);
+  static String get dedupeDialogVerifyPendingState => AppI18n.text((l10n) => l10n.uiDedupeDialogVerifyPendingState, kVerifyPendingState);
+  static String get dedupeDialogDedupeMovesHint => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeMovesHint, kDedupeMovesHint);
+  static String get dedupeDialogDedupeMoveKeep => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeMoveKeep, kDedupeMoveKeep);
+  static String get dedupeDialogDedupeMoveCopy => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeMoveCopy, kDedupeMoveCopy);
+  static String get dedupeDialogDedupeHint => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeHint, kDedupeHint);
+  static String get dedupeDialogDedupeKeepSelected => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeKeepSelected, kDedupeKeepSelected);
+  static String get dedupeDialogDedupeEmpty => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeEmpty, kDedupeEmpty);
+  static String get dedupeDialogDedupeCopyToast => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeCopyToast, kDedupeCopyToast);
+  static String get dedupeDialogDedupeChooseKeep => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeChooseKeep, kDedupeChooseKeep);
+  static String get dedupeDialogDedupeConfirmTitle => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeConfirmTitle, kDedupeConfirmTitle);
+  static String get dedupeDialogDedupeConfirmHead => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeConfirmHead, kDedupeConfirmHead);
+  static String get dedupeDialogDedupeConfirmCheck => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeConfirmCheck, kDedupeConfirmCheck);
+  static String get dedupeDialogDuplicatesPending => AppI18n.text((l10n) => l10n.uiDedupeDialogDuplicatesPending, kDuplicatesPending);
+  static String get dedupeDialogDuplicatesNoField => AppI18n.text((l10n) => l10n.uiDedupeDialogDuplicatesNoField, kDuplicatesNoField);
+  static String get dedupeDialogDedupeFromUnknown => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupeFromUnknown, kDedupeFromUnknown);
+  static String get dedupeDialogDedupePartialSuffix => AppI18n.text((l10n) => l10n.uiDedupeDialogDedupePartialSuffix, kDedupePartialSuffix);
+}
+
 /// Проверка идёт: сервер отдаёт bool, подмена теста - 1.
 bool verifyRunning(Map<String, Object?>? state) =>
     state != null && (state['running'] == true || state['running'] == 1);
 
 /// Подпись хода канона (app.js:1350-1351): «Проверка done / total · current».
 String verifyProgressText(Map<String, Object?> state) {
-  final String base = '$kVerifyProgressPrefix${state['done'] ?? 0}'
+  final String base = '${_L10n.dedupeDialogVerifyProgressPrefix}${state['done'] ?? 0}'
       ' / ${state['total'] ?? 0}';
   final Object? current = state['current'];
   return current is String && current.isNotEmpty
@@ -222,7 +259,7 @@ class _DedupeDialogState extends State<DedupeDialog> {
       }
       if (res['groups'] is! List) {
         // Молчание сервера - непрочитанное, а не «копий нет» (§8).
-        setState(() => _duplicatesError = kDuplicatesNoField);
+        setState(() => _duplicatesError = _L10n.dedupeDialogDuplicatesNoField);
         return;
       }
       setState(() {
@@ -260,7 +297,7 @@ class _DedupeDialogState extends State<DedupeDialog> {
         setState(() => _notice = refusal);
         return;
       }
-      setState(() => _notice = '$kVerifyQueuedPrefix${res['queued'] ?? 0}');
+      setState(() => _notice = '${_L10n.dedupeDialogVerifyQueuedPrefix}${res['queued'] ?? 0}');
     } on ApiFailure catch (failure) {
       if (mounted) setState(() => _notice = failure.reason);
     }
@@ -298,7 +335,7 @@ class _DedupeDialogState extends State<DedupeDialog> {
       }
       setState(() {
         _resolved.add('${move['path']}');
-        _notice = '$kDedupeKeptPrefix${res['kept'] ?? ''}';
+        _notice = '${_L10n.dedupeDialogDedupeKeptPrefix}${res['kept'] ?? ''}';
       });
       await _loadDuplicates();
     } on ApiFailure catch (failure) {
@@ -311,7 +348,7 @@ class _DedupeDialogState extends State<DedupeDialog> {
   void _acceptCopy(Map<String, Object?> move) {
     setState(() {
       _resolved.add('${move['path']}');
-      _notice = kDedupeCopyToast;
+      _notice = _L10n.dedupeDialogDedupeCopyToast;
     });
   }
 
@@ -326,7 +363,7 @@ class _DedupeDialogState extends State<DedupeDialog> {
             ? ((files.first as Map)['id'] as num?)?.toInt() ?? 0
             : 0);
     if (keepId == 0) {
-      setState(() => _notice = kDedupeChooseKeep);
+      setState(() => _notice = _L10n.dedupeDialogDedupeChooseKeep);
       return;
     }
     String keepPath = '';
@@ -344,11 +381,11 @@ class _DedupeDialogState extends State<DedupeDialog> {
       requestFocus: false,
       routeSettings: const RouteSettings(name: 'confirm-dedupe'),
       builder: (BuildContext context) => DiskConfirmDialog(
-        title: kDedupeConfirmTitle,
-        head: kDedupeConfirmHead,
+        title: _L10n.dedupeDialogDedupeConfirmTitle,
+        head: _L10n.dedupeDialogDedupeConfirmHead,
         label: keepPath,
-        tail: '$kDedupeConfirmCountPrefix$removed',
-        checkLabel: kDedupeConfirmCheck,
+        tail: '${_L10n.dedupeDialogDedupeConfirmCountPrefix}$removed',
+        checkLabel: _L10n.dedupeDialogDedupeConfirmCheck,
       ),
     );
     if (accepted != true || !mounted) return;
@@ -364,8 +401,8 @@ class _DedupeDialogState extends State<DedupeDialog> {
         return;
       }
       final bool errors = (res['errors'] as List? ?? const <Object?>[]).isNotEmpty;
-      setState(() => _notice = '$kDedupeKeptPrefix${res['kept'] ?? ''}'
-          '${errors ? kDedupePartialSuffix : ''}');
+      setState(() => _notice = '${_L10n.dedupeDialogDedupeKeptPrefix}${res['kept'] ?? ''}'
+          '${errors ? _L10n.dedupeDialogDedupePartialSuffix : ''}');
       await _loadDuplicates();
     } on ApiFailure catch (failure) {
       if (mounted) setState(() => _notice = failure.reason);
@@ -413,7 +450,7 @@ class _DedupeDialogState extends State<DedupeDialog> {
     final Object? filesRaw = _dupValue('files');
     final int files = filesRaw is num ? filesRaw.toInt() : 0;
     return DialogScaffold(
-      title: kDedupeTitle,
+      title: _L10n.dedupeDialogDedupeTitle,
       exitName: 'exit',
       body: (BuildContext context, DialogTrap trap) => <Widget>[
         if (running) ...<Widget>[
@@ -427,13 +464,13 @@ class _DedupeDialogState extends State<DedupeDialog> {
           _line(verifyProgressText(verify)),
         ],
         if (_verify == null)
-          dialogHint(context, kVerifyPendingState)
+          dialogHint(context, _L10n.dedupeDialogVerifyPendingState)
         else if (!running && !_verifyHidden && finished) ...<Widget>[
           _line(summaryText),
           for (final Object? row
               in (verify['broken'] as List? ?? const <Object?>[]).take(20))
             if (row is Map)
-              _line('${row['title'] ?? row['path'] ?? ''}$kVerifyHashMismatch'),
+              _line('${row['title'] ?? row['path'] ?? ''}${_L10n.dedupeDialogVerifyHashMismatch}'),
           if (brokenTotal > 0)
             Padding(
               padding: EdgeInsets.only(top: kMetrics.s2),
@@ -443,13 +480,13 @@ class _DedupeDialogState extends State<DedupeDialog> {
                   OutlinedButton(
                     focusNode: trap.node('repair'),
                     onPressed: _repairBroken,
-                    child: Text('$kVerifyRepairPrefix$brokenTotal'
+                    child: Text('${_L10n.dedupeDialogVerifyRepairPrefix}$brokenTotal'
                         '$kVerifyRepairSuffix'),
                   ),
                   TextButton(
                     focusNode: trap.node('hide'),
                     onPressed: () => setState(() => _verifyHidden = true),
-                    child: const Text(kVerifyHide),
+                    child: Text(_L10n.dedupeDialogVerifyHide),
                   ),
                 ],
               ),
@@ -460,7 +497,7 @@ class _DedupeDialogState extends State<DedupeDialog> {
             OutlinedButton(
               focusNode: trap.node('verify'),
               onPressed: running ? _stopVerify : _startVerify,
-              child: Text(running ? kVerifyStopLabel : kVerifyButton),
+              child: Text(running ? _L10n.dedupeDialogVerifyStopLabel : _L10n.dedupeDialogVerifyButton),
             ),
           ],
         ),
@@ -469,13 +506,13 @@ class _DedupeDialogState extends State<DedupeDialog> {
           Semantics(
             header: true,
             child: Text(
-                '$kDedupeSectionTitle '
-                '($copies$kDedupeGroupsMiddle$files$kDedupeGroupsSuffix)',
+                '${_L10n.dedupeDialogDedupeSectionTitle} '
+                '($copies${_L10n.dedupeDialogDedupeGroupsMiddle}$files${_L10n.dedupeDialogDedupeGroupsSuffix})',
                 style: theme.textTheme.titleSmall),
           ),
         if (moves.isNotEmpty) ...<Widget>[
-          _line('$kDedupeMovesPrefix${moves.length})'),
-          dialogHint(context, kDedupeMovesHint),
+          _line('${_L10n.dedupeDialogDedupeMovesPrefix}${moves.length})'),
+          dialogHint(context, _L10n.dedupeDialogDedupeMovesHint),
           for (final Map<String, Object?> move in moves)
             Padding(
               padding: EdgeInsets.only(top: kMetrics.s2),
@@ -487,8 +524,8 @@ class _DedupeDialogState extends State<DedupeDialog> {
                   Text('${move['path'] ?? ''}',
                       style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant)),
-                  Text('$kDedupeFromPrefix'
-                      '${move['from'] ?? kDedupeFromUnknown}',
+                  Text('${_L10n.dedupeDialogDedupeFromPrefix}'
+                      '${move['from'] ?? _L10n.dedupeDialogDedupeFromUnknown}',
                       style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant)),
                   Wrap(
@@ -496,11 +533,11 @@ class _DedupeDialogState extends State<DedupeDialog> {
                     children: <Widget>[
                       OutlinedButton(
                         onPressed: () => _resolveMove(move),
-                        child: const Text(kDedupeMoveKeep),
+                        child: Text(_L10n.dedupeDialogDedupeMoveKeep),
                       ),
                       TextButton(
                         onPressed: () => _acceptCopy(move),
-                        child: const Text(kDedupeMoveCopy),
+                        child: Text(_L10n.dedupeDialogDedupeMoveCopy),
                       ),
                     ],
                   ),
@@ -511,13 +548,13 @@ class _DedupeDialogState extends State<DedupeDialog> {
         if (_duplicatesError != null)
           dialogNotice(context, _duplicatesError!)
         else if (_duplicates == null)
-          dialogHint(context, kDuplicatesPending)
+          dialogHint(context, _L10n.dedupeDialogDuplicatesPending)
         else ...<Widget>[
-          if (copies > 0) dialogHint(context, kDedupeHint),
+          if (copies > 0) dialogHint(context, _L10n.dedupeDialogDedupeHint),
           for (final Map<String, Object?> group in groups)
             _group(context, group),
           if (copies == 0 && moves.isEmpty)
-            dialogHint(context, kDedupeEmpty),
+            dialogHint(context, _L10n.dedupeDialogDedupeEmpty),
         ],
         if (_notice != null) dialogNotice(context, _notice!),
       ],
@@ -586,7 +623,7 @@ class _DedupeDialogState extends State<DedupeDialog> {
             padding: EdgeInsets.only(top: kMetrics.s2),
             child: OutlinedButton(
               onPressed: () => _resolveGroup(group),
-              child: const Text(kDedupeKeepSelected),
+              child: Text(_L10n.dedupeDialogDedupeKeepSelected),
             ),
           ),
         ],

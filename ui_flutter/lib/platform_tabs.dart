@@ -31,6 +31,7 @@ import 'library_view.dart'
     show kFiltersCollapseGlyph, kFiltersExpandGlyph;
 import 'player.dart';
 import 'theme.dart';
+import 'i18n.dart';
 import 'video_card.dart'
     show humanDurationOf, shortDateOf, activeStorages, defaultStorageId;
 
@@ -113,10 +114,33 @@ const String kPlatformSortTitle = 'Сортировка';
 const String kPlatformSearchPrefix = 'Поиск на ';
 const String kPlatformSearchSuffix = '…';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get platformTabsSearchPrefix => AppI18n.text((l10n) => l10n.uiPlatformTabsSearchPrefix, kPlatformSearchPrefix);
+  static String get platformTabsNoFieldPrefix => AppI18n.text((l10n) => l10n.uiPlatformTabsNoFieldPrefix, kPlatformNoFieldPrefix);
+  static String get platformTabsTagsTitle => AppI18n.text((l10n) => l10n.uiPlatformTabsTagsTitle, kPlatformTagsTitle);
+  static String get platformTabsCountPrefix => AppI18n.text((l10n) => l10n.uiPlatformTabsCountPrefix, kPlatformCountPrefix);
+  static String get tabLibrary => AppI18n.text((l10n) => l10n.tabLibrary, kPlatformViewLibrary);
+  static String get platformTabsViewCatalog => AppI18n.text((l10n) => l10n.uiPlatformTabsViewCatalog, kPlatformViewCatalog);
+  static String get platformTabsViewTitle => AppI18n.text((l10n) => l10n.uiPlatformTabsViewTitle, kPlatformViewTitle);
+  static String get platformTabsAdd => AppI18n.text((l10n) => l10n.uiPlatformTabsAdd, kPlatformAdd);
+  static String get platformTabsAddTip => AppI18n.text((l10n) => l10n.uiPlatformTabsAddTip, kPlatformAddTip);
+  static String get platformTabsEmpty => AppI18n.text((l10n) => l10n.uiPlatformTabsEmpty, kPlatformEmpty);
+  static String get platformTabsRowsPending => AppI18n.text((l10n) => l10n.uiPlatformTabsRowsPending, kPlatformRowsPending);
+  static String get platformTabsTagsPending => AppI18n.text((l10n) => l10n.uiPlatformTabsTagsPending, kPlatformTagsPending);
+  static String get platformTabsRightsPending => AppI18n.text((l10n) => l10n.uiPlatformTabsRightsPending, kPlatformRightsPending);
+  static String get platformTabsTotalPending => AppI18n.text((l10n) => l10n.uiPlatformTabsTotalPending, kPlatformTotalPending);
+  static String get platformTabsLoading => AppI18n.text((l10n) => l10n.uiPlatformTabsLoading, kPlatformLoading);
+  static String get platformTabsMore => AppI18n.text((l10n) => l10n.uiPlatformTabsMore, kPlatformMore);
+  static String get platformTabsTagsAll => AppI18n.text((l10n) => l10n.uiPlatformTabsTagsAll, kPlatformTagsAll);
+  static String get platformTabsSortTitle => AppI18n.text((l10n) => l10n.uiPlatformTabsSortTitle, kPlatformSortTitle);
+}
+
 /// Подсказка поиска - канон openPlatform (app.js:5894-5896): имя площадки
 /// подставляется до показа панели.
 String platformSearchHint(String label) =>
-    '$kPlatformSearchPrefix$label$kPlatformSearchSuffix';
+    '${_L10n.platformTabsSearchPrefix}$label$kPlatformSearchSuffix';
 
 /// Строка площадки из `platforms_list` (app/api/catalog.py: id/label/adult/
 /// count/hidden/catalog/channels).
@@ -372,7 +396,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
 
   String? _denial(String scope) {
     final Access? access = _access;
-    if (access == null) return kPlatformRightsPending;
+    if (access == null) return _L10n.platformTabsRightsPending;
     return access.has(scope) ? null : access.denial(scope);
   }
 
@@ -387,7 +411,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
         return;
       }
       if (res['storages'] is! List) {
-        setState(() => _storagesError = '$kPlatformNoFieldPrefix storages');
+        setState(() => _storagesError = '${_L10n.platformTabsNoFieldPrefix} storages');
         return;
       }
       final List<Map<String, Object?>> active = activeStorages(res);
@@ -424,7 +448,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
       }
       final Object? raw = res['tags'];
       if (raw is! List) {
-        setState(() => _tagsError = '$kPlatformNoFieldPrefix tags');
+        setState(() => _tagsError = '${_L10n.platformTabsNoFieldPrefix} tags');
         return;
       }
       setState(() {
@@ -554,7 +578,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
     final bool? added = await showAddSourceDialog(
       context,
       facade: widget.facade,
-      access: _access ?? Access(refusal: kPlatformRightsPending),
+      access: _access ?? Access(refusal: _L10n.platformTabsRightsPending),
       opener: widget.opener,
       storages: _storages,
       storageId: _storageId,
@@ -585,7 +609,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
         padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
         child: _tagsError.isNotEmpty
             ? _errorText(context, _tagsError)
-            : _muted(context, kPlatformTagsPending),
+            : _muted(context, _L10n.platformTabsTagsPending),
       );
     }
     return Padding(
@@ -596,9 +620,9 @@ class _PlatformPanelState extends State<PlatformPanel> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
           Semantics(
-            label: kPlatformTagsTitle,
+            label: _L10n.platformTabsTagsTitle,
             child: ChoiceChip(
-              label: const Text(kPlatformTagsAll),
+              label: Text(_L10n.platformTabsTagsAll),
               selected: _tag.isEmpty,
               onSelected: (_) => _pickTag(''),
             ),
@@ -631,7 +655,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
           child: TextButton(
             key: const ValueKey<String>('platform-tags-toggle'),
             onPressed: () => setState(() => _tagsOpen = !_tagsOpen),
-            child: Text('$kPlatformTagsTitle (${tags.length}) '
+            child: Text('${_L10n.platformTabsTagsTitle} (${tags.length}) '
                 '${open ? kFiltersCollapseGlyph : kFiltersExpandGlyph}'),
           ),
         ),
@@ -643,11 +667,11 @@ class _PlatformPanelState extends State<PlatformPanel> {
   Widget _libraryRows(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final List<Map<String, Object?>> rows =
-        _rows ?? const <Map<String, Object?>>[];
+        _rows ?? <Map<String, Object?>>[];
     final int? total = _total;
     final String count = total == null
-        ? (rows.isEmpty ? '' : kPlatformTotalPending)
-        : '$kPlatformCountPrefix$total';
+        ? (rows.isEmpty ? '' : _L10n.platformTabsTotalPending)
+        : '${_L10n.platformTabsCountPrefix}$total';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -658,7 +682,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
             _listError.isNotEmpty
                 ? _listError
                 : _loading && rows.isEmpty
-                    ? kPlatformLoading
+                    ? _L10n.platformTabsLoading
                     : count,
             style: _listError.isNotEmpty
                 ? theme.textTheme.bodySmall
@@ -698,10 +722,10 @@ class _PlatformPanelState extends State<PlatformPanel> {
             child: _listError.isNotEmpty
                 ? _errorText(context, _listError)
                 : _loading
-                    ? _muted(context, kPlatformLoading)
+                    ? _muted(context, _L10n.platformTabsLoading)
                     : _total == null
-                        ? _muted(context, kPlatformRowsPending)
-                        : _muted(context, kPlatformEmpty),
+                        ? _muted(context, _L10n.platformTabsRowsPending)
+                        : _muted(context, _L10n.platformTabsEmpty),
           ),
         if (rows.isNotEmpty && (total == null || rows.length < total))
           Padding(
@@ -709,7 +733,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
             child: Center(
               child: OutlinedButton(
                 onPressed: _loading ? null : _loadMore,
-                child: const Text(kPlatformMore),
+                child: Text(_L10n.platformTabsMore),
               ),
             ),
           ),
@@ -746,7 +770,7 @@ class _PlatformPanelState extends State<PlatformPanel> {
               ),
               SizedBox(width: kMetrics.s2),
               Semantics(
-                label: kPlatformSortTitle,
+                label: _L10n.platformTabsSortTitle,
                 child: DropdownButton<String>(
                   value: _sort,
                   isDense: true,
@@ -797,14 +821,14 @@ class _PlatformPanelState extends State<PlatformPanel> {
                   style: theme.textTheme.titleLarge),
               if (hasCatalog)
                 Semantics(
-                  label: kPlatformViewTitle,
+                  label: _L10n.platformTabsViewTitle,
                   child: SegmentedButton<String>(
-                    segments: const <ButtonSegment<String>>[
+                    segments: <ButtonSegment<String>>[
                       ButtonSegment<String>(
                           value: 'library',
-                          label: Text(kPlatformViewLibrary)),
+                          label: Text(_L10n.tabLibrary)),
                       ButtonSegment<String>(
-                          value: 'catalog', label: Text(kPlatformViewCatalog)),
+                          value: 'catalog', label: Text(_L10n.platformTabsViewCatalog)),
                     ],
                     selected: <String>{_view},
                     onSelectionChanged: (Set<String> values) {
@@ -816,10 +840,10 @@ class _PlatformPanelState extends State<PlatformPanel> {
                   ),
                 ),
               Tooltip(
-                message: kPlatformAddTip,
+                message: _L10n.platformTabsAddTip,
                 child: OutlinedButton(
                   onPressed: _openAdd,
-                  child: const Text(kPlatformAdd),
+                  child: Text(_L10n.platformTabsAdd),
                 ),
               ),
             ],

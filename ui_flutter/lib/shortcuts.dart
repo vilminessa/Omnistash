@@ -23,6 +23,7 @@ import 'package:flutter/services.dart';
 
 import 'dialog_trap.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Команды окна, которые ведёт клавиатура.
 enum AppCommand {
@@ -94,6 +95,13 @@ const String kShortcutHelpTitle = 'Горячие клавиши';
 
 /// Подсказка о выходе: Esc закрывает шпаргалку своей ловушкой §3.8.
 const String kShortcutHelpHint = 'Esc закрывает шпаргалку.';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get shortcutsTitle => AppI18n.text((l10n) => l10n.uiShortcutsTitle, kShortcutHelpTitle);
+  static String get shortcutsHint => AppI18n.text((l10n) => l10n.uiShortcutsHint, kShortcutHelpHint);
+}
 
 /// Команда события: Ctrl-привязки сверяются по логической клавише, одиночные -
 /// сначала по символу (`KeyEvent.character`), потом по клавише. Символ важен
@@ -190,12 +198,12 @@ Future<void> showShortcutHelp(BuildContext context) {
     barrierColor: veilColor(themeIdOf(context)),
     routeSettings: const RouteSettings(name: 'shortcut-help'),
     builder: (BuildContext context) => DialogScaffold(
-      title: kShortcutHelpTitle,
+      title: _L10n.shortcutsTitle,
       exitName: 'close',
       body: (BuildContext context, DialogTrap trap) => <Widget>[
         for (final ShortcutBinding binding in kShortcutBindings)
           _ShortcutRow(binding: binding),
-        dialogHint(context, kShortcutHelpHint),
+        dialogHint(context, _L10n.shortcutsHint),
       ],
     ),
   );

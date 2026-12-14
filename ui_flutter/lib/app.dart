@@ -72,6 +72,27 @@ const String kNoServerMessage =
     'Сервер не запущен: запустите ярлык Omnistash - он поднимет сервер и '
     'откроет это окно.';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get appNoServerMessage => AppI18n.text((l10n) => l10n.uiAppNoServerMessage, kNoServerMessage);
+  static String get dlgAdultTitle => AppI18n.text((l10n) => l10n.dlgAdultTitle, kAdultDialogTitle);
+  static String get dlgAddAdultText => AppI18n.text((l10n) => l10n.dlgAddAdultText, kAdultDialogText);
+  static String get dlgAdultCheck => AppI18n.text((l10n) => l10n.dlgAdultCheck, kAdultDialogCheck);
+  static String get toastAdultDenied => AppI18n.text((l10n) => l10n.toastAdultDenied, kAdultDenied);
+  static String get firstRunAupAccepted => AppI18n.text((l10n) => l10n.uiFirstRunAupAccepted, kAupAccepted);
+  static String get firstRunAupDenied => AppI18n.text((l10n) => l10n.uiFirstRunAupDenied, kAupDenied);
+  static String get firstRunAupRightsPending => AppI18n.text((l10n) => l10n.uiFirstRunAupRightsPending, kAupRightsPending);
+  static String get settingsLegalAccept => AppI18n.text((l10n) => l10n.uiSettingsLegalAccept, kLegalAccept);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kLegalDecline);
+  static String get storagesCardRestorePromptHead => AppI18n.text((l10n) => l10n.uiStoragesCardRestorePromptHead, kRestorePromptHead);
+  static String get storagesCardRestorePromptTail => AppI18n.text((l10n) => l10n.uiStoragesCardRestorePromptTail, kRestorePromptTail);
+  static String get storagesCardMovedPromptHead => AppI18n.text((l10n) => l10n.uiStoragesCardMovedPromptHead, kMovedPromptHead);
+  static String get storagesCardMovedPromptMiddle => AppI18n.text((l10n) => l10n.uiStoragesCardMovedPromptMiddle, kMovedPromptMiddle);
+  static String get storagesCardMovedPromptTail => AppI18n.text((l10n) => l10n.uiStoragesCardMovedPromptTail, kMovedPromptTail);
+  static String get storagesCardAlreadyAdded => AppI18n.text((l10n) => l10n.uiStoragesCardAlreadyAdded, kAlreadyAdded);
+}
+
 class OmnistashApp extends StatefulWidget {
   const OmnistashApp({
     super.key,
@@ -285,7 +306,7 @@ class _OmnistashAppState extends State<OmnistashApp> {
     final bool? accepted = await showAupDialog(dialogContext);
     if (!mounted) return;
     if (accepted != true) {
-      _notice(kAupDenied);
+      _notice(_L10n.firstRunAupDenied);
       return;
     }
     await _acceptAup();
@@ -299,7 +320,7 @@ class _OmnistashAppState extends State<OmnistashApp> {
     final Access? access = _access;
     if (facade == null) return;
     if (access == null || !access.has(kAupScope)) {
-      _notice(access?.denial(kAupScope) ?? kAupRightsPending);
+      _notice(access?.denial(kAupScope) ?? _L10n.firstRunAupRightsPending);
       return;
     }
     try {
@@ -315,7 +336,7 @@ class _OmnistashAppState extends State<OmnistashApp> {
       if (acceptedAt is String && acceptedAt.isNotEmpty) {
         setState(() => _aupAcceptedAt = acceptedAt);
       }
-      _notice(kAupAccepted);
+      _notice(_L10n.firstRunAupAccepted);
     } on ApiFailure catch (failure) {
       if (!mounted) return;
       _notice(failure.reason);
@@ -392,9 +413,9 @@ class _OmnistashAppState extends State<OmnistashApp> {
   Future<String?> _addStorage(String path) async {
     final facade = widget.facade;
     final Access? access = _access;
-    if (facade == null) return kAupRightsPending;
+    if (facade == null) return _L10n.firstRunAupRightsPending;
     if (access == null || !access.has(kWizardScope)) {
-      return access?.denial(kWizardScope) ?? kAupRightsPending;
+      return access?.denial(kWizardScope) ?? _L10n.firstRunAupRightsPending;
     }
     try {
       final Map<String, Object?> res = await facade.call(
@@ -408,20 +429,20 @@ class _OmnistashAppState extends State<OmnistashApp> {
             ? Map<String, Object?>.from(rawStorage)
             : const <String, Object?>{};
         final String label = '${storage['label'] ?? ''}';
-        if (hint == 'already') return kAlreadyAdded;
+        if (hint == 'already') return _L10n.storagesCardAlreadyAdded;
         if (hint == 'detached' ||
             (hint == 'known_root' && storage['status'] != 'active')) {
           // Отвязанную папку сервер узнал: вернуть её можно в карточке
           // хранилищ - здесь честный отказ, а не «добавлено».
-          return '$kRestorePromptHead$label$kRestorePromptTail';
+          return '${_L10n.storagesCardRestorePromptHead}$label${_L10n.storagesCardRestorePromptTail}';
         }
         if (hint == 'known_root') {
           final String old = '${storage['path'] ?? ''}';
           if (old.isNotEmpty && old != path) {
-            return '$kMovedPromptHead$label$kMovedPromptMiddle$old'
-                '$kMovedPromptTail';
+            return '${_L10n.storagesCardMovedPromptHead}$label${_L10n.storagesCardMovedPromptMiddle}$old'
+                '${_L10n.storagesCardMovedPromptTail}';
           }
-          return kAlreadyAdded;
+          return _L10n.storagesCardAlreadyAdded;
         }
         return 'Папка не добавлена: $hint';
       }
@@ -450,8 +471,7 @@ class _OmnistashAppState extends State<OmnistashApp> {
     }
     final bool? confirmed = await _adultDialog();
     if (confirmed != true) {
-      setState(() => _adultNotice =
-          AppI18n.text((l10n) => l10n.toastAdultDenied, kAdultDenied));
+      setState(() => _adultNotice = _L10n.toastAdultDenied);
       return;
     }
     try {
@@ -543,11 +563,11 @@ class _OmnistashAppState extends State<OmnistashApp> {
       builder: (BuildContext dialogContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter setDialogState) =>
             DialogScaffold(
-          title: t(context, (l10n) => l10n.dlgAdultTitle, kAdultDialogTitle),
+          title: _L10n.dlgAdultTitle,
           exitName: 'decline',
           showExitIcon: false,
           body: (BuildContext context, DialogTrap trap) => <Widget>[
-            Text(t(context, (l10n) => l10n.dlgAddAdultText, kAdultDialogText),
+            Text(_L10n.dlgAddAdultText,
                 style: Theme.of(context).textTheme.bodyMedium),
             CheckboxListTile(
               key: const ValueKey<String>('adult-check'),
@@ -556,8 +576,7 @@ class _OmnistashAppState extends State<OmnistashApp> {
               contentPadding: EdgeInsets.zero,
               onChanged: (bool? value) =>
                   setDialogState(() => checked = value ?? false),
-              title: Text(t(context, (l10n) => l10n.dlgAdultCheck,
-                  kAdultDialogCheck)),
+              title: Text(_L10n.dlgAdultCheck),
             ),
           ],
           actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -566,11 +585,11 @@ class _OmnistashAppState extends State<OmnistashApp> {
                 onPressed: checked
                     ? () => Navigator.pop(context, true)
                     : null,
-                child: const Text(kLegalAccept)),
+                child: Text(_L10n.settingsLegalAccept)),
             OutlinedButton(
                 focusNode: trap.node('decline'),
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text(kLegalDecline)),
+                child: Text(_L10n.btnStop)),
           ],
         ),
       ),
@@ -672,7 +691,7 @@ class _NoServerHome extends StatelessWidget {
         ? 'Сервер отвечает отказом: $error'
         : (problem != null && problem!.isNotEmpty
             ? problem!
-            : kNoServerMessage);
+            : _L10n.appNoServerMessage);
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: Center(

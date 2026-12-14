@@ -75,6 +75,53 @@ const String kPersonNoPeople = 'Людей для выбора нет';
 const String kPersonFacePrefix = 'лицо ';
 const String kPersonAudio = 'аудио';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get personDetailFacePrefix => AppI18n.text((l10n) => l10n.uiPersonDetailFacePrefix, kPersonFacePrefix);
+  static String get personDetailDeleteHead => AppI18n.text((l10n) => l10n.uiPersonDetailDeleteHead, kPersonDeleteHead);
+  static String get personDetailDeleteTail => AppI18n.text((l10n) => l10n.uiPersonDetailDeleteTail, kPersonDeleteTail);
+  static String get personDetailThisIs => AppI18n.text((l10n) => l10n.uiPersonDetailThisIs, kPersonThisIs);
+  static String get personDetailFaces => AppI18n.text((l10n) => l10n.uiPersonDetailFaces, kPersonFaces);
+  static String get personDetailVideos => AppI18n.text((l10n) => l10n.uiPersonDetailVideos, kPersonVideos);
+  static String get personDetailVideoUnknown => AppI18n.text((l10n) => l10n.uiPersonDetailVideoUnknown, kPersonVideoUnknown);
+  static String get peopleViewPeopleFacesPrefix => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleFacesPrefix, kPeopleFacesPrefix);
+  static String get peopleViewPeopleUnnamed => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleUnnamed, kPeopleUnnamed);
+  static String get peopleViewPersonSearch => AppI18n.text((l10n) => l10n.uiPeopleViewPersonSearch, kPersonSearch);
+  static String get peopleViewPeopleAdultHidden => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleAdultHidden, kPeopleAdultHidden);
+  static String get peopleViewPeopleMediaVideo => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleMediaVideo, kPeopleMediaVideo);
+  static String get peopleViewPeopleMediaPhoto => AppI18n.text((l10n) => l10n.uiPeopleViewPeopleMediaPhoto, kPeopleMediaPhoto);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kPeopleCancel);
+  static String get personDetailTitle => AppI18n.text((l10n) => l10n.uiPersonDetailTitle, kPersonTitle);
+  static String get personDetailRename => AppI18n.text((l10n) => l10n.uiPersonDetailRename, kPersonRename);
+  static String get personDetailHide => AppI18n.text((l10n) => l10n.uiPersonDetailHide, kPersonHide);
+  static String get personDetailShow => AppI18n.text((l10n) => l10n.uiPersonDetailShow, kPersonShow);
+  static String get personDetailMerge => AppI18n.text((l10n) => l10n.uiPersonDetailMerge, kPersonMerge);
+  static String get personDetailSplit => AppI18n.text((l10n) => l10n.uiPersonDetailSplit, kPersonSplit);
+  static String get personDetailDelete => AppI18n.text((l10n) => l10n.uiPersonDetailDelete, kPersonDelete);
+  static String get personDetailSave => AppI18n.text((l10n) => l10n.uiPersonDetailSave, kPersonSave);
+  static String get personDetailNameLabel => AppI18n.text((l10n) => l10n.uiPersonDetailNameLabel, kPersonNameLabel);
+  static String get personDetailUnread => AppI18n.text((l10n) => l10n.uiPersonDetailUnread, kPersonUnread);
+  static String get personDetailNoFaces => AppI18n.text((l10n) => l10n.uiPersonDetailNoFaces, kPersonNoFaces);
+  static String get personDetailFaceNoCrop => AppI18n.text((l10n) => l10n.uiPersonDetailFaceNoCrop, kPersonFaceNoCrop);
+  static String get personDetailFaceHuman => AppI18n.text((l10n) => l10n.uiPersonDetailFaceHuman, kPersonFaceHuman);
+  static String get personDetailDeleteTitle => AppI18n.text((l10n) => l10n.uiPersonDetailDeleteTitle, kPersonDeleteTitle);
+  static String get personDetailDeleteCheck => AppI18n.text((l10n) => l10n.uiPersonDetailDeleteCheck, kPersonDeleteCheck);
+  static String get personDetailDeleteApply => AppI18n.text((l10n) => l10n.uiPersonDetailDeleteApply, kPersonDeleteApply);
+  static String get personDetailSplitTitle => AppI18n.text((l10n) => l10n.uiPersonDetailSplitTitle, kPersonSplitTitle);
+  static String get personDetailSplitText => AppI18n.text((l10n) => l10n.uiPersonDetailSplitText, kPersonSplitText);
+  static String get personDetailSplitApply => AppI18n.text((l10n) => l10n.uiPersonDetailSplitApply, kPersonSplitApply);
+  static String get personDetailMergeTitle => AppI18n.text((l10n) => l10n.uiPersonDetailMergeTitle, kPersonMergeTitle);
+  static String get personDetailMergeText => AppI18n.text((l10n) => l10n.uiPersonDetailMergeText, kPersonMergeText);
+  static String get personDetailMergeApply => AppI18n.text((l10n) => l10n.uiPersonDetailMergeApply, kPersonMergeApply);
+  static String get personDetailAssignTitle => AppI18n.text((l10n) => l10n.uiPersonDetailAssignTitle, kPersonAssignTitle);
+  static String get personDetailNew => AppI18n.text((l10n) => l10n.uiPersonDetailNew, kPersonNew);
+  static String get personDetailMergeWith => AppI18n.text((l10n) => l10n.uiPersonDetailMergeWith, kPersonMergeWith);
+  static String get personDetailUnassign => AppI18n.text((l10n) => l10n.uiPersonDetailUnassign, kPersonUnassign);
+  static String get personDetailNoPeople => AppI18n.text((l10n) => l10n.uiPersonDetailNoPeople, kPersonNoPeople);
+  static String get watchAudio => AppI18n.text((l10n) => l10n.watchAudio, kPersonAudio);
+}
+
 /// Карточка человека: чтение и ручные правки одного `persons`-ряда.
 class PersonDetail extends StatefulWidget {
   const PersonDetail({
@@ -265,7 +312,7 @@ class _PersonDetailState extends State<PersonDetail> {
 
   String get _displayName {
     final String name = '${_person?['name'] ?? ''}'.trim();
-    return name.isEmpty ? kPeopleUnnamed : name;
+    return name.isEmpty ? _L10n.peopleViewPeopleUnnamed : name;
   }
 
   // -- действия ---------------------------------------------------------------
@@ -298,12 +345,12 @@ class _PersonDetailState extends State<PersonDetail> {
     final List<Map<String, Object?>> people = await _loadPeople();
     if (!mounted) return;
     final int? target = await _pickPerson(
-      title: kPersonMergeTitle,
-      hint: kPersonMergeText,
+      title: _L10n.personDetailMergeTitle,
+      hint: _L10n.personDetailMergeText,
       people: people,
       excludeId: widget.personId,
       keyPrefix: 'person-merge',
-      applyLabel: kPersonMergeApply,
+      applyLabel: _L10n.personDetailMergeApply,
     );
     if (target == null || !mounted) return;
     final Map<String, Object?>? res = await _mutate('person_merge',
@@ -320,11 +367,11 @@ class _PersonDetailState extends State<PersonDetail> {
       builder: (BuildContext dialogContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter setDialogState) =>
             DialogScaffold(
-          title: kPersonSplitTitle,
+          title: _L10n.personDetailSplitTitle,
           exitName: 'decline',
           showExitIcon: false,
           body: (BuildContext context, DialogTrap trap) => <Widget>[
-            Text(kPersonSplitText,
+            Text(_L10n.personDetailSplitText,
                 style: Theme.of(context).textTheme.bodyMedium),
             for (final Map<String, Object?> face in _faces)
               CheckboxListTile(
@@ -342,7 +389,7 @@ class _PersonDetailState extends State<PersonDetail> {
                     checked.remove(id);
                   }
                 }),
-                title: Text('$kPersonFacePrefix${face['id']}'),
+                title: Text('${_L10n.personDetailFacePrefix}${face['id']}'),
               ),
           ],
           actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -352,13 +399,12 @@ class _PersonDetailState extends State<PersonDetail> {
               onPressed: checked.isEmpty
                   ? null
                   : () => Navigator.of(dialogContext).pop(true),
-              child: const Text(kPersonSplitApply),
+              child: Text(_L10n.personDetailSplitApply),
             ),
             OutlinedButton(
               focusNode: trap.node('decline'),
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(t(context,
-                  (AppLocalizations l10n) => l10n.btnStop, kPeopleCancel)),
+              child: Text(_L10n.btnStop),
             ),
           ],
         ),
@@ -386,12 +432,12 @@ class _PersonDetailState extends State<PersonDetail> {
       builder: (BuildContext dialogContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter setDialogState) =>
             DialogScaffold(
-          title: kPersonDeleteTitle,
+          title: _L10n.personDetailDeleteTitle,
           exitName: 'decline',
           showExitIcon: false,
           body: (BuildContext context, DialogTrap trap) => <Widget>[
-            Text('$kPersonDeleteHead$_displayName$kPersonDeleteMiddle'
-                '$count$kPersonDeleteTail',
+            Text('${_L10n.personDetailDeleteHead}$_displayName$kPersonDeleteMiddle'
+                '$count${_L10n.personDetailDeleteTail}',
                 style: Theme.of(context).textTheme.bodyMedium),
             CheckboxListTile(
               key: const ValueKey<String>('person-delete-check'),
@@ -400,7 +446,7 @@ class _PersonDetailState extends State<PersonDetail> {
               contentPadding: EdgeInsets.zero,
               onChanged: (bool? value) =>
                   setDialogState(() => checked = value ?? false),
-              title: const Text(kPersonDeleteCheck),
+              title: Text(_L10n.personDetailDeleteCheck),
             ),
           ],
           actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -409,13 +455,12 @@ class _PersonDetailState extends State<PersonDetail> {
               focusNode: trap.node('accept'),
               onPressed:
                   checked ? () => Navigator.of(dialogContext).pop(true) : null,
-              child: const Text(kPersonDeleteApply),
+              child: Text(_L10n.personDetailDeleteApply),
             ),
             OutlinedButton(
               focusNode: trap.node('decline'),
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(t(context,
-                  (AppLocalizations l10n) => l10n.btnStop, kPeopleCancel)),
+              child: Text(_L10n.btnStop),
             ),
           ],
         ),
@@ -452,17 +497,17 @@ class _PersonDetailState extends State<PersonDetail> {
                 person,
           ];
           return DialogScaffold(
-            title: kPersonAssignTitle,
+            title: _L10n.personDetailAssignTitle,
             exitName: 'close',
             body: (BuildContext context, DialogTrap trap) => <Widget>[
               TextField(
                 key: const ValueKey<String>('face-assign-search'),
                 onChanged: (String value) =>
                     setDialogState(() => query = value),
-                decoration: const InputDecoration(hintText: kPersonSearch),
+                decoration: InputDecoration(hintText: _L10n.peopleViewPersonSearch),
               ),
               if (people.isEmpty)
-                Text(kPersonNoPeople,
+                Text(_L10n.personDetailNoPeople,
                     style: Theme.of(context).textTheme.bodySmall),
               for (final Map<String, Object?> person in filtered)
                 ListTile(
@@ -486,7 +531,7 @@ class _PersonDetailState extends State<PersonDetail> {
                         Navigator.of(dialogContext).pop();
                       }
                     },
-                    child: Text('$kPersonThisIs${_nameOf(person)}'),
+                    child: Text('${_L10n.personDetailThisIs}${_nameOf(person)}'),
                   ),
                 ),
             ],
@@ -505,7 +550,7 @@ class _PersonDetailState extends State<PersonDetail> {
                     Navigator.of(dialogContext).pop();
                   }
                 },
-                child: const Text(kPersonNew),
+                child: Text(_L10n.personDetailNew),
               ),
               TextButton(
                 key: const ValueKey<String>('face-unassign'),
@@ -518,7 +563,7 @@ class _PersonDetailState extends State<PersonDetail> {
                     Navigator.of(dialogContext).pop();
                   }
                 },
-                child: const Text(kPersonUnassign),
+                child: Text(_L10n.personDetailUnassign),
               ),
               FilledButton(
                 key: const ValueKey<String>('face-assign-merge'),
@@ -537,7 +582,7 @@ class _PersonDetailState extends State<PersonDetail> {
                           if (mounted) Navigator.of(context).pop(true);
                         }
                       },
-                child: const Text(kPersonMergeWith),
+                child: Text(_L10n.personDetailMergeWith),
               ),
             ],
           );
@@ -585,7 +630,7 @@ class _PersonDetailState extends State<PersonDetail> {
                 key: ValueKey<String>('$keyPrefix-search'),
                 onChanged: (String value) =>
                     setDialogState(() => query = value),
-                decoration: const InputDecoration(hintText: kPersonSearch),
+                decoration: InputDecoration(hintText: _L10n.peopleViewPersonSearch),
               ),
               for (final Map<String, Object?> person in filtered)
                 ListTile(
@@ -612,8 +657,7 @@ class _PersonDetailState extends State<PersonDetail> {
               OutlinedButton(
                 focusNode: trap.node('decline'),
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(t(context,
-                    (AppLocalizations l10n) => l10n.btnStop, kPeopleCancel)),
+                child: Text(_L10n.btnStop),
               ),
             ],
           );
@@ -627,7 +671,7 @@ class _PersonDetailState extends State<PersonDetail> {
 
   String _nameOf(Map<String, Object?> person) {
     final String name = '${person['name'] ?? ''}'.trim();
-    return name.isEmpty ? kPeopleUnnamed : name;
+    return name.isEmpty ? _L10n.peopleViewPeopleUnnamed : name;
   }
 
   // -- вид --------------------------------------------------------------------
@@ -719,10 +763,10 @@ class _PersonDetailState extends State<PersonDetail> {
     final bool human = face['assigned_by'] == 'human';
     return Tooltip(
       message: human
-          ? kPersonFaceHuman
+          ? _L10n.personDetailFaceHuman
           : face['has_crop'] == false
-              ? kPersonFaceNoCrop
-              : '$kPersonFacePrefix$id',
+              ? _L10n.personDetailFaceNoCrop
+              : '${_L10n.personDetailFacePrefix}$id',
       child: InkWell(
         key: ValueKey<String>('face-$id'),
         borderRadius: BorderRadius.circular(kMetrics.r2),
@@ -742,7 +786,7 @@ class _PersonDetailState extends State<PersonDetail> {
                           fit: BoxFit.cover, gaplessPlayback: true),
                 ),
               ),
-              Text('$kPersonFacePrefix$id',
+              Text('${_L10n.personDetailFacePrefix}$id',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelSmall),
@@ -758,11 +802,11 @@ class _PersonDetailState extends State<PersonDetail> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text('$kPersonFaces (${_faces.length})',
+        Text('${_L10n.personDetailFaces} (${_faces.length})',
             style: theme.textTheme.titleMedium),
         SizedBox(height: kMetrics.s2),
         if (_faces.isEmpty)
-          _note(context, kPersonNoFaces)
+          _note(context, _L10n.personDetailNoFaces)
         else
           Wrap(
             spacing: kMetrics.s3,
@@ -791,20 +835,20 @@ class _PersonDetailState extends State<PersonDetail> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text('$kPersonVideos (${ids.length})',
+        Text('${_L10n.personDetailVideos} (${ids.length})',
             style: theme.textTheme.titleMedium),
         SizedBox(height: kMetrics.s2),
-        if (ids.isEmpty) _note(context, kPersonNoFaces),
+        if (ids.isEmpty) _note(context, _L10n.personDetailNoFaces),
         for (final int id in ids)
           Builder(builder: (BuildContext context) {
             final Map<String, Object?>? detail = _videos[id];
             final Object? title = detail?['title'];
             final String kind = '${detail?['media_kind'] ?? ''}';
             final String label = kind == 'image'
-                ? kPeopleMediaPhoto
+                ? _L10n.peopleViewPeopleMediaPhoto
                 : kind == 'audio'
-                    ? kPersonAudio
-                    : kPeopleMediaVideo;
+                    ? _L10n.watchAudio
+                    : _L10n.peopleViewPeopleMediaVideo;
             return ListTile(
               key: ValueKey<String>('person-video-$id'),
               contentPadding: EdgeInsets.zero,
@@ -813,8 +857,8 @@ class _PersonDetailState extends State<PersonDetail> {
                   color: theme.colorScheme.onSurfaceVariant),
               title: Text(title is String && title.isNotEmpty
                   ? title
-                  : '$label $id · $kPersonVideoUnknown'),
-              subtitle: Text('$label · $kPeopleFacesPrefix${counts[id]}'),
+                  : '$label $id · ${_L10n.personDetailVideoUnknown}'),
+              subtitle: Text('$label · ${_L10n.peopleViewPeopleFacesPrefix}${counts[id]}'),
             );
           }),
       ],
@@ -828,7 +872,7 @@ class _PersonDetailState extends State<PersonDetail> {
         _person ?? const <String, Object?>{};
     final bool hidden = person['hidden'] == true;
     return Scaffold(
-      appBar: AppBar(title: const Text(kPersonTitle)),
+      appBar: AppBar(title: Text(_L10n.personDetailTitle)),
       // Не ListView: карточка короткая, и все её строки (лица, видео) должны
       // быть построены сразу - ленивый список прятал бы нижние секции от AT
       // и от тестов до прокрутки.
@@ -838,7 +882,7 @@ class _PersonDetailState extends State<PersonDetail> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
           if (_person == null)
-            _note(context, kPersonUnread)
+            _note(context, _L10n.personDetailUnread)
           else ...<Widget>[
             _bigCover(context),
             SizedBox(height: kMetrics.s3),
@@ -853,33 +897,33 @@ class _PersonDetailState extends State<PersonDetail> {
                 OutlinedButton(
                   key: const ValueKey<String>('person-rename'),
                   onPressed: _busy ? null : _rename,
-                  child: const Text(kPersonRename),
+                  child: Text(_L10n.personDetailRename),
                 ),
                 OutlinedButton(
                   key: const ValueKey<String>('person-hide'),
                   onPressed: _busy ? null : _hide,
-                  child: Text(hidden ? kPersonShow : kPersonHide),
+                  child: Text(hidden ? _L10n.personDetailShow : _L10n.personDetailHide),
                 ),
                 OutlinedButton(
                   key: const ValueKey<String>('person-merge'),
                   onPressed: _busy ? null : _merge,
-                  child: const Text(kPersonMerge),
+                  child: Text(_L10n.personDetailMerge),
                 ),
                 OutlinedButton(
                   key: const ValueKey<String>('person-split'),
                   onPressed: _busy ? null : _split,
-                  child: const Text(kPersonSplit),
+                  child: Text(_L10n.personDetailSplit),
                 ),
                 TextButton(
                   key: const ValueKey<String>('person-delete'),
                   onPressed: _busy ? null : _delete,
-                  child: Text(kPersonDelete,
+                  child: Text(_L10n.personDetailDelete,
                       style: TextStyle(color: theme.colorScheme.error)),
                 ),
               ],
             ),
             if (_notice.isNotEmpty) _note(context, _notice),
-            if (_adult && !_coverAllowed) _note(context, kPeopleAdultHidden),
+            if (_adult && !_coverAllowed) _note(context, _L10n.peopleViewPeopleAdultHidden),
             SizedBox(height: kMetrics.s4),
             _facesSection(context),
             SizedBox(height: kMetrics.s4),
@@ -917,14 +961,14 @@ class _RenameDialogState extends State<_RenameDialog> {
   @override
   Widget build(BuildContext context) {
     return DialogScaffold(
-      title: kPersonRename,
+      title: _L10n.personDetailRename,
       exitName: 'decline',
       showExitIcon: false,
       body: (BuildContext context, DialogTrap trap) => <Widget>[
         TextField(
           key: const ValueKey<String>('person-rename-field'),
           controller: _controller,
-          decoration: const InputDecoration(labelText: kPersonNameLabel),
+          decoration: InputDecoration(labelText: _L10n.personDetailNameLabel),
         ),
       ],
       actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -933,13 +977,12 @@ class _RenameDialogState extends State<_RenameDialog> {
           focusNode: trap.node('accept'),
           onPressed: () =>
               Navigator.of(context).pop(_controller.text.trim()),
-          child: const Text(kPersonSave),
+          child: Text(_L10n.personDetailSave),
         ),
         OutlinedButton(
           focusNode: trap.node('decline'),
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(t(context,
-              (AppLocalizations l10n) => l10n.btnStop, kPeopleCancel)),
+          child: Text(_L10n.btnStop),
         ),
       ],
     );

@@ -9,6 +9,7 @@ import 'api_client.dart';
 import 'app.dart';
 import 'licenses.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// W0 spike: окно на Flutter (Impeller) поверх HTTP-фасада Omnistash.
 ///
@@ -56,6 +57,12 @@ void main() {
 /// Файл подключения, который пишет `omnistash.py --window` в профиль.
 const String kWindowSessionFile = 'window_client.json';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get appNoServerMessage => AppI18n.text((l10n) => l10n.uiAppNoServerMessage, kNoServerMessage);
+}
+
 /// Что окно знает о подключении до первого вызова фасада.
 class WindowConnection {
   const WindowConnection({this.api, this.problem = ''});
@@ -78,10 +85,10 @@ WindowConnection connectWindow({
   if (fromEnv != null) return WindowConnection(api: fromEnv);
 
   final path = sessionPath ?? windowSessionPath(environment);
-  if (path == null) return const WindowConnection(problem: kNoServerMessage);
+  if (path == null) return WindowConnection(problem: _L10n.appNoServerMessage);
   final file = File(path);
   if (!file.existsSync()) {
-    return const WindowConnection(problem: kNoServerMessage);
+    return WindowConnection(problem: _L10n.appNoServerMessage);
   }
   try {
     final api = _apiFromSession(jsonDecode(file.readAsStringSync()));

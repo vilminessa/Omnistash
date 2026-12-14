@@ -38,6 +38,7 @@ import 'api_client.dart';
 import 'media_access.dart';
 import 'player.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Заголовок экрана, пока название строки не прочитано.
 const String kPlayerTitle = 'Плеер';
@@ -61,6 +62,17 @@ const String kNoPluginText =
 const String kNoEngineText =
     'плеер не открыт: движок libmpv не создался (create() вернул null) - '
     'libmpv-2.dll не найден или не загрузился';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get playerScreenPlayerTitle => AppI18n.text((l10n) => l10n.uiPlayerScreenPlayerTitle, kPlayerTitle);
+  static String get playerScreenOpenInBrowser => AppI18n.text((l10n) => l10n.uiPlayerScreenOpenInBrowser, kOpenInBrowser);
+  static String get playerScreenPlayerRetry => AppI18n.text((l10n) => l10n.uiPlayerScreenPlayerRetry, kPlayerRetry);
+  static String get playerScreenPlayerOpening => AppI18n.text((l10n) => l10n.uiPlayerScreenPlayerOpening, kPlayerOpening);
+  static String get playerScreenNoPluginText => AppI18n.text((l10n) => l10n.uiPlayerScreenNoPluginText, kNoPluginText);
+  static String get playerScreenNoEngineText => AppI18n.text((l10n) => l10n.uiPlayerScreenNoEngineText, kNoEngineText);
+}
 
 /// Движок и id видеотекстуры (у подменённого движка текстуры нет - null).
 typedef PlayerEngineHandle = ({PlaybackEngine engine, int? textureId});
@@ -271,7 +283,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       handle = await factory();
     } on MissingPluginException {
-      _refuse(kNoPluginText);
+      _refuse(_L10n.playerScreenNoPluginText);
       return;
     } on Object catch (error) {
       _refuse('плеер не открыт: движок не создан: $error');
@@ -284,7 +296,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     }
     if (handle == null) {
-      _refuse(kNoEngineText);
+      _refuse(_L10n.playerScreenNoEngineText);
       return;
     }
     _handle = handle;
@@ -359,11 +371,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       appBar: AppBar(
-        title: Text(_title.isEmpty ? kPlayerTitle : _title),
+        title: Text(_title.isEmpty ? _L10n.playerScreenPlayerTitle : _title),
         actions: <Widget>[
           TextButton(
             onPressed: _openInBrowser,
-            child: const Text(kOpenInBrowser),
+            child: Text(_L10n.playerScreenOpenInBrowser),
           ),
         ],
       ),
@@ -388,14 +400,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
           Expanded(
             child: _loading
                 ? Center(
-                    child: Text(kPlayerOpening,
+                    child: Text(_L10n.playerScreenPlayerOpening,
                         style: theme.textTheme.bodySmall),
                   )
                 : refusal != null
                     ? _refusalPanel(context, refusal)
                     : controller == null
                         ? Center(
-                            child: Text(kNoEngineText,
+                            child: Text(_L10n.playerScreenNoEngineText,
                                 style: theme.textTheme.bodySmall),
                           )
                         : ChoreiaPlayer(
@@ -452,10 +464,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     alignment: WrapAlignment.center,
                     children: <Widget>[
                       FilledButton(
-                          onPressed: _retry, child: const Text(kPlayerRetry)),
+                          onPressed: _retry, child: Text(_L10n.playerScreenPlayerRetry)),
                       OutlinedButton(
                         onPressed: _openInBrowser,
-                        child: const Text(kOpenInBrowser),
+                        child: Text(_L10n.playerScreenOpenInBrowser),
                       ),
                     ],
                   ),

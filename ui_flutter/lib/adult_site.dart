@@ -111,6 +111,30 @@ const String kAdultSortTitle = 'Сортировка';
 const String kAdultPlatformMissing =
     'взрослая площадка не названа ответом platforms_list - открывать нечего';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get adultSiteNoFieldPrefix => AppI18n.text((l10n) => l10n.uiAdultSiteNoFieldPrefix, kAdultNoFieldPrefix);
+  static String get adultSiteCountPrefix => AppI18n.text((l10n) => l10n.uiAdultSiteCountPrefix, kAdultCountPrefix);
+  static String get phSite => AppI18n.text((l10n) => l10n.phSite, kAdultSearchHint);
+  static String get tabLibrary => AppI18n.text((l10n) => l10n.tabLibrary, kAdultViewLibrary);
+  static String get adultSiteViewCatalog => AppI18n.text((l10n) => l10n.uiAdultSiteViewCatalog, kAdultViewCatalog);
+  static String get adultSiteViewTitle => AppI18n.text((l10n) => l10n.uiAdultSiteViewTitle, kAdultViewTitle);
+  static String get adultSiteAdd => AppI18n.text((l10n) => l10n.uiAdultSiteAdd, kAdultAdd);
+  static String get adultSiteAddTip => AppI18n.text((l10n) => l10n.uiAdultSiteAddTip, kAdultAddTip);
+  static String get adultSiteEmpty => AppI18n.text((l10n) => l10n.uiAdultSiteEmpty, kAdultEmpty);
+  static String get adultSiteRowsPending => AppI18n.text((l10n) => l10n.uiAdultSiteRowsPending, kAdultRowsPending);
+  static String get adultSiteTagsPending => AppI18n.text((l10n) => l10n.uiAdultSiteTagsPending, kAdultTagsPending);
+  static String get adultSiteRightsPending => AppI18n.text((l10n) => l10n.uiAdultSiteRightsPending, kAdultRightsPending);
+  static String get adultSiteTotalPending => AppI18n.text((l10n) => l10n.uiAdultSiteTotalPending, kAdultTotalPending);
+  static String get adultSiteLoading => AppI18n.text((l10n) => l10n.uiAdultSiteLoading, kAdultLoading);
+  static String get adultSiteMore => AppI18n.text((l10n) => l10n.uiAdultSiteMore, kAdultMore);
+  static String get adultSiteTagsAll => AppI18n.text((l10n) => l10n.uiAdultSiteTagsAll, kAdultTagsAll);
+  static String get adultSiteTagsTitle => AppI18n.text((l10n) => l10n.uiAdultSiteTagsTitle, kAdultTagsTitle);
+  static String get adultSiteSortTitle => AppI18n.text((l10n) => l10n.uiAdultSiteSortTitle, kAdultSortTitle);
+  static String get adultSitePlatformMissing => AppI18n.text((l10n) => l10n.uiAdultSitePlatformMissing, kAdultPlatformMissing);
+}
+
 /// Заголовок панели: нейтральная подпись и пометка возраста (канон
 /// `shown + " · 18+"`, app.js:5903-5904).
 String adultPanelTitle(String label) => '$label · 18+';
@@ -219,7 +243,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
 
   String? _denial(String scope) {
     final Access? access = _access;
-    if (access == null) return kAdultRightsPending;
+    if (access == null) return _L10n.adultSiteRightsPending;
     return access.has(scope) ? null : access.denial(scope);
   }
 
@@ -234,7 +258,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
         return;
       }
       if (res['storages'] is! List) {
-        setState(() => _storagesError = '$kAdultNoFieldPrefix storages');
+        setState(() => _storagesError = '${_L10n.adultSiteNoFieldPrefix} storages');
         return;
       }
       final List<Map<String, Object?>> active = activeStorages(res);
@@ -271,7 +295,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
       }
       final Object? raw = res['tags'];
       if (raw is! List) {
-        setState(() => _tagsError = '$kAdultNoFieldPrefix tags');
+        setState(() => _tagsError = '${_L10n.adultSiteNoFieldPrefix} tags');
         return;
       }
       setState(() {
@@ -321,7 +345,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
     if (platformId == null) {
       setState(() {
         _loading = false;
-        _listError = kAdultPlatformMissing;
+        _listError = _L10n.adultSitePlatformMissing;
       });
       return;
     }
@@ -408,7 +432,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
     final bool? added = await showAddSourceDialog(
       context,
       facade: widget.facade,
-      access: _access ?? Access(refusal: kAdultRightsPending),
+      access: _access ?? Access(refusal: _L10n.adultSiteRightsPending),
       opener: widget.opener,
       storages: _storages,
       storageId: _storageId,
@@ -439,7 +463,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
         padding: EdgeInsets.symmetric(horizontal: kMetrics.s2),
         child: _tagsError.isNotEmpty
             ? _errorText(context, _tagsError)
-            : _muted(context, kAdultTagsPending),
+            : _muted(context, _L10n.adultSiteTagsPending),
       );
     }
     return Padding(
@@ -450,9 +474,9 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
           Semantics(
-            label: kAdultTagsTitle,
+            label: _L10n.adultSiteTagsTitle,
             child: ChoiceChip(
-              label: const Text(kAdultTagsAll),
+              label: Text(_L10n.adultSiteTagsAll),
               selected: _tag.isEmpty,
               onSelected: (_) => _pickTag(''),
             ),
@@ -472,11 +496,11 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
   Widget _libraryRows(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final List<Map<String, Object?>> rows =
-        _rows ?? const <Map<String, Object?>>[];
+        _rows ?? <Map<String, Object?>>[];
     final int? total = _total;
     final String count = total == null
-        ? (rows.isEmpty ? '' : kAdultTotalPending)
-        : '$kAdultCountPrefix$total';
+        ? (rows.isEmpty ? '' : _L10n.adultSiteTotalPending)
+        : '${_L10n.adultSiteCountPrefix}$total';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -487,7 +511,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
             _listError.isNotEmpty
                 ? _listError
                 : _loading && rows.isEmpty
-                    ? kAdultLoading
+                    ? _L10n.adultSiteLoading
                     : count,
             style: _listError.isNotEmpty
                 ? theme.textTheme.bodySmall
@@ -529,10 +553,10 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
             child: _listError.isNotEmpty
                 ? _errorText(context, _listError)
                 : _loading
-                    ? _muted(context, kAdultLoading)
+                    ? _muted(context, _L10n.adultSiteLoading)
                     : _total == null
-                        ? _muted(context, kAdultRowsPending)
-                        : _muted(context, kAdultEmpty),
+                        ? _muted(context, _L10n.adultSiteRowsPending)
+                        : _muted(context, _L10n.adultSiteEmpty),
           ),
         if (rows.isNotEmpty && (total == null || rows.length < total))
           Padding(
@@ -540,7 +564,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
             child: Center(
               child: OutlinedButton(
                 onPressed: _loading ? null : _loadMore,
-                child: const Text(kAdultMore),
+                child: Text(_L10n.adultSiteMore),
               ),
             ),
           ),
@@ -557,7 +581,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
           child: TextField(
             controller: _search,
             decoration: InputDecoration(
-              hintText: t(context, (l10n) => l10n.phSite, kAdultSearchHint),
+              hintText: _L10n.phSite,
               isDense: true,
             ),
             onChanged: _searchChanged,
@@ -576,7 +600,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Semantics(
-                label: kAdultSortTitle,
+                label: _L10n.adultSiteSortTitle,
                 child: DropdownButton<String>(
                   value: _sort,
                   items: <DropdownMenuItem<String>>[
@@ -618,13 +642,13 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
             children: <Widget>[
               if (hasCatalog) ...<Widget>[
                 Semantics(
-                  label: kAdultViewTitle,
+                  label: _L10n.adultSiteViewTitle,
                   child: SegmentedButton<String>(
-                    segments: const <ButtonSegment<String>>[
+                    segments: <ButtonSegment<String>>[
                       ButtonSegment<String>(
-                          value: 'library', label: Text(kAdultViewLibrary)),
+                          value: 'library', label: Text(_L10n.tabLibrary)),
                       ButtonSegment<String>(
-                          value: 'catalog', label: Text(kAdultViewCatalog)),
+                          value: 'catalog', label: Text(_L10n.adultSiteViewCatalog)),
                     ],
                     selected: <String>{_view},
                     onSelectionChanged: (Set<String> values) {
@@ -638,10 +662,10 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
                 SizedBox(width: kMetrics.s2),
               ],
               Tooltip(
-                message: kAdultAddTip,
+                message: _L10n.adultSiteAddTip,
                 child: OutlinedButton(
                   onPressed: _openAdd,
-                  child: const Text(kAdultAdd),
+                  child: Text(_L10n.adultSiteAdd),
                 ),
               ),
             ],
@@ -707,7 +731,7 @@ class _AdultSitePanelState extends State<AdultSitePanel> {
           child: widget.platform == null
               ? Padding(
                   padding: EdgeInsets.all(kMetrics.s4),
-                  child: _muted(context, kAdultPlatformMissing),
+                  child: _muted(context, _L10n.adultSitePlatformMissing),
                 )
               : _body(context),
         ),
