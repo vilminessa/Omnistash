@@ -1202,13 +1202,88 @@ def _migrate_v23(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_v24(conn: sqlite3.Connection) -> None:
+    """Тип источника 'tag' - лента тега/каталога как обычный источник (L3.3).
+
+    CHECK в SQLite меняется только пересозданием таблицы (как v9 для
+    'video'): копируем ВСЕ колонки по PRAGMA table_info, id сохраняется -
+    playlist_items ссылаются на него. DROP старой таблицы при выключенных
+    внешних ключах (иначе playlist_items ушёл бы каскадом), имя возвращается
+    RENAME'ом с legacy_alter_table=ON - так ссылки playlist_items остаются
+    на имя «playlists».
+
+    Идемпотентность: обрыв после DROP playlists доделывается повтором
+    (готовая копия уже лежит в playlists_v24_new); полный повтор просто
+    перестраивает заново.
+    """
+    if (not _table_exists(conn, "playlists")
+            and _table_exists(conn, "playlists_v24_new")):
+        conn.execute("PRAGMA legacy_alter_table = ON")
+        try:
+            conn.execute("ALTER TABLE playlists_v24_new RENAME TO playlists")
+        finally:
+            conn.execute("PRAGMA legacy_alter_table = OFF")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS playlists_channel_idx "
+            "ON playlists(channel_id)")
+        return
+    had_fk = bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("DROP TABLE IF EXISTS playlists_v24_new")
+        conn.execute(
+            """
+        CREATE TABLE playlists_v24_new (
+            id             INTEGER PRIMARY KEY,
+            platform       TEXT NOT NULL,
+            remote_id      TEXT NOT NULL,
+            title          TEXT,
+            description    TEXT,
+            channel_id     INTEGER REFERENCES channels(id) ON DELETE SET NULL,
+            kind           TEXT NOT NULL DEFAULT 'remote'
+                           CHECK (kind IN ('uploads','remote','local','mix',
+                                           'video','tag')),
+            url            TEXT,
+            item_count     INTEGER,
+            sync_mode      TEXT NOT NULL DEFAULT 'partial'
+                           CHECK (sync_mode IN ('full','partial','manual')),
+            raw_json       TEXT,
+            created_at     TEXT NOT NULL,
+            updated_at     TEXT NOT NULL,
+            last_synced_at TEXT,
+            storage_id     TEXT,
+            account_id     TEXT,
+            UNIQUE (platform, remote_id)
+        );
+        """
+        )
+        # Колонки берутся из живой таблицы: забытая колонка была бы тихой
+        # потерей данных (v16 сделал так же для videos).
+        columns = ", ".join(row[1] for row in
+                            conn.execute("PRAGMA table_info(playlists)"))
+        conn.execute(
+            f"INSERT INTO playlists_v24_new ({columns}) "
+            f"SELECT {columns} FROM playlists")
+        conn.execute("DROP TABLE playlists")
+        conn.execute("PRAGMA legacy_alter_table = ON")
+        try:
+            conn.execute("ALTER TABLE playlists_v24_new RENAME TO playlists")
+        finally:
+            conn.execute("PRAGMA legacy_alter_table = OFF")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS playlists_channel_idx "
+            "ON playlists(channel_id)")
+    finally:
+        conn.execute(f"PRAGMA foreign_keys={'ON' if had_fk else 'OFF'}")
+
+
 # Порядок важен: номер версии = индекс + 1.
 MIGRATIONS = (_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4,
                _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
               _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12,
               _migrate_v13, _migrate_v14, _migrate_v15, _migrate_v16,
               _migrate_v17, _migrate_v18, _migrate_v19, _migrate_v20,
-              _migrate_v21, _migrate_v22, _migrate_v23)
+              _migrate_v21, _migrate_v22, _migrate_v23, _migrate_v24)
 
 
 class Database:

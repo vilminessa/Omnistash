@@ -10,7 +10,8 @@ import unittest
 from unittest import mock
 
 from app import sources as sources_mod
-from tests.test_add_flow import _FakeWorker, fixture_snapshot
+from tests.test_add_flow import (_FakeWorker, TAG_URL, fixture_snapshot,
+                                 fixture_tag_snapshot)
 from tests.test_gui import GuiCase
 
 PLAYLIST_URL = "https://youtube.com/playlist?list=PLfixtur0000000000000000000001"
@@ -93,6 +94,18 @@ class TestSyncDiff(SyncCase):
         self.assertIsNone(row["error"])
         self.assertEqual(result["new_total"], 1)
         self.assertEqual(self.api.poll(0)["stats"]["total"], 3)
+
+    def test_tag_source_is_synced_like_a_playlist(self):
+        """kind=tag входит в список синка, а не только uploads/remote/mix."""
+        from app import repo as repo_mod
+        repo_mod.ensure_playlist(self.api.db.conn, {
+            "platform": "kemono", "remote_id": "tag:test", "title": "#test",
+            "kind": "tag", "url": TAG_URL})
+        result = self.sync(fixture_tag_snapshot())
+        row = result["results"][0]
+        self.assertEqual(row["new"], 2)
+        self.assertIsNone(row["error"])
+        self.assertEqual(self.api.poll(0)["stats"]["total"], 2)
 
     def test_removed_entry_keeps_video_and_file_state(self):
         snap = fixture_snapshot(count=3)

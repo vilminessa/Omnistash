@@ -41,7 +41,7 @@ DEEP_CHUNK = 25    # записей на запрос в полном режим
                    # раз дороже (полный info на каждое видео) - и прогресс
                    # должен дышать чаще
 MAX_CHUNKS = 500   # защита от зацикливания (50 000 записей)
-SUPPORTED = ("playlist", "channel", "video")
+SUPPORTED = ("playlist", "channel", "video", "tag")
 # Таймаут одного HTTP-запроса адаптеров (секунды). Тот же, что у yt-dlp-пути
 # (opts socket_timeout = 25): отдельной настройки в схеме нет, а читать
 # несуществующий ключ - ложь.
@@ -852,9 +852,8 @@ def fetch_kemono_listing(platform: str, *, tag: str = "", query: str = "",
     has_more («за окном что-то осталось») и саму страницу. Без тега и
     запроса - общий листинг /posts (свежие посты площадки).
 
-    add-flow тег/поиск пока не принимает (SUPPORTED - только playlist/
-    channel/video), поэтому classify честно отдаёт unknown; адаптер же
-    список умеет - это точка входа каталога.
+    Тег add-flow принимает как обычный источник (fetch_snapshot ->
+    _snapshot_tag); поиск остаётся точкой входа каталога.
     """
     platform = str(platform or "").lower()
     if platform not in KEMONO_PLATFORMS:
@@ -1356,8 +1355,8 @@ def fetch_hitomi_listing(url: str, *, settings: dict | None = None,
 
     page/limit - окно листа каталога (limit=0 - весь список): карточки
     страницы собираются из окна nozomi, has_more говорит, есть ли дальше.
-    add-flow каталоги пока не принимает (SUPPORTED - playlist/channel/
-    video), поэтому classify честно отдаёт tag; адаптер же список умеет.
+    add-flow принимает каталог как источник тега (fetch_snapshot ->
+    _snapshot_tag).
     """
     return _snapshot_hitomi(url, "tag", settings, on_progress, stop,
                             page=page, limit=limit)
@@ -2226,8 +2225,8 @@ def fetch_hentaichan_listing(url: str, *, settings: dict | None = None,
                              cookiefile=None) -> dict:
     """Каталог тега hentaichan - снапшот в общем формате.
 
-    add-flow каталоги пока не принимает (SUPPORTED - playlist/channel/
-    video), поэтому classify честно отдаёт tag; адаптер же список умеет.
+    add-flow принимает каталог как источник тега (fetch_snapshot ->
+    _snapshot_tag), куки аккаунта подключаются как у прочих запросов.
     """
     classified = metadata.classify_url(url)
     if classified.get("platform") != "hentaichan":
@@ -2601,13 +2600,20 @@ def fetch_snapshot(url: str, *, settings: dict | None = None,
     platform = str(info.get("platform") or PLATFORM)
     if kind not in SUPPORTED:
         raise FetchError(
-            "Поддерживаются ссылки на плейлист, канал и одиночное видео",
+            "Поддерживаются ссылки на плейлист, канал, тег и одиночное видео",
             kind="unsupported")
     if kind == "video":
         return _snapshot_video(url, platform=platform, settings=settings,
                                on_progress=on_progress, stop=stop,
                                account_id=account_id, log=log,
                                attempt_chain=attempt_chain)
+    if kind == "tag":
+        # Тег/каталог - не новый путь выкачки, а листинг площадки: у
+        # Kemono/Hitomi/HentaiChan он уже умеет общий формат снапшота,
+        # прогресс и отмену. Прочие площадки отклоняются до yt-dlp.
+        return _snapshot_tag(url, info, settings=settings,
+                             on_progress=on_progress, stop=stop,
+                             account_id=account_id)
     if platform in KEMONO_PLATFORMS:
         # Kemono-канал: свой HTTP JSON адаптер; куки аккаунта не нужны
         # (account=False в реестре площадок).
@@ -2663,6 +2669,40 @@ def _snapshot_video(url: str, *, platform: str, settings: dict | None,
         on_progress(1, 1)               # фиксированная форма: 1 из 1
     return {"playlist": playlist, "entries": [entry],
             "total": 1, "url": url}
+
+
+def _snapshot_tag(url: str, info: dict, *, settings: dict | None,
+                  on_progress, stop, account_id: str | None) -> dict:
+    """Тег/каталог площадки как обычный источник: её листинг целиком.
+
+    Листинги уже отдают общий формат снапшота (playlist + entries) и умеют
+    on_progress/stop между страницами, поэтому тег - это маршрутизация, а
+    не новый путь выкачки:
+      Kemono-семейство - лента тега (fetch_kemono_listing);
+      Hitomi - nozomi-каталог (fetch_hitomi_listing);
+      HentaiChan - страницы каталога (fetch_hentaichan_listing).
+    Площадка без листинга (например, тег-страница PornHub) отклоняется
+    честно: в общий yt-dlp путь такая ссылка не уходит.
+    """
+    platform = str(info.get("platform") or PLATFORM)
+    if platform in KEMONO_PLATFORMS:
+        tag = to_text(info.get("tag"))
+        if not tag:
+            raise FetchError("Ссылка не оказалась тегом Kemono",
+                             kind="unsupported")
+        return fetch_kemono_listing(platform, tag=tag, settings=settings,
+                                    on_progress=on_progress, stop=stop)
+    if platform == "hitomi":
+        return fetch_hitomi_listing(url, settings=settings,
+                                    on_progress=on_progress, stop=stop)
+    if platform == "hentaichan":
+        with _account_cookiefile(account_id) as cookiefile:
+            return fetch_hentaichan_listing(url, settings=settings,
+                                            on_progress=on_progress,
+                                            stop=stop, cookiefile=cookiefile)
+    raise FetchError(
+        "Тег этой площадки добавляется через каталог, а не ссылкой: "
+        f"{platform}", kind="unsupported")
 
 
 def _snapshot(url: str, kind: str, *, platform: str,

@@ -197,8 +197,10 @@ tag/search. X и Instagram не реализуются (решение), док�
   из poll. L1.1 группировка и L1.2 фото-сетка/просмотрщик - не проверено.
 - **Фаза 4 (адаптеры):** сделано - L3.2 скачивание медиа Kemono прямым HTTP-путём
   (`app/downloader.py`, без yt-dlp; см. [[adapters/kemono-family]]) и L3.1 каталог
-  HTTP-адаптеров (`tests/test_catalog_http.py`). L3.3 tag/search - не проверено.
-  X и Instagram - решено: не реализуются.
+  HTTP-адаптеров (`tests/test_catalog_http.py`). L3.3 tag/search - решено:
+  тег добавляется как обычный источник (снапшот собирается листингом
+  площадки, `sources.SUPPORTED` включает `tag`), поиск остаётся через
+  каталог. X и Instagram - решено: не реализуются.
 - **Фаза 5 (Stashroom W3d):** сделано - flavor и поставка: `stashroom.exe` +
   `data_stashroom` в том же Release, экран подключения (адрес, пин TOFU, код привязки),
   профиль `%APPDATA%\Stashroom`, упаковка в установщик Omnistash
