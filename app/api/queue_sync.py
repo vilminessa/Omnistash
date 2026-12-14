@@ -80,7 +80,7 @@ class QueueSyncMixin:
                 return {"error": "Дождитесь переиндексации"}
             sources_list = [s for s in repo.sources(self.db.conn)
                             if s.get("url") and s.get("kind") in
-                            ("uploads", "remote", "mix")]
+                            ("uploads", "remote", "mix", "tag")]
             if source_id:
                 try:
                     wanted = int(source_id)

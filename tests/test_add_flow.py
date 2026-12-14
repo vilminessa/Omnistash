@@ -19,6 +19,7 @@ from tests.test_gui import GuiCase
 # ID подобран под ограничения классификатора (10..64 символа [A-Za-z0-9_-]),
 # сама ссылка в тестах до сети не доходит.
 PLAYLIST_URL = "https://youtube.com/playlist?list=PLfixtur0000000000000000000001"
+TAG_URL = "https://kemono.cr/posts?tag=test"
 
 
 class _FakeWorker:
@@ -64,6 +65,27 @@ def fixture_snapshot(playlist_id="PLfixtur0000000000000000000001", count=3,
                      "item_count": count, "raw_json": "{}", "channel": channel},
         "entries": entries, "total": count,
         "url": "https://youtube.com/playlist?list=" + playlist_id,
+    }
+
+
+def fixture_tag_snapshot(count=2):
+    """Снапшот ленты тега Kemono: playlist kind=tag, записи - посты."""
+    channel = {"platform": "kemono", "remote_id": "patreon:artist",
+               "title": "Тестовый автор", "handle": None, "url": None,
+               "fallback": False}
+    entries = [{
+        "position": i, "remote_id": f"patreon:artist:{i}",
+        "title": f"Пост {i}", "duration_s": None, "uploaded_at": None,
+        "view_count": None, "unavailable": False,
+        "webpage_url": f"https://kemono.cr/patreon/user/artist/post/{i}",
+        "channel": channel,
+    } for i in range(1, count + 1)]
+    return {
+        "playlist": {"platform": "kemono", "remote_id": "tag:test",
+                     "title": "#test", "description": None,
+                     "kind": "tag", "url": TAG_URL, "item_count": count,
+                     "raw_json": "{}", "channel": None},
+        "entries": entries, "total": count, "url": TAG_URL,
     }
 
 
@@ -166,6 +188,25 @@ class TestPhases(AddFlowCase):
                 "url": "https://www.pornhub.com/view_video.php?viewkey=ph5f12ab34cd567"})
             self.assertTrue(res.get("ok"), res)
 
+    def test_tag_url_creates_tag_playlist(self):
+        """Тег - обычный источник: план kind=tag, строка playlists kind=tag."""
+        api = self.api()
+        api.legal_accept({"adult": True})     # kemono - взрослая площадка
+        self.patch_fetch(fixture_tag_snapshot())
+        self.assertTrue(api.add_start({"url": TAG_URL,
+                                       "mode": "manual"})["ok"])
+        flow = self.wait_phase(api, "confirm")
+        self.assertEqual(flow["plan"]["kind"], "tag")
+        self.assertEqual(flow["plan"]["counts"]["new_videos"], 2)
+        self.assertTrue(api.add_confirm()["ok"])
+        flow = self.wait_phase(api, "done")
+        self.assertEqual(flow["result"]["stats"]["new_videos"], 2)
+        row = api.db.conn.execute(
+            "SELECT kind, title, remote_id FROM playlists").fetchone()
+        self.assertEqual((row["kind"], row["remote_id"]), ("tag", "tag:test"))
+        self.assertEqual(row["title"], "#test")
+        self.assertEqual(api.poll(0)["stats"]["playlists"], 1)
+
     def test_full_mode_enqueues(self):
         # Качалку подменяем: здесь важен факт «полный режим поставил в
         # очередь и попросил воркер стартовать», а не сама загрузка.
@@ -263,7 +304,7 @@ class TestCancelAndErrors(AddFlowCase):
     def test_bad_url_is_rejected_before_network(self):
         api = self.api()
         self.assertEqual(api.add_start({})["error"],
-                         "Вставьте ссылку на плейлист, канал или видео")
+                         "Вставьте ссылку на плейлист, канал, тег или видео")
         res = api.add_start({"url": "https://www.youtube.com/"})
         self.assertIn("Поддерживаются", res.get("error", ""), res)
         self.assertEqual(api.poll(0)["add_flow"]["phase"], "idle")

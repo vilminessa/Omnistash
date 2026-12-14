@@ -109,7 +109,8 @@ avif, где `N = 1 + m(s(hash))`; путь
   `playlist_count = len(ids)`; прогресс идёт по индексу списка (дубли id
   в nozomi считаются, но запись добавляется один раз).
 - Тег/каталог: `fetch_hitomi_listing(url)` - тот же `_snapshot_hitomi` с
-  `kind = "tag"`; add-flow его не вызывает (`tag` не в `SUPPORTED`).
+  `kind = "tag"`; add-flow принимает каталог как источник тега
+  (`fetch_snapshot` -> `_snapshot_tag`).
 
 ## Отказы
 

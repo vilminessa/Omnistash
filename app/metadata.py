@@ -944,10 +944,10 @@ def _classify_kemono(parsed, query: dict, result: dict) -> dict:
 
     Формы: `/<service>/user/<creator>/post/<post>` - пост (video,
     video_id = service:creator:post); `/<service>/user/<creator>` - канал
-    (channel_id = service:creator); `/posts?tag=<tag>` и `/posts?q=<q>` -
-    тег/поиск. Тег и поиск add-flow пока не принимает (sources.SUPPORTED -
-    только playlist/channel/video), поэтому они честно unknown: сам
-    адаптер список тега умеет, но очередь добавления - нет.
+    (channel_id = service:creator); `/posts?tag=<tag>` - лента тега (tag:
+    add-flow принимает её как источник и синкает листингом),
+    `/posts?q=<q>` - поиск (остаётся каталогу: поля для запроса у
+    классификатора нет).
     """
     path = parsed.path or ""
     match = re.match(r"^/([^/]+)/user/([^/?#]+)/post/([^/?#]+)/?$", path)
@@ -967,8 +967,9 @@ def _classify_kemono(parsed, query: dict, result: dict) -> dict:
         tag = (query.get("tag") or [None])[0]
         if tag:
             result["tag"] = unquote(str(tag))
-        # q (поиск) в result не кладётся: поля для него нет, а kind всё
-        # равно unknown - очередь добавления тег/поиск не умеет.
+            result["kind"] = "tag"
+        # q (поиск) в result не кладётся: поля для него нет, а поиск
+        # остаётся точкой входа каталога (fetch_kemono_listing).
     return result
 
 

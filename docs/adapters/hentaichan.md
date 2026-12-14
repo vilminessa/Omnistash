@@ -98,7 +98,8 @@ CSS-классам.
 - Канал/тег (`_hentaichan_listing_snapshot`): все страницы карточек;
   `entries` - карточки (`media_kind = "image"`, `webpage_url` =
   `/manga/<slug>`), плейлист `kind = "uploads"` для канала и `"tag"` для
-  тега.
+  тега. `fetch_snapshot` принимает канал и тег как обычные источники
+  (`fetch_hentaichan_listing` - та же точка для тега из add-flow).
 - `fetch_hentaichan_catalog(query, *, page, pages)` - отдельная точка
   входа для каталога `/catalog?q=&page=`, add-flow её не вызывает.
 

@@ -38,7 +38,7 @@ class AddMixin:
         request = request or {}
         url = str(request.get("url") or "").strip()
         if not url:
-            return {"error": "Вставьте ссылку на плейлист, канал или видео"}
+            return {"error": "Вставьте ссылку на плейлист, канал, тег или видео"}
         # Хост сверяется с реестром площадок ДО сети: classify_url без
         # совпадения исторически считает ссылку YouTube, и чужой адрес
         # уходил бы в yt-dlp «как youtube». Аудио-площадки (soundcloud/
@@ -79,9 +79,9 @@ class AddMixin:
                     "error": "Возрастной контент: подтвердите, что вам "
                              "есть 18 лет и вы несёте ответственность за "
                              "скачиваемое"}
-        if kind not in ("playlist", "channel", "video"):
-            return {"error": "Поддерживаются ссылки на плейлист, канал "
-                             "и одиночное видео", "kind": "unsupported"}
+        if kind not in sources.SUPPORTED:
+            return {"error": "Поддерживаются ссылки на плейлист, канал, "
+                             "тег и одиночное видео", "kind": "unsupported"}
         if auto and kind == "video" and mode == "partial":
             # «Частичная» для одного видео = пикер из одного элемента:
             # вместо него видео встаёт в очередь («Полная»), а «Ручная»

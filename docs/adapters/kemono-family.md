@@ -155,9 +155,9 @@ Pawchive - `application/json`. `kemono_media_headers` - только UA.
   добирается ради имени, его отказ не валит карточку.
 - `fetch_kemono_listing(platform, tag=..., query=...)` - снапшот ленты
   тега/поиска в общем формате (`playlist.kind = "tag"`/`"search"`,
-  `remote_id = tag:<tag>`/`q:<query>`). Add-flow эту точку не вызывает:
-  `classify_url` отдаёт `unknown`, а `SUPPORTED` - только
-  playlist/channel/video.
+  `remote_id = tag:<tag>`/`q:<query>`). Тег add-flow принимает как
+  источник (`fetch_snapshot` -> `_snapshot_tag`); поиск остаётся точкой
+  входа каталога.
 
 ## Отказы
 

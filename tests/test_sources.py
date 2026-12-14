@@ -375,6 +375,33 @@ class TestSnapshots(KemonoCase):
         self.assertEqual(snapshot["entries"][0]["remote_id"],
                          "patreon:artist:1")
 
+    def test_tag_snapshot_routes_to_listing_not_ytdlp(self):
+        # Ссылка на тег - обычный источник: снапшот собирается листингом
+        # Kemono (прогресс и отмена - его же), yt-dlp не вызывается.
+        url = f"{HOST}/api/v1/posts?tag=test"
+        self.serve({url: {"count": 2, "true_count": 2,
+                          "posts": [_post("1"), _post("2")]}})
+        progress = []
+        with mock.patch.object(
+                sources, "_extract",
+                side_effect=AssertionError("yt-dlp не должен вызываться")):
+            snapshot = sources.fetch_snapshot(
+                "https://kemono.cr/posts?tag=test",
+                on_progress=lambda got, total: progress.append((got, total)))
+        self.assertEqual(snapshot["playlist"]["kind"], "tag")
+        self.assertEqual(snapshot["playlist"]["remote_id"], "tag:test")
+        self.assertEqual(len(snapshot["entries"]), 2)
+        self.assertEqual(progress[-1], (2, 2))
+
+    def test_tag_snapshot_honours_cancel(self):
+        # Отмена add-flow доходит до листинга: запроса к площадке нет.
+        stop = threading.Event()
+        stop.set()
+        self.serve({})
+        with self.assertRaises(sources.Aborted):
+            sources.fetch_snapshot("https://kemono.cr/posts?tag=test",
+                                   stop=stop)
+
     def test_search_listing(self):
         url = f"{HOST}/api/v1/posts?q=hello"
         self.serve({url: {"count": 1, "true_count": 1,
@@ -647,6 +674,21 @@ class TestHitomiSnapshots(HitomiCase):
         self.assertEqual(snapshot["playlist"]["title"], "big breasts")
         self.assertEqual(snapshot["playlist"]["remote_id"],
                          "tag:big breasts:all")
+        self.assertEqual([e["remote_id"] for e in snapshot["entries"]],
+                         ["333"])
+
+    def test_tag_snapshot_routes_to_listing(self):
+        self.serve({
+            f"{DATA}/tag/big%20breasts-all.nozomi": struct.pack(">I", 333),
+            _gallery_url(333): _gallery_js(dict(GALLERY, id=333)),
+            f"{DATA}/gg.js": GG_JS.encode("utf-8"),
+        })
+        with mock.patch.object(
+                sources, "_extract",
+                side_effect=AssertionError("yt-dlp не должен вызываться")):
+            snapshot = sources.fetch_snapshot(
+                "https://hitomi.la/tag/big%20breasts-all.html")
+        self.assertEqual(snapshot["playlist"]["kind"], "tag")
         self.assertEqual([e["remote_id"] for e in snapshot["entries"]],
                          ["333"])
 
@@ -1168,6 +1210,18 @@ class TestHentaiChanSnapshots(HentaiChanCase):
         self.assertEqual(snapshot["playlist"]["remote_id"], "tag:ahegao")
         self.assertEqual(snapshot["entries"][0]["remote_id"], "a")
 
+    def test_tag_snapshot_routes_to_listing(self):
+        url = f"{FRONT}/catalog/tags/ahegao"
+        with mock.patch.object(sources, "HENTAICHAN_PAGE", 1):
+            self.serve({url + "?page=1": cards_text(_card("a")),
+                        url + "?page=2": cards_text()})
+            with mock.patch.object(
+                    sources, "_extract",
+                    side_effect=AssertionError("yt-dlp не должен вызываться")):
+                snapshot = sources.fetch_snapshot(url)
+        self.assertEqual(snapshot["playlist"]["kind"], "tag")
+        self.assertEqual(snapshot["playlist"]["remote_id"], "tag:ahegao")
+
     def test_page_url_keeps_query_but_drops_robots_disallowed(self):
         self.assertEqual(
             sources.hentaichan_page_url(
@@ -1433,6 +1487,20 @@ class TestPixivFetch(PixivCase):
         with self.assertRaises(sources.FetchError) as ctx:
             sources.fetch_snapshot(f"{PIX}/users/42")
         self.assertEqual(ctx.exception.kind, "empty")
+
+
+class TestTagWithoutListing(unittest.TestCase):
+    """Тег площадки без листинга отклоняется честно, а не уходит в yt-dlp."""
+
+    def test_pornhub_tag_is_named_unsupported(self):
+        with mock.patch.object(
+                sources, "_extract",
+                side_effect=AssertionError("yt-dlp не должен вызываться")):
+            with self.assertRaises(sources.FetchError) as ctx:
+                sources.fetch_snapshot(
+                    "https://www.pornhub.com/video/tag/anal")
+        self.assertEqual(ctx.exception.kind, "unsupported")
+        self.assertIn("каталог", str(ctx.exception))
 
 
 if __name__ == "__main__":

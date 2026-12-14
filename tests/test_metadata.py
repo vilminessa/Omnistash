@@ -232,13 +232,13 @@ class TestClassifyKemono(unittest.TestCase):
         self.assertEqual(info["kind"], "video")
         self.assertEqual(info["video_id"], "patreon:Алиса:7")
 
-    def test_tag_and_search_are_honest_unknown(self):
-        # add-flow умеет только playlist/channel/video (sources.SUPPORTED):
-        # тег и поиск честно unknown, хотя адаптер их список умеет.
+    def test_tag_is_a_source_and_search_stays_catalog_only(self):
+        # Тег - обычный источник (sources.SUPPORTED): add-flow его принимает.
         tag = classify_url("https://kemono.cr/posts?tag=test")
         self.assertEqual(tag["platform"], "kemono")
-        self.assertEqual(tag["kind"], "unknown")
+        self.assertEqual(tag["kind"], "tag")
         self.assertEqual(tag["tag"], "test")
+        # Поиск остаётся каталогу: query-поля у классификатора нет.
         search = classify_url("https://coomer.st/posts?q=hello")
         self.assertEqual(search["kind"], "unknown")
         self.assertIsNone(search["tag"])
