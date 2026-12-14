@@ -87,7 +87,11 @@ Future<void> pumpLibrary(WidgetTester tester, FakeFacade facade,
     kTreePlaylistsLabel,
     kTreeCollectionsLabel,
   ]) {
-    final Finder finder = find.text(group);
+    // hitTestable, а не голый find.text: оверлей первого запуска (список
+    // хранилищ пуст) перекрывает дерево барьером, и тап по группе под ним
+    // промахивался. Недоступную группу раскроет openCollection, когда тест
+    // закроет оверлей, - кликать сквозь барьер тест не должен.
+    final Finder finder = find.text(group).hitTestable();
     if (finder.evaluate().isEmpty) continue;
     await tester.tap(finder);
     await tester.pump();

@@ -663,8 +663,8 @@ class _BulkDialogState extends State<BulkDialog> {
     super.dispose();
   }
 
-  /// Папки читает цель `collections_list` под `read` (дерево канона из
-  /// get_initial не построено: W3) - отказ называется, молчания нет.
+  /// Папки читает цель `collections_list` под `read` (дерево канона живёт в
+  /// poll: LibraryTree) - отказ называется, молчания нет.
   Future<void> _loadFolders() async {
     if (!widget.access.has('read')) {
       setState(() => _notice = widget.access.denial('read'));
