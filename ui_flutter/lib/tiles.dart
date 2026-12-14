@@ -18,6 +18,7 @@ import 'grid_cells.dart';
 import 'theme.dart';
 import 'thumb_decode.dart';
 import 'video_card.dart';
+import 'i18n.dart';
 
 /// Размерный ряд канона `TILE` (app.js:28-32): ширина плитки, высота ряда
 /// плиток (виртуализация считает по ней) и зазор. Числа px - вне токен-шкалы,
@@ -62,11 +63,26 @@ const String kSizeSmallLabel = 'Мелкая плитка';
 const String kSizeMediumLabel = 'Средняя плитка';
 const String kSizeLargeLabel = 'Крупная плитка';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get tilesNoThumbLabel => AppI18n.text((l10n) => l10n.uiTilesNoThumbLabel, kNoThumbLabel);
+  static String get tilesTileCheckAria => AppI18n.text((l10n) => l10n.uiTilesTileCheckAria, kTileCheckAria);
+  static String get tilesTilePlayAria => AppI18n.text((l10n) => l10n.uiTilesTilePlayAria, kTilePlayAria);
+  static String get tilesViewToggleAria => AppI18n.text((l10n) => l10n.uiTilesViewToggleAria, kViewToggleAria);
+  static String get tilesViewListLabel => AppI18n.text((l10n) => l10n.uiTilesViewListLabel, kViewListLabel);
+  static String get tilesViewGridLabel => AppI18n.text((l10n) => l10n.uiTilesViewGridLabel, kViewGridLabel);
+  static String get tilesSizeToggleAria => AppI18n.text((l10n) => l10n.uiTilesSizeToggleAria, kSizeToggleAria);
+  static String get tilesSizeSmallLabel => AppI18n.text((l10n) => l10n.uiTilesSizeSmallLabel, kSizeSmallLabel);
+  static String get tilesSizeMediumLabel => AppI18n.text((l10n) => l10n.uiTilesSizeMediumLabel, kSizeMediumLabel);
+  static String get tilesSizeLargeLabel => AppI18n.text((l10n) => l10n.uiTilesSizeLargeLabel, kSizeLargeLabel);
+}
+
 /// Типы обложек, которые бэкенд кладёт в data-URI (app/gui.py:71-73
 /// `THUMB_MIME` по расширению файла); прочий тип (`application/octet-stream`)
 /// не декодируется в картинку и называется заглушкой. Браузер при битом `src`
 /// рисует сломанный `img` без подписи - форма названа расхождением.
-const Set<String> kThumbMimes = <String>{
+final Set<String> kThumbMimes = <String>{
   'image/jpeg', 'image/png', 'image/webp', 'image/avif',
 };
 
@@ -186,7 +202,7 @@ Widget tileThumb(BuildContext context, Uint8List? bytes, bool awaiting,
     {int? cacheWidth}) {
   final ThemeData theme = Theme.of(context);
   final Widget missing = Center(
-    child: Text(kNoThumbLabel, style: theme.textTheme.labelSmall),
+    child: Text(_L10n.tilesNoThumbLabel, style: theme.textTheme.labelSmall),
   );
   return AspectRatio(
     // `.tile-thumb`: aspect-ratio 16/9, object-fit cover, фон --surface-2.
@@ -270,7 +286,7 @@ Widget tileCard(
                     left: kMetrics.s3,
                     child: Semantics(
                       container: true,
-                      label: kTileCheckAria,
+                      label: _L10n.tilesTileCheckAria,
                       checked: picked,
                       child: Checkbox(value: picked, onChanged: (_) => onToggle()),
                     ),
@@ -295,10 +311,10 @@ Widget tileCard(
                     child: Center(
                       child: Semantics(
                         container: true,
-                        label: kTilePlayAria,
+                        label: _L10n.tilesTilePlayAria,
                         button: true,
                         child: Tooltip(
-                          message: kTilePlayAria,
+                          message: _L10n.tilesTilePlayAria,
                           child: Ink(
                             width: kTilePlayPx,
                             height: kTilePlayPx,
@@ -387,11 +403,11 @@ Widget viewToggle(BuildContext context, String viewMode,
     ValueChanged<String> onSelect) {
   return Semantics(
     container: true,
-    label: kViewToggleAria,
+    label: _L10n.tilesViewToggleAria,
     child: SegmentedButton<String>(
-      segments: const <ButtonSegment<String>>[
-        ButtonSegment<String>(value: 'list', label: Text(kViewListLabel)),
-        ButtonSegment<String>(value: 'grid', label: Text(kViewGridLabel)),
+      segments: <ButtonSegment<String>>[
+        ButtonSegment<String>(value: 'list', label: Text(_L10n.tilesViewListLabel)),
+        ButtonSegment<String>(value: 'grid', label: Text(_L10n.tilesViewGridLabel)),
       ],
       selected: <String>{viewMode == 'grid' ? 'grid' : 'list'},
       showSelectedIcon: false,
@@ -410,12 +426,12 @@ Widget sizeToggle(BuildContext context, String tileSize, bool gridMode,
   if (!gridMode) return const SizedBox.shrink();
   return Semantics(
     container: true,
-    label: kSizeToggleAria,
+    label: _L10n.tilesSizeToggleAria,
     child: SegmentedButton<String>(
-      segments: const <ButtonSegment<String>>[
-        ButtonSegment<String>(value: 'small', label: Text(kSizeSmallLabel)),
-        ButtonSegment<String>(value: 'medium', label: Text(kSizeMediumLabel)),
-        ButtonSegment<String>(value: 'large', label: Text(kSizeLargeLabel)),
+      segments: <ButtonSegment<String>>[
+        ButtonSegment<String>(value: 'small', label: Text(_L10n.tilesSizeSmallLabel)),
+        ButtonSegment<String>(value: 'medium', label: Text(_L10n.tilesSizeMediumLabel)),
+        ButtonSegment<String>(value: 'large', label: Text(_L10n.tilesSizeLargeLabel)),
       ],
       selected: <String>{kTileSizes.containsKey(tileSize) ? tileSize : 'medium'},
       showSelectedIcon: false,

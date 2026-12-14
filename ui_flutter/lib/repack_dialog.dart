@@ -26,6 +26,7 @@ import 'dialog_trap.dart';
 import 'grid_cells.dart' show humanSizeOf;
 import 'library_view.dart' show kPollIntervalMs;
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Заголовок оверлея канона (ui_src/index.html:560).
 const String kRepackTitle = 'Переупаковка по шаблону';
@@ -73,24 +74,53 @@ const String kRepackPendingState = 'переупаковка не прочита
 const String kRepackScope = 'sources';
 const String kRepackReadScope = 'read';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get repackDialogScopeSelectedPrefix => AppI18n.text((l10n) => l10n.uiRepackDialogScopeSelectedPrefix, kRepackScopeSelectedPrefix);
+  static String get repackDialogScopeChannelPrefix => AppI18n.text((l10n) => l10n.uiRepackDialogScopeChannelPrefix, kRepackScopeChannelPrefix);
+  static String get repackDialogScopePlaylistPrefix => AppI18n.text((l10n) => l10n.uiRepackDialogScopePlaylistPrefix, kRepackScopePlaylistPrefix);
+  static String get repackDialogProgressSuffix => AppI18n.text((l10n) => l10n.uiRepackDialogProgressSuffix, kRepackProgressSuffix);
+  static String get repackDialogStartedPrefix => AppI18n.text((l10n) => l10n.uiRepackDialogStartedPrefix, kRepackStartedPrefix);
+  static String get repackDialogAreaPrefix => AppI18n.text((l10n) => l10n.uiRepackDialogAreaPrefix, kRepackAreaPrefix);
+  static String get repackDialogTemplatePrefix => AppI18n.text((l10n) => l10n.uiRepackDialogTemplatePrefix, kRepackTemplatePrefix);
+  static String get repackDialogMorePrefix => AppI18n.text((l10n) => l10n.uiRepackDialogMorePrefix, kRepackMorePrefix);
+  static String get repackDialogStartPrefix => AppI18n.text((l10n) => l10n.uiRepackDialogStartPrefix, kRepackStartPrefix);
+  static String get repackDialogTitle => AppI18n.text((l10n) => l10n.uiRepackDialogTitle, kRepackTitle);
+  static String get repackDialogPending => AppI18n.text((l10n) => l10n.uiRepackDialogPending, kRepackPending);
+  static String get repackDialogConflictNote => AppI18n.text((l10n) => l10n.uiRepackDialogConflictNote, kRepackConflictNote);
+  static String get repackDialogNoMetaNote => AppI18n.text((l10n) => l10n.uiRepackDialogNoMetaNote, kRepackNoMetaNote);
+  static String get repackDialogHint => AppI18n.text((l10n) => l10n.uiRepackDialogHint, kRepackHint);
+  static String get repackDialogFactRename => AppI18n.text((l10n) => l10n.uiRepackDialogFactRename, kRepackFactRename);
+  static String get repackDialogFactUnchanged => AppI18n.text((l10n) => l10n.uiRepackDialogFactUnchanged, kRepackFactUnchanged);
+  static String get repackDialogFactConflicts => AppI18n.text((l10n) => l10n.uiRepackDialogFactConflicts, kRepackFactConflicts);
+  static String get repackDialogFactNoMeta => AppI18n.text((l10n) => l10n.uiRepackDialogFactNoMeta, kRepackFactNoMeta);
+  static String get repackDialogFactBytes => AppI18n.text((l10n) => l10n.uiRepackDialogFactBytes, kRepackFactBytes);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kRepackCancel);
+  static String get repackDialogStop => AppI18n.text((l10n) => l10n.uiRepackDialogStop, kRepackStop);
+  static String get repackDialogClose => AppI18n.text((l10n) => l10n.uiRepackDialogClose, kRepackClose);
+  static String get repackDialogScopePool => AppI18n.text((l10n) => l10n.uiRepackDialogScopePool, kRepackScopePool);
+  static String get repackDialogPendingState => AppI18n.text((l10n) => l10n.uiRepackDialogPendingState, kRepackPendingState);
+}
+
 /// Подпись области канона `repackTargetLabel` (app.js:2548-2562): выделение
 /// сильнее области, название канала/плейлиста ищется в снимке дерева.
 String repackTargetLabel(List<int> selectedIds, Map<String, Object?> scope,
     Map<String, Object?>? tree) {
   if (selectedIds.isNotEmpty) {
-    return '$kRepackScopeSelectedPrefix${selectedIds.length}';
+    return '${_L10n.repackDialogScopeSelectedPrefix}${selectedIds.length}';
   }
   final String type = '${scope['type'] ?? 'pool'}';
   final Object? id = scope['id'];
   if (type == 'channel') {
     final String title = _treeTitle(tree, 'channels', id);
-    return '$kRepackScopeChannelPrefix$title$kRepackScopeSuffix';
+    return '${_L10n.repackDialogScopeChannelPrefix}$title$kRepackScopeSuffix';
   }
   if (type == 'playlist') {
     final String title = _treeTitle(tree, 'playlists', id);
-    return '$kRepackScopePlaylistPrefix$title$kRepackScopeSuffix';
+    return '${_L10n.repackDialogScopePlaylistPrefix}$title$kRepackScopeSuffix';
   }
-  return kRepackScopePool;
+  return _L10n.repackDialogScopePool;
 }
 
 String _treeTitle(Map<String, Object?>? tree, String group, Object? id) {
@@ -119,7 +149,7 @@ bool repackRunning(Map<String, Object?>? state) =>
 
 /// Подпись хода канона (app.js:2574-2576): «done / total файл(ов)».
 String repackProgressText(Map<String, Object?> state) =>
-    '${state['done'] ?? 0} / ${state['total'] ?? 0}$kRepackProgressSuffix';
+    '${state['done'] ?? 0} / ${state['total'] ?? 0}${_L10n.repackDialogProgressSuffix}';
 
 class RepackDialog extends StatefulWidget {
   const RepackDialog({
@@ -218,7 +248,7 @@ class _RepackDialogState extends State<RepackDialog> {
         setState(() => _notice = refusal);
         return;
       }
-      setState(() => _notice = '$kRepackStartedPrefix${res['count'] ?? 0}');
+      setState(() => _notice = '${_L10n.repackDialogStartedPrefix}${res['count'] ?? 0}');
       await _readState();
     } on ApiFailure catch (failure) {
       if (mounted) setState(() => _notice = failure.reason);
@@ -253,7 +283,7 @@ class _RepackDialogState extends State<RepackDialog> {
         ? (preview!['count'] as num).toInt()
         : 0;
     return DialogScaffold(
-      title: kRepackTitle,
+      title: _L10n.repackDialogTitle,
       exitName: 'exit',
       body: (BuildContext context, DialogTrap trap) => <Widget>[
         if (running) ...<Widget>[
@@ -272,20 +302,20 @@ class _RepackDialogState extends State<RepackDialog> {
               in (state['errors'] as List? ?? const <Object?>[]).take(5))
             _line('$error'),
         ] else ...<Widget>[
-          _line('$kRepackAreaPrefix'
+          _line('${_L10n.repackDialogAreaPrefix}'
               '${repackTargetLabel(widget.selectedIds, widget.scope, widget.tree)}'),
-          _line('$kRepackTemplatePrefix'
+          _line('${_L10n.repackDialogTemplatePrefix}'
               '${preview?['template'] ?? ''}'),
-          if (_state == null) dialogHint(context, kRepackPendingState),
+          if (_state == null) dialogHint(context, _L10n.repackDialogPendingState),
           if (preview == null)
-            dialogHint(context, kRepackPending)
+            dialogHint(context, _L10n.repackDialogPending)
           else ...<Widget>[
             _facts(context, <String, Object?>{
-              kRepackFactRename: preview['count'] ?? 0,
-              kRepackFactUnchanged: preview['unchanged'] ?? 0,
-              kRepackFactConflicts: preview['conflict_total'] ?? 0,
-              kRepackFactNoMeta: preview['no_meta_total'] ?? 0,
-              kRepackFactBytes: humanSizeOf(preview['bytes']),
+              _L10n.repackDialogFactRename: preview['count'] ?? 0,
+              _L10n.repackDialogFactUnchanged: preview['unchanged'] ?? 0,
+              _L10n.repackDialogFactConflicts: preview['conflict_total'] ?? 0,
+              _L10n.repackDialogFactNoMeta: preview['no_meta_total'] ?? 0,
+              _L10n.repackDialogFactBytes: humanSizeOf(preview['bytes']),
             }),
             for (final Object? row
                 in (preview['rename'] as List? ?? const <Object?>[]))
@@ -308,22 +338,22 @@ class _RepackDialogState extends State<RepackDialog> {
                 ),
             if ((preview['rename_total'] as num? ?? 0) >
                 (preview['rename'] as List? ?? const <Object?>[]).length)
-              _line('$kRepackMorePrefix'
+              _line('${_L10n.repackDialogMorePrefix}'
                   '${(preview['rename_total'] as num).toInt() - (preview['rename'] as List).length}'),
             if ((preview['conflict_total'] as num? ?? 0) > 0) ...<Widget>[
-              dialogNotice(context, kRepackConflictNote),
+              dialogNotice(context, _L10n.repackDialogConflictNote),
               for (final Object? row
                   in (preview['conflicts'] as List? ?? const <Object?>[]))
                 if (row is Map) _line('${row['title'] ?? row['path'] ?? ''}'),
             ],
             if ((preview['no_meta_total'] as num? ?? 0) > 0) ...<Widget>[
-              dialogNotice(context, kRepackNoMetaNote),
+              dialogNotice(context, _L10n.repackDialogNoMetaNote),
               for (final Object? row
                   in (preview['no_meta'] as List? ?? const <Object?>[]))
                 if (row is Map)
                   _line('${row['title'] ?? '?'} — ${row['reason'] ?? ''}'),
             ],
-            dialogHint(context, kRepackHint),
+            dialogHint(context, _L10n.repackDialogHint),
           ],
         ],
         if (_notice != null) dialogNotice(context, _notice!),
@@ -333,24 +363,24 @@ class _RepackDialogState extends State<RepackDialog> {
           OutlinedButton(
             focusNode: trap.node('stop'),
             onPressed: _stop,
-            child: const Text(kRepackStop),
+            child: Text(_L10n.repackDialogStop),
           )
         else if (finished)
           FilledButton(
             focusNode: trap.node('close'),
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text(kRepackClose),
+            child: Text(_L10n.repackDialogClose),
           )
         else ...<Widget>[
           OutlinedButton(
             focusNode: trap.node('close'),
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text(kRepackCancel),
+            child: Text(_L10n.btnStop),
           ),
           FilledButton(
             focusNode: trap.node('start'),
             onPressed: preview != null && count > 0 ? _start : null,
-            child: Text('$kRepackStartPrefix$count)'),
+            child: Text('${_L10n.repackDialogStartPrefix}$count)'),
           ),
         ],
       ],

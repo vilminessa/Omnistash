@@ -18,6 +18,12 @@ import 'i18n.dart';
 const String kScopeDeniedText = 'право не выдано сервером';
 const String kUnpairedText = 'ключ доступа не принят - привязка не завершена';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get httpScope => AppI18n.text((l10n) => l10n.httpScope, kScopeDeniedText);
+}
+
 /// Список прав ключа и причина, по которой список не прочитан.
 class Access {
   Access({this.scopes = const <String>[], this.refusal});
@@ -35,6 +41,5 @@ class Access {
 
   /// Текст отказа для цели, требующей право. Называет причину чтения прав,
   /// если прав не прочитано, и отсутствие права - если прочитано.
-  String denial(String scope) =>
-      refusal ?? AppI18n.text((l10n) => l10n.httpScope, kScopeDeniedText);
+  String denial(String scope) => refusal ?? _L10n.httpScope;
 }

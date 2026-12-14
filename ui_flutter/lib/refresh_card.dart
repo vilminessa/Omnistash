@@ -17,6 +17,7 @@ import 'access.dart';
 import 'api_client.dart';
 import 'library_view.dart' show kPollIntervalMs;
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Право целей (app/http/scopes.py: refresh_meta_start и refresh_meta_stop).
 const String kRefreshScope = 'sources';
@@ -44,12 +45,24 @@ const String kRefreshPending =
     'метаданные не прочитаны - ход прогона пуст до ответа сервера (poll '
     'поле refresh)';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get refreshCardRunningPrefix => AppI18n.text((l10n) => l10n.uiRefreshCardRunningPrefix, kRefreshRunningPrefix);
+  static String get refreshCardProgressPrefix => AppI18n.text((l10n) => l10n.uiRefreshCardProgressPrefix, kRefreshProgressPrefix);
+  static String get refreshCardErrorsPrefix => AppI18n.text((l10n) => l10n.uiRefreshCardErrorsPrefix, kRefreshErrorsPrefix);
+  static String get refreshCardToastPrefix => AppI18n.text((l10n) => l10n.uiRefreshCardToastPrefix, kRefreshToastPrefix);
+  static String get refreshCardToastSuffix => AppI18n.text((l10n) => l10n.uiRefreshCardToastSuffix, kRefreshToastSuffix);
+  static String get refreshCardStop => AppI18n.text((l10n) => l10n.uiRefreshCardStop, kRefreshStop);
+  static String get refreshCardPending => AppI18n.text((l10n) => l10n.uiRefreshCardPending, kRefreshPending);
+}
+
 /// Сводка после обхода приходит текстом бэкенка (app/gui.py: summary),
 /// карточка печатает её как есть и не придумывает «готово» из молчания.
 String refreshStateText(Map<String, Object?> refresh) {
   final bool running = refresh['running'] == true || refresh['running'] == 1;
   if (running) {
-    return '$kRefreshRunningPrefix${refresh['done'] ?? 0}$kRefreshSlash'
+    return '${_L10n.refreshCardRunningPrefix}${refresh['done'] ?? 0}$kRefreshSlash'
         '${refresh['total'] ?? 0}';
   }
   final Object? summary = refresh['summary'];
@@ -59,14 +72,14 @@ String refreshStateText(Map<String, Object?> refresh) {
 /// Подпись хода по канону панели очереди: счётчики, текущая строка и
 /// ошибки - только то, что называет сервер (app.js:1291-1294).
 String refreshProgressText(Map<String, Object?> refresh) {
-  final String base = '$kRefreshProgressPrefix${refresh['done'] ?? 0}'
+  final String base = '${_L10n.refreshCardProgressPrefix}${refresh['done'] ?? 0}'
       '$kRefreshSlash${refresh['total'] ?? 0}';
   final Object? current = refresh['current'];
   final Object? errors = refresh['errors'];
   final String withCurrent =
       (current is String && current.isNotEmpty) ? '$base$kRefreshDot$current' : base;
   final bool hasErrors = (errors is num && errors > 0) || errors == true;
-  return hasErrors ? '$withCurrent$kRefreshDot$kRefreshErrorsPrefix$errors'
+  return hasErrors ? '$withCurrent$kRefreshDot${_L10n.refreshCardErrorsPrefix}$errors'
       : withCurrent;
 }
 
@@ -163,7 +176,7 @@ class _RefreshMetaCardState extends State<RefreshMetaCard> {
         _notify(refusal);
         return;
       }
-      _notify('$kRefreshToastPrefix${res['total'] ?? 0}$kRefreshToastSuffix');
+      _notify('${_L10n.refreshCardToastPrefix}${res['total'] ?? 0}${_L10n.refreshCardToastSuffix}');
       await _readState();
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
@@ -206,7 +219,7 @@ class _RefreshMetaCardState extends State<RefreshMetaCard> {
     final Map<String, Object?> data = _refresh ?? <String, Object?>{};
     final bool running = data['running'] == true || data['running'] == 1;
     final String state = _refresh == null
-        ? kRefreshPending
+        ? _L10n.refreshCardPending
         : refreshStateText(data);
     final double? pct = running && (data['total'] as num? ?? 0) > 0
         ? ((data['done'] as num? ?? 0).toDouble() /
@@ -227,7 +240,7 @@ class _RefreshMetaCardState extends State<RefreshMetaCard> {
             child: Text(state, style: Theme.of(context).textTheme.bodySmall),
           ),
           if (running)
-            TextButton(onPressed: _stop, child: const Text(kRefreshStop)),
+            TextButton(onPressed: _stop, child: Text(_L10n.refreshCardStop)),
         ],
       ),
       if (running)

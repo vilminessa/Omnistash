@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'dialog_trap.dart';
 import 'storages_card.dart' show kStoragePathNone, kStoragePathTip;
 import 'theme.dart';
+import 'i18n.dart';
 
 // -- правила использования (LEG-1): право и тексты ---------------------------
 
@@ -62,6 +63,25 @@ const String kWizardPathHint = 'путь папки хранилища…';
 const String kWizardAdd = 'Добавить папку';
 const String kWizardLater = 'Настроить позже';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get dlgAupTitle => AppI18n.text((l10n) => l10n.dlgAupTitle, kAupTitle);
+  static String get firstRunAupText => AppI18n.text((l10n) => l10n.uiFirstRunAupText, kAupText);
+  static String get dlgAupCheck => AppI18n.text((l10n) => l10n.dlgAupCheck, kAupCheck);
+  static String get firstRunAupAccept => AppI18n.text((l10n) => l10n.uiFirstRunAupAccept, kAupAccept);
+  static String get firstRunAupDecline => AppI18n.text((l10n) => l10n.uiFirstRunAupDecline, kAupDecline);
+  static String get firstRunWizardTitle => AppI18n.text((l10n) => l10n.uiFirstRunWizardTitle, kWizardTitle);
+  static String get firstRunWizardText => AppI18n.text((l10n) => l10n.uiFirstRunWizardText, kWizardText);
+  static String get firstRunWizardMuted => AppI18n.text((l10n) => l10n.uiFirstRunWizardMuted, kWizardMuted);
+  static String get firstRunWizardPathLabel => AppI18n.text((l10n) => l10n.uiFirstRunWizardPathLabel, kWizardPathLabel);
+  static String get firstRunWizardPathHint => AppI18n.text((l10n) => l10n.uiFirstRunWizardPathHint, kWizardPathHint);
+  static String get firstRunWizardAdd => AppI18n.text((l10n) => l10n.uiFirstRunWizardAdd, kWizardAdd);
+  static String get firstRunWizardLater => AppI18n.text((l10n) => l10n.uiFirstRunWizardLater, kWizardLater);
+  static String get storagePathNone => AppI18n.text((l10n) => l10n.storagePathNone, kStoragePathNone);
+  static String get storagePathTip => AppI18n.text((l10n) => l10n.storagePathTip, kStoragePathTip);
+}
+
 /// Диалог правил использования: галка обязательна, «Принять» до неё
 /// неактивна, вход ведётся на отказ (§3.8). `true` - человек принял,
 /// `false`/`null` - отказ (Escape и крестик тоже): ничего не пишется.
@@ -76,11 +96,11 @@ Future<bool?> showAupDialog(BuildContext context) {
     builder: (BuildContext dialogContext) => StatefulBuilder(
       builder: (BuildContext context, StateSetter setDialogState) =>
           DialogScaffold(
-        title: kAupTitle,
+        title: _L10n.dlgAupTitle,
         exitName: 'decline',
         showExitIcon: false,
         body: (BuildContext context, DialogTrap trap) => <Widget>[
-          Text(kAupText, style: Theme.of(context).textTheme.bodyMedium),
+          Text(_L10n.firstRunAupText, style: Theme.of(context).textTheme.bodyMedium),
           CheckboxListTile(
             key: const ValueKey<String>('aup-check'),
             value: checked,
@@ -88,19 +108,19 @@ Future<bool?> showAupDialog(BuildContext context) {
             contentPadding: EdgeInsets.zero,
             onChanged: (bool? value) =>
                 setDialogState(() => checked = value ?? false),
-            title: const Text(kAupCheck),
+            title: Text(_L10n.dlgAupCheck),
           ),
         ],
         actions: (BuildContext context, DialogTrap trap) => <Widget>[
           FilledButton(
             focusNode: trap.node('accept'),
             onPressed: checked ? () => Navigator.pop(context, true) : null,
-            child: const Text(kAupAccept),
+            child: Text(_L10n.firstRunAupAccept),
           ),
           OutlinedButton(
             focusNode: trap.node('decline'),
             onPressed: () => Navigator.pop(context, false),
-            child: const Text(kAupDecline),
+            child: Text(_L10n.firstRunAupDecline),
           ),
         ],
       ),
@@ -151,7 +171,7 @@ class _StorageWizardBodyState extends State<_StorageWizardBody> {
     final String typed = _path.text.trim();
     if (typed.isEmpty) {
       // Пустой путь назван до запроса (§8): сервер ничего бы не проверил.
-      setState(() => _notice = kStoragePathNone);
+      setState(() => _notice = _L10n.storagePathNone);
       return;
     }
     if (_busy) return;
@@ -171,22 +191,22 @@ class _StorageWizardBodyState extends State<_StorageWizardBody> {
   @override
   Widget build(BuildContext context) {
     return DialogScaffold(
-      title: kWizardTitle,
+      title: _L10n.firstRunWizardTitle,
       exitName: 'later',
       showExitIcon: false,
       body: (BuildContext context, DialogTrap trap) => <Widget>[
-        Text(kWizardText, style: Theme.of(context).textTheme.bodyMedium),
+        Text(_L10n.firstRunWizardText, style: Theme.of(context).textTheme.bodyMedium),
         SizedBox(height: kMetrics.s2),
-        Text(kWizardMuted, style: Theme.of(context).textTheme.bodySmall),
+        Text(_L10n.firstRunWizardMuted, style: Theme.of(context).textTheme.bodySmall),
         SizedBox(height: kMetrics.s3),
         TextField(
           key: const ValueKey<String>('wizard-path'),
           controller: _path,
           enabled: !_busy,
-          decoration: const InputDecoration(
-            labelText: kWizardPathLabel,
-            hintText: kWizardPathHint,
-            helperText: kStoragePathTip,
+          decoration: InputDecoration(
+            labelText: _L10n.firstRunWizardPathLabel,
+            hintText: _L10n.firstRunWizardPathHint,
+            helperText: _L10n.storagePathTip,
           ),
           onSubmitted: (_) => _submit(),
         ),
@@ -196,12 +216,12 @@ class _StorageWizardBodyState extends State<_StorageWizardBody> {
         FilledButton(
           focusNode: trap.node('add'),
           onPressed: _busy ? null : _submit,
-          child: const Text(kWizardAdd),
+          child: Text(_L10n.firstRunWizardAdd),
         ),
         OutlinedButton(
           focusNode: trap.node('later'),
           onPressed: () => Navigator.pop(context),
-          child: const Text(kWizardLater),
+          child: Text(_L10n.firstRunWizardLater),
         ),
       ],
     );

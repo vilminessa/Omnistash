@@ -27,6 +27,7 @@ import 'library_view.dart';
 import 'media_access.dart';
 import 'stashroom_connect.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Раздел окна сервера, которого у Stashroom нет: заголовок и что там
 /// ведётся. Каждый назван заглушкой, а не пустотой.
@@ -54,6 +55,13 @@ const List<StashroomHiddenSection> kStashroomHiddenSections =
 const String kStashroomHiddenSectionNote =
     'Раздел скрыт в Stashroom: он доступен только в окне Omnistash на '
     'сервере.';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get httpPairing => AppI18n.text((l10n) => l10n.httpPairing, kUnpairedText);
+  static String get stashroomAppStashroomHiddenSectionNote => AppI18n.text((l10n) => l10n.uiStashroomAppStashroomHiddenSectionNote, kStashroomHiddenSectionNote);
+}
 
 /// Корень Stashroom: MaterialApp, экран подключения или библиотека.
 class StashroomApp extends StatefulWidget {
@@ -111,7 +119,7 @@ class _StashroomAppState extends State<StashroomApp> {
         // Стирается только явно отклонённый ключ (401 - текст «не привязан»):
         // отказ транспорта (сервер выключен) или непрочитанные права не
         // повод терять сохранённый ключ навсегда.
-        final bool rejected = access.refusal == kUnpairedText;
+        final bool rejected = access.refusal == _L10n.httpPairing;
         if (rejected) widget.store.clear();
         setState(() {
           _checking = false;
@@ -286,7 +294,7 @@ class StashroomHome extends StatelessWidget {
                       style: Theme.of(context).textTheme.bodySmall),
                   SizedBox(height: kMetrics.s2),
                 ],
-                Text(kStashroomHiddenSectionNote,
+                Text(_L10n.stashroomAppStashroomHiddenSectionNote,
                     style: Theme.of(context).textTheme.bodyMedium),
               ],
             ),

@@ -27,6 +27,7 @@ import 'api_client.dart';
 import 'library_view.dart' show kPollIntervalMs;
 import 'theme.dart';
 import 'video_card.dart' show shortTimeOf;
+import 'i18n.dart';
 
 /// Право целей панели (app/http/scopes.py: sync_start и sync_stop - sources).
 const String kSyncScope = 'sources';
@@ -167,12 +168,74 @@ const String kRunsPending =
     'журнал запусков не прочитан - список пуст до ответа сервера (poll поле '
     'runs)';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get syncViewScheduleOff => AppI18n.text((l10n) => l10n.uiSyncViewScheduleOff, kScheduleOff);
+  static String get syncViewScheduleEvery => AppI18n.text((l10n) => l10n.uiSyncViewScheduleEvery, kScheduleEvery);
+  static String get syncViewScheduleMinutes => AppI18n.text((l10n) => l10n.uiSyncViewScheduleMinutes, kScheduleMinutes);
+  static String get syncViewScheduleNext => AppI18n.text((l10n) => l10n.uiSyncViewScheduleNext, kScheduleNext);
+  static String get syncViewScheduleLast => AppI18n.text((l10n) => l10n.uiSyncViewScheduleLast, kScheduleLast);
+  static String get syncViewScheduleNote => AppI18n.text((l10n) => l10n.uiSyncViewScheduleNote, kScheduleNote);
+  static String get syncViewSyncStageTwo => AppI18n.text((l10n) => l10n.uiSyncViewSyncStageTwo, kSyncStageTwo);
+  static String get syncViewSyncErrorsPrefix => AppI18n.text((l10n) => l10n.uiSyncViewSyncErrorsPrefix, kSyncErrorsPrefix);
+  static String get syncViewSyncStageOne => AppI18n.text((l10n) => l10n.uiSyncViewSyncStageOne, kSyncStageOne);
+  static String get syncViewSyncFetchPrefix => AppI18n.text((l10n) => l10n.uiSyncViewSyncFetchPrefix, kSyncFetchPrefix);
+  static String get syncViewSyncNewPrefix => AppI18n.text((l10n) => l10n.uiSyncViewSyncNewPrefix, kSyncNewPrefix);
+  static String get syncViewSyncSummarySources => AppI18n.text((l10n) => l10n.uiSyncViewSyncSummarySources, kSyncSummarySources);
+  static String get syncViewSyncSummaryNew => AppI18n.text((l10n) => l10n.uiSyncViewSyncSummaryNew, kSyncSummaryNew);
+  static String get syncViewSourceAccountPrefix => AppI18n.text((l10n) => l10n.uiSyncViewSourceAccountPrefix, kSourceAccountPrefix);
+  static String get syncViewSyncColTotal => AppI18n.text((l10n) => l10n.uiSyncViewSyncColTotal, kSyncColTotal);
+  static String get syncViewSyncColDownloaded => AppI18n.text((l10n) => l10n.uiSyncViewSyncColDownloaded, kSyncColDownloaded);
+  static String get syncViewSyncColPending => AppI18n.text((l10n) => l10n.uiSyncViewSyncColPending, kSyncColPending);
+  static String get syncViewSyncRow => AppI18n.text((l10n) => l10n.uiSyncViewSyncRow, kSyncRow);
+  static String get syncViewSyncColLast => AppI18n.text((l10n) => l10n.uiSyncViewSyncColLast, kSyncColLast);
+  static String get syncViewSyncTitle => AppI18n.text((l10n) => l10n.uiSyncViewSyncTitle, kSyncTitle);
+  static String get syncViewSyncAll => AppI18n.text((l10n) => l10n.uiSyncViewSyncAll, kSyncAll);
+  static String get syncViewSyncAllTip => AppI18n.text((l10n) => l10n.uiSyncViewSyncAllTip, kSyncAllTip);
+  static String get syncViewSyncStop => AppI18n.text((l10n) => l10n.uiSyncViewSyncStop, kSyncStop);
+  static String get syncViewSyncColSource => AppI18n.text((l10n) => l10n.uiSyncViewSyncColSource, kSyncColSource);
+  static String get syncViewSyncColKind => AppI18n.text((l10n) => l10n.uiSyncViewSyncColKind, kSyncColKind);
+  static String get syncViewSyncColMode => AppI18n.text((l10n) => l10n.uiSyncViewSyncColMode, kSyncColMode);
+  static String get syncViewSyncColWhere => AppI18n.text((l10n) => l10n.uiSyncViewSyncColWhere, kSyncColWhere);
+  static String get syncViewSourcesEmpty => AppI18n.text((l10n) => l10n.uiSyncViewSourcesEmpty, kSourcesEmpty);
+  static String get syncViewSourcesEmptyHint => AppI18n.text((l10n) => l10n.uiSyncViewSourcesEmptyHint, kSourcesEmptyHint);
+  static String get syncViewModeFull => AppI18n.text((l10n) => l10n.uiSyncViewModeFull, kModeFull);
+  static String get syncViewModePartial => AppI18n.text((l10n) => l10n.uiSyncViewModePartial, kModePartial);
+  static String get syncViewModeManual => AppI18n.text((l10n) => l10n.uiSyncViewModeManual, kModeManual);
+  static String get syncViewSourceDefaultStorage => AppI18n.text((l10n) => l10n.uiSyncViewSourceDefaultStorage, kSourceDefaultStorage);
+  static String get syncViewSyncRowTip => AppI18n.text((l10n) => l10n.uiSyncViewSyncRowTip, kSyncRowTip);
+  static String get syncViewSyncMetaTitle => AppI18n.text((l10n) => l10n.uiSyncViewSyncMetaTitle, kSyncMetaTitle);
+  static String get syncViewSyncDone => AppI18n.text((l10n) => l10n.uiSyncViewSyncDone, kSyncDone);
+  static String get syncViewSyncAborted => AppI18n.text((l10n) => l10n.uiSyncViewSyncAborted, kSyncAborted);
+  static String get syncViewSyncResultsTitle => AppI18n.text((l10n) => l10n.uiSyncViewSyncResultsTitle, kSyncResultsTitle);
+  static String get syncViewSyncColNew => AppI18n.text((l10n) => l10n.uiSyncViewSyncColNew, kSyncColNew);
+  static String get syncViewSyncColKnown => AppI18n.text((l10n) => l10n.uiSyncViewSyncColKnown, kSyncColKnown);
+  static String get syncViewSyncColRemoved => AppI18n.text((l10n) => l10n.uiSyncViewSyncColRemoved, kSyncColRemoved);
+  static String get syncViewSyncColQueued => AppI18n.text((l10n) => l10n.uiSyncViewSyncColQueued, kSyncColQueued);
+  static String get syncViewSyncColError => AppI18n.text((l10n) => l10n.uiSyncViewSyncColError, kSyncColError);
+  static String get syncViewSyncSectionLabel => AppI18n.text((l10n) => l10n.uiSyncViewSyncSectionLabel, kSyncSectionLabel);
+  static String get syncViewSyncShortResults => AppI18n.text((l10n) => l10n.uiSyncViewSyncShortResults, kSyncShortResults);
+  static String get syncViewSyncShortRuns => AppI18n.text((l10n) => l10n.uiSyncViewSyncShortRuns, kSyncShortRuns);
+  static String get syncViewSyncResultsEmpty => AppI18n.text((l10n) => l10n.uiSyncViewSyncResultsEmpty, kSyncResultsEmpty);
+  static String get syncViewSyncQueueNotBuilt => AppI18n.text((l10n) => l10n.uiSyncViewSyncQueueNotBuilt, kSyncQueueNotBuilt);
+  static String get syncViewRunsTitle => AppI18n.text((l10n) => l10n.uiSyncViewRunsTitle, kRunsTitle);
+  static String get syncViewRunsColKind => AppI18n.text((l10n) => l10n.uiSyncViewRunsColKind, kRunsColKind);
+  static String get syncViewRunsColStarted => AppI18n.text((l10n) => l10n.uiSyncViewRunsColStarted, kRunsColStarted);
+  static String get syncViewRunsColFinished => AppI18n.text((l10n) => l10n.uiSyncViewRunsColFinished, kRunsColFinished);
+  static String get syncViewRunsColSummary => AppI18n.text((l10n) => l10n.uiSyncViewRunsColSummary, kRunsColSummary);
+  static String get syncViewRunsEmpty => AppI18n.text((l10n) => l10n.uiSyncViewRunsEmpty, kRunsEmpty);
+  static String get syncViewSyncPending => AppI18n.text((l10n) => l10n.uiSyncViewSyncPending, kSyncPending);
+  static String get syncViewSourcesPending => AppI18n.text((l10n) => l10n.uiSyncViewSourcesPending, kSourcesPending);
+  static String get syncViewRunsPending => AppI18n.text((l10n) => l10n.uiSyncViewRunsPending, kRunsPending);
+}
+
 /// Режим синка источника - словарь канона; неизвестный режим называется как
 /// есть (канон печатает `mode` без словаря).
 String syncModeLabel(Object? mode) {
-  if (mode == 'full') return kModeFull;
-  if (mode == 'partial') return kModePartial;
-  if (mode == 'manual') return kModeManual;
+  if (mode == 'full') return _L10n.syncViewModeFull;
+  if (mode == 'partial') return _L10n.syncViewModePartial;
+  if (mode == 'manual') return _L10n.syncViewModeManual;
   return mode is String ? mode : '';
 }
 
@@ -184,19 +247,19 @@ String schedulePartText(String name, Object? entry) {
       : const <String, Object?>{};
   final Object? interval = slot['interval'];
   if (interval is! num || interval == 0) {
-    return '$name$kScheduleColon$kScheduleOff';
+    return '$name$kScheduleColon${_L10n.syncViewScheduleOff}';
   }
   final StringBuffer text = StringBuffer(
-      '$name$kScheduleColon$kScheduleEvery$interval$kScheduleMinutes');
+      '$name$kScheduleColon${_L10n.syncViewScheduleEvery}$interval${_L10n.syncViewScheduleMinutes}');
   final Object? next = slot['next_in'];
   if (next is num) {
     // «12:00» читается как время - канон показывает минуты (app.js:2400-2401).
     final int minutes = math.max(1, (next / 60).round());
-    text.write('$kScheduleNext$minutes$kScheduleMinutes');
+    text.write('${_L10n.syncViewScheduleNext}$minutes${_L10n.syncViewScheduleMinutes}');
   }
   final Object? last = slot['last'];
   if (last is String && last.isNotEmpty) {
-    text.write('$kScheduleLast${shortTimeOf(last)}');
+    text.write('${_L10n.syncViewScheduleLast}${shortTimeOf(last)}');
   }
   return text.toString();
 }
@@ -208,7 +271,7 @@ String scheduleLineText(Object? schedule) {
   if (schedule is! Map) return '';
   final Map<String, Object?> sched = Map<String, Object?>.from(schedule);
   return '${schedulePartText(kScheduleScan, sched['scan'])}$kScheduleJoin'
-      '${schedulePartText(kScheduleSync, sched['sync'])} $kScheduleNote';
+      '${schedulePartText(kScheduleSync, sched['sync'])} ${_L10n.syncViewScheduleNote}';
 }
 
 /// Заголовок полосы хода (renderSync app.js:4068-4074, 4090, 4106): после
@@ -219,10 +282,10 @@ String syncTitleText(Map<String, Object?> sync) {
   final bool running = sync['running'] == true || sync['running'] == 1;
   if (!running) {
     final Object? error = sync['error'];
-    return error != null && '$error'.isNotEmpty ? kSyncAborted : kSyncDone;
+    return error != null && '$error'.isNotEmpty ? _L10n.syncViewSyncAborted : _L10n.syncViewSyncDone;
   }
   final Object? meta = sync['meta'];
-  if (sync['meta_active'] == true && meta is Map) return kSyncMetaTitle;
+  if (sync['meta_active'] == true && meta is Map) return _L10n.syncViewSyncMetaTitle;
   final Object? current = sync['current'];
   return current is String && current.isNotEmpty
       ? current
@@ -243,18 +306,18 @@ String syncSubText(Map<String, Object?> sync) {
     final Map<String, Object?> m = Map<String, Object?>.from(meta);
     final Object? current = m['current'];
     final Object? errors = m['errors'];
-    return '$kSyncStageTwo${m['done'] ?? 0}$kSyncSlash${m['total'] ?? 0}'
+    return '${_L10n.syncViewSyncStageTwo}${m['done'] ?? 0}$kSyncSlash${m['total'] ?? 0}'
         '${current is String && current.isNotEmpty ? '$kSyncDot$current' : ''}'
-        '${errors is num && errors > 0 ? '$kSyncDot$kSyncErrorsPrefix$errors' : ''}';
+        '${errors is num && errors > 0 ? '$kSyncDot${_L10n.syncViewSyncErrorsPrefix}$errors' : ''}';
   }
   final Object? index = sync['index'];
   final Object? total = sync['total'];
   final int shownIndex = math.max(index is num ? index.toInt() : 0, 1);
-  final StringBuffer text = StringBuffer('$kSyncStageOne$shownIndex'
+  final StringBuffer text = StringBuffer('${_L10n.syncViewSyncStageOne}$shownIndex'
       '$kSyncSlash${total is num && total > 0 ? total : 1}');
   final Object? fetch = sync['fetch'];
   if (fetch is Map && fetch['total'] is num && (fetch['total'] as num) != 0) {
-    text.write('$kSyncFetchPrefix${fetch['got'] ?? 0}'
+    text.write('${_L10n.syncViewSyncFetchPrefix}${fetch['got'] ?? 0}'
         '$kSyncSlash${fetch['total']}');
   }
   final Object? stage = sync['stage'];
@@ -280,13 +343,13 @@ String syncCountersText(Map<String, Object?> sync, int results) {
   if (running) {
     final Object? meta = sync['meta'];
     if (sync['meta_active'] == true && meta is Map) return '';
-    return results > 0 ? '$kSyncNewPrefix${sync['new_total'] ?? 0}' : '';
+    return results > 0 ? '${_L10n.syncViewSyncNewPrefix}${sync['new_total'] ?? 0}' : '';
   }
   if (results == 0) return '';
   final Object? total = sync['total'];
-  return '$kSyncSummarySources$results$kSyncSlash'
+  return '${_L10n.syncViewSyncSummarySources}$results$kSyncSlash'
       '${total is num && total > 0 ? total : results}'
-      '$kSyncSummaryNew${sync['new_total'] ?? 0}';
+      '${_L10n.syncViewSyncSummaryNew}${sync['new_total'] ?? 0}';
 }
 
 /// Доля полосы - тот же расчёт, что канон (app.js:4072, 4081-4088): на этапе
@@ -546,14 +609,14 @@ class _SyncHomeState extends State<SyncHome> {
             if (!narrow)
               Row(
                 children: <Widget>[
-                  _cellHeader(theme, kSyncColSource, flex: 4),
-                  _cellHeader(theme, kSyncColKind, flex: 2),
-                  _cellHeader(theme, kSyncColMode, flex: 2),
-                  _cellHeader(theme, kSyncColWhere, flex: 3),
-                  _cellHeader(theme, kSyncColTotal),
-                  _cellHeader(theme, kSyncColDownloaded),
-                  _cellHeader(theme, kSyncColPending),
-                  _cellHeader(theme, kSyncColLast, flex: 2),
+                  _cellHeader(theme, _L10n.syncViewSyncColSource, flex: 4),
+                  _cellHeader(theme, _L10n.syncViewSyncColKind, flex: 2),
+                  _cellHeader(theme, _L10n.syncViewSyncColMode, flex: 2),
+                  _cellHeader(theme, _L10n.syncViewSyncColWhere, flex: 3),
+                  _cellHeader(theme, _L10n.syncViewSyncColTotal),
+                  _cellHeader(theme, _L10n.syncViewSyncColDownloaded),
+                  _cellHeader(theme, _L10n.syncViewSyncColPending),
+                  _cellHeader(theme, _L10n.syncViewSyncColLast, flex: 2),
                 ],
               ),
             ..._sourcesBody(theme, narrow: narrow),
@@ -571,7 +634,7 @@ class _SyncHomeState extends State<SyncHome> {
       return <Widget>[
         Padding(
           padding: EdgeInsets.only(top: kMetrics.s3),
-          child: Text(kSourcesPending, style: theme.textTheme.bodyMedium),
+          child: Text(_L10n.syncViewSourcesPending, style: theme.textTheme.bodyMedium),
         ),
       ];
     }
@@ -579,9 +642,9 @@ class _SyncHomeState extends State<SyncHome> {
       return <Widget>[
         Padding(
           padding: EdgeInsets.only(top: kMetrics.s3),
-          child: Text(kSourcesEmpty, style: theme.textTheme.bodyMedium),
+          child: Text(_L10n.syncViewSourcesEmpty, style: theme.textTheme.bodyMedium),
         ),
-        Text(kSourcesEmptyHint, style: theme.textTheme.bodySmall),
+        Text(_L10n.syncViewSourcesEmptyHint, style: theme.textTheme.bodySmall),
       ];
     }
     return <Widget>[
@@ -611,13 +674,13 @@ class _SyncHomeState extends State<SyncHome> {
     final String mode = syncModeLabel(src['sync_mode']);
     final String where = storage is String && storage.isNotEmpty
         ? storage
-        : kSourceDefaultStorage;
+        : _L10n.syncViewSourceDefaultStorage;
     final String accountText = account is String && account.isNotEmpty
-        ? '$kSyncDot$kSourceAccountPrefix$account'
+        ? '$kSyncDot${_L10n.syncViewSourceAccountPrefix}$account'
         : '';
-    final String counters = '$kSyncColTotal ${src['total'] ?? 0}'
-        '$kSyncDot$kSyncColDownloaded ${src['downloaded'] ?? 0}'
-        '$kSyncDot$kSyncColPending ${src['pending'] ?? 0}';
+    final String counters = '${_L10n.syncViewSyncColTotal} ${src['total'] ?? 0}'
+        '$kSyncDot${_L10n.syncViewSyncColDownloaded} ${src['downloaded'] ?? 0}'
+        '$kSyncDot${_L10n.syncViewSyncColPending} ${src['pending'] ?? 0}';
     return Container(
       padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
       decoration: BoxDecoration(
@@ -639,13 +702,13 @@ class _SyncHomeState extends State<SyncHome> {
                 ),
               ),
               Semantics(
-                label: '$kSyncRow: $name',
+                label: '${_L10n.syncViewSyncRow}: $name',
                 button: true,
                 child: Tooltip(
-                  message: kSyncRowTip,
+                  message: _L10n.syncViewSyncRowTip,
                   child: TextButton(
                     onPressed: id is num ? () => _startSource(id.toInt()) : null,
-                    child: const Text(kSyncRow),
+                    child: Text(_L10n.syncViewSyncRow),
                   ),
                 ),
               ),
@@ -653,7 +716,7 @@ class _SyncHomeState extends State<SyncHome> {
           ),
           Text(
             '$where$accountText$kSyncDot$counters'
-            '$kSyncDot$kSyncColLast ${shortTimeOf(src['last_synced_at'])}',
+            '$kSyncDot${_L10n.syncViewSyncColLast} ${shortTimeOf(src['last_synced_at'])}',
             style: small,
           ),
         ],
@@ -691,11 +754,11 @@ class _SyncHomeState extends State<SyncHome> {
                 Text(
                   storage is String && storage.isNotEmpty
                       ? storage
-                      : kSourceDefaultStorage,
+                      : _L10n.syncViewSourceDefaultStorage,
                   style: small,
                 ),
                 if (account is String && account.isNotEmpty)
-                  Text('$kSourceAccountPrefix$account', style: small),
+                  Text('${_L10n.syncViewSourceAccountPrefix}$account', style: small),
               ],
             ),
           ),
@@ -720,14 +783,14 @@ class _SyncHomeState extends State<SyncHome> {
                 Semantics(
                   // Кнопка строки называет источник: одно «Синк» не отличает
                   // строки в списке AT.
-                  label: '$kSyncRow: $name',
+                  label: '${_L10n.syncViewSyncRow}: $name',
                   button: true,
                   child: Tooltip(
-                    message: kSyncRowTip,
+                    message: _L10n.syncViewSyncRowTip,
                     child: TextButton(
                       onPressed:
                           id is num ? () => _startSource(id.toInt()) : null,
-                      child: const Text(kSyncRow),
+                      child: Text(_L10n.syncViewSyncRow),
                     ),
                   ),
                 ),
@@ -772,16 +835,16 @@ class _SyncHomeState extends State<SyncHome> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         SizedBox(height: kMetrics.s4),
-        Text(kSyncResultsTitle, style: theme.textTheme.titleMedium),
+        Text(_L10n.syncViewSyncResultsTitle, style: theme.textTheme.titleMedium),
         Row(
           children: <Widget>[
-            _cellHeader(theme, kSyncColSource, flex: 3),
-            _cellHeader(theme, kSyncColMode, flex: 2),
-            _cellHeader(theme, kSyncColNew),
-            _cellHeader(theme, kSyncColKnown),
-            _cellHeader(theme, kSyncColRemoved),
-            _cellHeader(theme, kSyncColQueued),
-            _cellHeader(theme, kSyncColError, flex: 3),
+            _cellHeader(theme, _L10n.syncViewSyncColSource, flex: 3),
+            _cellHeader(theme, _L10n.syncViewSyncColMode, flex: 2),
+            _cellHeader(theme, _L10n.syncViewSyncColNew),
+            _cellHeader(theme, _L10n.syncViewSyncColKnown),
+            _cellHeader(theme, _L10n.syncViewSyncColRemoved),
+            _cellHeader(theme, _L10n.syncViewSyncColQueued),
+            _cellHeader(theme, _L10n.syncViewSyncColError, flex: 3),
           ],
         ),
         for (final Map<String, Object?> entry in rows)
@@ -806,7 +869,7 @@ class _SyncHomeState extends State<SyncHome> {
             ),
           ),
         SizedBox(height: kMetrics.s2),
-        Text(kSyncQueueNotBuilt, style: small),
+        Text(_L10n.syncViewSyncQueueNotBuilt, style: small),
       ],
     );
   }
@@ -817,24 +880,24 @@ class _SyncHomeState extends State<SyncHome> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(kRunsTitle, style: theme.textTheme.titleMedium),
+        Text(_L10n.syncViewRunsTitle, style: theme.textTheme.titleMedium),
         Row(
           children: <Widget>[
-            _cellHeader(theme, kRunsColKind, flex: 2),
-            _cellHeader(theme, kRunsColStarted, flex: 2),
-            _cellHeader(theme, kRunsColFinished, flex: 2),
-            _cellHeader(theme, kRunsColSummary, flex: 5),
+            _cellHeader(theme, _L10n.syncViewRunsColKind, flex: 2),
+            _cellHeader(theme, _L10n.syncViewRunsColStarted, flex: 2),
+            _cellHeader(theme, _L10n.syncViewRunsColFinished, flex: 2),
+            _cellHeader(theme, _L10n.syncViewRunsColSummary, flex: 5),
           ],
         ),
         if (rows == null)
           Padding(
             padding: EdgeInsets.only(top: kMetrics.s2),
-            child: Text(kRunsPending, style: theme.textTheme.bodyMedium),
+            child: Text(_L10n.syncViewRunsPending, style: theme.textTheme.bodyMedium),
           )
         else if (rows.isEmpty)
           Padding(
             padding: EdgeInsets.only(top: kMetrics.s2),
-            child: Text(kRunsEmpty, style: theme.textTheme.bodyMedium),
+            child: Text(_L10n.syncViewRunsEmpty, style: theme.textTheme.bodyMedium),
           )
         else
           for (final Map<String, Object?> run in rows)
@@ -864,23 +927,23 @@ class _SyncHomeState extends State<SyncHome> {
   /// таблицы («Итог» есть и колонкой журнала).
   Widget _sectionBar() {
     return Semantics(
-      label: kSyncSectionLabel,
+      label: _L10n.syncViewSyncSectionLabel,
       child: SegmentedButton<String>(
         showSelectedIcon: false,
-        segments: const <ButtonSegment<String>>[
+        segments: <ButtonSegment<String>>[
           ButtonSegment<String>(
             value: kSyncSectionSources,
-            label: Text(kSyncTitle,
+            label: Text(_L10n.syncViewSyncTitle,
                 key: ValueKey<String>('sync-seg-sources')),
           ),
           ButtonSegment<String>(
             value: kSyncSectionResults,
-            label: Text(kSyncShortResults,
+            label: Text(_L10n.syncViewSyncShortResults,
                 key: ValueKey<String>('sync-seg-results')),
           ),
           ButtonSegment<String>(
             value: kSyncSectionRuns,
-            label: Text(kSyncShortRuns,
+            label: Text(_L10n.syncViewSyncShortRuns,
                 key: ValueKey<String>('sync-seg-runs')),
           ),
         ],
@@ -897,10 +960,10 @@ class _SyncHomeState extends State<SyncHome> {
       ThemeData theme, List<Map<String, Object?>> results) {
     if (_section == kSyncSectionResults) {
       if (_sync == null) {
-        return Text(kSyncPending, style: theme.textTheme.bodyMedium);
+        return Text(_L10n.syncViewSyncPending, style: theme.textTheme.bodyMedium);
       }
       return results.isEmpty
-          ? Text(kSyncResultsEmpty, style: theme.textTheme.bodyMedium)
+          ? Text(_L10n.syncViewSyncResultsEmpty, style: theme.textTheme.bodyMedium)
           : _resultsTable(theme, results);
     }
     if (_section == kSyncSectionRuns) return _runsTable(theme);
@@ -931,18 +994,18 @@ class _SyncHomeState extends State<SyncHome> {
               runSpacing: kMetrics.s2,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
-                Text(kSyncTitle, style: theme.textTheme.headlineSmall),
+                Text(_L10n.syncViewSyncTitle, style: theme.textTheme.headlineSmall),
                 // Кнопки отражают ход синка (канон hidden по running,
                 // app.js:4061-4062): пока идёт - только остановка.
                 if (!running)
                   Tooltip(
-                    message: kSyncAllTip,
+                    message: _L10n.syncViewSyncAllTip,
                     child: FilledButton(
-                        onPressed: _start, child: const Text(kSyncAll)),
+                        onPressed: _start, child: Text(_L10n.syncViewSyncAll)),
                   ),
                 if (running)
                   OutlinedButton(
-                      onPressed: _stop, child: const Text(kSyncStop)),
+                      onPressed: _stop, child: Text(_L10n.syncViewSyncStop)),
               ],
             ),
             if (scheduleLine.isNotEmpty) ...<Widget>[
@@ -952,7 +1015,7 @@ class _SyncHomeState extends State<SyncHome> {
             if (_sync == null)
               Padding(
                 padding: EdgeInsets.only(top: kMetrics.s3),
-                child: Text(kSyncPending, style: theme.textTheme.bodyMedium),
+                child: Text(_L10n.syncViewSyncPending, style: theme.textTheme.bodyMedium),
               )
             else if (running || results.isNotEmpty)
               _progress(theme, sync, results.length),

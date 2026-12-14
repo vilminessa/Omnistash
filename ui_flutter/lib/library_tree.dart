@@ -59,6 +59,7 @@ import 'neumorphism.dart';
 import 'theme.dart';
 import 'tiles.dart' show decodeThumbDataUri;
 import 'video_card.dart' show kNoStoragesText, storageLabel;
+import 'i18n.dart';
 
 /// Ключ дерева в снимке poll: app/api/core.py: poll -> heavy["tree"].
 const String kTreeKey = 'tree';
@@ -192,6 +193,60 @@ const String kCollectNoFoldersHint = 'Папок пока нет - введит�
 const String kCollectPickAccept = 'Добавить';
 const String kCollectUnreadPrefix = 'папки не прочитаны: ';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get videoCardNoStoragesText => AppI18n.text((l10n) => l10n.uiVideoCardNoStoragesText, kNoStoragesText);
+  static String get libraryTreeTreeFieldUnreadPrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeFieldUnreadPrefix, kTreeFieldUnreadPrefix);
+  static String get libraryTreeLibrariesRefusedPrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeLibrariesRefusedPrefix, kLibrariesRefusedPrefix);
+  static String get bulkBarSelCountPrefix => AppI18n.text((l10n) => l10n.uiBulkBarSelCountPrefix, kSelCountPrefix);
+  static String get libraryTreeCollectUnreadPrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectUnreadPrefix, kCollectUnreadPrefix);
+  static String get libraryTreeCollectionDeleteTitlePrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionDeleteTitlePrefix, kCollectionDeleteTitlePrefix);
+  static String get libraryTreeCollectionDeleteBodyHead => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionDeleteBodyHead, kCollectionDeleteBodyHead);
+  static String get libraryTreeCollectionDeleteBodyTail => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionDeleteBodyTail, kCollectionDeleteBodyTail);
+  static String get bulkBarToolbarAria => AppI18n.text((l10n) => l10n.uiBulkBarToolbarAria, kToolbarAria);
+  static String get bulkBarStorageLabel => AppI18n.text((l10n) => l10n.uiBulkBarStorageLabel, kStorageLabel);
+  static String get bulkBarMarkLabel => AppI18n.text((l10n) => l10n.uiBulkBarMarkLabel, kMarkLabel);
+  static String get bulkBarBulkLabel => AppI18n.text((l10n) => l10n.uiBulkBarBulkLabel, kBulkLabel);
+  static String get bulkBarCollectLabel => AppI18n.text((l10n) => l10n.uiBulkBarCollectLabel, kCollectLabel);
+  static String get bulkBarDownloadLabel => AppI18n.text((l10n) => l10n.uiBulkBarDownloadLabel, kDownloadLabel);
+  static String get bulkBarClearLabel => AppI18n.text((l10n) => l10n.uiBulkBarClearLabel, kClearLabel);
+  static String get bulkBarMoveLabel => AppI18n.text((l10n) => l10n.uiBulkBarMoveLabel, kMoveLabel);
+  static String get bulkBarAcceptLabel => AppI18n.text((l10n) => l10n.uiBulkBarAcceptLabel, kAcceptLabel);
+  static String get bulkBarDeclineLabel => AppI18n.text((l10n) => l10n.uiBulkBarDeclineLabel, kDeclineLabel);
+  static String get libraryTreeTreeAria => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeAria, kTreeAria);
+  static String get libraryTreeTreePoolLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeTreePoolLabel, kTreePoolLabel);
+  static String get libraryTreeTreeChannelsLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeChannelsLabel, kTreeChannelsLabel);
+  static String get libraryTreeTreePlaylistsLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeTreePlaylistsLabel, kTreePlaylistsLabel);
+  static String get libraryTreeTreeCollectionsLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeCollectionsLabel, kTreeCollectionsLabel);
+  static String get libraryTreeTreeLibrariesLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeLibrariesLabel, kTreeLibrariesLabel);
+  static String get libraryTreeTreeNoChannels => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeNoChannels, kTreeNoChannels);
+  static String get libraryTreeTreeNoPlaylists => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeNoPlaylists, kTreeNoPlaylists);
+  static String get libraryTreeTreeNoCollections => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeNoCollections, kTreeNoCollections);
+  static String get libraryTreeTreeNoLibraries => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeNoLibraries, kTreeNoLibraries);
+  static String get libraryTreeTreeUnnamed => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeUnnamed, kTreeUnnamed);
+  static String get libraryTreeLibraryCreateLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeLibraryCreateLabel, kLibraryCreateLabel);
+  static String get libraryTreeLibraryEditLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeLibraryEditLabel, kLibraryEditLabel);
+  static String get libraryTreeLibrariesUnread => AppI18n.text((l10n) => l10n.uiLibraryTreeLibrariesUnread, kLibrariesUnread);
+  static String get libraryTreeActionsAria => AppI18n.text((l10n) => l10n.uiLibraryTreeActionsAria, kActionsAria);
+  static String get libraryTreeTreeUnread => AppI18n.text((l10n) => l10n.uiLibraryTreeTreeUnread, kTreeUnread);
+  static String get libraryTreeCollectionCountPending => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionCountPending, kCollectionCountPending);
+  static String get libraryTreeCollectionCreateTip => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionCreateTip, kCollectionCreateTip);
+  static String get libraryTreeCollectionCreatePrompt => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionCreatePrompt, kCollectionCreatePrompt);
+  static String get libraryTreeCollectionRenameLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionRenameLabel, kCollectionRenameLabel);
+  static String get libraryTreeCollectionDeleteLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionDeleteLabel, kCollectionDeleteLabel);
+  static String get libraryTreeCollectionRemoveLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionRemoveLabel, kCollectionRemoveLabel);
+  static String get libraryTreeCollectionAddSelected => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionAddSelected, kCollectionAddSelected);
+  static String get libraryTreeCollectionDeleteCheck => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionDeleteCheck, kCollectionDeleteCheck);
+  static String get libraryTreeCollectionDownloadAllLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionDownloadAllLabel, kCollectionDownloadAllLabel);
+  static String get libraryTreeCollectionOpsLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionOpsLabel, kCollectionOpsLabel);
+  static String get libraryTreeCollectionAddToLabel => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectionAddToLabel, kCollectionAddToLabel);
+  static String get libraryTreeCollectExistingPrefix => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectExistingPrefix, kCollectExistingPrefix);
+  static String get libraryTreeCollectPromptHint => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectPromptHint, kCollectPromptHint);
+  static String get libraryTreeCollectNoFoldersHint => AppI18n.text((l10n) => l10n.uiLibraryTreeCollectNoFoldersHint, kCollectNoFoldersHint);
+  static String get btnAdd => AppI18n.text((l10n) => l10n.btnAdd, kCollectPickAccept);
+}
+
 /// Ключ области для сверки: канон сравнивает `JSON.stringify(state.scope)`
 /// (ui_src/app.js:2808), здесь тип и id строкой - полей у области два и
 /// порядок ключей не важен.
@@ -209,7 +264,7 @@ Map<String, Object?>? _map(Object? raw) =>
     raw is Map ? Map<String, Object?>.from(raw) : null;
 
 String _name(Object? raw) =>
-    raw is String && raw.isNotEmpty ? raw : kTreeUnnamed;
+    raw is String && raw.isNotEmpty ? raw : _L10n.libraryTreeTreeUnnamed;
 
 /// Поле строки канала в repo.tree: у профиля есть аватар (контракт с
 /// бэкендом `has_avatar`). Имя поля живёт здесь, а не разбросано по дереву.
@@ -334,7 +389,7 @@ class LibraryTree extends StatelessWidget {
   ) {
     final Object? raw = snapshot[key];
     if (raw is! List) {
-      return <Widget>[_muted(context, '$kTreeFieldUnreadPrefix$key')];
+      return <Widget>[_muted(context, '${_L10n.libraryTreeTreeFieldUnreadPrefix}$key')];
     }
     if (raw.isEmpty) return <Widget>[_muted(context, emptyText)];
     return <Widget>[
@@ -383,7 +438,7 @@ class LibraryTree extends StatelessWidget {
     final Map<String, Object?>? snapshot = tree;
     final Widget body;
     if (snapshot == null) {
-      body = _muted(context, kTreeUnread);
+      body = _muted(context, _L10n.libraryTreeTreeUnread);
     } else {
       final Map<String, Object?> pool =
           _map(snapshot['pool']) ?? const <String, Object?>{};
@@ -393,14 +448,14 @@ class LibraryTree extends StatelessWidget {
           _item(
               entry: scopeOf('pool'),
               icon: kTreePoolIcon,
-              label: kTreePoolLabel,
+              label: _L10n.libraryTreeTreePoolLabel,
               total: _int(pool['total'])),
           _TreeGroup(
             key: const ValueKey<String>('tree-group-channels'),
-            label: kTreeChannelsLabel,
+            label: _L10n.libraryTreeTreeChannelsLabel,
             initiallyExpanded: _activeGroupKey == 'channels',
             active: _activeGroupKey == 'channels',
-            children: _section(context, snapshot, 'channels', kTreeNoChannels,
+            children: _section(context, snapshot, 'channels', _L10n.libraryTreeTreeNoChannels,
                 (Map<String, Object?> ch) => _item(
                     entry: scopeOf('channel', ch['id']),
                     icon: kTreeChannelIcon,
@@ -412,10 +467,10 @@ class LibraryTree extends StatelessWidget {
           ),
           _TreeGroup(
             key: const ValueKey<String>('tree-group-playlists'),
-            label: kTreePlaylistsLabel,
+            label: _L10n.libraryTreeTreePlaylistsLabel,
             initiallyExpanded: _activeGroupKey == 'playlists',
             active: _activeGroupKey == 'playlists',
-            children: _section(context, snapshot, 'playlists', kTreeNoPlaylists,
+            children: _section(context, snapshot, 'playlists', _L10n.libraryTreeTreeNoPlaylists,
                 (Map<String, Object?> pl) => _item(
                     entry: scopeOf('playlist', pl['id']),
                     icon: kTreePlaylistIcon,
@@ -425,7 +480,7 @@ class LibraryTree extends StatelessWidget {
           ),
           _TreeGroup(
             key: const ValueKey<String>('tree-group-collections'),
-            label: kTreeCollectionsLabel,
+            label: _L10n.libraryTreeTreeCollectionsLabel,
             initiallyExpanded: _activeGroupKey == 'collections',
             active: _activeGroupKey == 'collections',
             // «+» живёт в заголовке группы и остаётся доступным свёрнутой:
@@ -434,11 +489,11 @@ class LibraryTree extends StatelessWidget {
             // чернила Material под непрозрачной плоскостью не видны.
             trailing: NeumorphicIconButton(
               icon: Icons.add,
-              label: kCollectionCreateTip,
+              label: _L10n.libraryTreeCollectionCreateTip,
               onTap: onCreate,
             ),
             children: _section(
-                context, snapshot, 'collections', kTreeNoCollections,
+                context, snapshot, 'collections', _L10n.libraryTreeTreeNoCollections,
                 (Map<String, Object?> c) => _item(
                     entry: scopeOf('collection', c['id']),
                     icon: kTreeCollectionIcon,
@@ -447,7 +502,7 @@ class LibraryTree extends StatelessWidget {
           ),
           _TreeGroup(
             key: const ValueKey<String>('tree-group-libraries'),
-            label: kTreeLibrariesLabel,
+            label: _L10n.libraryTreeTreeLibrariesLabel,
             initiallyExpanded: _activeGroupKey == 'libraries',
             active: _activeGroupKey == 'libraries',
             // «+ медиатека» и правка текущей - в заголовке группы (M1):
@@ -458,13 +513,13 @@ class LibraryTree extends StatelessWidget {
               children: <Widget>[
                 NeumorphicIconButton(
                   icon: Icons.add,
-                  label: kLibraryCreateLabel,
+                  label: _L10n.libraryTreeLibraryCreateLabel,
                   onTap: onCreateLibrary,
                 ),
                 if (_selectedLibraryRow != null)
                   NeumorphicIconButton(
                     icon: Icons.edit,
-                    label: kLibraryEditLabel,
+                    label: _L10n.libraryTreeLibraryEditLabel,
                     onTap: () => onEditLibrary(_selectedLibraryRow!),
                   ),
               ],
@@ -474,9 +529,9 @@ class LibraryTree extends StatelessWidget {
                 _muted(
                     context,
                     librariesUnread == null
-                        ? kLibrariesUnread
-                        : '$kLibrariesRefusedPrefix$librariesUnread'),
-              ..._section(context, snapshot, 'libraries', kTreeNoLibraries,
+                        ? _L10n.libraryTreeLibrariesUnread
+                        : '${_L10n.libraryTreeLibrariesRefusedPrefix}$librariesUnread'),
+              ..._section(context, snapshot, 'libraries', _L10n.libraryTreeTreeNoLibraries,
                   (Map<String, Object?> lib) {
                 // Узел читает только навигацию (id/name); счётчик и ошибка
                 // фильтра - строка libraries_list, а не снимок дерева.
@@ -496,7 +551,7 @@ class LibraryTree extends StatelessWidget {
     }
     return Semantics(
       container: true,
-      label: kTreeAria,
+      label: _L10n.libraryTreeTreeAria,
       // Одна плоскость на всю панель: тень держит сама панель, а не каждая
       // строка (docs/DESIGN-NEOMORPHISM.md §5.7 - тень на 120 строках дорога).
       child: NeumorphicSurface(
@@ -1023,7 +1078,7 @@ class LibraryActionBar extends StatelessWidget {
     final bool selected = selectedCount > 0;
     final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[
       if (storages.isEmpty)
-        const DropdownMenuItem<String>(value: '', child: Text(kNoStoragesText))
+        DropdownMenuItem<String>(value: '', child: Text(_L10n.videoCardNoStoragesText))
       else
         for (final Map<String, Object?> storage in storages)
           DropdownMenuItem<String>(
@@ -1040,7 +1095,7 @@ class LibraryActionBar extends StatelessWidget {
       // container: true - подпись панели отдельным узлом, иначе label
       // merge'ится в ancestors и точный bySemanticsLabel теряет панель.
       container: true,
-      label: selected ? kToolbarAria : kActionsAria,
+      label: selected ? _L10n.bulkBarToolbarAria : _L10n.libraryTreeActionsAria,
       child: NeumorphicSurface(
         depth: NeumorphicDepth.raised,
         radius: BorderRadius.circular(kMetrics.r3),
@@ -1061,17 +1116,17 @@ class LibraryActionBar extends StatelessWidget {
                 // Живой регион счётчика (aria-live у sel-count канона).
                 liveRegion: true,
                 container: true,
-                label: '$kSelCountPrefix$selectedCount',
+                label: '${_L10n.bulkBarSelCountPrefix}$selectedCount',
                 child: Semantics(
                   excludeSemantics: true,
-                  child: Text('$kSelCountPrefix$selectedCount',
+                  child: Text('${_L10n.bulkBarSelCountPrefix}$selectedCount',
                       style: theme.textTheme.bodySmall?.copyWith(
                           fontFeatures: const <FontFeature>[
                             FontFeature.tabularFigures()
                           ])),
                 ),
               ),
-            Text(kStorageLabel,
+            Text(_L10n.bulkBarStorageLabel,
                 style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant)),
             // Один селект: прежние панели держали по своему, и выбор в
@@ -1092,37 +1147,37 @@ class LibraryActionBar extends StatelessWidget {
                 key: const Key('folder-download-all'),
                 focusNode: nodes['folder-download'],
                 onPressed: onDownloadFolder,
-                child: const Text(kCollectionDownloadAllLabel),
+                child: Text(_L10n.libraryTreeCollectionDownloadAllLabel),
               ),
               OutlinedButton(
                 key: const Key('folder-ops'),
                 focusNode: nodes['folder-bulk'],
                 onPressed: onBulkFolder,
-                child: const Text(kCollectionOpsLabel),
+                child: Text(_L10n.libraryTreeCollectionOpsLabel),
               ),
               OutlinedButton(
                 key: const Key('folder-collect'),
                 focusNode: nodes['folder-collect'],
                 onPressed: onCollectFolder,
-                child: const Text(kCollectionAddToLabel),
+                child: Text(_L10n.libraryTreeCollectionAddToLabel),
               ),
               OutlinedButton(
                 key: const Key('folder-add-selected'),
                 focusNode: nodes['folder-add'],
                 onPressed: onAddSelected,
-                child: const Text(kCollectionAddSelected),
+                child: Text(_L10n.libraryTreeCollectionAddSelected),
               ),
               OutlinedButton(
                 key: const Key('folder-remove-selected'),
                 focusNode: nodes['folder-remove'],
                 onPressed: onRemoveSelected,
-                child: const Text(kCollectionRemoveLabel),
+                child: Text(_L10n.libraryTreeCollectionRemoveLabel),
               ),
               OutlinedButton(
                 key: const Key('folder-rename'),
                 focusNode: nodes['folder-rename'],
                 onPressed: onRenameFolder,
-                child: const Text(kCollectionRenameLabel),
+                child: Text(_L10n.libraryTreeCollectionRenameLabel),
               ),
               OutlinedButton(
                 key: const Key('folder-delete'),
@@ -1130,7 +1185,7 @@ class LibraryActionBar extends StatelessWidget {
                 style: OutlinedButton.styleFrom(
                     foregroundColor: theme.colorScheme.error),
                 onPressed: onDeleteFolder,
-                child: const Text(kCollectionDeleteLabel),
+                child: Text(_L10n.libraryTreeCollectionDeleteLabel),
               ),
             ],
             if (selected) ...<Widget>[
@@ -1138,37 +1193,37 @@ class LibraryActionBar extends StatelessWidget {
                 key: const Key('sel-collect'),
                 focusNode: nodes['collect'],
                 onPressed: onCollectSelected,
-                child: const Text(kCollectLabel),
+                child: Text(_L10n.bulkBarCollectLabel),
               ),
               OutlinedButton(
                 key: const Key('sel-mark'),
                 focusNode: nodes['mark'],
                 onPressed: onMark,
-                child: const Text(kMarkLabel),
+                child: Text(_L10n.bulkBarMarkLabel),
               ),
               OutlinedButton(
                 key: const Key('sel-move'),
                 focusNode: nodes['sel-migrate'],
                 onPressed: onMove,
-                child: const Text(kMoveLabel),
+                child: Text(_L10n.bulkBarMoveLabel),
               ),
               OutlinedButton(
                 key: const Key('sel-bulk'),
                 focusNode: nodes['bulk'],
                 onPressed: onBulkSelected,
-                child: const Text(kBulkLabel),
+                child: Text(_L10n.bulkBarBulkLabel),
               ),
               FilledButton(
                 key: const Key('sel-download'),
                 focusNode: nodes['download'],
                 onPressed: onDownloadSelected,
-                child: const Text(kDownloadLabel),
+                child: Text(_L10n.bulkBarDownloadLabel),
               ),
               OutlinedButton(
                 key: const Key('sel-clear'),
                 focusNode: nodes['clear'],
                 onPressed: onClearSelection,
-                child: const Text(kClearLabel),
+                child: Text(_L10n.bulkBarClearLabel),
               ),
             ],
           ],
@@ -1235,7 +1290,7 @@ class _CollectionNameDialogState extends State<CollectionNameDialog> {
         OutlinedButton(
           focusNode: trap.node('decline'),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text(kDeclineLabel),
+          child: Text(_L10n.bulkBarDeclineLabel),
         ),
       ],
     );
@@ -1283,27 +1338,27 @@ class _CollectionPickDialogState extends State<CollectionPickDialog> {
     final ThemeData theme = Theme.of(context);
     final List<Map<String, Object?>>? list = widget.collections;
     final String hint = list == null
-        ? kCollectionCreatePrompt
+        ? _L10n.libraryTreeCollectionCreatePrompt
         : list.isEmpty
-            ? kCollectNoFoldersHint
-            : kCollectPromptHint;
+            ? _L10n.libraryTreeCollectNoFoldersHint
+            : _L10n.libraryTreeCollectPromptHint;
     return DialogScaffold(
-      title: kCollectionAddToLabel,
+      title: _L10n.libraryTreeCollectionAddToLabel,
       exitName: 'decline',
       showExitIcon: false,
       onExit: () => Navigator.of(context).pop(),
       body: (BuildContext context, DialogTrap trap) => <Widget>[
         if (list == null)
-          Text('$kCollectUnreadPrefix${widget.unread ?? ''}',
+          Text('${_L10n.libraryTreeCollectUnreadPrefix}${widget.unread ?? ''}',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.error))
         else if (list.isEmpty)
-          Text(kCollectNoFoldersHint, style: theme.textTheme.bodySmall)
+          Text(_L10n.libraryTreeCollectNoFoldersHint, style: theme.textTheme.bodySmall)
         else ...<Widget>[
-          Text(kCollectExistingPrefix, style: theme.textTheme.bodySmall),
+          Text(_L10n.libraryTreeCollectExistingPrefix, style: theme.textTheme.bodySmall),
           for (int i = 0; i < list.length; i++)
             Text(
-              '${i + 1}) ${list[i]['name'] ?? kTreeUnnamed} '
+              '${i + 1}) ${list[i]['name'] ?? _L10n.libraryTreeTreeUnnamed} '
               '(${list[i]['total'] ?? 0})',
               style: theme.textTheme.bodySmall,
             ),
@@ -1322,12 +1377,12 @@ class _CollectionPickDialogState extends State<CollectionPickDialog> {
         FilledButton(
           focusNode: trap.node('accept'),
           onPressed: _submit,
-          child: const Text(kCollectPickAccept),
+          child: Text(_L10n.btnAdd),
         ),
         OutlinedButton(
           focusNode: trap.node('decline'),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text(kDeclineLabel),
+          child: Text(_L10n.bulkBarDeclineLabel),
         ),
       ],
     );
@@ -1361,16 +1416,16 @@ class _CollectionDeleteDialogState extends State<CollectionDeleteDialog> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final String count = widget.total == null
-        ? kCollectionCountPending
+        ? _L10n.libraryTreeCollectionCountPending
         : pluralRows(widget.total!);
     return DialogScaffold(
-      title: '$kCollectionDeleteTitlePrefix${widget.name}'
+      title: '${_L10n.libraryTreeCollectionDeleteTitlePrefix}${widget.name}'
           '$kCollectionDeleteTitleSuffix',
       exitName: 'decline',
       showExitIcon: false,
       onExit: () => Navigator.of(context).pop(false),
       body: (BuildContext context, DialogTrap trap) => <Widget>[
-        Text('$kCollectionDeleteBodyHead$count$kCollectionDeleteBodyTail',
+        Text('${_L10n.libraryTreeCollectionDeleteBodyHead}$count${_L10n.libraryTreeCollectionDeleteBodyTail}',
             style: theme.textTheme.bodySmall),
         SizedBox(height: kMetrics.s3),
         Row(
@@ -1383,7 +1438,7 @@ class _CollectionDeleteDialogState extends State<CollectionDeleteDialog> {
                   setState(() => _checked = value ?? false),
             ),
             Expanded(
-              child: Text(kCollectionDeleteCheck,
+              child: Text(_L10n.libraryTreeCollectionDeleteCheck,
                   style: theme.textTheme.bodySmall),
             ),
           ],
@@ -1393,12 +1448,12 @@ class _CollectionDeleteDialogState extends State<CollectionDeleteDialog> {
         FilledButton(
           focusNode: trap.node('accept'),
           onPressed: _checked ? () => Navigator.of(context).pop(true) : null,
-          child: const Text(kAcceptLabel),
+          child: Text(_L10n.bulkBarAcceptLabel),
         ),
         OutlinedButton(
           focusNode: trap.node('decline'),
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text(kDeclineLabel),
+          child: Text(_L10n.bulkBarDeclineLabel),
         ),
       ],
     );

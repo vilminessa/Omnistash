@@ -176,6 +176,27 @@ const String kSecretNoValueHint =
     'значение в снимок не уходит: карточка читает признак «установлен» и '
     'вписывает новое';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get settingsSecretNoValueHint => AppI18n.text((l10n) => l10n.uiSettingsSecretNoValueHint, kSecretNoValueHint);
+  static String get tabSettings => AppI18n.text((l10n) => l10n.tabSettings, kSettingsTitle);
+  static String get settingsSettingsIntro => AppI18n.text((l10n) => l10n.uiSettingsSettingsIntro, kSettingsIntro);
+  static String get settingsSettingsSearchHint => AppI18n.text((l10n) => l10n.uiSettingsSettingsSearchHint, kSettingsSearchHint);
+  static String get settingsSettingsNoMatches => AppI18n.text((l10n) => l10n.uiSettingsSettingsNoMatches, kSettingsNoMatches);
+  static String get settingsSettingsHintInfo => AppI18n.text((l10n) => l10n.uiSettingsSettingsHintInfo, kSettingsHintInfo);
+  static String get settingsSettingsMainGroup => AppI18n.text((l10n) => l10n.uiSettingsSettingsMainGroup, kSettingsMainGroup);
+  static String get settingsSettingsAdvancedGroup => AppI18n.text((l10n) => l10n.uiSettingsSettingsAdvancedGroup, kSettingsAdvancedGroup);
+  static String get dlgAupTitle => AppI18n.text((l10n) => l10n.dlgAupTitle, kLegalAupTitle);
+  static String get settingsLegalAupText => AppI18n.text((l10n) => l10n.uiSettingsLegalAupText, kLegalAupText);
+  static String get dlgAupCheck => AppI18n.text((l10n) => l10n.dlgAupCheck, kLegalAupCheck);
+  static String get settingsLegalAccept => AppI18n.text((l10n) => l10n.uiSettingsLegalAccept, kLegalAccept);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kLegalDecline);
+  static String get settingsMeshConfirmTitle => AppI18n.text((l10n) => l10n.uiSettingsMeshConfirmTitle, kMeshConfirmTitle);
+  static String get settingsMeshConfirmText => AppI18n.text((l10n) => l10n.uiSettingsMeshConfirmText, kMeshConfirmText);
+  static String get settingsSaveEnterHint => AppI18n.text((l10n) => l10n.uiSettingsSaveEnterHint, kSaveEnterHint);
+}
+
 /// Что Flutter-окно применяет из этих полей сейчас, а что ложится позже.
 /// Факты, названные текстом под полем (не молчание и не выдуманный эффект).
 const Map<String, String> kFlutterAppliedNotes = <String, String>{
@@ -1116,11 +1137,11 @@ class _SettingsHomeState extends State<SettingsHome> {
       builder: (BuildContext dialogContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter setDialogState) =>
             DialogScaffold(
-          title: kLegalAupTitle,
+          title: _L10n.dlgAupTitle,
           exitName: 'decline',
           showExitIcon: false,
           body: (BuildContext context, DialogTrap trap) => <Widget>[
-            Text(kLegalAupText,
+            Text(_L10n.settingsLegalAupText,
                 style: Theme.of(context).textTheme.bodyMedium),
             CheckboxListTile(
               key: const ValueKey<String>('legal-aup-check'),
@@ -1129,7 +1150,7 @@ class _SettingsHomeState extends State<SettingsHome> {
               contentPadding: EdgeInsets.zero,
               onChanged: (bool? value) =>
                   setDialogState(() => checked = value ?? false),
-              title: const Text(kLegalAupCheck),
+              title: Text(_L10n.dlgAupCheck),
             ),
           ],
           actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -1138,10 +1159,10 @@ class _SettingsHomeState extends State<SettingsHome> {
                 onPressed: checked
                     ? () => Navigator.pop(context, true)
                     : null,
-                child: const Text(kLegalAccept)),
+                child: Text(_L10n.settingsLegalAccept)),
             OutlinedButton(focusNode: trap.node('decline'),
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text(kLegalDecline)),
+                child: Text(_L10n.btnStop)),
           ],
         ),
       ),
@@ -1154,11 +1175,11 @@ class _SettingsHomeState extends State<SettingsHome> {
       context: context,
       barrierColor: veilColor(themeIdOf(context)),
       builder: (BuildContext dialogContext) => DialogScaffold(
-        title: kMeshConfirmTitle,
+        title: _L10n.settingsMeshConfirmTitle,
         exitName: 'decline',
         showExitIcon: false,
         body: (BuildContext context, DialogTrap trap) => <Widget>[
-          Text(kMeshConfirmText,
+          Text(_L10n.settingsMeshConfirmText,
               style: Theme.of(context).textTheme.bodyMedium),
         ],
         actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -1167,7 +1188,7 @@ class _SettingsHomeState extends State<SettingsHome> {
               child: const Text('Продолжить')),
           OutlinedButton(focusNode: trap.node('decline'),
               onPressed: () => Navigator.pop(context, false),
-              child: const Text(kLegalDecline)),
+              child: Text(_L10n.btnStop)),
         ],
       ),
     );
@@ -1282,12 +1303,12 @@ class _SettingsHomeState extends State<SettingsHome> {
     final controller = _editor(entry);
     final secret = entry['secret'] == true;
     final suffix = <Widget>[
-      Text(kSaveEnterHint, style: Theme.of(context).textTheme.bodySmall),
+      Text(_L10n.settingsSaveEnterHint, style: Theme.of(context).textTheme.bodySmall),
     ];
     if (secret) {
       final set = widget.settings['${key}_set'] == true;
       suffix.insert(0, Text(
-        '$kSecretNoValueHint: значение сейчас '
+        '${_L10n.settingsSecretNoValueHint}: значение сейчас '
         '${set ? kSecretSetLabel : kSecretUnsetLabel}',
         style: Theme.of(context).textTheme.bodySmall,
       ));
@@ -1565,7 +1586,7 @@ class _SettingsHomeState extends State<SettingsHome> {
     return _SettingsAction(
       key: const ValueKey<String>('settings-advanced'),
       icon: open ? Icons.expand_less : Icons.expand_more,
-      label: kSettingsAdvancedGroup,
+      label: _L10n.settingsSettingsAdvancedGroup,
       onPressed: () => setState(() {
         if (open) {
           // Свёрнутая группа не оставляет открытой свою секцию: выбор
@@ -1585,8 +1606,8 @@ class _SettingsHomeState extends State<SettingsHome> {
     return NeumorphicTextField(
       key: const ValueKey<String>('settings-search'),
       controller: _search,
-      hint: kSettingsSearchHint,
-      semanticLabel: kSettingsSearchHint,
+      hint: _L10n.settingsSettingsSearchHint,
+      semanticLabel: _L10n.settingsSettingsSearchHint,
       onChanged: (String value) => setState(() => _query = value.trim()),
     );
   }
@@ -1623,7 +1644,7 @@ class _SettingsHomeState extends State<SettingsHome> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   if (main.any(matches.contains)) ...<Widget>[
-                    _groupHeader(context, kSettingsMainGroup),
+                    _groupHeader(context, _L10n.settingsSettingsMainGroup),
                     for (final String section in main)
                       if (matches.contains(section))
                         _navItem(context, section, selected),
@@ -1659,20 +1680,20 @@ class _SettingsHomeState extends State<SettingsHome> {
     final List<DropdownMenuItem<String>> items = <DropdownMenuItem<String>>[];
     bool advancedHeader = false;
     if (_query.isEmpty) {
-      items.add(const DropdownMenuItem<String>(
+      items.add(DropdownMenuItem<String>(
         enabled: false,
         value: '__group_main__',
-        child: Text(kSettingsMainGroup),
+        child: Text(_L10n.settingsSettingsMainGroup),
       ));
     }
     for (final String section in ordered) {
       if (!matches.contains(section)) continue;
       final bool advanced = kSettingsAdvancedSections.contains(section);
       if (advanced && _query.isEmpty && !advancedHeader) {
-        items.add(const DropdownMenuItem<String>(
+        items.add(DropdownMenuItem<String>(
           enabled: false,
           value: '__group_advanced__',
-          child: Text(kSettingsAdvancedGroup),
+          child: Text(_L10n.settingsSettingsAdvancedGroup),
         ));
         advancedHeader = true;
       }
@@ -1712,7 +1733,7 @@ class _SettingsHomeState extends State<SettingsHome> {
                 isExpanded: true,
                 isDense: true,
                 focusColor: Colors.transparent,
-                hint: Text(kSettingsNoMatches,
+                hint: Text(_L10n.settingsSettingsNoMatches,
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 items: items,
                 onChanged: (String? next) {
@@ -1736,8 +1757,8 @@ class _SettingsHomeState extends State<SettingsHome> {
     final ThemeData theme = Theme.of(context);
     final Widget card;
     if (section == null) {
-      card = _SettingsSection(title: kSettingsTitle, children: <Widget>[
-        Text(kSettingsNoMatches, style: theme.textTheme.bodyMedium),
+      card = _SettingsSection(title: _L10n.tabSettings, children: <Widget>[
+        Text(_L10n.settingsSettingsNoMatches, style: theme.textTheme.bodyMedium),
       ]);
     } else if (section == kSettingsFacesSection) {
       card = _SettingsSection(
@@ -1762,7 +1783,7 @@ class _SettingsHomeState extends State<SettingsHome> {
         rows.add(_fieldRow(entry));
       }
       if (rows.isEmpty) {
-        rows.add(Text(kSettingsNoMatches, style: theme.textTheme.bodyMedium));
+        rows.add(Text(_L10n.settingsSettingsNoMatches, style: theme.textTheme.bodyMedium));
       }
       card = _SettingsSection(title: _titleOf(section), children: rows);
     }
@@ -1864,9 +1885,9 @@ class _SettingsHomeState extends State<SettingsHome> {
           final Widget header = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(kSettingsTitle, style: theme.textTheme.headlineMedium),
+              Text(_L10n.tabSettings, style: theme.textTheme.headlineMedium),
               SizedBox(height: kMetrics.s2),
-              Text(kSettingsIntro, style: theme.textTheme.bodyMedium),
+              Text(_L10n.settingsSettingsIntro, style: theme.textTheme.bodyMedium),
             ],
           );
           if (wide) {
@@ -2153,9 +2174,9 @@ class _HintInfoState extends State<_HintInfo> {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return Semantics(
       button: true,
-      label: kSettingsHintInfo,
+      label: _L10n.settingsSettingsHintInfo,
       child: Tooltip(
-        message: kSettingsHintInfo,
+        message: _L10n.settingsSettingsHintInfo,
         excludeFromSemantics: true,
         child: Focus(
           canRequestFocus: true,

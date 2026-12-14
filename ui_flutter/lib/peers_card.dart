@@ -44,6 +44,7 @@ import 'motion.dart';
 import 'neumorphism.dart';
 import 'sas_panel.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Право панели участников (app/http/scopes.py: peer_profile, nick_search,
 /// nick_probe, trust_op, device_doctor).
@@ -247,6 +248,123 @@ const String kPeerWormholeSendCancelled = 'Отправка отменена';
 const String kPeerWormholeCodeMissing = 'Укажите код передачи';
 const String kPeerWormholeReceiveStarted = 'Приём запущен - итог в журнале';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get sasPanelCancelled => AppI18n.text((l10n) => l10n.uiSasPanelCancelled, kSasCancelled);
+  static String get sasPanelConfirmed => AppI18n.text((l10n) => l10n.uiSasPanelConfirmed, kSasConfirmed);
+  static String get sasPanelNoAddr => AppI18n.text((l10n) => l10n.uiSasPanelNoAddr, kSasNoAddr);
+  static String get sasPanelStartButton => AppI18n.text((l10n) => l10n.uiSasPanelStartButton, kSasStartButton);
+  static String get sasPanelBusy => AppI18n.text((l10n) => l10n.uiSasPanelBusy, kSasBusy);
+  static String get peersCardStatusNodes => AppI18n.text((l10n) => l10n.uiPeersCardStatusNodes, kPeerStatusNodes);
+  static String get peersCardStatusExternal => AppI18n.text((l10n) => l10n.uiPeersCardStatusExternal, kPeerStatusExternal);
+  static String get peersCardStatusNickDeclared => AppI18n.text((l10n) => l10n.uiPeersCardStatusNickDeclared, kPeerStatusNickDeclared);
+  static String get peersCardStatusAccepted => AppI18n.text((l10n) => l10n.uiPeersCardStatusAccepted, kPeerStatusAccepted);
+  static String get peersCardStatusHello => AppI18n.text((l10n) => l10n.uiPeersCardStatusHello, kPeerStatusHello);
+  static String get peersCardStatusMdnsSearch => AppI18n.text((l10n) => l10n.uiPeersCardStatusMdnsSearch, kPeerStatusMdnsSearch);
+  static String get peersCardProbePrefix => AppI18n.text((l10n) => l10n.uiPeersCardProbePrefix, kPeerProbePrefix);
+  static String get peersCardProfileError => AppI18n.text((l10n) => l10n.uiPeersCardProfileError, kPeerProfileError);
+  static String get peersCardSearchPrefix => AppI18n.text((l10n) => l10n.uiPeersCardSearchPrefix, kPeerSearchPrefix);
+  static String get peersCardSearchSuffix => AppI18n.text((l10n) => l10n.uiPeersCardSearchSuffix, kPeerSearchSuffix);
+  static String get peersCardCatalogEntriesSuffix => AppI18n.text((l10n) => l10n.uiPeersCardCatalogEntriesSuffix, kPeerCatalogEntriesSuffix);
+  static String get peersCardCatalogHint => AppI18n.text((l10n) => l10n.uiPeersCardCatalogHint, kPeerCatalogHint);
+  static String get peersCardWormholeHint => AppI18n.text((l10n) => l10n.uiPeersCardWormholeHint, kPeerWormholeHint);
+  static String get peersCardFoundNoChannelPrefix => AppI18n.text((l10n) => l10n.uiPeersCardFoundNoChannelPrefix, kPeerFoundNoChannelPrefix);
+  static String get peersCardFoundNoChannelSuffix => AppI18n.text((l10n) => l10n.uiPeersCardFoundNoChannelSuffix, kPeerFoundNoChannelSuffix);
+  static String get peersCardSearchNetError => AppI18n.text((l10n) => l10n.uiPeersCardSearchNetError, kPeerSearchNetError);
+  static String get peersCardCatalogRefreshToast => AppI18n.text((l10n) => l10n.uiPeersCardCatalogRefreshToast, kPeerCatalogRefreshToast);
+  static String get peersCardCatalogRefreshNetError => AppI18n.text((l10n) => l10n.uiPeersCardCatalogRefreshNetError, kPeerCatalogRefreshNetError);
+  static String get peersCardCatalogRestoreToast => AppI18n.text((l10n) => l10n.uiPeersCardCatalogRestoreToast, kPeerCatalogRestoreToast);
+  static String get peersCardCatalogFriendToast => AppI18n.text((l10n) => l10n.uiPeersCardCatalogFriendToast, kPeerCatalogFriendToast);
+  static String get peersCardOverlayTitle => AppI18n.text((l10n) => l10n.uiPeersCardOverlayTitle, kPeerOverlayTitle);
+  static String get peersCardClose => AppI18n.text((l10n) => l10n.uiPeersCardClose, kPeerClose);
+  static String get peersCardLoading => AppI18n.text((l10n) => l10n.uiPeersCardLoading, kPeerLoading);
+  static String get peersCardNickLabel => AppI18n.text((l10n) => l10n.uiPeersCardNickLabel, kPeerNickLabel);
+  static String get peersCardNickHint => AppI18n.text((l10n) => l10n.uiPeersCardNickHint, kPeerNickHint);
+  static String get peersCardNickPlaceholder => AppI18n.text((l10n) => l10n.uiPeersCardNickPlaceholder, kPeerNickPlaceholder);
+  static String get peersCardNickSave => AppI18n.text((l10n) => l10n.uiPeersCardNickSave, kPeerNickSave);
+  static String get peersCardParticipationDht => AppI18n.text((l10n) => l10n.uiPeersCardParticipationDht, kPeerParticipationDht);
+  static String get peersCardParticipationOff => AppI18n.text((l10n) => l10n.uiPeersCardParticipationOff, kPeerParticipationOff);
+  static String get peersCardNickToast => AppI18n.text((l10n) => l10n.uiPeersCardNickToast, kPeerNickToast);
+  static String get peersCardNickToastAnnounced => AppI18n.text((l10n) => l10n.uiPeersCardNickToastAnnounced, kPeerNickToastAnnounced);
+  static String get peersCardFpLabel => AppI18n.text((l10n) => l10n.uiPeersCardFpLabel, kPeerFpLabel);
+  static String get peersCardFpHint => AppI18n.text((l10n) => l10n.uiPeersCardFpHint, kPeerFpHint);
+  static String get peersCardTrustLabel => AppI18n.text((l10n) => l10n.uiPeersCardTrustLabel, kPeerTrustLabel);
+  static String get peersCardTrustHint => AppI18n.text((l10n) => l10n.uiPeersCardTrustHint, kPeerTrustHint);
+  static String get peersCardDevicesEmpty => AppI18n.text((l10n) => l10n.uiPeersCardDevicesEmpty, kPeerDevicesEmpty);
+  static String get peersCardBadgeVerified => AppI18n.text((l10n) => l10n.uiPeersCardBadgeVerified, kPeerBadgeVerified);
+  static String get peersCardBadgeRevoked => AppI18n.text((l10n) => l10n.uiPeersCardBadgeRevoked, kPeerBadgeRevoked);
+  static String get peersCardBadgeTofu => AppI18n.text((l10n) => l10n.uiPeersCardBadgeTofu, kPeerBadgeTofu);
+  static String get peersCardHealthAlive => AppI18n.text((l10n) => l10n.uiPeersCardHealthAlive, kPeerHealthAlive);
+  static String get peersCardHealthDead => AppI18n.text((l10n) => l10n.uiPeersCardHealthDead, kPeerHealthDead);
+  static String get peersCardNoName => AppI18n.text((l10n) => l10n.uiPeersCardNoName, kPeerNoName);
+  static String get peersCardLabelButton => AppI18n.text((l10n) => l10n.uiPeersCardLabelButton, kPeerLabelButton);
+  static String get peersCardLabelPlaceholder => AppI18n.text((l10n) => l10n.uiPeersCardLabelPlaceholder, kPeerLabelPlaceholder);
+  static String get peersCardVerifyButton => AppI18n.text((l10n) => l10n.uiPeersCardVerifyButton, kPeerVerifyButton);
+  static String get peersCardRevokeButton => AppI18n.text((l10n) => l10n.uiPeersCardRevokeButton, kPeerRevokeButton);
+  static String get peersCardRestoreButton => AppI18n.text((l10n) => l10n.uiPeersCardRestoreButton, kPeerRestoreButton);
+  static String get peersCardDoctorButton => AppI18n.text((l10n) => l10n.uiPeersCardDoctorButton, kPeerDoctorButton);
+  static String get peersCardForgetButton => AppI18n.text((l10n) => l10n.uiPeersCardForgetButton, kPeerForgetButton);
+  static String get peersCardVerifyQuestion => AppI18n.text((l10n) => l10n.uiPeersCardVerifyQuestion, kPeerVerifyQuestion);
+  static String get peersCardRevokeQuestion => AppI18n.text((l10n) => l10n.uiPeersCardRevokeQuestion, kPeerRevokeQuestion);
+  static String get peersCardForgetQuestion => AppI18n.text((l10n) => l10n.uiPeersCardForgetQuestion, kPeerForgetQuestion);
+  static String get peersCardDoneToast => AppI18n.text((l10n) => l10n.uiPeersCardDoneToast, kPeerDoneToast);
+  static String get peersCardReportEmpty => AppI18n.text((l10n) => l10n.uiPeersCardReportEmpty, kPeerReportEmpty);
+  static String get peersCardOk => AppI18n.text((l10n) => l10n.uiPeersCardOk, kPeerOk);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kPeerCancel);
+  static String get peersCardFindLabel => AppI18n.text((l10n) => l10n.uiPeersCardFindLabel, kPeerFindLabel);
+  static String get peersCardQueryPlaceholder => AppI18n.text((l10n) => l10n.uiPeersCardQueryPlaceholder, kPeerQueryPlaceholder);
+  static String get peersCardFindButton => AppI18n.text((l10n) => l10n.uiPeersCardFindButton, kPeerFindButton);
+  static String get peersCardFindBusyButton => AppI18n.text((l10n) => l10n.uiPeersCardFindBusyButton, kPeerFindBusyButton);
+  static String get peersCardSearchError => AppI18n.text((l10n) => l10n.uiPeersCardSearchError, kPeerSearchError);
+  static String get peersCardNoAddresses => AppI18n.text((l10n) => l10n.uiPeersCardNoAddresses, kPeerNoAddresses);
+  static String get peersCardProbeButton => AppI18n.text((l10n) => l10n.uiPeersCardProbeButton, kPeerProbeButton);
+  static String get peersCardProbeFirstPin => AppI18n.text((l10n) => l10n.uiPeersCardProbeFirstPin, kPeerProbeFirstPin);
+  static String get peersCardProbeVerified => AppI18n.text((l10n) => l10n.uiPeersCardProbeVerified, kPeerProbeVerified);
+  static String get peersCardProbeRevoked => AppI18n.text((l10n) => l10n.uiPeersCardProbeRevoked, kPeerProbeRevoked);
+  static String get peersCardNoResponse => AppI18n.text((l10n) => l10n.uiPeersCardNoResponse, kPeerNoResponse);
+  static String get peersCardProbeFooter => AppI18n.text((l10n) => l10n.uiPeersCardProbeFooter, kPeerProbeFooter);
+  static String get peersCardStatusIpUnknown => AppI18n.text((l10n) => l10n.uiPeersCardStatusIpUnknown, kPeerStatusIpUnknown);
+  static String get peersCardStatusNickNever => AppI18n.text((l10n) => l10n.uiPeersCardStatusNickNever, kPeerStatusNickNever);
+  static String get peersCardStatusStrictOn => AppI18n.text((l10n) => l10n.uiPeersCardStatusStrictOn, kPeerStatusStrictOn);
+  static String get peersCardStatusStrictOff => AppI18n.text((l10n) => l10n.uiPeersCardStatusStrictOff, kPeerStatusStrictOff);
+  static String get peersCardStatusMdnsOff => AppI18n.text((l10n) => l10n.uiPeersCardStatusMdnsOff, kPeerStatusMdnsOff);
+  static String get peersCardStatusMdnsMissing => AppI18n.text((l10n) => l10n.uiPeersCardStatusMdnsMissing, kPeerStatusMdnsMissing);
+  static String get peersCardCatalogLabel => AppI18n.text((l10n) => l10n.uiPeersCardCatalogLabel, kPeerCatalogLabel);
+  static String get peersCardCatalogOriginsPrefix => AppI18n.text((l10n) => l10n.uiPeersCardCatalogOriginsPrefix, kPeerCatalogOriginsPrefix);
+  static String get peersCardCatalogOriginsEmpty => AppI18n.text((l10n) => l10n.uiPeersCardCatalogOriginsEmpty, kPeerCatalogOriginsEmpty);
+  static String get peersCardCatalogRefreshButton => AppI18n.text((l10n) => l10n.uiPeersCardCatalogRefreshButton, kPeerCatalogRefreshButton);
+  static String get peersCardCatalogQueryPlaceholder => AppI18n.text((l10n) => l10n.uiPeersCardCatalogQueryPlaceholder, kPeerCatalogQueryPlaceholder);
+  static String get peersCardCatalogSearchButton => AppI18n.text((l10n) => l10n.uiPeersCardCatalogSearchButton, kPeerCatalogSearchButton);
+  static String get peersCardCatalogRestoreButton => AppI18n.text((l10n) => l10n.uiPeersCardCatalogRestoreButton, kPeerCatalogRestoreButton);
+  static String get peersCardCatalogFriendButton => AppI18n.text((l10n) => l10n.uiPeersCardCatalogFriendButton, kPeerCatalogFriendButton);
+  static String get peersCardCatalogEmptyRows => AppI18n.text((l10n) => l10n.uiPeersCardCatalogEmptyRows, kPeerCatalogEmptyRows);
+  static String get peersCardCatalogSyncedPrefix => AppI18n.text((l10n) => l10n.uiPeersCardCatalogSyncedPrefix, kPeerCatalogSyncedPrefix);
+  static String get peersCardCatalogRestoreQuestion => AppI18n.text((l10n) => l10n.uiPeersCardCatalogRestoreQuestion, kPeerCatalogRestoreQuestion);
+  static String get peersCardCatalogFriendQuestion => AppI18n.text((l10n) => l10n.uiPeersCardCatalogFriendQuestion, kPeerCatalogFriendQuestion);
+  static String get peersCardWormholeLabel => AppI18n.text((l10n) => l10n.uiPeersCardWormholeLabel, kPeerWormholeLabel);
+  static String get peersCardWormholeBusy => AppI18n.text((l10n) => l10n.uiPeersCardWormholeBusy, kPeerWormholeBusy);
+  static String get peersCardWormholeSetupButton => AppI18n.text((l10n) => l10n.uiPeersCardWormholeSetupButton, kPeerWormholeSetupButton);
+  static String get peersCardWormholePathPlaceholder => AppI18n.text((l10n) => l10n.uiPeersCardWormholePathPlaceholder, kPeerWormholePathPlaceholder);
+  static String get peersCardWormholeSendButton => AppI18n.text((l10n) => l10n.uiPeersCardWormholeSendButton, kPeerWormholeSendButton);
+  static String get peersCardWormholeCodePlaceholder => AppI18n.text((l10n) => l10n.uiPeersCardWormholeCodePlaceholder, kPeerWormholeCodePlaceholder);
+  static String get peersCardWormholeReceiveButton => AppI18n.text((l10n) => l10n.uiPeersCardWormholeReceiveButton, kPeerWormholeReceiveButton);
+  static String get peersCardWormholeSetupQuestion => AppI18n.text((l10n) => l10n.uiPeersCardWormholeSetupQuestion, kPeerWormholeSetupQuestion);
+  static String get peersCardWormholeSetupStarted => AppI18n.text((l10n) => l10n.uiPeersCardWormholeSetupStarted, kPeerWormholeSetupStarted);
+  static String get peersCardWormholePathMissing => AppI18n.text((l10n) => l10n.uiPeersCardWormholePathMissing, kPeerWormholePathMissing);
+  static String get peersCardWormholeSendQuestion => AppI18n.text((l10n) => l10n.uiPeersCardWormholeSendQuestion, kPeerWormholeSendQuestion);
+  static String get peersCardWormholeSendStarted => AppI18n.text((l10n) => l10n.uiPeersCardWormholeSendStarted, kPeerWormholeSendStarted);
+  static String get peersCardWormholeSendCancelled => AppI18n.text((l10n) => l10n.uiPeersCardWormholeSendCancelled, kPeerWormholeSendCancelled);
+  static String get peersCardWormholeCodeMissing => AppI18n.text((l10n) => l10n.uiPeersCardWormholeCodeMissing, kPeerWormholeCodeMissing);
+  static String get peersCardWormholeReceiveStarted => AppI18n.text((l10n) => l10n.uiPeersCardWormholeReceiveStarted, kPeerWormholeReceiveStarted);
+  static String get peersCardPinned => AppI18n.text((l10n) => l10n.uiPeersCardPinned, kPeerPinned);
+  static String get peersCardStatusNotAccepted => AppI18n.text((l10n) => l10n.uiPeersCardStatusNotAccepted, kPeerStatusNotAccepted);
+  static String get peersCardStatusHelloNone => AppI18n.text((l10n) => l10n.uiPeersCardStatusHelloNone, kPeerStatusHelloNone);
+  static String get peersCardCatalogNotMine => AppI18n.text((l10n) => l10n.uiPeersCardCatalogNotMine, kPeerCatalogNotMine);
+  static String get peersCardWormholeInstalled => AppI18n.text((l10n) => l10n.uiPeersCardWormholeInstalled, kPeerWormholeInstalled);
+  static String get peersCardWormholeNotInstalled => AppI18n.text((l10n) => l10n.uiPeersCardWormholeNotInstalled, kPeerWormholeNotInstalled);
+}
+
 /// Названные остаточки карточки: wormhole (W3c шаг 4) был последним, и этот
 /// шаг его построил. Карта пустая ЧЕСТНО - её пустоту сверяет страж
 /// (tools/check_flutter_mirror.py: peers_problems), а не комментарий:
@@ -276,18 +394,18 @@ String peerDeviceBadge(Map<String, Object?> device) {
   if (status == 'verified') {
     final Object? verifiedAt = device['verified_at'];
     final String date = verifiedAt is String ? verifiedAt : '';
-    badge = kPeerBadgeVerified +
+    badge = _L10n.peersCardBadgeVerified +
         (date.isNotEmpty ? ' ${date.length > 10 ? date.substring(0, 10) : date}' : '');
   } else if (status == 'revoked') {
-    badge = kPeerBadgeRevoked;
+    badge = _L10n.peersCardBadgeRevoked;
   } else {
-    badge = kPeerBadgeTofu;
+    badge = _L10n.peersCardBadgeTofu;
   }
   final Object? health = device['health'];
   if (health == 'alive') {
-    badge += kPeerHealthAlive;
+    badge += _L10n.peersCardHealthAlive;
   } else if (health == 'dead') {
-    badge += kPeerHealthDead;
+    badge += _L10n.peersCardHealthDead;
   }
   final Object? path = device['path'];
   if (path is String && path.isNotEmpty) badge += '$kPeerDot$path';
@@ -301,13 +419,13 @@ String peerStatusText(Map<String, Object?> profile) {
   final Map<String, Object?> s =
       statusRaw is Map ? Map<String, Object?>.from(statusRaw) : <String, Object?>{};
   final List<String> parts = <String>[
-    '$kPeerStatusNodes${s['nodes'] ?? 0}',
+    '${_L10n.peersCardStatusNodes}${s['nodes'] ?? 0}',
   ];
   final Object? externalIp = s['external_ip'];
   if (externalIp is String && externalIp.isNotEmpty) {
-    parts.add('$kPeerStatusExternal$externalIp');
+    parts.add('${_L10n.peersCardStatusExternal}$externalIp');
   } else if (s['dht'] == true || s['dht'] == 1) {
-    parts.add(kPeerStatusIpUnknown);
+    parts.add(_L10n.peersCardStatusIpUnknown);
   }
   parts.add('$kPeerStatusUpnp${s['upnp'] ?? kPeerDash}');
   final Object? nickLast = s['nick_last'];
@@ -315,26 +433,26 @@ String peerStatusText(Map<String, Object?> profile) {
     final String nick = '${nickLast['nick']}';
     final Object? accepted = nickLast['accepted'];
     final int count = accepted is num ? accepted.toInt() : 0;
-    parts.add('$kPeerStatusNickDeclared$nick$kPeerStatusNickClose'
-        '${count > 0 ? '$kPeerStatusAccepted$count$kPeerStatusAcceptedClose' : kPeerStatusNotAccepted}');
+    parts.add('${_L10n.peersCardStatusNickDeclared}$nick$kPeerStatusNickClose'
+        '${count > 0 ? '${_L10n.peersCardStatusAccepted}$count$kPeerStatusAcceptedClose' : _L10n.peersCardStatusNotAccepted}');
   } else {
-    parts.add(kPeerStatusNickNever);
+    parts.add(_L10n.peersCardStatusNickNever);
   }
   final Object helloRaw = s['hello_rx'] ?? 0;
   final int hello = helloRaw is num ? helloRaw.toInt() : 0;
-  parts.add('$kPeerStatusHello$hello${hello > 0 ? '' : kPeerStatusHelloNone}');
+  parts.add('${_L10n.peersCardStatusHello}$hello${hello > 0 ? '' : _L10n.peersCardStatusHelloNone}');
   parts.add(profile['strict'] == true || profile['strict'] == 1
-      ? kPeerStatusStrictOn
-      : kPeerStatusStrictOff);
+      ? _L10n.peersCardStatusStrictOn
+      : _L10n.peersCardStatusStrictOff);
   final Object? mdnsRaw = s['mdns'];
   if (mdnsRaw is Map) {
     final Map<String, Object?> mdns = Map<String, Object?>.from(mdnsRaw);
     if (mdns['available'] != true && mdns['available'] != 1) {
-      parts.add(kPeerStatusMdnsMissing);
+      parts.add(_L10n.peersCardStatusMdnsMissing);
     } else if (mdns['running'] == true || mdns['running'] == 1) {
-      parts.add('$kPeerStatusMdnsSearch${mdns['found'] ?? 0}');
+      parts.add('${_L10n.peersCardStatusMdnsSearch}${mdns['found'] ?? 0}');
     } else {
-      parts.add(kPeerStatusMdnsOff);
+      parts.add(_L10n.peersCardStatusMdnsOff);
     }
   }
   return parts.join(kPeerDot);
@@ -345,13 +463,13 @@ String peerStatusText(Map<String, Object?> profile) {
 String peerProbeLine(Map<String, Object?> probe) {
   final Object? error = probe['error'];
   if (error is String && error.isNotEmpty) return error;
-  String line = '$kPeerProbePrefix${probe['fingerprint'] ?? ''}';
+  String line = '${_L10n.peersCardProbePrefix}${probe['fingerprint'] ?? ''}';
   if (probe['new_pin'] == true || probe['new_pin'] == 1) {
-    line += kPeerProbeFirstPin;
+    line += _L10n.peersCardProbeFirstPin;
   }
-  if (probe['trust'] == 'verified') line += kPeerProbeVerified;
+  if (probe['trust'] == 'verified') line += _L10n.peersCardProbeVerified;
   if (probe['revoked'] == true || probe['revoked'] == 1) {
-    line += kPeerProbeRevoked;
+    line += _L10n.peersCardProbeRevoked;
   }
   return line;
 }
@@ -620,7 +738,7 @@ class _PeersCardState extends State<PeersCard> {
         }
       });
     } on ApiFailure catch (failure) {
-      _updateDialog(() => _dialogNotice = '$kPeerProfileError · ${failure.reason}');
+      _updateDialog(() => _dialogNotice = '${_L10n.peersCardProfileError} · ${failure.reason}');
     }
   }
 
@@ -674,8 +792,8 @@ class _PeersCardState extends State<PeersCard> {
           if (p == null) {
             if (_dialogNotice.isEmpty) {
               body.add(_reveal(
-                  Semantics(liveRegion: true, label: kPeerLoading,
-                      child: Text(kPeerLoading,
+                  Semantics(liveRegion: true, label: _L10n.peersCardLoading,
+                      child: Text(_L10n.peersCardLoading,
                           style: Theme.of(context).textTheme.bodySmall)),
                   key: const ValueKey<String>('peer-loading')));
             }
@@ -721,14 +839,14 @@ class _PeersCardState extends State<PeersCard> {
             body.add(_searchResults(context));
           }
           return DialogScaffold(
-            title: kPeerOverlayTitle,
+            title: _L10n.peersCardOverlayTitle,
             exitName: 'close',
             showExitIcon: true,
             body: (BuildContext context, DialogTrap trap) => body,
             actions: (BuildContext context, DialogTrap trap) => <Widget>[
               OutlinedButton(focusNode: trap.node('close'),
                   onPressed: () => Navigator.pop(context),
-                  child: const Text(kPeerClose)),
+                  child: Text(_L10n.peersCardClose)),
             ],
           );
         },
@@ -748,21 +866,21 @@ class _PeersCardState extends State<PeersCard> {
     final bool enabled = p['enabled'] == true || p['enabled'] == 1;
     final bool dht = p['dht'] == true || p['dht'] == 1;
     final String participation =
-        enabled ? (dht ? '' : kPeerParticipationDht) : kPeerParticipationOff;
+        enabled ? (dht ? '' : _L10n.peersCardParticipationDht) : _L10n.peersCardParticipationOff;
     final String status = peerStatusText(p);
     final List<Widget> children = <Widget>[
-      Text(kPeerNickLabel, style: theme.textTheme.titleSmall),
-      dialogHint(context, kPeerNickHint),
+      Text(_L10n.peersCardNickLabel, style: theme.textTheme.titleSmall),
+      dialogHint(context, _L10n.peersCardNickHint),
       _fieldWithButton(
         field: NeumorphicTextField(
           key: const ValueKey<String>('peer-nick'),
           controller: _nickField,
-          semanticLabel: kPeerNickLabel,
-          hint: kPeerNickPlaceholder,
+          semanticLabel: _L10n.peersCardNickLabel,
+          hint: _L10n.peersCardNickPlaceholder,
         ),
         button: OutlinedButton(
             onPressed: () => _saveNick(),
-            child: const Text(kPeerNickSave)),
+            child: Text(_L10n.peersCardNickSave)),
       ),
     ];
     if (participation.isNotEmpty) {
@@ -780,8 +898,8 @@ class _PeersCardState extends State<PeersCard> {
             child: Text(status, style: theme.textTheme.bodySmall)),
         key: ValueKey<String>('peer-status-$status')));
     children.addAll(<Widget>[
-      Text(kPeerFpLabel, style: theme.textTheme.titleSmall),
-      dialogHint(context, kPeerFpHint),
+      Text(_L10n.peersCardFpLabel, style: theme.textTheme.titleSmall),
+      dialogHint(context, _L10n.peersCardFpHint),
       Text('${p['fingerprint'] ?? kPeerDash}',
           style: theme.textTheme.bodyMedium),
     ]);
@@ -797,15 +915,15 @@ class _PeersCardState extends State<PeersCard> {
     final List<Object?> devices =
         p['devices'] as List? ?? const <Object?>[];
     final List<Widget> children = <Widget>[
-      Text(kPeerTrustLabel, style: theme.textTheme.titleSmall),
-      dialogHint(context, kPeerTrustHint),
+      Text(_L10n.peersCardTrustLabel, style: theme.textTheme.titleSmall),
+      dialogHint(context, _L10n.peersCardTrustHint),
     ];
     if (devices.isEmpty) {
       children.add(_reveal(
           Semantics(
               liveRegion: true,
-              label: kPeerDevicesEmpty,
-              child: Text(kPeerDevicesEmpty, style: theme.textTheme.bodySmall)),
+              label: _L10n.peersCardDevicesEmpty,
+              child: Text(_L10n.peersCardDevicesEmpty, style: theme.textTheme.bodySmall)),
           key: const ValueKey<String>('peer-devices-empty')));
     } else {
       bool first = true;
@@ -831,12 +949,12 @@ class _PeersCardState extends State<PeersCard> {
         child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-          Text(kPeerFindLabel, style: theme.textTheme.titleSmall),
+          Text(_L10n.peersCardFindLabel, style: theme.textTheme.titleSmall),
           dialogHint(
               context,
-              '$kPeerSearchPrefix'
+              '${_L10n.peersCardSearchPrefix}'
               '${nickText.isEmpty ? kPeerDash : nickText}'
-              '$kPeerSearchSuffix'),
+              '${_L10n.peersCardSearchSuffix}'),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -844,8 +962,8 @@ class _PeersCardState extends State<PeersCard> {
                 child: NeumorphicTextField(
                   key: const ValueKey<String>('peer-query'),
                   controller: _queryField,
-                  semanticLabel: kPeerFindLabel,
-                  hint: kPeerQueryPlaceholder,
+                  semanticLabel: _L10n.peersCardFindLabel,
+                  hint: _L10n.peersCardQueryPlaceholder,
                 ),
               ),
               SizedBox(width: kMetrics.s2),
@@ -853,7 +971,7 @@ class _PeersCardState extends State<PeersCard> {
               OutlinedButton(
                 onPressed:
                     _busy ? null : () => _search(_queryField?.text ?? ''),
-                child: Text(_busy ? kPeerFindBusyButton : kPeerFindButton),
+                child: Text(_busy ? _L10n.peersCardFindBusyButton : _L10n.peersCardFindButton),
               ),
             ],
           ),
@@ -870,7 +988,7 @@ class _PeersCardState extends State<PeersCard> {
     final List<Widget> children = <Widget>[
       Text(peerDeviceBadge(device),
           style: Theme.of(context).textTheme.bodyMedium),
-      Text(label.isEmpty ? kPeerNoName : label,
+      Text(label.isEmpty ? _L10n.peersCardNoName : label,
           style: Theme.of(context).textTheme.bodySmall),
       Text(peerFpOf(device['pubkey']),
           style: Theme.of(context).textTheme.bodySmall),
@@ -884,13 +1002,13 @@ class _PeersCardState extends State<PeersCard> {
             child: NeumorphicTextField(
               key: ValueKey<String>('peer-label-$pubkey'),
               controller: field,
-              semanticLabel: kPeerLabelPlaceholder,
-              hint: kPeerLabelPlaceholder,
+              semanticLabel: _L10n.peersCardLabelPlaceholder,
+              hint: _L10n.peersCardLabelPlaceholder,
             ),
           ),
           SizedBox(width: kMetrics.s2),
           OutlinedButton(onPressed: () => _trustOp('label', pubkey, field.text),
-              child: const Text(kPeerLabelButton)),
+              child: Text(_L10n.peersCardLabelButton)),
         ],
       ),
       Wrap(
@@ -899,20 +1017,20 @@ class _PeersCardState extends State<PeersCard> {
         children: <Widget>[
           if (device['status'] == 'tofu')
             OutlinedButton(onPressed: () => _confirmQuestion(
-                kPeerVerifyButton, kPeerVerifyQuestion, 'verify', pubkey),
-                child: const Text(kPeerVerifyButton)),
+                _L10n.peersCardVerifyButton, _L10n.peersCardVerifyQuestion, 'verify', pubkey),
+                child: Text(_L10n.peersCardVerifyButton)),
           if (device['status'] == 'verified')
             OutlinedButton(onPressed: () => _confirmQuestion(
-                kPeerRevokeButton, kPeerRevokeQuestion, 'revoke', pubkey),
-                child: const Text(kPeerRevokeButton)),
+                _L10n.peersCardRevokeButton, _L10n.peersCardRevokeQuestion, 'revoke', pubkey),
+                child: Text(_L10n.peersCardRevokeButton)),
           if (device['status'] == 'revoked')
             OutlinedButton(onPressed: () => _trustOp('restore', pubkey, null),
-                child: const Text(kPeerRestoreButton)),
+                child: Text(_L10n.peersCardRestoreButton)),
           OutlinedButton(onPressed: () => _doctor(pubkey),
-              child: const Text(kPeerDoctorButton)),
+              child: Text(_L10n.peersCardDoctorButton)),
           OutlinedButton(onPressed: () => _confirmQuestion(
-              kPeerForgetButton, kPeerForgetQuestion, 'forget', pubkey),
-              child: const Text(kPeerForgetButton)),
+              _L10n.peersCardForgetButton, _L10n.peersCardForgetQuestion, 'forget', pubkey),
+              child: Text(_L10n.peersCardForgetButton)),
         ],
       ),
       // SAS (шаг 2): формат выбирает инициатор, кнопка зовёт trust_sas_begin.
@@ -941,7 +1059,7 @@ class _PeersCardState extends State<PeersCard> {
                   ? null
                   : () => _sasBegin(
                       lastAddr is String ? lastAddr : '', pubkey),
-              child: Text(_sasBusy ? kSasBusy : kSasStartButton)),
+              child: Text(_sasBusy ? _L10n.sasPanelBusy : _L10n.sasPanelStartButton)),
         ],
       ),
     ];
@@ -959,31 +1077,31 @@ class _PeersCardState extends State<PeersCard> {
     final List<Object?> origins =
         profile?['catalogs'] as List? ?? const <Object?>[];
     final String originsText = origins.isEmpty
-        ? kPeerCatalogOriginsEmpty
-        : kPeerCatalogOriginsPrefix +
+        ? _L10n.peersCardCatalogOriginsEmpty
+        : _L10n.peersCardCatalogOriginsPrefix +
             origins.whereType<Map>().map((Map origin) {
               final Map<String, Object?> o = Map<String, Object?>.from(origin);
               final String label = '${o['label'] ?? ''}';
               final String who = label.isNotEmpty ? label : peerFpOf(o['origin']);
-              return '$who$kPeerDot${o['entries'] ?? 0}$kPeerCatalogEntriesSuffix';
+              return '$who$kPeerDot${o['entries'] ?? 0}${_L10n.peersCardCatalogEntriesSuffix}';
             }).join(kPeerDot);
     final List<Widget> children = <Widget>[
-      Text(kPeerCatalogLabel, style: Theme.of(context).textTheme.titleSmall),
-      dialogHint(context, '$kPeerCatalogHint$originsText'),
+      Text(_L10n.peersCardCatalogLabel, style: Theme.of(context).textTheme.titleSmall),
+      dialogHint(context, '${_L10n.peersCardCatalogHint}$originsText'),
       _fieldWithButtons(
         field: NeumorphicTextField(
           key: const ValueKey<String>('catalog-query'),
           controller: _catalogQueryField,
-          semanticLabel: kPeerCatalogLabel,
-          hint: kPeerCatalogQueryPlaceholder,
+          semanticLabel: _L10n.peersCardCatalogLabel,
+          hint: _L10n.peersCardCatalogQueryPlaceholder,
         ),
         leading: OutlinedButton(
           onPressed: _catalogBusy ? null : _catalogRefresh,
-          child: const Text(kPeerCatalogRefreshButton),
+          child: Text(_L10n.peersCardCatalogRefreshButton),
         ),
         trailing: OutlinedButton(
           onPressed: _catalogList,
-          child: const Text(kPeerCatalogSearchButton),
+          child: Text(_L10n.peersCardCatalogSearchButton),
         ),
       ),
     ];
@@ -991,8 +1109,8 @@ class _PeersCardState extends State<PeersCard> {
     if (rows != null) {
       final List<Widget> rowWidgets = <Widget>[];
       if (rows.isEmpty) {
-        rowWidgets.add(Semantics(liveRegion: true, label: kPeerCatalogEmptyRows,
-            child: Text(kPeerCatalogEmptyRows,
+        rowWidgets.add(Semantics(liveRegion: true, label: _L10n.peersCardCatalogEmptyRows,
+            child: Text(_L10n.peersCardCatalogEmptyRows,
                 style: Theme.of(context).textTheme.bodySmall)));
       } else {
         // Канон рисует первые 60 строк (app.js:1977 slice(0, 60)): список
@@ -1027,7 +1145,7 @@ class _PeersCardState extends State<PeersCard> {
     final String who = label.isNotEmpty ? label : peerFpOf(row['origin']);
     final Object? synced = row['synced_at'];
     final String syncedText = synced is String && synced.isNotEmpty
-        ? kPeerCatalogSyncedPrefix +
+        ? _L10n.peersCardCatalogSyncedPrefix +
             (synced.length > 10 ? synced.substring(0, 10) : synced)
         : '';
     final bool own = row['own_id'] != null;
@@ -1035,11 +1153,11 @@ class _PeersCardState extends State<PeersCard> {
       padding: EdgeInsets.symmetric(vertical: kMetrics.s2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
         Text(title, style: Theme.of(context).textTheme.bodyMedium),
-        Text('$who$syncedText${own ? '' : kPeerCatalogNotMine}',
+        Text('$who$syncedText${own ? '' : _L10n.peersCardCatalogNotMine}',
             style: Theme.of(context).textTheme.bodySmall),
         OutlinedButton(
           onPressed: own ? () => _catalogRestore(row) : () => _catalogFriend(row),
-          child: Text(own ? kPeerCatalogRestoreButton : kPeerCatalogFriendButton),
+          child: Text(own ? _L10n.peersCardCatalogRestoreButton : _L10n.peersCardCatalogFriendButton),
         ),
       ]),
     );
@@ -1056,21 +1174,21 @@ class _PeersCardState extends State<PeersCard> {
     final bool installed = w['installed'] == true || w['installed'] == 1;
     final bool busy = w['busy'] == true || w['busy'] == 1;
     final List<Widget> children = <Widget>[
-      Text(kPeerWormholeLabel, style: Theme.of(context).textTheme.titleSmall),
+      Text(_L10n.peersCardWormholeLabel, style: Theme.of(context).textTheme.titleSmall),
       dialogHint(
           context,
-          '$kPeerWormholeHint'
-          '${installed ? kPeerWormholeInstalled : kPeerWormholeNotInstalled}'),
+          '${_L10n.peersCardWormholeHint}'
+          '${installed ? _L10n.peersCardWormholeInstalled : _L10n.peersCardWormholeNotInstalled}'),
     ];
     if (busy) {
-      children.add(Semantics(liveRegion: true, label: kPeerWormholeBusy,
-          child: Text(kPeerWormholeBusy,
+      children.add(Semantics(liveRegion: true, label: _L10n.peersCardWormholeBusy,
+          child: Text(_L10n.peersCardWormholeBusy,
               style: Theme.of(context).textTheme.bodySmall)));
     } else if (!installed) {
       children.add(OutlinedButton(
         key: const ValueKey<String>('wormhole-setup'),
         onPressed: _wormholeSetup,
-        child: const Text(kPeerWormholeSetupButton),
+        child: Text(_L10n.peersCardWormholeSetupButton),
       ));
     } else {
       // Лимиты длины - канон (maxlength 500 и 60), не выдуманы.
@@ -1081,15 +1199,15 @@ class _PeersCardState extends State<PeersCard> {
             child: NeumorphicTextField(
               key: const ValueKey<String>('wormhole-path'),
               controller: _wormholePathField,
-              semanticLabel: kPeerWormholeSendButton,
-              hint: kPeerWormholePathPlaceholder,
+              semanticLabel: _L10n.peersCardWormholeSendButton,
+              hint: _L10n.peersCardWormholePathPlaceholder,
             ),
           ),
           SizedBox(width: kMetrics.s2),
           OutlinedButton(
             key: const ValueKey<String>('wormhole-send'),
             onPressed: _wormholeSend,
-            child: const Text(kPeerWormholeSendButton),
+            child: Text(_L10n.peersCardWormholeSendButton),
           ),
         ],
       ));
@@ -1100,15 +1218,15 @@ class _PeersCardState extends State<PeersCard> {
             child: NeumorphicTextField(
               key: const ValueKey<String>('wormhole-code'),
               controller: _wormholeCodeField,
-              semanticLabel: kPeerWormholeReceiveButton,
-              hint: kPeerWormholeCodePlaceholder,
+              semanticLabel: _L10n.peersCardWormholeReceiveButton,
+              hint: _L10n.peersCardWormholeCodePlaceholder,
             ),
           ),
           SizedBox(width: kMetrics.s2),
           OutlinedButton(
             key: const ValueKey<String>('wormhole-receive'),
             onPressed: _wormholeReceive,
-            child: const Text(kPeerWormholeReceiveButton),
+            child: Text(_L10n.peersCardWormholeReceiveButton),
           ),
         ],
       ));
@@ -1128,9 +1246,9 @@ class _PeersCardState extends State<PeersCard> {
       // Две РАЗНЫЕ болезни не должны выглядеть одинаково (тот же канон
       // app.js:2097-2112): адреса дали, но канал не прошёл / адресов нет.
       parts.add(_found > 0
-          ? Text('$kPeerFoundNoChannelPrefix$_found$kPeerFoundNoChannelSuffix',
+          ? Text('${_L10n.peersCardFoundNoChannelPrefix}$_found${_L10n.peersCardFoundNoChannelSuffix}',
               style: theme.textTheme.bodySmall)
-          : Text(kPeerNoAddresses, style: theme.textTheme.bodySmall));
+          : Text(_L10n.peersCardNoAddresses, style: theme.textTheme.bodySmall));
     } else {
       bool first = true;
       for (final Object? item in _results) {
@@ -1140,7 +1258,7 @@ class _PeersCardState extends State<PeersCard> {
         parts.add(_resultRow(context, Map<String, Object?>.from(item)));
       }
       parts.add(_divider(context));
-      parts.add(Text(kPeerProbeFooter, style: theme.textTheme.bodySmall));
+      parts.add(Text(_L10n.peersCardProbeFooter, style: theme.textTheme.bodySmall));
     }
     // Результаты - «колодец» данных: группа вдавлена, строки плоские.
     return _group(context,
@@ -1163,11 +1281,11 @@ class _PeersCardState extends State<PeersCard> {
     final String fp = '${result['fingerprint'] ?? ''}';
     final List<Widget> children = <Widget>[
       Text('${result['nick'] ?? ''}', style: theme.textTheme.bodyMedium),
-      Text('$fp${result['pinned'] == true || result['pinned'] == 1 ? kPeerPinned : ''}',
+      Text('$fp${result['pinned'] == true || result['pinned'] == 1 ? _L10n.peersCardPinned : ''}',
           style: theme.textTheme.bodySmall),
       Text(addr, style: theme.textTheme.bodySmall),
       TextButton(onPressed: () => _probe(addr, '${result['pubkey'] ?? ''}'),
-          child: const Text(kPeerProbeButton)),
+          child: Text(_L10n.peersCardProbeButton)),
       if (probe != null)
         _reveal(
             Semantics(
@@ -1198,8 +1316,8 @@ class _PeersCardState extends State<PeersCard> {
       }
       final bool enabled = _profile?['enabled'] == true ||
           _profile?['enabled'] == 1;
-      _updateDialog(() => _dialogNotice = kPeerNickToast +
-          (enabled ? kPeerNickToastAnnounced : ''));
+      _updateDialog(() => _dialogNotice = _L10n.peersCardNickToast +
+          (enabled ? _L10n.peersCardNickToastAnnounced : ''));
       await _reloadProfile();
     } on ApiFailure catch (failure) {
       _updateDialog(() => _dialogNotice = failure.reason);
@@ -1241,7 +1359,7 @@ class _PeersCardState extends State<PeersCard> {
         } else if (res.isEmpty) {
           // Пустой ответ без отказа - канон называет «Поиск не удался»
           // (app.js:7408-7409), а не молча пустым списком (§8).
-          _dialogNotice = kPeerSearchError;
+          _dialogNotice = _L10n.peersCardSearchError;
           _results = const <Object?>[];
           _found = 0;
         } else {
@@ -1253,7 +1371,7 @@ class _PeersCardState extends State<PeersCard> {
     } on ApiFailure catch (failure) {
       _updateDialog(() {
         _busy = false;
-        _dialogNotice = '$kPeerSearchNetError · ${failure.reason}';
+        _dialogNotice = '${_L10n.peersCardSearchNetError} · ${failure.reason}';
       });
     }
   }
@@ -1270,7 +1388,7 @@ class _PeersCardState extends State<PeersCard> {
       _updateDialog(() {
         _probes[addr] = refusal is String && refusal.isNotEmpty
             ? <String, Object?>{'error': refusal}
-            : (res.isEmpty ? <String, Object?>{'error': kPeerNoResponse} : res);
+            : (res.isEmpty ? <String, Object?>{'error': _L10n.peersCardNoResponse} : res);
       });
     } on ApiFailure catch (failure) {
       _updateDialog(() =>
@@ -1299,14 +1417,14 @@ class _PeersCardState extends State<PeersCard> {
         } else {
           final List<Object?> fetched =
               res['fetched'] as List? ?? const <Object?>[];
-          _dialogNotice = '$kPeerCatalogRefreshToast${fetched.length}';
+          _dialogNotice = '${_L10n.peersCardCatalogRefreshToast}${fetched.length}';
         }
       });
       if (refusal == null) await _reloadProfile();
     } on ApiFailure catch (failure) {
       _updateDialog(() {
         _catalogBusy = false;
-        _dialogNotice = '$kPeerCatalogRefreshNetError · ${failure.reason}';
+        _dialogNotice = '${_L10n.peersCardCatalogRefreshNetError} · ${failure.reason}';
       });
     }
   }
@@ -1338,7 +1456,7 @@ class _PeersCardState extends State<PeersCard> {
   /// право mesh до запроса, тело {remote_id, origin, addr} (форма
   /// app/api/mesh_catalog.py: catalog_restore), успех назван сводкой.
   Future<void> _catalogRestore(Map<String, Object?> row) async {
-    if (!await _ask(kPeerCatalogRestoreButton, kPeerCatalogRestoreQuestion)) {
+    if (!await _ask(_L10n.peersCardCatalogRestoreButton, _L10n.peersCardCatalogRestoreQuestion)) {
       return;
     }
     if (!await _gate(kPeerScope)) return;
@@ -1352,7 +1470,7 @@ class _PeersCardState extends State<PeersCard> {
       final Object? refusal = res['error'];
       _updateDialog(() => _dialogNotice = refusal is String && refusal.isNotEmpty
           ? refusal
-          : '$kPeerCatalogRestoreToast${res['title'] ?? ''}');
+          : '${_L10n.peersCardCatalogRestoreToast}${res['title'] ?? ''}');
     } on ApiFailure catch (failure) {
       _updateDialog(() => _dialogNotice = failure.reason);
     }
@@ -1363,7 +1481,7 @@ class _PeersCardState extends State<PeersCard> {
   /// catalog_restore_friend), вопрос канона предупреждает, что строка в
   /// индекс не заводится.
   Future<void> _catalogFriend(Map<String, Object?> row) async {
-    if (!await _ask(kPeerCatalogFriendButton, kPeerCatalogFriendQuestion)) {
+    if (!await _ask(_L10n.peersCardCatalogFriendButton, _L10n.peersCardCatalogFriendQuestion)) {
       return;
     }
     if (!await _gate(kPeerScope)) return;
@@ -1379,7 +1497,7 @@ class _PeersCardState extends State<PeersCard> {
       final Object? refusal = res['error'];
       _updateDialog(() => _dialogNotice = refusal is String && refusal.isNotEmpty
           ? refusal
-          : '$kPeerCatalogFriendToast${res['title'] ?? ''}');
+          : '${_L10n.peersCardCatalogFriendToast}${res['title'] ?? ''}');
     } on ApiFailure catch (failure) {
       _updateDialog(() => _dialogNotice = failure.reason);
     }
@@ -1414,7 +1532,7 @@ class _PeersCardState extends State<PeersCard> {
   /// «Идёт установка или передача…», а не молчанием.
   Future<void> _wormholeSetup() async {
     if (!await _gate(kPeerSetupScope)) return;
-    if (!await _ask(kPeerWormholeSetupButton, kPeerWormholeSetupQuestion)) {
+    if (!await _ask(_L10n.peersCardWormholeSetupButton, _L10n.peersCardWormholeSetupQuestion)) {
       return;
     }
     try {
@@ -1424,7 +1542,7 @@ class _PeersCardState extends State<PeersCard> {
       _updateDialog(() => _dialogNotice =
           refusal is String && refusal.isNotEmpty
               ? refusal
-              : kPeerWormholeSetupStarted);
+              : _L10n.peersCardWormholeSetupStarted);
       if (refusal == null) await _loadWormhole();
     } on ApiFailure catch (failure) {
       _updateDialog(() => _dialogNotice = failure.reason);
@@ -1440,10 +1558,10 @@ class _PeersCardState extends State<PeersCard> {
   Future<void> _wormholeSend() async {
     final String path = _wormholePathField?.text ?? '';
     if (path.isEmpty) {
-      _updateDialog(() => _dialogNotice = kPeerWormholePathMissing);
+      _updateDialog(() => _dialogNotice = _L10n.peersCardWormholePathMissing);
       return;
     }
-    if (!await _ask(kPeerWormholeSendButton, kPeerWormholeSendQuestion)) {
+    if (!await _ask(_L10n.peersCardWormholeSendButton, _L10n.peersCardWormholeSendQuestion)) {
       return;
     }
     if (!await _gate(kPeerScope)) return;
@@ -1452,8 +1570,8 @@ class _PeersCardState extends State<PeersCard> {
           'wormhole_send', <String, Object?>{'path': path});
       final Object? needConfirm = res['need_confirm'];
       if (needConfirm is String && needConfirm.isNotEmpty) {
-        if (!await _ask(kPeerWormholeSendButton, needConfirm)) {
-          _updateDialog(() => _dialogNotice = kPeerWormholeSendCancelled);
+        if (!await _ask(_L10n.peersCardWormholeSendButton, needConfirm)) {
+          _updateDialog(() => _dialogNotice = _L10n.peersCardWormholeSendCancelled);
           return;
         }
         if (!await _acceptFirstSend()) return;
@@ -1469,7 +1587,7 @@ class _PeersCardState extends State<PeersCard> {
         // «запущено»: называется текст сервера, а не успех.
         _updateDialog(() => _dialogNotice = stillNeed);
       } else {
-        _updateDialog(() => _dialogNotice = kPeerWormholeSendStarted);
+        _updateDialog(() => _dialogNotice = _L10n.peersCardWormholeSendStarted);
         await _reloadProfile();
         await _loadWormhole();
       }
@@ -1496,7 +1614,7 @@ class _PeersCardState extends State<PeersCard> {
   Future<void> _wormholeReceive() async {
     final String code = _wormholeCodeField?.text ?? '';
     if (code.isEmpty) {
-      _updateDialog(() => _dialogNotice = kPeerWormholeCodeMissing);
+      _updateDialog(() => _dialogNotice = _L10n.peersCardWormholeCodeMissing);
       return;
     }
     if (!await _gate(kPeerScope)) return;
@@ -1506,7 +1624,7 @@ class _PeersCardState extends State<PeersCard> {
       final Object? refusal = res['error'];
       _updateDialog(() => _dialogNotice = refusal is String && refusal.isNotEmpty
           ? refusal
-          : kPeerWormholeReceiveStarted);
+          : _L10n.peersCardWormholeReceiveStarted);
       if (refusal == null) {
         await _reloadProfile();
         await _loadWormhole();
@@ -1530,7 +1648,7 @@ class _PeersCardState extends State<PeersCard> {
         _updateDialog(() => _dialogNotice = refusal);
         return;
       }
-      if (op != 'label') _updateDialog(() => _dialogNotice = kPeerDoneToast);
+      if (op != 'label') _updateDialog(() => _dialogNotice = _L10n.peersCardDoneToast);
       await _reloadProfile();
     } on ApiFailure catch (failure) {
       _updateDialog(() => _dialogNotice = failure.reason);
@@ -1542,7 +1660,7 @@ class _PeersCardState extends State<PeersCard> {
   /// Формат выбирает инициатор; показ рендерится `SasShow`.
   Future<void> _sasBegin(String addr, String pubkey) async {
     if (addr.isEmpty) {
-      _updateDialog(() => _sasNotice = kSasNoAddr);
+      _updateDialog(() => _sasNotice = _L10n.sasPanelNoAddr);
       return;
     }
     if (!await _gate(kPeerScope)) return;
@@ -1591,7 +1709,7 @@ class _PeersCardState extends State<PeersCard> {
         }
         _sasResult = null;
         _sasError = '';
-        _sasNotice = kSasConfirmed;
+        _sasNotice = _L10n.sasPanelConfirmed;
       });
       if (refusal == null) await _reloadProfile();
     } on ApiFailure catch (failure) {
@@ -1608,7 +1726,7 @@ class _PeersCardState extends State<PeersCard> {
     _updateDialog(() {
       _sasResult = null;
       _sasError = '';
-      _sasNotice = kSasCancelled;
+      _sasNotice = _L10n.sasPanelCancelled;
     });
   }
 
@@ -1628,10 +1746,10 @@ class _PeersCardState extends State<PeersCard> {
         actions: (BuildContext context, DialogTrap trap) => <Widget>[
           FilledButton(focusNode: trap.node('accept'),
               onPressed: () => Navigator.pop(context, true),
-              child: const Text(kPeerOk)),
+              child: Text(_L10n.peersCardOk)),
           OutlinedButton(focusNode: trap.node('decline'),
               onPressed: () => Navigator.pop(context, false),
-              child: const Text(kPeerCancel)),
+              child: Text(_L10n.btnStop)),
         ],
       ),
     );
@@ -1662,17 +1780,17 @@ class _PeersCardState extends State<PeersCard> {
       await showDialog<void>(
         context: context,
         builder: (BuildContext dialogContext) => DialogScaffold(
-          title: kPeerDoctorButton,
+          title: _L10n.peersCardDoctorButton,
           exitName: 'ok',
           showExitIcon: false,
           body: (BuildContext context, DialogTrap trap) => <Widget>[
-            Text(report is String && report.isNotEmpty ? report : kPeerReportEmpty,
+            Text(report is String && report.isNotEmpty ? report : _L10n.peersCardReportEmpty,
                 style: Theme.of(context).textTheme.bodyMedium),
           ],
           actions: (BuildContext context, DialogTrap trap) => <Widget>[
             FilledButton(focusNode: trap.node('ok'),
                 onPressed: () => Navigator.pop(context),
-                child: const Text(kPeerOk)),
+                child: Text(_L10n.peersCardOk)),
           ],
         ),
       );

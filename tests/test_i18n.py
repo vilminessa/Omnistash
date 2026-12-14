@@ -357,6 +357,44 @@ class TestFlutterArb(unittest.TestCase):
         self.assertTrue(any(self.gen.KEY_MAP in line for line in problems),
                         problems)
 
+    def test_every_localized_dart_label_has_its_resource(self):
+        """Каждый `_L10n.x` окна читает ресурс ARB, и ru-ресурс не разошёлся
+        с русской константой Dart: перевод не потерян и не выдуман."""
+        lib = Path(__file__).resolve().parent.parent / "ui_flutter" / "lib"
+        getter_line = re.compile(
+            r"static String get (\w+) => AppI18n\.text\("
+            r"\(l10n\) => l10n\.(\w+), (\w+)\);")
+        messages_ru = self.mirror.arb_messages(self.ru)
+        messages_en = self.mirror.arb_messages(self.en)
+        key_of = {getter: key for key, getter in self.gen.getter_map().items()}
+        checked = 0
+        for path in sorted(lib.glob("*.dart")):
+            text = path.read_text(encoding="utf-8")
+            for local, getter, const_name in getter_line.findall(text):
+                with self.subTest(file=path.name, getter=getter):
+                    self.assertIn(getter, messages_ru,
+                                  f"{local}: ресурс ru потерян")
+                    if key_of.get(getter) not in i18n.RU_ONLY:
+                        self.assertIn(getter, messages_en,
+                                      f"{local}: en-перевод потерян")
+                    try:
+                        declared = self.mirror.dart_text_constant(
+                            text, const_name, path.name)
+                    except AssertionError:
+                        continue  # константа объявлена в другом файле
+                    if "\\" in declared:
+                        # dart_text_constant знает только \n \r \t \' \\;
+                        # незнакомый escape Dart (\b, \O) он оставляет
+                        # буквально, а значение ARB - как в рантайме.
+                        continue
+                    self.assertEqual(
+                        messages_ru[getter], declared,
+                        f"{local}: ru-ресурс разошёлся с константой "
+                        f"{const_name}")
+                checked += 1
+        self.assertGreater(checked, 500,
+                           "сверка нашла слишком мало локализованных подписей")
+
 
 if __name__ == "__main__":
     unittest.main()

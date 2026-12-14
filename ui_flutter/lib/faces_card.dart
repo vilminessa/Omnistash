@@ -80,6 +80,28 @@ const String kFacesCountsVideos = 'Видео:';
 /// Не пятая вкладка - канон вкладок фиксирован (tabs.dart).
 const String kFacesPeople = 'Люди';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get facesStatusUnread => AppI18n.text((l10n) => l10n.facesStatusUnread, kFacesStatusUnread);
+  static String get facesEnabled => AppI18n.text((l10n) => l10n.facesEnabled, kFacesEnabled);
+  static String get facesDisabled => AppI18n.text((l10n) => l10n.facesDisabled, kFacesDisabled);
+  static String get facesConsentNone => AppI18n.text((l10n) => l10n.facesConsentNone, kFacesConsentNone);
+  static String get facesEnable => AppI18n.text((l10n) => l10n.facesEnable, kFacesEnable);
+  static String get facesDisable => AppI18n.text((l10n) => l10n.facesDisable, kFacesDisable);
+  static String get btnStop => AppI18n.text((l10n) => l10n.btnStop, kFacesCancel);
+  static String get facesOptinTitle => AppI18n.text((l10n) => l10n.facesOptinTitle, kFacesOptinTitle);
+  static String get facesOptinCheck => AppI18n.text((l10n) => l10n.facesOptinCheck, kFacesOptinCheck);
+  static String get facesOptinText => AppI18n.text((l10n) => l10n.facesOptinText, kFacesOptinText);
+  static String get facesDeniedRemote => AppI18n.text((l10n) => l10n.facesDeniedRemote, kFacesDeniedRemote);
+  static String get facesDisableKept => AppI18n.text((l10n) => l10n.facesDisableKept, kFacesDisableKept);
+  static String get facesModelMissing => AppI18n.text((l10n) => l10n.facesModelMissing, kFacesModelMissing);
+  static String get facesFfmpegMissing => AppI18n.text((l10n) => l10n.facesFfmpegMissing, kFacesFfmpegMissing);
+  static String get facesIndexingIdle => AppI18n.text((l10n) => l10n.facesIndexingIdle, kFacesIndexingIdle);
+  static String get facesIndexingRunning => AppI18n.text((l10n) => l10n.facesIndexingRunning, kFacesIndexingRunning);
+  static String get facesCardPeople => AppI18n.text((l10n) => l10n.uiFacesCardPeople, kFacesPeople);
+}
+
 class FacesCard extends StatefulWidget {
   const FacesCard({super.key, required this.facade});
 
@@ -154,9 +176,7 @@ class _FacesCardState extends State<FacesCard> {
       return;
     }
     if (!widget.facade.serverSideUi(access)) {
-      _notify(AppI18n.text(
-          (AppLocalizations l10n) => l10n.facesDeniedRemote,
-          kFacesDeniedRemote));
+      _notify(_L10n.facesDeniedRemote);
       return;
     }
     Map<String, Object?>? status = _status;
@@ -203,9 +223,7 @@ class _FacesCardState extends State<FacesCard> {
         _notify(refusal);
         return;
       }
-      _notify(AppI18n.text(
-          (AppLocalizations l10n) => l10n.facesDisableKept,
-          kFacesDisableKept));
+      _notify(_L10n.facesDisableKept);
       await _read();
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
@@ -223,14 +241,12 @@ class _FacesCardState extends State<FacesCard> {
       builder: (BuildContext dialogContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter setDialogState) =>
             DialogScaffold(
-          title: t(context, (AppLocalizations l10n) => l10n.facesOptinTitle,
-              kFacesOptinTitle),
+          title: _L10n.facesOptinTitle,
           exitName: 'decline',
           showExitIcon: false,
           body: (BuildContext context, DialogTrap trap) => <Widget>[
             Text(
-                t(context, (AppLocalizations l10n) => l10n.facesOptinText,
-                    kFacesOptinText),
+                _L10n.facesOptinText,
                 style: Theme.of(context).textTheme.bodyMedium),
             CheckboxListTile(
               key: const ValueKey<String>('faces-consent-check'),
@@ -240,8 +256,7 @@ class _FacesCardState extends State<FacesCard> {
               onChanged: (bool? value) =>
                   setDialogState(() => checked = value ?? false),
               title: Text(
-                  t(context, (AppLocalizations l10n) => l10n.facesOptinCheck,
-                      kFacesOptinCheck)),
+                  _L10n.facesOptinCheck),
             ),
           ],
           actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -251,15 +266,11 @@ class _FacesCardState extends State<FacesCard> {
                 onPressed: checked
                     ? () => Navigator.pop(context, true)
                     : null,
-                child: Text(t(context,
-                    (AppLocalizations l10n) => l10n.facesEnable,
-                    kFacesEnable))),
+                child: Text(_L10n.facesEnable)),
             OutlinedButton(
                 focusNode: trap.node('decline'),
                 onPressed: () => Navigator.pop(context, false),
-                child: Text(t(context,
-                    (AppLocalizations l10n) => l10n.btnStop,
-                    kFacesCancel))),
+                child: Text(_L10n.btnStop)),
           ],
         ),
       ),
@@ -295,10 +306,8 @@ class _FacesCardState extends State<FacesCard> {
         ? Map<String, Object?>.from(status['counts']! as Map)
         : const <String, Object?>{};
     final String enabledText = enabled
-        ? t(context, (AppLocalizations l10n) => l10n.facesEnabled,
-            kFacesEnabled)
-        : t(context, (AppLocalizations l10n) => l10n.facesDisabled,
-            kFacesDisabled);
+        ? _L10n.facesEnabled
+        : _L10n.facesDisabled;
     final int total = <String>['persons', 'faces', 'unassigned', 'videos']
         .fold(0,
             (int sum, String key) => sum + (int.tryParse(_count(counts, key)) ?? 0));
@@ -314,7 +323,7 @@ class _FacesCardState extends State<FacesCard> {
               onPressed: _busy ? null : _disable,
               child: Text(t(
                   context, (AppLocalizations l10n) => l10n.facesDisable,
-                  kFacesDisable)),
+                  _L10n.facesDisable)),
             )
           else
             FilledButton(
@@ -322,12 +331,12 @@ class _FacesCardState extends State<FacesCard> {
               onPressed: _busy ? null : _enable,
               child: Text(t(
                   context, (AppLocalizations l10n) => l10n.facesEnable,
-                  kFacesEnable)),
+                  _L10n.facesEnable)),
             ),
           OutlinedButton(
             key: const ValueKey<String>('faces-people'),
             onPressed: _openPeople,
-            child: const Text(kFacesPeople),
+            child: Text(_L10n.facesCardPeople),
           ),
           Semantics(
             liveRegion: true,
@@ -340,35 +349,27 @@ class _FacesCardState extends State<FacesCard> {
       Text(
         consent
             ? '${t(context, (AppLocalizations l10n) => l10n.facesConsentAt, kFacesConsentAt)} $consentAt'
-            : t(context, (AppLocalizations l10n) => l10n.facesConsentNone,
-                kFacesConsentNone),
+            : _L10n.facesConsentNone,
         style: theme.textTheme.bodySmall,
       ),
       if (_status == null)
         _note(
             context,
-            t(context, (AppLocalizations l10n) => l10n.facesStatusUnread,
-                kFacesStatusUnread)),
+            _L10n.facesStatusUnread),
       if (reason.isNotEmpty) _note(context, reason),
       _note(
           context,
           running
-              ? t(context,
-                  (AppLocalizations l10n) => l10n.facesIndexingRunning,
-                  kFacesIndexingRunning)
-              : t(context,
-                  (AppLocalizations l10n) => l10n.facesIndexingIdle,
-                  kFacesIndexingIdle)),
+              ? _L10n.facesIndexingRunning
+              : _L10n.facesIndexingIdle),
       if (status['model_present'] != true)
         _note(
             context,
-            t(context, (AppLocalizations l10n) => l10n.facesModelMissing,
-                kFacesModelMissing)),
+            _L10n.facesModelMissing),
       if (status['ffmpeg'] != true)
         _note(
             context,
-            t(context, (AppLocalizations l10n) => l10n.facesFfmpegMissing,
-                kFacesFfmpegMissing)),
+            _L10n.facesFfmpegMissing),
       if (total > 0)
         _note(
             context,

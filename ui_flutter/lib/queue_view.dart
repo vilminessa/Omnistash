@@ -28,6 +28,7 @@ import 'motion.dart';
 import 'neumorphism.dart';
 import 'theme.dart';
 import 'video_card.dart' show humanDurationOf;
+import 'i18n.dart';
 
 /// Право всех целей панели (app/http/scopes.py: queue_start, queue_stop,
 /// queue_retry и enqueue - queue).
@@ -113,8 +114,43 @@ const String kQueueBotNote =
 const String kQueueAccountSetup = 'Настроить аккаунт';
 const String kQueueHide = 'Скрыть';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get queueRetryLabel => AppI18n.text((l10n) => l10n.queueRetryLabel, kQueueRetry);
+  static String get queueViewSpeedSuffix => AppI18n.text((l10n) => l10n.uiQueueViewSpeedSuffix, kQueueSpeedSuffix);
+  static String get queueViewEtaPrefix => AppI18n.text((l10n) => l10n.uiQueueViewEtaPrefix, kQueueEtaPrefix);
+  static String get queueViewDonePrefix => AppI18n.text((l10n) => l10n.uiQueueViewDonePrefix, kQueueDonePrefix);
+  static String get queueViewFailedPrefix => AppI18n.text((l10n) => l10n.uiQueueViewFailedPrefix, kQueueFailedPrefix);
+  static String get queueViewAttemptedPrefix => AppI18n.text((l10n) => l10n.uiQueueViewAttemptedPrefix, kQueueAttemptedPrefix);
+  static String get queueViewRetriedPrefix => AppI18n.text((l10n) => l10n.uiQueueViewRetriedPrefix, kQueueRetriedPrefix);
+  static String get queueViewRequeuedPrefix => AppI18n.text((l10n) => l10n.uiQueueViewRequeuedPrefix, kQueueRequeuedPrefix);
+  static String get queueViewTitle => AppI18n.text((l10n) => l10n.uiQueueViewTitle, kQueueTitle);
+  static String get queueViewStart => AppI18n.text((l10n) => l10n.uiQueueViewStart, kQueueStart);
+  static String get queueViewStop => AppI18n.text((l10n) => l10n.uiQueueViewStop, kQueueStop);
+  static String get queueChainLabel => AppI18n.text((l10n) => l10n.queueChainLabel, kQueueChain);
+  static String get queueChainTip => AppI18n.text((l10n) => l10n.queueChainTip, kQueueChainTip);
+  static String get queueChainOn => AppI18n.text((l10n) => l10n.queueChainOn, kQueueChainOn);
+  static String get queueChainOff => AppI18n.text((l10n) => l10n.queueChainOff, kQueueChainOff);
+  static String get colStatus => AppI18n.text((l10n) => l10n.colStatus, kQueueColStatus);
+  static String get colTitle => AppI18n.text((l10n) => l10n.colTitle, kQueueColTitle);
+  static String get queueViewColKey => AppI18n.text((l10n) => l10n.uiQueueViewColKey, kQueueColKey);
+  static String get queueViewEmpty => AppI18n.text((l10n) => l10n.uiQueueViewEmpty, kQueueEmpty);
+  static String get queueViewEmptyHint => AppI18n.text((l10n) => l10n.uiQueueViewEmptyHint, kQueueEmptyHint);
+  static String get queueViewToLibrary => AppI18n.text((l10n) => l10n.uiQueueViewToLibrary, kQueueToLibrary);
+  static String get queueViewNoLibraryLink => AppI18n.text((l10n) => l10n.uiQueueViewNoLibraryLink, kQueueNoLibraryLink);
+  static String get queueViewPending => AppI18n.text((l10n) => l10n.uiQueueViewPending, kQueuePending);
+  static String get queueViewRowRetry => AppI18n.text((l10n) => l10n.uiQueueViewRowRetry, kQueueRowRetry);
+  static String get queueViewRequeueFailed => AppI18n.text((l10n) => l10n.uiQueueViewRequeueFailed, kQueueRequeueFailed);
+  static String get queueViewFfmpegNote => AppI18n.text((l10n) => l10n.uiQueueViewFfmpegNote, kQueueFfmpegNote);
+  static String get queueViewFfmpegInstall => AppI18n.text((l10n) => l10n.uiQueueViewFfmpegInstall, kQueueFfmpegInstall);
+  static String get queueViewBotNote => AppI18n.text((l10n) => l10n.uiQueueViewBotNote, kQueueBotNote);
+  static String get queueViewAccountSetup => AppI18n.text((l10n) => l10n.uiQueueViewAccountSetup, kQueueAccountSetup);
+  static String get queueViewHide => AppI18n.text((l10n) => l10n.uiQueueViewHide, kQueueHide);
+}
+
 /// Подписи кнопки повтора с числом упавших - та же форма, что канон.
-String queueRetryLabel(int failed) => '$kQueueRetry ($failed)';
+String queueRetryLabel(int failed) => '${_L10n.queueRetryLabel} ($failed)';
 
 /// Подпись полосы хода: процент, скорость и остаток - только то, что
 /// назвал сервер (канон app.js:4161-4164).
@@ -128,10 +164,10 @@ String queueProgressText(Map<String, Object?> current) {
   final Object? speed = current['speed'];
   final Object? eta = current['eta'];
   final String speedText = speed is num && speed > 0
-      ? '$kQueueDot${humanSizeOf(speed)}$kQueueSpeedSuffix'
+      ? '$kQueueDot${humanSizeOf(speed)}${_L10n.queueViewSpeedSuffix}'
       : '';
   final String etaText = eta is num && eta > 0
-      ? '$kQueueEtaPrefix${humanDurationOf(eta)}'
+      ? '${_L10n.queueViewEtaPrefix}${humanDurationOf(eta)}'
       : '';
   return '$percent%$speedText$etaText';
 }
@@ -142,9 +178,9 @@ String queueCountersText(Map<String, Object?> dl) {
   final Object done = dl['done'] ?? 0;
   final Object failed = dl['failed'] ?? 0;
   final Object attempted = dl['attempted'] ?? 0;
-  final String base = '$kQueueDonePrefix$done$kQueueFailedPrefix$failed';
+  final String base = '${_L10n.queueViewDonePrefix}$done${_L10n.queueViewFailedPrefix}$failed';
   return attempted is num && attempted > 0
-      ? '$base$kQueueAttemptedPrefix$attempted'
+      ? '$base${_L10n.queueViewAttemptedPrefix}$attempted'
       : base;
 }
 
@@ -325,9 +361,9 @@ class _QueueHomeState extends State<QueueHome> {
       }
       final Object retried = res['retried'] ?? 0;
       final String road = res['attempt_chain'] == true
-          ? kQueueChainOn
-          : kQueueChainOff;
-      _notify('$kQueueRetriedPrefix$retried$kQueueDot$road');
+          ? _L10n.queueChainOn
+          : _L10n.queueChainOff;
+      _notify('${_L10n.queueViewRetriedPrefix}$retried$kQueueDot$road');
       await _readState();
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
@@ -348,8 +384,8 @@ class _QueueHomeState extends State<QueueHome> {
       }
       final Object? queued = res['queued'];
       _notify(queued is num && queued > 0
-          ? '$kQueueRequeuedPrefix$queued'
-          : kQueueRequeueFailed);
+          ? '${_L10n.queueViewRequeuedPrefix}$queued'
+          : _L10n.queueViewRequeueFailed);
       await _readState();
     } on ApiFailure catch (failure) {
       _notify(failure.reason);
@@ -400,7 +436,7 @@ class _QueueHomeState extends State<QueueHome> {
             Text(text, style: theme.textTheme.bodySmall),
             if (actionLabel != null && onAction != null)
               NeumorphicButton(onPressed: onAction, label: actionLabel),
-            NeumorphicButton(onPressed: onHide, label: kQueueHide),
+            NeumorphicButton(onPressed: onHide, label: _L10n.queueViewHide),
           ],
         ),
       ),
@@ -490,8 +526,8 @@ class _QueueHomeState extends State<QueueHome> {
                 // adaptive_layout_test).
                 Flexible(
                   child: Tooltip(
-                    message: kQueueChainTip,
-                    child: Text(kQueueChain),
+                    message: _L10n.queueChainTip,
+                    child: Text(_L10n.queueChainLabel),
                   ),
                 ),
               ],
@@ -515,9 +551,9 @@ class _QueueHomeState extends State<QueueHome> {
             horizontal: kMetrics.s3, vertical: kMetrics.s2),
         child: Row(
           children: <Widget>[
-            Expanded(flex: 2, child: Text(kQueueColStatus, style: style)),
-            Expanded(flex: 5, child: Text(kQueueColTitle, style: style)),
-            Expanded(flex: 3, child: Text(kQueueColKey, style: style)),
+            Expanded(flex: 2, child: Text(_L10n.colStatus, style: style)),
+            Expanded(flex: 5, child: Text(_L10n.colTitle, style: style)),
+            Expanded(flex: 3, child: Text(_L10n.queueViewColKey, style: style)),
           ],
         ),
       ),
@@ -535,7 +571,7 @@ class _QueueHomeState extends State<QueueHome> {
         _tableHead(theme),
         SizedBox(height: kMetrics.s2),
         if (rows == null)
-          Text(kQueuePending, style: theme.textTheme.bodyMedium)
+          Text(_L10n.queueViewPending, style: theme.textTheme.bodyMedium)
         else if (rows.isEmpty)
           _emptyState(theme)
         else
@@ -562,18 +598,18 @@ class _QueueHomeState extends State<QueueHome> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(kQueueEmpty, style: theme.textTheme.bodyMedium),
+        Text(_L10n.queueViewEmpty, style: theme.textTheme.bodyMedium),
         SizedBox(height: kMetrics.s1),
-        Text(kQueueEmptyHint, style: theme.textTheme.bodySmall),
+        Text(_L10n.queueViewEmptyHint, style: theme.textTheme.bodySmall),
         SizedBox(height: kMetrics.s1),
         if (widget.onOpenLibrary != null)
           TextButton(
             key: const ValueKey<String>('queue-open-library'),
             onPressed: widget.onOpenLibrary,
-            child: const Text(kQueueToLibrary),
+            child: Text(_L10n.queueViewToLibrary),
           )
         else
-          Text(kQueueNoLibraryLink, style: theme.textTheme.bodySmall),
+          Text(_L10n.queueViewNoLibraryLink, style: theme.textTheme.bodySmall),
       ],
     );
   }
@@ -623,16 +659,16 @@ class _QueueHomeState extends State<QueueHome> {
                       runSpacing: kMetrics.s2,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
-                        Text(kQueueTitle,
+                        Text(_L10n.queueViewTitle,
                             style: theme.textTheme.headlineSmall),
                         // Кнопки отражают состояние воркера: пока идёт - только
                         // стоп (канон hidden по running, app.js:4138-4139).
                         if (!active)
                           NeumorphicButton(
-                              onPressed: _start, label: kQueueStart),
+                              onPressed: _start, label: _L10n.queueViewStart),
                         if (active)
                           NeumorphicButton(
-                              onPressed: _stop, label: kQueueStop),
+                              onPressed: _stop, label: _L10n.queueViewStop),
                       ],
                     ),
                     if (showFfmpegNote)
@@ -641,10 +677,10 @@ class _QueueHomeState extends State<QueueHome> {
                         curve: MotionCurve.decelerate,
                         child: _noteBox(
                           context,
-                          text: kQueueFfmpegNote,
+                          text: _L10n.queueViewFfmpegNote,
                           actionLabel: widget.onOpenFfmpeg == null
                               ? null
-                              : kQueueFfmpegInstall,
+                              : _L10n.queueViewFfmpegInstall,
                           onAction: widget.onOpenFfmpeg,
                           onHide: () =>
                               setState(() => _ffmpegDismissed = true),
@@ -656,10 +692,10 @@ class _QueueHomeState extends State<QueueHome> {
                         curve: MotionCurve.decelerate,
                         child: _noteBox(
                           context,
-                          text: kQueueBotNote,
+                          text: _L10n.queueViewBotNote,
                           actionLabel: widget.onOpenAccounts == null
                               ? null
-                              : kQueueAccountSetup,
+                              : _L10n.queueViewAccountSetup,
                           onAction: widget.onOpenAccounts,
                           onHide: () => setState(() => _botDismissed = true),
                         ),
@@ -796,7 +832,7 @@ class _QueueRowState extends State<_QueueRow> {
                       // canRetry уже сузил rowId до int (status failed и id
                       // есть) - повторный `!` ничего не доказывает.
                       onPressed: () => widget.onRetry(rowId),
-                      child: const Text(kQueueRowRetry),
+                      child: Text(_L10n.queueViewRowRetry),
                     ),
                 ],
               ),

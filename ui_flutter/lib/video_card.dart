@@ -174,6 +174,14 @@ const String kNoMediaText = ' (нет носителя)';
 /// (ui_src/app.js:3886).
 const String kEnqueuedText = 'В очередь поставлено: ';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get videoCardNoMediaText => AppI18n.text((l10n) => l10n.uiVideoCardNoMediaText, kNoMediaText);
+  static String get videoCardEnqueuedText => AppI18n.text((l10n) => l10n.uiVideoCardEnqueuedText, kEnqueuedText);
+  static String get videoCardNoStoragesText => AppI18n.text((l10n) => l10n.uiVideoCardNoStoragesText, kNoStoragesText);
+}
+
 /// Тип дорожки - та же пара подписей, что `openDetail` (audio -> «аудио»).
 String mediaKindLabel(Object? kind) =>
     kind == 'audio' ? 'аудио' : 'видео';
@@ -485,7 +493,7 @@ String defaultStorageId(Map<String, Object?> res, List<Map<String, Object?>> act
 /// Подпись хранилища в селекте - `storageOptionsHtml` (ui_src/app.js:3095).
 String storageLabel(Map<String, Object?> storage) {
   final label = storage['label'] is String ? storage['label'] as String : 'без названия';
-  return storage['available'] == true ? label : '$label$kNoMediaText';
+  return storage['available'] == true ? label : '$label${_L10n.videoCardNoMediaText}';
 }
 
 /// Диалог истории обложек/аватаров: `get_avatar_history {kind, id}` под
@@ -1014,7 +1022,7 @@ class VideoCardDialogState extends State<VideoCardDialog> {
         _apply(() => _notice = refusal);
         return;
       }
-      _apply(() => _notice = '$kEnqueuedText${res['queued'] ?? 0}');
+      _apply(() => _notice = '${_L10n.videoCardEnqueuedText}${res['queued'] ?? 0}');
     } on ApiFailure catch (failure) {
       _apply(() => _notice = failure.reason);
     } catch (error) {
@@ -1397,8 +1405,8 @@ class VideoCardDialogState extends State<VideoCardDialog> {
   Widget _storageSelect(BuildContext context) {
     if (_storages.isEmpty) {
       return Semantics(
-        label: kNoStoragesText,
-        child: Text(kNoStoragesText, style: Theme.of(context).textTheme.bodySmall),
+        label: _L10n.videoCardNoStoragesText,
+        child: Text(_L10n.videoCardNoStoragesText, style: Theme.of(context).textTheme.bodySmall),
       );
     }
     return DropdownButton<String>(

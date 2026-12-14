@@ -1968,7 +1968,8 @@ exit 0; `python -m unittest tests.test_flutter_mirror` - Ran 292, OK.
   русские константы - fallback для всего, что словарь пока не заменил;
   карточки хранилищ, очереди, добавления и прочие подписи ещё не переведены,
   а тексты, которые присылает сервер (отказы целей), остаются русскими по
-  источнику.
+  источнику. Остаток закрыт прогоном 14.12.2026 - см. «Локализация окна: все
+  подписи-константы читают словарь» в конце.
 - `lib/settings.dart` - факт под полем `language` обновлён: язык применяется
   и к окну Flutter, непокрытые подписи остаются русскими.
 - `lib/video_card.dart` - `activeStorages` читает `enabled` обеих форм
@@ -2820,3 +2821,58 @@ id ещё и оставлял бы гонку между чтением и за�
 --workdir ui_flutter` - 712 проверок зелёные, peak 2706 MB под потолком 4096;
 `python tools/check_flutter_mirror.py` - exit 0;
 `python -m unittest tests.test_flutter_mirror tests.test_repo` - Ran 512, OK.
+
+**Локализация окна: все подписи-константы читают словарь (прогон 14.12.2026):**
+
+Перевод Flutter-окна доведён с частичного до всех подписей, объявленных
+константами: 988 `const String k...` в 37 файлах `ui_flutter/lib` читают
+словарь `app/i18n.py` через `AppLocalizations` (`_L10n`-геттер файла,
+`t(context, ...)` для виджетов и `AppI18n.text(...)` для кода без
+BuildContext). Словарь вырос с 256 до 1131 ключа (ru; en - 1130: без
+английского варианта остаётся только `dlg.first_send.text` из `i18n.RU_ONLY`).
+ARB генерируются `python tools/build_flutter_l10n.py --write` из того же
+словаря, код словаря - `flutter gen-l10n`.
+
+- 119 констант читают уже существовавшие ключи, а не дублируют подпись:
+  например `kCancelLabel` -> `btn.stop`, `kScopeDeniedText` -> `http.scope`,
+  `kFacesTitle` -> `faces.title`, все 35 подписей `serve_card.dart` ->
+  `serve.*`/`pair.*`/`expose.*`/`http.*`. Остальные 869 - новые ключи
+  `ui.<экран>.<имя>` (плюс шесть подписей шапки грида в семействе `col.*`).
+- Русские константы остаются в коде: это fallback для тестов без локализации
+  и канонный текст, который сверяет `tools/check_flutter_mirror.py`; окно
+  показывает перевод, только когда AppLocalizations поднят (`L10nBinder`
+  в `app.dart`).
+- Не переводились служебные списки-идентификаторы: `kToolbarBuilt`/
+  `kToolbarScopes` (`bulk_bar.dart`), имена секций схемы и порядок навигации
+  настроек (`settings.dart`), `kTabLabels` (`tabs.dart`), `kRowCells` с
+  весами колонок - это ключи логики и данные канона, а не текст экрана;
+  подписи к ним читаются словарём в местах показа (например
+  `cellLabel` для шапки грида).
+- `tools/check_flutter_mirror.py`: сверки канона принимают локализованную
+  форму рядом с прежней константой (`peers_problems` нормализует
+  `_L10n.peersCardX` обратно в `kPeerX`, остальные проверки читают
+  альтернативу явно); `l10n_usage_problems` дополнительно требует, чтобы
+  каждый `_L10n.x` файла был объявлен и читал `l10n.<getter>` из
+  `getter_map()` - перевод всех экранов держится без ручного списка
+  L10N_CONSUMED.
+- `tests/test_flutter_mirror.py`: guard-тесты обновлены под локализованные
+  строки - подмена по-прежнему попадает в сверяемый код. `tests/test_i18n.py`
+  - +1 проверка `TestFlutterArb`: каждый `_L10n.x` окна читает ресурс ARB,
+  ru-ресурс равен русской константе Dart (escape-случаи названы в тесте), а
+  en-ресурс есть у всего вне `i18n.RU_ONLY`.
+- Названный остаток (не «перевод готов»): встроенные литералы вне
+  `const String k...` - подписи фильтров и сортировок, собранные списками
+  (`library_view.dart`, `kAdultSortLabels`, `kCatalogModeNames`,
+  `kPlatformSortNames`, `library_filter.dart`), фразы ошибок транспорта и
+  оверлеев (`api_client.dart`, `app.dart`, `main.dart`), таблицы
+  `ffmpeg_card.dart` и демо-стенды (`motion_preview.dart`,
+  `neumorphism_preview.dart`). Они не константы `k...` и словарём пока не
+  покрыты; тексты, которые присылает сервер, остаются русскими по
+  источнику.
+
+Меры прогона: `flutter analyze` - No issues found; полный `flutter test` через
+`python tools/run_capped.py --cmd "flutter test" --max-mem-mb 4096
+--workdir ui_flutter` - 712 проверок зелёные, peak 2741 MB под потолком 4096;
+`python tools/check_flutter_mirror.py` - exit 0 (сводка называет ARB ru 1131 /
+en 1130 ресурсов); `python -m unittest tests.test_flutter_mirror
+tests.test_i18n` - Ran 462, OK.

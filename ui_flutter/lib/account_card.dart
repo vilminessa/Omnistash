@@ -19,6 +19,7 @@ import 'api_client.dart';
 import 'dialog_trap.dart';
 import 'theme.dart';
 import 'video_card.dart' show shortTimeOf;
+import 'i18n.dart';
 
 /// Право всех целей карточки (app/http/scopes.py: account_* и oauth_*).
 const String kAccountScope = 'accounts';
@@ -103,6 +104,34 @@ const String kImportToast = 'Аккаунт добавлен из передан
 const String kOAuthStartReason = 'Запуск OAuth-цикла';
 const String kOAuthForgetReason = 'Вход забыт';
 
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get accountCardAccountWaitingLine => AppI18n.text((l10n) => l10n.uiAccountCardAccountWaitingLine, kAccountWaitingLine);
+  static String get accountCardAccountsOpenButton => AppI18n.text((l10n) => l10n.uiAccountCardAccountsOpenButton, kAccountsOpenButton);
+  static String get accountCardAccountsImportButton => AppI18n.text((l10n) => l10n.uiAccountCardAccountsImportButton, kAccountsImportButton);
+  static String get accountCardAccountForgetButton => AppI18n.text((l10n) => l10n.uiAccountCardAccountForgetButton, kAccountForgetButton);
+  static String get accountCardAccountEmptyNote => AppI18n.text((l10n) => l10n.uiAccountCardAccountEmptyNote, kAccountEmptyNote);
+  static String get accountCardAccountsPending => AppI18n.text((l10n) => l10n.uiAccountCardAccountsPending, kAccountsPending);
+  static String get accountCardAccountOverlayTitle => AppI18n.text((l10n) => l10n.uiAccountCardAccountOverlayTitle, kAccountOverlayTitle);
+  static String get accountCardAccountHead => AppI18n.text((l10n) => l10n.uiAccountCardAccountHead, kAccountHead);
+  static String get accountCardAccountHowNote => AppI18n.text((l10n) => l10n.uiAccountCardAccountHowNote, kAccountHowNote);
+  static String get accountCardAccountExchanging => AppI18n.text((l10n) => l10n.uiAccountCardAccountExchanging, kAccountExchanging);
+  static String get accountCardAccountDone => AppI18n.text((l10n) => l10n.uiAccountCardAccountDone, kAccountDone);
+  static String get accountCardCookiesPlaceholder => AppI18n.text((l10n) => l10n.uiAccountCardCookiesPlaceholder, kCookiesPlaceholder);
+  static String get accountCardCookiesAriaLabel => AppI18n.text((l10n) => l10n.uiAccountCardCookiesAriaLabel, kCookiesAriaLabel);
+  static String get accountCardOAuthStartButton => AppI18n.text((l10n) => l10n.uiAccountCardOAuthStartButton, kOAuthStartButton);
+  static String get accountCardOAuthStatusButton => AppI18n.text((l10n) => l10n.uiAccountCardOAuthStatusButton, kOAuthStatusButton);
+  static String get accountCardOAuthForgetButton => AppI18n.text((l10n) => l10n.uiAccountCardOAuthForgetButton, kOAuthForgetButton);
+  static String get accountCardCookiesApplyButton => AppI18n.text((l10n) => l10n.uiAccountCardCookiesApplyButton, kCookiesApplyButton);
+  static String get accountCardAccountClose => AppI18n.text((l10n) => l10n.uiAccountCardAccountClose, kAccountClose);
+  static String get accountCardOAuthStartToast => AppI18n.text((l10n) => l10n.uiAccountCardOAuthStartToast, kOAuthStartToast);
+  static String get accountCardOAuthForgetToast => AppI18n.text((l10n) => l10n.uiAccountCardOAuthForgetToast, kOAuthForgetToast);
+  static String get accountCardImportToast => AppI18n.text((l10n) => l10n.uiAccountCardImportToast, kImportToast);
+  static String get accountCardOAuthStartReason => AppI18n.text((l10n) => l10n.uiAccountCardOAuthStartReason, kOAuthStartReason);
+  static String get accountCardOAuthForgetReason => AppI18n.text((l10n) => l10n.uiAccountCardOAuthForgetReason, kOAuthForgetReason);
+}
+
 /// Разметка строки строки списка по канону (item.label || item.id · время).
 String accountRowText(Map<String, Object?> item) {
   final Object? label = item['label'];
@@ -121,10 +150,10 @@ String accountOAuthLine(Map<String, Object?> oauth) {
     final Object? url = oauth['url'];
     final String link =
         (url is String && url.isNotEmpty) ? '$kAccountUrlDash$url' : '';
-    return '$kAccountWaitingLine$link.';
+    return '${_L10n.accountCardAccountWaitingLine}$link.';
   }
-  if (phase == 'exchanging') return kAccountExchanging;
-  if (phase == 'done') return kAccountDone;
+  if (phase == 'exchanging') return _L10n.accountCardAccountExchanging;
+  if (phase == 'done') return _L10n.accountCardAccountDone;
   final Object? error = oauth['error'];
   if (error is String && error.isNotEmpty) return error;
   final Object? reason = oauth['reason'];
@@ -251,13 +280,13 @@ class _AccountCardState extends State<AccountCard> {
         builder: (BuildContext context, StateSetter setDialogState) {
           final String line = accountOAuthLine(_oauth ?? <String, Object?>{});
           return DialogScaffold(
-            title: kAccountOverlayTitle,
+            title: _L10n.accountCardAccountOverlayTitle,
             exitName: 'close',
             showExitIcon: true,
             body: (BuildContext context, DialogTrap trap) => <Widget>[
-              Text(kAccountHead, style: Theme.of(context).textTheme.bodyMedium),
+              Text(_L10n.accountCardAccountHead, style: Theme.of(context).textTheme.bodyMedium),
               SizedBox(height: kMetrics.s3),
-              Text(kAccountHowNote, style: Theme.of(context).textTheme.bodySmall),
+              Text(_L10n.accountCardAccountHowNote, style: Theme.of(context).textTheme.bodySmall),
               SizedBox(height: kMetrics.s3),
               if (line.isNotEmpty)
                 Semantics(
@@ -269,7 +298,7 @@ class _AccountCardState extends State<AccountCard> {
               Semantics(
                 // Тот же канон aria-label у textarea (app.js:2289): поле
                 // подписано для AT; hintText - подсказка формы канона.
-                label: kCookiesAriaLabel,
+                label: _L10n.accountCardCookiesAriaLabel,
                 child: TextField(
                   key: const ValueKey<String>('cookies-text'),
                   focusNode: trap.node('cookies'),
@@ -277,7 +306,7 @@ class _AccountCardState extends State<AccountCard> {
                   minLines: 4,
                   maxLines: 6,
                   decoration: InputDecoration(
-                    hintText: kCookiesPlaceholder,
+                    hintText: _L10n.accountCardCookiesPlaceholder,
                     border: const OutlineInputBorder(),
                   ),
                 ),
@@ -294,27 +323,27 @@ class _AccountCardState extends State<AccountCard> {
               OutlinedButton(
                 focusNode: trap.node('login'),
                 onPressed: () => _startOAuth(setDialogState),
-                child: const Text(kOAuthStartButton),
+                child: Text(_L10n.accountCardOAuthStartButton),
               ),
               OutlinedButton(
                 focusNode: trap.node('status'),
                 onPressed: () => _refreshOAuth(setDialogState),
-                child: const Text(kOAuthStatusButton),
+                child: Text(_L10n.accountCardOAuthStatusButton),
               ),
               OutlinedButton(
                 focusNode: trap.node('oauth-forget'),
                 onPressed: () => _forgetOAuth(setDialogState),
-                child: const Text(kOAuthForgetButton),
+                child: Text(_L10n.accountCardOAuthForgetButton),
               ),
               FilledButton(
                 focusNode: trap.node('apply'),
                 onPressed: () => _importCookies(setDialogState),
-                child: const Text(kCookiesApplyButton),
+                child: Text(_L10n.accountCardCookiesApplyButton),
               ),
               OutlinedButton(
                 focusNode: trap.node('close'),
                 onPressed: () => Navigator.pop(context),
-                child: const Text(kAccountClose),
+                child: Text(_L10n.accountCardAccountClose),
               ),
             ],
           );
@@ -345,9 +374,9 @@ class _AccountCardState extends State<AccountCard> {
       // Тот же канон (app.js:2324-2327): локальная фаза waiting с reason
       // сервера; url и ход читаются «Состоянием входа» (oauth_status).
       setDialogState(() {
-        _dialogNotice = kOAuthStartToast;
+        _dialogNotice = _L10n.accountCardOAuthStartToast;
         _oauth = <String, Object?>{'phase': 'waiting', 'url': '',
-          'error': null, 'reason': kOAuthStartReason};
+          'error': null, 'reason': _L10n.accountCardOAuthStartReason};
       });
     } on ApiFailure catch (failure) {
       setDialogState(() => _dialogNotice = failure.reason);
@@ -383,9 +412,9 @@ class _AccountCardState extends State<AccountCard> {
         return;
       }
       setDialogState(() {
-        _dialogNotice = kOAuthForgetToast;
+        _dialogNotice = _L10n.accountCardOAuthForgetToast;
         _oauth = <String, Object?>{'phase': 'idle', 'url': '',
-          'error': null, 'reason': kOAuthForgetReason};
+          'error': null, 'reason': _L10n.accountCardOAuthForgetReason};
       });
     } on ApiFailure catch (failure) {
       setDialogState(() => _dialogNotice = failure.reason);
@@ -407,7 +436,7 @@ class _AccountCardState extends State<AccountCard> {
         setDialogState(() => _dialogNotice = refusal);
         return;
       }
-      setDialogState(() => _dialogNotice = kImportToast);
+      setDialogState(() => _dialogNotice = _L10n.accountCardImportToast);
       // Канон держит оверлей открытым; список перечитывается после закрытия
       // (_openOverlay), а не setState карточки из-под диалога - тот же
       // приём, что заметка согласия: перестроение родителя из чужого
@@ -440,7 +469,7 @@ class _AccountCardState extends State<AccountCard> {
           Text(accountRowText(item), style: Theme.of(context).textTheme.bodySmall),
           TextButton(
             onPressed: () => _forget(id),
-            child: const Text(kAccountForgetButton),
+            child: Text(_L10n.accountCardAccountForgetButton),
           ),
         ],
       ),
@@ -461,17 +490,17 @@ class _AccountCardState extends State<AccountCard> {
         runSpacing: kMetrics.s2,
         alignment: WrapAlignment.start,
         children: <Widget>[
-          OutlinedButton(onPressed: _openOverlay, child: const Text(kAccountsOpenButton)),
-          OutlinedButton(onPressed: _openOverlay, child: const Text(kAccountsImportButton)),
+          OutlinedButton(onPressed: _openOverlay, child: Text(_L10n.accountCardAccountsOpenButton)),
+          OutlinedButton(onPressed: _openOverlay, child: Text(_L10n.accountCardAccountsImportButton)),
         ],
       ),
       Semantics(
         // Прочитанный пустой список назван подписью канона; непрочитанный -
         // подписью с источником чтения, «Аккаунтов нет» из молчания нет (§8).
         liveRegion: true,
-        label: acc == null ? kAccountsPending : (accounts.isEmpty ? kAccountEmptyNote : ''),
+        label: acc == null ? _L10n.accountCardAccountsPending : (accounts.isEmpty ? _L10n.accountCardAccountEmptyNote : ''),
         child: Text(
-          acc == null ? kAccountsPending : (accounts.isEmpty ? kAccountEmptyNote : ''),
+          acc == null ? _L10n.accountCardAccountsPending : (accounts.isEmpty ? _L10n.accountCardAccountEmptyNote : ''),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

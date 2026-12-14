@@ -21,6 +21,7 @@ import 'api_client.dart';
 import 'dialog_trap.dart';
 import 'library_view.dart' show kPollIntervalMs;
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Право установки (app/http/scopes.py: ffmpeg_start и ffmpeg_stop).
 const String kFfmpegScope = 'server_config';
@@ -62,6 +63,26 @@ const String kFfmpegDot = ' · ';
 const String kFfmpegHead =
     'Склейка видео и аудио, метаданные, субтитры внутрь файла и '
     'перекодировка требуют ffmpeg - внешнего инструмента под GPL.';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get ffmpegCardFfmpegFound => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegFound, kFfmpegFound);
+  static String get ffmpegCardFfmpegDownloading => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegDownloading, kFfmpegDownloading);
+  static String get ffmpegCardFfmpegFailed => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegFailed, kFfmpegFailed);
+  static String get ffmpegCardTranscodeAbsentNote => AppI18n.text((l10n) => l10n.uiFfmpegCardTranscodeAbsentNote, kTranscodeAbsentNote);
+  static String get ffmpegCardInstallFromNote => AppI18n.text((l10n) => l10n.uiFfmpegCardInstallFromNote, kInstallFromNote);
+  static String get ffmpegCardFfmpegAbsent => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegAbsent, kFfmpegAbsent);
+  static String get ffmpegCardFfmpegTitle => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegTitle, kFfmpegTitle);
+  static String get ffmpegCardFfmpegStop => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegStop, kFfmpegStop);
+  static String get ffmpegCardFfmpegRetry => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegRetry, kFfmpegRetry);
+  static String get ffmpegCardFfmpegClose => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegClose, kFfmpegClose);
+  static String get ffmpegCardFfmpegCancel => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegCancel, kFfmpegCancel);
+  static String get ffmpegCardFfmpegInstall => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegInstall, kFfmpegInstall);
+  static String get ffmpegCardFfmpegInstalled => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegInstalled, kFfmpegInstalled);
+  static String get ffmpegCardFfmpegHead => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegHead, kFfmpegHead);
+  static String get ffmpegCardFfmpegGplNote => AppI18n.text((l10n) => l10n.uiFfmpegCardFfmpegGplNote, kFfmpegGplNote);
+}
 const String kFfmpegGplNote =
     'Omnistash его не содержит и не распространяет: вы скачиваете его сами '
     'с gyan.dev (при недоступности - зеркало BtbN на GitHub). Файлы встают '
@@ -95,12 +116,12 @@ const Map<String, List<String>> kFfmpegCanonFragments = <String, List<String>>{
 /// или не установлен - третьего состояния карточка не выдумывает.
 String ffmpegStateText(Map<String, Object?> ff) {
   if (ff['found'] == true || ff['found'] == 1) {
-    return '$kFfmpegFound${ff['path'] ?? ''}';
+    return '${_L10n.ffmpegCardFfmpegFound}${ff['path'] ?? ''}';
   }
   if (ff['running'] == true || ff['running'] == 1) {
-    return '$kFfmpegDownloading${ff['pct'] ?? 0}$kFfmpegPercent';
+    return '${_L10n.ffmpegCardFfmpegDownloading}${ff['pct'] ?? 0}$kFfmpegPercent';
   }
-  return kFfmpegAbsent;
+  return _L10n.ffmpegCardFfmpegAbsent;
 }
 
 /// Подпись фазы хода по канону; неизвестная фаза называется как есть
@@ -170,7 +191,7 @@ class _FfmpegCardState extends State<FfmpegCard> {
       // Канон закрывает оверлей сам по done и называет успех (app.js:1801-1804):
       // молча «найден» после «скачивается 100%» был бы потерей события.
       if (_wasRunning && !running && (_ff!['found'] == true || _ff!['found'] == 1)) {
-        _notify(kFfmpegInstalled);
+        _notify(_L10n.ffmpegCardFfmpegInstalled);
       }
       _wasRunning = running;
       if (running && _ticker == null) {
@@ -237,13 +258,13 @@ class _FfmpegCardState extends State<FfmpegCard> {
       context: context,
       barrierColor: veilColor(themeIdOf(context)),
       builder: (BuildContext dialogContext) => DialogScaffold(
-        title: kFfmpegTitle,
+        title: _L10n.ffmpegCardFfmpegTitle,
         exitName: 'close',
         showExitIcon: true,
         body: (BuildContext context, DialogTrap trap) => <Widget>[
-          Text(kFfmpegHead, style: Theme.of(context).textTheme.bodyMedium),
+          Text(_L10n.ffmpegCardFfmpegHead, style: Theme.of(context).textTheme.bodyMedium),
           SizedBox(height: kMetrics.s3),
-          Text(kFfmpegGplNote, style: Theme.of(context).textTheme.bodySmall),
+          Text(_L10n.ffmpegCardFfmpegGplNote, style: Theme.of(context).textTheme.bodySmall),
           _overlayProgress(context, trap, ff),
         ],
         actions: (BuildContext context, DialogTrap trap) => <Widget>[
@@ -286,7 +307,7 @@ class _FfmpegCardState extends State<FfmpegCard> {
     }
     final Object? error = ff['error'];
     if (error is String && error.isNotEmpty) {
-      final String text = '$kFfmpegFailed$error';
+      final String text = '${_L10n.ffmpegCardFfmpegFailed}$error';
       return Padding(
         padding: EdgeInsets.only(top: kMetrics.s3),
         child: Semantics(liveRegion: true, label: text,
@@ -305,7 +326,7 @@ class _FfmpegCardState extends State<FfmpegCard> {
     if (found) {
       return <Widget>[
         OutlinedButton(focusNode: trap.node('close'),
-            onPressed: () => Navigator.pop(context), child: const Text(kFfmpegClose)),
+            onPressed: () => Navigator.pop(context), child: Text(_L10n.ffmpegCardFfmpegClose)),
       ];
     }
     if (running) {
@@ -313,28 +334,28 @@ class _FfmpegCardState extends State<FfmpegCard> {
         OutlinedButton(focusNode: trap.node('stop'), onPressed: () {
           Navigator.pop(context);
           _stop();
-        }, child: const Text(kFfmpegStop)),
+        }, child: Text(_L10n.ffmpegCardFfmpegStop)),
       ];
     }
     if (failed) {
       return <Widget>[
         OutlinedButton(focusNode: trap.node('close'),
-            onPressed: () => Navigator.pop(context), child: const Text(kFfmpegClose)),
+            onPressed: () => Navigator.pop(context), child: Text(_L10n.ffmpegCardFfmpegClose)),
         // «Повторить» - тот же канон data-ffmpeg="install": диалог закрывается
         // и цель уходит (ход виден под кнопкой карточки).
         FilledButton(focusNode: trap.node('install'), onPressed: () {
           Navigator.pop(context);
           _start();
-        }, child: const Text(kFfmpegRetry)),
+        }, child: Text(_L10n.ffmpegCardFfmpegRetry)),
       ];
     }
     return <Widget>[
       OutlinedButton(focusNode: trap.node('close'),
-          onPressed: () => Navigator.pop(context), child: const Text(kFfmpegCancel)),
+          onPressed: () => Navigator.pop(context), child: Text(_L10n.ffmpegCardFfmpegCancel)),
       FilledButton(focusNode: trap.node('install'), onPressed: () {
         Navigator.pop(context);
         _start();
-      }, child: const Text(kFfmpegInstall)),
+      }, child: Text(_L10n.ffmpegCardFfmpegInstall)),
     ];
   }
 
@@ -381,13 +402,13 @@ class _FfmpegCardState extends State<FfmpegCard> {
         Semantics(
           // Тот же канон data-transcode-note: перекодировки без ffmpeg нет.
           liveRegion: true,
-          label: '$kTranscodeAbsentNote$kInstallFromNote',
+          label: '${_L10n.ffmpegCardTranscodeAbsentNote}${_L10n.ffmpegCardInstallFromNote}',
           child: Wrap(
             spacing: kMetrics.s2,
             runSpacing: kMetrics.s2,
             children: <Widget>[
-              Text(kTranscodeAbsentNote, style: Theme.of(context).textTheme.bodySmall),
-              TextButton(onPressed: _openOverlay, child: const Text(kInstallFromNote)),
+              Text(_L10n.ffmpegCardTranscodeAbsentNote, style: Theme.of(context).textTheme.bodySmall),
+              TextButton(onPressed: _openOverlay, child: Text(_L10n.ffmpegCardInstallFromNote)),
             ],
           ),
         ),

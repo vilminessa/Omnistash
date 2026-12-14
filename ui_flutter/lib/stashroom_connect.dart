@@ -46,6 +46,7 @@ import 'package:flutter/material.dart';
 import 'access.dart';
 import 'api_client.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Имя продукта: второй клиент к тому же серверу (не окно сервера).
 const String kStashroomAppName = 'Stashroom';
@@ -72,6 +73,18 @@ const String kStashroomPinDeclined =
     'Отпечаток не подтверждён: подключение отменено';
 const String kStashroomPinMismatch =
     'Отпечаток сертификата не совпал с пином сервера';
+
+/// Подписи этого файла из словаря окна (i18n.dart): ru-константы
+/// остаются fallback для тестов без локализации и для стража канона.
+abstract final class _L10n {
+  static String get stashroomConnectBadAddress => AppI18n.text((l10n) => l10n.uiStashroomConnectBadAddress, kStashroomBadAddress);
+  static String get stashroomConnectBadPin => AppI18n.text((l10n) => l10n.uiStashroomConnectBadPin, kStashroomBadPin);
+  static String get stashroomConnectCodeEmpty => AppI18n.text((l10n) => l10n.uiStashroomConnectCodeEmpty, kStashroomCodeEmpty);
+  static String get stashroomConnectNoRead => AppI18n.text((l10n) => l10n.uiStashroomConnectNoRead, kStashroomNoRead);
+  static String get stashroomConnectNoToken => AppI18n.text((l10n) => l10n.uiStashroomConnectNoToken, kStashroomNoToken);
+  static String get stashroomConnectPinDeclined => AppI18n.text((l10n) => l10n.uiStashroomConnectPinDeclined, kStashroomPinDeclined);
+  static String get stashroomConnectPinMismatch => AppI18n.text((l10n) => l10n.uiStashroomConnectPinMismatch, kStashroomPinMismatch);
+}
 
 /// Адрес слушателя: хост и порт. Хост IPv6 хранится в скобках, как его
 /// понимает `Uri` и `ApiClient`; сокету отдаётся [socketHost].
@@ -530,17 +543,17 @@ class _StashroomConnectScreenState extends State<StashroomConnectScreen> {
     final StashroomEndpoint? endpoint =
         StashroomEndpoint.parse(_address.text);
     if (endpoint == null) {
-      _fail(kStashroomBadAddress);
+      _fail(_L10n.stashroomConnectBadAddress);
       return;
     }
     final String code = _code.text.trim();
     if (code.isEmpty) {
-      _fail(kStashroomCodeEmpty);
+      _fail(_L10n.stashroomConnectCodeEmpty);
       return;
     }
     String pin = _pin.text.trim().toLowerCase();
     if (pin.isNotEmpty && !isFingerprintHex(pin)) {
-      _fail(kStashroomBadPin);
+      _fail(_L10n.stashroomConnectBadPin);
       return;
     }
     setState(() {
@@ -554,7 +567,7 @@ class _StashroomConnectScreenState extends State<StashroomConnectScreen> {
         if (!mounted) return;
         final bool? trusted = await _confirmFingerprint(found);
         if (trusted != true) {
-          _fail(kStashroomPinDeclined);
+          _fail(_L10n.stashroomConnectPinDeclined);
           return;
         }
         pin = found.toLowerCase();
@@ -566,7 +579,7 @@ class _StashroomConnectScreenState extends State<StashroomConnectScreen> {
             await widget.gateway.fingerprint(endpoint.host, endpoint.port);
         if (!mounted) return;
         if (found.toLowerCase() != pin) {
-          _fail(kStashroomPinMismatch);
+          _fail(_L10n.stashroomConnectPinMismatch);
           return;
         }
       }
@@ -583,7 +596,7 @@ class _StashroomConnectScreenState extends State<StashroomConnectScreen> {
       }
       final Object? token = body is Map ? body['token'] : null;
       if (token is! String || token.isEmpty) {
-        _fail(kStashroomNoToken);
+        _fail(_L10n.stashroomConnectNoToken);
         return;
       }
       facade.adoptToken(token);
@@ -594,7 +607,7 @@ class _StashroomConnectScreenState extends State<StashroomConnectScreen> {
         return;
       }
       if (!access.has(kStashroomReadScope)) {
-        _fail(kStashroomNoRead);
+        _fail(_L10n.stashroomConnectNoRead);
         return;
       }
       final StashroomSession session =
