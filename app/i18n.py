@@ -1316,7 +1316,7 @@ _TEXTS: dict = {
     "ui.library_tree.collection_rename_accept": {"ru": "Переименовать", "en": "Rename"},
     "ui.library_tree.collection_delete_title_prefix": {"ru": "Удалить папку «", "en": "Delete the folder «"},
     "ui.library_tree.collection_delete_body_head": {"ru": "Убираются только связи папки (", "en": "Only the folder links are removed ("},
-    "ui.library_tree.collection_delete_body_tail": {"ru": "): строки видео и файлы на диске НЕ трогаются. Папку можно создать снова - «В коллекцию…»\nили «Операции…» вернут связи выбранным строкам.", "en": "): video rows and files on disk are NOT touched. The folder can be created again - “To collection…”\nor “Operations…” will bring the links back to the selected rows."},
+    "ui.library_tree.collection_delete_body_tail": {"ru": "): строки видео и файлы на диске НЕ трогаются. Папку можно создать снова - «В коллекцию…»\n или «Операции…» вернут связи выбранным строкам.", "en": "): video rows and files on disk are NOT touched. The folder can be created again - “To collection…”\n or “Operations…” will bring the links back to the selected rows."},
     "ui.library_tree.collection_delete_check": {"ru": "Подтверждаю: убрать папку (строки и файлы остаются)", "en": "I confirm: remove the folder (rows and files stay)"},
     "ui.library_tree.collection_added_prefix": {"ru": "Добавлено в папку: ", "en": "Added to the folder: "},
     "ui.library_tree.collection_removed_prefix": {"ru": "Убрано из папки: ", "en": "Removed from the folder: "},

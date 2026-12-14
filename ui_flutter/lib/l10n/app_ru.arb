@@ -1890,7 +1890,7 @@
   "uiLibraryTreeCollectionRenameAccept": "Переименовать",
   "uiLibraryTreeCollectionDeleteTitlePrefix": "Удалить папку «",
   "uiLibraryTreeCollectionDeleteBodyHead": "Убираются только связи папки (",
-  "uiLibraryTreeCollectionDeleteBodyTail": "): строки видео и файлы на диске НЕ трогаются. Папку можно создать снова - «В коллекцию…»\nили «Операции…» вернут связи выбранным строкам.",
+  "uiLibraryTreeCollectionDeleteBodyTail": "): строки видео и файлы на диске НЕ трогаются. Папку можно создать снова - «В коллекцию…»\n или «Операции…» вернут связи выбранным строкам.",
   "uiLibraryTreeCollectionDeleteCheck": "Подтверждаю: убрать папку (строки и файлы остаются)",
   "uiLibraryTreeCollectionAddedPrefix": "Добавлено в папку: ",
   "uiLibraryTreeCollectionRemovedPrefix": "Убрано из папки: ",

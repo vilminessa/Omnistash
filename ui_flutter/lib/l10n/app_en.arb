@@ -1888,7 +1888,7 @@
   "uiLibraryTreeCollectionRenameAccept": "Rename",
   "uiLibraryTreeCollectionDeleteTitlePrefix": "Delete the folder «",
   "uiLibraryTreeCollectionDeleteBodyHead": "Only the folder links are removed (",
-  "uiLibraryTreeCollectionDeleteBodyTail": "): video rows and files on disk are NOT touched. The folder can be created again - “To collection…”\nor “Operations…” will bring the links back to the selected rows.",
+  "uiLibraryTreeCollectionDeleteBodyTail": "): video rows and files on disk are NOT touched. The folder can be created again - “To collection…”\n or “Operations…” will bring the links back to the selected rows.",
   "uiLibraryTreeCollectionDeleteCheck": "I confirm: remove the folder (rows and files stay)",
   "uiLibraryTreeCollectionAddedPrefix": "Added to the folder: ",
   "uiLibraryTreeCollectionRemovedPrefix": "Removed from the folder: ",
