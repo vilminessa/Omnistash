@@ -24,6 +24,7 @@ from app import sources
 from app import wormhole as wormhole_mod
 from app.http import context as serve_context
 from app.mesh import client as mesh_client
+from app.mesh import dht as mesh_dht
 from app.mesh import fetch as mesh_fetch_mod
 from app.mesh import identity as mesh_identity
 from app.mesh import manifest as mesh_manifest
@@ -649,6 +650,457 @@ class MeshRequestReservation(GuiCase):
         self.assertTrue(wait_for(lambda: not api._mesh.get("running")))
         self.assertEqual(len(clears), 1, "второй запрос прошёл к clear()")
         self.assertEqual(len(calls), 1, "запустилось два переноса")
+        self.assertEqual(len([r for r in results if r.get("ok")]), 1)
+        self.assertEqual(len([r for r in results if r.get("error")]), 1)
+
+
+class HeavyOwners(GuiCase):
+    """_busy - множество владельцев: чужой воркер не гасит «занято»."""
+
+    def test_release_only_own_name(self):
+        api = self.make_api()
+        api._claim_heavy("a")
+        api._claim_heavy("b")
+        api._release_heavy("a")
+        self.assertTrue(api._busy, "один воркер погасил «занято» другого")
+        self.assertTrue(api.poll(0)["busy"])
+        api._release_heavy("b")
+        self.assertFalse(api._busy)
+
+    def test_finished_worker_keeps_busy_of_another_owner(self):
+        api = self.make_api()
+        root = self.dir / "library"
+        root.mkdir()
+        (root / "a.mp4").write_bytes(b"x")
+        self.add_storage(api, root)
+        api._claim_heavy("other")
+        try:
+            self.assertTrue(api.start_scan().get("ok"))
+            api._scan_thread.join(timeout=60)
+            self.assertFalse(api._scan_thread.is_alive())
+            self.assertTrue(api._busy,
+                            "завершившийся скан погасил «занято» чужой операции")
+        finally:
+            api._release_heavy("other")
+
+    def test_scheduled_task_reads_busy_under_lock(self):
+        api = self.make_api()
+        api._claim_heavy("other")
+        try:
+            self.assertFalse(api._scheduled_scan())
+            self.assertFalse(api._scheduled_sync())
+        finally:
+            api._release_heavy("other")
+        self.assertFalse(api._busy)
+
+
+class RefreshMetaStartRace(GuiCase):
+    """refresh_meta_start: проверка и резерв - один захват."""
+
+    def test_concurrent_start_reserves_once(self):
+        api = self.make_api()
+        vid, _ = repo.upsert_video(api.db.conn, {
+            "platform": "youtube", "remote_id": "vid000000001",
+            "key": "youtube:vid000000001", "title": "Клип"})
+        self.assertTrue(vid)
+        real_stop = api._refresh_stop
+        entered, release = threading.Event(), threading.Event()
+        worker_release = threading.Event()
+        clears: list = []
+
+        class Hook:
+            """Замена Event: clear() задерживается - окно гонки видно."""
+
+            def clear(self):
+                clears.append(1)
+                entered.set()
+                release.wait(5)
+                real_stop.clear()
+
+            def is_set(self):
+                return real_stop.is_set()
+
+            def set(self):
+                real_stop.set()
+
+        api._refresh_stop = Hook()
+        self.addCleanup(setattr, api, "_refresh_stop", real_stop)
+
+        def fake_refresh(rows, final=True):
+            worker_release.wait(5)
+            with api._lock:
+                api._refresh.update(running=False)
+                if final:
+                    api._release_heavy("refresh")
+
+        api._refresh_worker = fake_refresh
+
+        results: list = []
+        first = threading.Thread(
+            target=lambda: results.append(api.refresh_meta_start()))
+        first.start()
+        self.assertTrue(entered.wait(2), "clear не вызван")
+        second = threading.Thread(
+            target=lambda: results.append(api.refresh_meta_start()))
+        second.start()
+        # Старый код: второй тоже доходит до clear. Новый: ждёт замок.
+        wait_for(lambda: len(clears) >= 2, timeout=0.5)
+        release.set()
+        first.join(5)
+        second.join(5)
+        worker_release.set()
+        if api._refresh_thread is not None:
+            api._refresh_thread.join(5)
+        self.assertTrue(wait_for(lambda: not api._refresh.get("running")))
+        self.assertEqual(len(clears), 1, "второй старт прошёл к clear()")
+        self.assertEqual(len([r for r in results if r.get("ok")]), 1)
+        self.assertEqual(len([r for r in results if r.get("error")]), 1)
+
+    def test_nothing_to_update_releases_the_reservation(self):
+        api = self.make_api()
+        res = api.refresh_meta_start()
+        self.assertIn("Обновлять нечего", res.get("error", ""))
+        self.assertFalse(api._refresh.get("running"),
+                         "отказ оставил резерв «идёт» навсегда")
+        self.assertFalse(api._busy)
+
+
+class MeshFetchVideoRace(GuiCase):
+    """mesh_fetch_video: повтор проверки в том же захвате, что и резерв."""
+
+    def test_concurrent_fetch_reserves_once(self):
+        api = self.make_api()
+        api._current_settings = lambda: {"mesh_enabled": True}
+        root = self.dir / "library"
+        root.mkdir()
+        storage = self.add_storage(api, root)
+        vid, _ = repo.upsert_video(api.db.conn, {
+            "platform": "youtube", "remote_id": "vid000000002",
+            "key": "youtube:vid000000002", "title": "Клип"})
+        api.db.conn.execute(
+            "UPDATE videos SET status='known', target_storage_id=? WHERE id=?",
+            (storage["id"], vid))
+        real_stop = api._mesh_stop
+        entered, release = threading.Event(), threading.Event()
+        worker_release = threading.Event()
+        clears: list = []
+
+        class Hook:
+            def clear(self):
+                clears.append(1)
+                entered.set()
+                release.wait(5)
+                real_stop.clear()
+
+            def is_set(self):
+                return real_stop.is_set()
+
+            def set(self):
+                real_stop.set()
+
+        api._mesh_stop = Hook()
+        self.addCleanup(setattr, api, "_mesh_stop", real_stop)
+        calls: list = []
+
+        def fake_restore(*args, **kwargs):
+            calls.append(1)
+            worker_release.wait(5)
+            return False
+
+        request = {"id": vid}
+        results: list = []
+        first = threading.Thread(
+            target=lambda: results.append(api.mesh_fetch_video(request)))
+        second = threading.Thread(
+            target=lambda: results.append(api.mesh_fetch_video(request)))
+        with mock.patch.object(mesh_fetch_mod, "restore",
+                               side_effect=fake_restore):
+            try:
+                first.start()
+                self.assertTrue(entered.wait(2), "резерв не начался")
+                second.start()
+                wait_for(lambda: len(clears) >= 2, timeout=0.5)
+                release.set()
+                first.join(5)
+                second.join(5)
+            finally:
+                release.set()
+                worker_release.set()
+                first.join(10)
+                second.join(10)
+                if api._mesh_thread is not None:
+                    api._mesh_thread.join(10)
+        self.assertTrue(wait_for(lambda: not api._mesh.get("running")))
+        self.assertEqual(len(clears), 1, "второй запрос прошёл к clear()")
+        self.assertEqual(len(calls), 1, "запустилось два переноса")
+        self.assertEqual(len([r for r in results if r.get("ok")]), 1)
+        self.assertEqual(len([r for r in results if r.get("error")]), 1)
+        self.assertFalse(api._busy, "«занято» осталось после воркера")
+
+
+class AddWorkerGuards(GuiCase):
+    """Упавший воркер добавления не оставляет фазу и «занято» навсегда."""
+
+    URL = ("https://youtube.com/playlist"
+           "?list=PLx000000000000000000000001")
+
+    def test_plan_failure_ends_the_phase_and_releases_busy(self):
+        api = self.make_api()
+        with mock.patch("app.gui.sources.fetch_snapshot",
+                        return_value=fixture_snapshot(count=2)), \
+                mock.patch("app.api.add.repo.plan_diff",
+                           side_effect=RuntimeError("база упала")):
+            res = api.add_start({"url": self.URL, "mode": "manual"})
+            self.assertTrue(res.get("ok"), res)
+            flow = self.wait_phase(api, "error")
+        self.assertIn("Не удалось сверить источник", flow.get("error", ""))
+        self.assertFalse(api._busy, "«занято» осталось после падения плана")
+
+    def test_commit_tail_failure_does_not_leave_committing(self):
+        api = self.make_api()
+        with mock.patch("app.gui.sources.fetch_snapshot",
+                        return_value=fixture_snapshot(count=2)), \
+                mock.patch("app.api.add.repo.finish_run",
+                           side_effect=RuntimeError("журнал упал")):
+            res = api.add_start({"url": self.URL, "mode": "manual"})
+            self.assertTrue(res.get("ok"), res)
+            self.wait_phase(api, "confirm")
+            self.assertTrue(api.add_confirm().get("ok"))
+            flow = self.wait_phase(api, "error")
+        self.assertIn("Не удалось записать", flow.get("error", ""))
+        self.assertFalse(api._busy, "«занято» осталось после падения хвоста")
+
+
+class ScanWorkerGuards(GuiCase):
+    def test_tail_failure_releases_the_scan(self):
+        api = self.make_api()
+        root = self.dir / "library"
+        root.mkdir()
+        (root / "a.mp4").write_bytes(b"x")
+        self.add_storage(api, root)
+        with mock.patch("app.api.scan.repo.finish_run",
+                        side_effect=RuntimeError("журнал упал")):
+            self.assertTrue(api.start_scan().get("ok"))
+            api._scan_thread.join(30)
+        self.assertFalse(api._scan_thread.is_alive())
+        self.assertFalse(api.poll(0)["scan"]["running"],
+                         "скан остался «идущим» после падения")
+        self.assertFalse(api._busy)
+
+
+class CloseWaitsForDomainThreads(GuiCase):
+    """_close: лица/модели/субтитры останавливаются и ждутся общим сроком."""
+
+    def test_faces_and_subtitles_are_stopped_then_joined(self):
+        api = self.make_api()
+        api._faces_state()
+        api._faces_models_state()
+        api._subtitles_state()
+        seen: dict = {}
+
+        def worker(name, stop):
+            stop.wait(10)
+            seen[name] = api._closing.is_set()
+
+        threads = {
+            "faces": threading.Thread(target=worker,
+                                      args=("faces", api._faces_stop),
+                                      daemon=True, name="omnistash-faces"),
+            "models": threading.Thread(target=worker,
+                                       args=("models", api._faces_models_stop),
+                                       daemon=True,
+                                       name="omnistash-faces-models"),
+            "subs": threading.Thread(target=worker,
+                                     args=("subs", api._subs_stop),
+                                     daemon=True,
+                                     name="omnistash-subtitles"),
+        }
+        for thread in threads.values():
+            thread.start()
+        api._faces_thread = threads["faces"]
+        api._faces_models_thread = threads["models"]
+        api._subs_thread = threads["subs"]
+        api._close()
+        for name, thread in threads.items():
+            self.assertFalse(thread.is_alive(),
+                             f"поток {name} не дождались")
+            self.assertTrue(seen.get(name),
+                            f"{name}: остановлен до _closing.set()")
+
+    def test_hung_subtitles_thread_is_named_not_joined_blindly(self):
+        api = self.make_api()
+        release = threading.Event()
+        hang = threading.Thread(target=release.wait, daemon=True,
+                                name="omnistash-subtitles-hang")
+        hang.start()
+        api._subs_thread = hang
+        try:
+            with mock.patch("app.api.core.CLOSE_DEADLINE", 1.0), \
+                    mock.patch("app.api.core.CLOSE_THREAD_SLICE", 0.2):
+                started = time.monotonic()
+                api._close()
+                elapsed = time.monotonic() - started
+        finally:
+            release.set()
+            hang.join(2)
+        self.assertLess(elapsed, 5.0, "закрытие ждало поток без срока")
+        self.assertIn("omnistash-subtitles-hang", " ".join(api._logs),
+                      "истёкшее ожидание потока не названо")
+
+
+class MeshApplySerialized(GuiCase):
+    """_mesh_apply под замком: два вызова не поднимают два сервера."""
+
+    def test_concurrent_apply_builds_one_server(self):
+        api = self.make_api()
+        port = 38601
+        live = {"mesh_enabled": False, "mesh_port": port,
+                "mesh_max_mb": 5, "mesh_rate_mbit": 16,
+                "mesh_upnp": False}
+        api._current_settings = lambda: live
+        api._mesh_port = port
+        api._server_limits = (1, 1)
+        built: list = []
+        inside: list = []
+        peak: list = []
+
+        class FakeServer:
+            running = False
+
+            def __init__(self, db, port, **kwargs):
+                inside.append(1)
+                peak.append(len(inside))
+                time.sleep(0.3)
+                inside.pop()
+                built.append(port)
+
+            def start(self):
+                return port
+
+            def stop(self):
+                pass
+
+        class FakeDht:
+            running = False
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def stop_sync(self):
+                pass
+
+        with mock.patch.object(mesh_server, "PeerServer", FakeServer), \
+                mock.patch.object(mesh_dht, "DHTNode", FakeDht):
+            barrier = threading.Barrier(2)
+
+            def worker():
+                barrier.wait()
+                api._mesh_apply()
+
+            threads = [threading.Thread(target=worker, daemon=True)
+                       for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10)
+        self.assertEqual(max(peak), 1,
+                         "два _mesh_apply строили сервер одновременно")
+        self.assertEqual(len(built), 1,
+                         "второй вызов построил сервер поверх первого")
+
+
+class StorageCheckSerialized(GuiCase):
+    """storage_check: проверка и флаг - один захват (гонка двух вызовов)."""
+
+    def test_two_checks_start_one_probe(self):
+        api = self.make_api()
+        api._avail_thread.join(10)     # фон старта не должен съесть подмену
+        refresh_calls: list = []
+
+        def fake_refresh(conn):
+            refresh_calls.append(1)
+            return {"available": 0, "checked": 0}
+
+        class Gate:
+            """Замена флага: чтение «занято?» задерживается - окно гонки."""
+
+            def __init__(self):
+                self.mx = threading.Lock()
+                self.calls = 0
+                self.two = threading.Event()
+                self.release = threading.Event()
+
+            def __bool__(self):
+                with self.mx:
+                    self.calls += 1
+                    if self.calls >= 2:
+                        self.two.set()
+                self.release.wait(5)
+                return False
+
+        gate = Gate()
+        api._storage_checking = gate
+        results: list = []
+        with mock.patch("app.api.storage.storages_mod.refresh_availability",
+                        side_effect=fake_refresh):
+            threads = [threading.Thread(
+                target=lambda: results.append(api.storage_check()))
+                for _ in range(2)]
+            threads[0].start()
+            self.assertTrue(wait_for(lambda: gate.calls == 1, timeout=2))
+            threads[1].start()
+            # Старый код: второй тоже входит в чтение флага. Новый: ждёт замок.
+            gate.two.wait(0.5)
+            gate.release.set()
+            for thread in threads:
+                thread.join(10)
+            api._check_thread.join(10)
+        self.assertEqual(len(refresh_calls), 1,
+                         "две проверки хранилищ пошли одновременно")
+        self.assertTrue(any(r.get("busy") for r in results))
+        self.assertFalse(api._storage_checking)
+
+
+class OAuthStartRace(GuiCase):
+    """oauth_start: проверка фазы и waiting - один захват."""
+
+    def test_concurrent_start_runs_one_cycle(self):
+        api = self.make_api()
+        entered, release = threading.Event(), threading.Event()
+
+        class SlowState(dict):
+            def update(self, *args, **kwargs):
+                entered.set()
+                release.wait(5)
+                return super().update(*args, **kwargs)
+
+        state = SlowState(phase="idle", url="", error=None, reason="")
+        api._oauth = state
+        worker_release = threading.Event()
+
+        def fake_flow(client_id, state=None, log=None):
+            worker_release.wait(5)
+            return {"ok": False, "error": "тест"}
+
+        results: list = []
+        with mock.patch("app.api.accounts.oauth.run_flow",
+                        side_effect=fake_flow):
+            first = threading.Thread(
+                target=lambda: results.append(
+                    api.oauth_start({"client_id": "cid"})))
+            first.start()
+            self.assertTrue(entered.wait(2), "waiting не выставлялся")
+            second = threading.Thread(
+                target=lambda: results.append(
+                    api.oauth_start({"client_id": "cid"})))
+            second.start()
+            second.join(timeout=0.3)
+            release.set()
+            first.join(5)
+            second.join(5)
+            worker_release.set()
+            if api._oauth_thread is not None:
+                api._oauth_thread.join(5)
         self.assertEqual(len([r for r in results if r.get("ok")]), 1)
         self.assertEqual(len([r for r in results if r.get("error")]), 1)
 

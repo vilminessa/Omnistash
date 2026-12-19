@@ -258,6 +258,9 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         self._thumb_cache = _ThumbCache(THUMB_CACHE_BYTES)
         self._logs: list[str] = []
         self._status = "Готов."
+        # Общий «занято» - множество владельцев под _lock, а не флаг одной
+        # операции (см. _claim_heavy/_release_heavy): _busy - его снимок.
+        self._heavy_owners: set[str] = set()
         self._busy = False
         self._scan: dict | None = None
         self._stop_scan = threading.Event()
@@ -410,6 +413,9 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         # Один замок на цикл stop->build->start слушателя (окно и HTTP-вызов
         # server_config могут менять его одновременно).
         self._serve_lock = threading.Lock()
+        # Тот же приём для mesh-сервера/DHT/UPnP: два одновременных
+        # _mesh_apply иначе подняли бы два PeerServer/DHT на одном порту.
+        self._mesh_lock = threading.Lock()
         # Закрытие процесса: один раз, без новых подъёмов слушателя из
         # запроса, который успел прийти в закрывающийся Api.
         self._closing = threading.Event()
@@ -549,8 +555,11 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
         return snapshot
 
     def _close(self) -> None:
-        """Остановить воркер субтитров до закрытия базы."""
-        self._subtitles_close()
+        """Закрыть Api: воркеры (включая субтитры и лица) ждёт core._close.
+
+        Отдельного join 5 с до _closing.set() больше нет: стоп-события
+        субтитров взводит общий _close, а ожидание ограничено общим сроком.
+        """
         super()._close()
 
     def list_videos(self, request=None) -> dict:
@@ -1158,7 +1167,7 @@ class Api(CoreMixin, LibraryMixin, LibrariesMixin, BulkMixin, CatalogMixin,
                 self._migrate["running"] = False
                 self._migrate["summary"] = summary
                 self._migrate["current"] = ""
-                self._busy = False
+                self._release_heavy("migrate")
                 self._status = "Готово"
                 self._heavy_at = 0.0
 

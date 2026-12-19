@@ -28,7 +28,7 @@ class FfmpegMixin:
                 return {"error": "Установка ffmpeg уже идёт"}
             self._ffmpeg.update(running=True, phase="start", pct=0, error=None)
             self._ffmpeg_stop.clear()
-            self._busy = True
+            self._claim_heavy("ffmpeg")
             self._status = "Скачиваем ffmpeg…"
         thread = threading.Thread(target=self._ffmpeg_worker, daemon=True,
                                   name="omnistash-ffmpeg")
@@ -51,26 +51,25 @@ class FfmpegMixin:
             with self._lock:
                 self._ffmpeg.update(phase=phase, pct=int(pct))
 
+        # Итог применяется в finally: любой исход гасит running и отпускает
+        # «занято» одним захватом (новый старт не вклинится между ними).
+        patch: dict = {"phase": "error", "error": "установка прервана"}
+        note = ""
         try:
             path = ffmpeg_mod.install(progress=progress, log=self._log,
                                       stop=self._ffmpeg_stop)
         except ffmpeg_mod.InstallCancelled:
-            with self._lock:
-                self._ffmpeg.update(running=False, phase="cancelled", pct=0)
-                self._busy = False
-                self._status = "Готово"
-            self._log("Установка ffmpeg отменена")
+            patch = {"phase": "cancelled", "pct": 0, "error": None}
+            note = "Установка ffmpeg отменена"
         except Exception as exc:  # noqa: BLE001 - фон не должен молча умереть
-            with self._lock:
-                self._ffmpeg.update(running=False, phase="error",
-                                    error=str(exc))
-                self._busy = False
-                self._status = "Готово"
-            self._log(f"ffmpeg не установлен: {exc}")
+            patch = {"phase": "error", "error": str(exc)}
+            note = f"ffmpeg не установлен: {exc}"
         else:
+            patch = {"phase": "done", "pct": 100, "error": None}
+            note = f"ffmpeg готов: {path}"
+        finally:
             with self._lock:
-                self._ffmpeg.update(running=False, phase="done", pct=100,
-                                    error=None)
-                self._busy = False
+                self._ffmpeg.update(running=False, **patch)
+                self._release_heavy("ffmpeg")
                 self._status = "Готово"
-            self._log(f"ffmpeg готов: {path}")
+            self._log(note)

@@ -101,7 +101,7 @@ class AddMixin:
             self._add_plan = None
             self._add_stop.clear()
             self._add_cancel.clear()
-            self._busy = True
+            self._claim_heavy("add")
             self._status = "Индексация источника…"
         self._log(f"Индексация: {url}")
         thread = threading.Thread(target=self._add_fetch_worker,
@@ -152,7 +152,7 @@ class AddMixin:
             self._add["error"] = None
             self._add["error_kind"] = None
             self._add_cancel.clear()
-            self._busy = True
+            self._claim_heavy("add")
             self._status = "Создание записей…"
         thread = threading.Thread(target=self._add_commit_worker, daemon=True)
         self._add_thread = thread
@@ -182,7 +182,7 @@ class AddMixin:
                          "stages": self._stages(), "result": None, "error": None}
             self._add_snapshot = None
             self._add_plan = None
-            self._busy = False
+            self._release_heavy("add")
             self._status = "Готов."
         return {"ok": True, "phase": "idle"}
 
@@ -245,8 +245,16 @@ class AddMixin:
                                kind="network")
             return
 
-        plan = repo.plan_diff(self.db.conn, snapshot)
-        self._finish_fetch(snapshot, plan)
+        try:
+            plan = repo.plan_diff(self.db.conn, snapshot)
+            self._finish_fetch(snapshot, plan)
+        except Exception as exc:  # noqa: BLE001 - поток не должен умереть молча
+            # plan_diff (чтение БД) раньше стоял вне try: исключение убивало
+            # поток, а фаза fetching и «занято» оставались навсегда.
+            self._log("Индексация: план не посчитан: " + str(exc))
+            self._finish_fetch(None, None,
+                               error=f"Не удалось сверить источник: {exc}",
+                               kind="db")
 
     def _finish_fetch(self, snapshot, plan, *, error=None, aborted=False,
                       kind=None) -> None:
@@ -290,14 +298,13 @@ class AddMixin:
                             "stats": {"new_videos": 0,
                                       "known_videos": counts["known_videos"],
                                       "links_to_create": 0}})
-                self._busy = False
                 self._status = "Уже в библиотеке"
             elif commit_direct:
                 self._add.update(phase="committing", fetch=None, plan=None,
                                  error=None, error_kind=None,
                                  stages=self._stages())
                 self._add_cancel.clear()
-                self._busy = True
+                self._claim_heavy("add")
                 self._status = "Создание записей…"
             else:
                 self._add.update(
@@ -319,7 +326,7 @@ class AddMixin:
                 self._add_plan = plan
                 self._status = "Проверьте план добавления"
             if not commit_direct:
-                self._busy = False
+                self._release_heavy("add")
         if commit_direct:
             self._add_snapshot = snapshot
             self._add_plan = plan
@@ -352,7 +359,7 @@ class AddMixin:
             with self._lock:
                 self._add.update(phase="error",
                                  error="План потерян - повторите индексацию")
-                self._busy = False
+                self._release_heavy("add")
             return
 
         conn = self.db.conn
@@ -367,70 +374,92 @@ class AddMixin:
                     if stage["id"] == name:
                         stage.update(state=state, current=current, total=total)
 
-        run_id = repo.start_run(conn, "add")
         try:
-            stats = repo.commit_plan(conn, snapshot, plan, on_stage=on_stage,
-                                     storage_id=storage_id,
-                                     account_id=account_id)
-        except sources.Aborted:
-            repo.finish_run(conn, run_id, {"cancelled": True})
-            with self._lock:
-                self._add.update(phase="idle", plan=None, error=None, result=None)
-                self._busy = False
-                self._status = "Отменено - ничего не изменено"
-            self._log("Добавление отменено: транзакция откатена")
-            return
-        except Exception as exc:  # noqa: BLE001 - окно должно увидеть причину
-            repo.finish_run(conn, run_id, {"error": str(exc)})
-            self._log("Создание упало: " + str(exc))
-            with self._lock:
-                self._add.update(phase="error",
-                                 error=f"Не удалось записать: {exc}")
-                self._busy = False
-                self._status = "Ошибка"
-            return
+            # start_run и весь хвост - под защитой: исключение вне веток
+            # оставляло фазу committing и «занято» навсегда.
+            run_id = repo.start_run(conn, "add")
+            try:
+                stats = repo.commit_plan(conn, snapshot, plan,
+                                         on_stage=on_stage,
+                                         storage_id=storage_id,
+                                         account_id=account_id)
+            except sources.Aborted:
+                repo.finish_run(conn, run_id, {"cancelled": True})
+                with self._lock:
+                    self._add.update(phase="idle", plan=None, error=None,
+                                     result=None)
+                    self._status = "Отменено - ничего не изменено"
+                    self._release_heavy("add")
+                self._log("Добавление отменено: транзакция откатена")
+                return
+            except Exception as exc:  # noqa: BLE001 - окно должно увидеть причину
+                repo.finish_run(conn, run_id, {"error": str(exc)})
+                self._log("Создание упало: " + str(exc))
+                with self._lock:
+                    self._add.update(phase="error",
+                                     error=f"Не удалось записать: {exc}")
+                    self._status = "Ошибка"
+                    self._release_heavy("add")
+                return
 
-        playlist_id = stats.get("playlist_id")
-        storage_label = None
-        if storage_id:
-            storage = storages_mod.get(conn, storage_id)
-            storage_label = (storage or {}).get("label") or storage_id
-        queued = 0
-        picker, picker_total = [], 0
-        if mode == "full" and playlist_id:
-            # «Полная»: всё ожидающее в этом источнике встаёт в очередь -
-            # в выбранную пользователем папку, а не в глобальную.
-            queued = repo.enqueue_playlist(conn, playlist_id,
-                                           storage_id=storage_id)
-        elif mode == "partial" and playlist_id:
-            # «Частичная»: вместо очереди - пикер, контент выбирают руками.
-            # «Ручная» вообще ничего не готовит: источник просто занесён.
-            picker_total, picker = repo.playlist_pending(conn, playlist_id,
-                                                         limit=self.PICKER_LIMIT)
-        repo.finish_run(conn, run_id, {"mode": mode, "queued": queued, **stats})
-        if queued:
-            # Режим «Полная»: очередь начинает качать сама.
-            self.dl.start()
+            playlist_id = stats.get("playlist_id")
+            storage_label = None
+            if storage_id:
+                storage = storages_mod.get(conn, storage_id)
+                storage_label = (storage or {}).get("label") or storage_id
+            queued = 0
+            picker, picker_total = [], 0
+            if mode == "full" and playlist_id:
+                # «Полная»: всё ожидающее в этом источнике встаёт в очередь -
+                # в выбранную пользователем папку, а не в глобальную.
+                queued = repo.enqueue_playlist(conn, playlist_id,
+                                               storage_id=storage_id)
+            elif mode == "partial" and playlist_id:
+                # «Частичная»: вместо очереди - пикер, контент выбирают руками.
+                # «Ручная» вообще ничего не готовит: источник просто занесён.
+                picker_total, picker = repo.playlist_pending(conn, playlist_id,
+                                                             limit=self.PICKER_LIMIT)
+            repo.finish_run(conn, run_id, {"mode": mode, "queued": queued,
+                                           **stats})
+            if queued:
+                # Режим «Полная»: очередь начинает качать сама.
+                self.dl.start()
 
-        with self._lock:
-            for stage in self._add.get("stages", []):
-                stage.update(state="done", current=stage["total"], total=stage["total"])
-            self._add.update(
-                phase="done", error=None,
-                result={"stats": stats, "mode": mode, "queued": queued,
-                        "picker": picker, "picker_total": picker_total,
-                        "storage_id": storage_id,
-                        "storage_label": storage_label,
-                        "account_id": account_id,
-                        "account_label": (google_auth.account_labels()
-                                          .get(account_id or "", "")),
-                        "title": (snapshot["playlist"].get("title")
-                                  or snapshot["playlist"].get("remote_id")),
-                        "url": snapshot.get("url")})
-            self._busy = False
-            self._heavy_at = 0.0
-            self._status = "Готово"
-        self._log("Добавлено: плейлист {}, новых {}, связей {}{}{}".format(
-            1, stats["new_videos"], stats["links_to_create"],
-            f", в очередь {queued}" if queued else "",
-            f", качать в «{storage_label}»" if storage_label else ""))
+            with self._lock:
+                for stage in self._add.get("stages", []):
+                    stage.update(state="done", current=stage["total"],
+                                 total=stage["total"])
+                self._add.update(
+                    phase="done", error=None,
+                    result={"stats": stats, "mode": mode, "queued": queued,
+                            "picker": picker, "picker_total": picker_total,
+                            "storage_id": storage_id,
+                            "storage_label": storage_label,
+                            "account_id": account_id,
+                            "account_label": (google_auth.account_labels()
+                                              .get(account_id or "", "")),
+                            "title": (snapshot["playlist"].get("title")
+                                      or snapshot["playlist"].get("remote_id")),
+                            "url": snapshot.get("url")})
+                self._release_heavy("add")
+                self._heavy_at = 0.0
+                self._status = "Готово"
+            self._log("Добавлено: плейлист {}, новых {}, связей {}{}{}".format(
+                1, stats["new_videos"], stats["links_to_create"],
+                f", в очередь {queued}" if queued else "",
+                f", качать в «{storage_label}»" if storage_label else ""))
+        except Exception as exc:  # noqa: BLE001 - хвост не должен молча умереть
+            self._log("Создание записей упало: " + str(exc))
+            with self._lock:
+                if self._add.get("phase") == "committing":
+                    self._add.update(phase="error",
+                                     error=f"Не удалось записать: {exc}")
+                    self._status = "Ошибка"
+                    self._release_heavy("add")
+        finally:
+            with self._lock:
+                if self._add.get("phase") == "committing":
+                    # Исключение мимо всех веток: фазе и «занято» не висеть.
+                    self._add.update(phase="error", error="Запись прервана")
+                    self._status = "Ошибка"
+                    self._release_heavy("add")
