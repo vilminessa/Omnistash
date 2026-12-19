@@ -568,7 +568,25 @@ def _migrate_v9(conn: sqlite3.Connection) -> None:
     именем, старая сбрасывается, имя возвращается через RENAME с
     legacy_alter_table=ON - так ссылки playlist_items остаются на имя
     «playlists» и после подмены попадают в новую таблицу.
+
+    Идемпотентность: обрыв после DROP playlists доделывается повтором
+    (готовая копия уже лежит в playlists_v9_new); полный повтор просто
+    перестраивает заново.
     """
+    if (not _table_exists(conn, "playlists")
+            and _table_exists(conn, "playlists_v9_new")):
+        # Обрыв между DROP playlists и RENAME: копия готова, а чинить
+        # нечего - DROP ниже уничтожил бы её, а INSERT читал бы из
+        # несуществующей playlists. Доделываем подмену, как v24.
+        conn.execute("PRAGMA legacy_alter_table = ON")
+        try:
+            conn.execute("ALTER TABLE playlists_v9_new RENAME TO playlists")
+        finally:
+            conn.execute("PRAGMA legacy_alter_table = OFF")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS playlists_channel_idx "
+            "ON playlists(channel_id)")
+        return
     # DROP TABLE при включённых FK делает неявный DELETE FROM, и
     # playlist_items уходит каскадом: состав плейлистов терялся бы молча.
     # Как в v2/v16: выключаем FK на время подмены и возвращаем режим.

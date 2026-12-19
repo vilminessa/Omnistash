@@ -56,6 +56,41 @@ class TestRecognize(ScanCase):
         self.assertEqual(row["remote_id"], "dQw4w9WgXcQ")
         self.assertEqual(row["status"], "downloaded")
 
+    def test_bound_by_id_of_other_platform(self):
+        # Ключ строится по площадке строки, а не всегда youtube: иначе
+        # vk-файл со своим ID в имени не находился бы никогда.
+        repo.upsert_video(self.conn, normalize_video(
+            {"id": "-101_123456", "title": "Чужое название"}, platform="vk"))
+        self.write("Файл [-101_123456].mp4")
+        report = self.run_scan()
+        self.assertEqual(report["bound_id"], 1)
+        self.assertEqual(report["added"], 0)
+        row = self.rows()[0]
+        self.assertEqual((row["platform"], row["remote_id"]),
+                         ("vk", "-101_123456"))
+        self.assertEqual(row["status"], "downloaded")
+
+    def test_same_id_on_two_platforms_is_not_guessed(self):
+        # Один remote_id у youtube и vk - совпадение не доказательство:
+        # привязка к youtube была бы догадкой (и подменой чужой строки).
+        repo.upsert_video(self.conn, normalize_video(
+            {"id": "same00000001", "title": "YouTube-строка"}))
+        repo.upsert_video(self.conn, normalize_video(
+            {"id": "same00000001", "title": "VK-строка"}, platform="vk"))
+        self.write("Файл [same00000001].mp4")
+        report = self.run_scan()
+        self.assertEqual(report["bound_id"], 0)
+        # Файл остался ничей: стал локальной строкой, чужие не тронуты.
+        owners = [dict(r) for r in self.conn.execute(
+            "SELECT v.platform, v.remote_id FROM files f "
+            "JOIN videos v ON v.id=f.video_id WHERE f.kind='video'")]
+        self.assertEqual(len(owners), 1)
+        self.assertEqual(owners[0]["platform"], "local")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM videos WHERE platform <> 'local'"
+            ).fetchone()[0], 2)
+
     def test_bound_by_sidecar(self):
         self.write("Пост.mp4", b"payload-a")
         sidecar = {"omnistash": 1, "platform": "youtube", "remote_id": "abc000000001",

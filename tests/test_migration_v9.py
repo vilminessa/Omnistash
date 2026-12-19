@@ -71,6 +71,38 @@ class TestMigrateV9(unittest.TestCase):
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) FROM playlists").fetchone()[0], 1)
 
+    def test_crash_after_drop_playlists_finishes_on_retry(self):
+        # Обрыв ровно между DROP playlists и RENAME: копия playlists_v9_new
+        # готова, старой таблицы уже нет. Повтор обязан доделать подмену, а
+        # не снести копию и упасть на INSERT из несуществующей playlists.
+        class CrashAfterDrop:
+            def __init__(self, conn):
+                self._conn = conn
+
+            def execute(self, sql, *args):
+                result = self._conn.execute(sql, *args)
+                if sql.strip() == "DROP TABLE playlists":
+                    raise RuntimeError("обрыв питания")
+                return result
+
+        with self.assertRaises(RuntimeError):
+            db_mod._migrate_v9(CrashAfterDrop(self.conn))
+        self.assertFalse(db_mod._table_exists(self.conn, "playlists"))
+        self.assertTrue(db_mod._table_exists(self.conn, "playlists_v9_new"))
+
+        db_mod._migrate_v9(self.conn)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM playlists").fetchone()[0], 1,
+            "плейлист потерян: копия уничтожена повтором миграции")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM playlist_items").fetchone()[0], 1,
+            "состав плейлиста потерян")
+        self.assertIsNotNone(self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' "
+            "AND name='playlists_channel_idx'").fetchone(),
+            "индекс каналов не пересоздан после RENAME")
+
 
 if __name__ == "__main__":
     unittest.main()
