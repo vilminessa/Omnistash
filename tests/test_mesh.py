@@ -72,6 +72,38 @@ class TestIdentity(IdentityCase):
         self.assertEqual(pub2, pub, "сессионный ключ не затёр рабочий")
         self.assertNotEqual(session_pub, b"")
 
+    def test_undecryptable_key_quarantined_not_deleted(self):
+        """Битый ключ - в .bak-<ts>, а не удаление: потеря необратима."""
+        _key, pub = identity.get_identity()
+        path = self.key_file()
+        identity.reset_cache()
+        path.write_bytes(b"not-a-dpapi-blob")
+        with mock.patch.object(identity, "_log") as log:
+            _new_key, new_pub = identity.get_identity()
+        backups = list(Path(self._tmp.name).glob(identity.KEY_FILE + ".bak-*"))
+        self.assertEqual(len(backups), 1, "нечитаемый ключ обязан сохраниться")
+        self.assertEqual(backups[0].read_bytes(), b"not-a-dpapi-blob")
+        self.assertTrue(path.is_file(), "на месте ключа - новый файл")
+        self.assertNotEqual(path.read_bytes(), b"not-a-dpapi-blob")
+        self.assertNotEqual(new_pub, pub, "идентичность пересоздана")
+        log.assert_called()
+
+    def test_dpapi_failure_does_not_destroy_key(self):
+        """Сбой DPAPI - тоже не повод терять ключ: файл откладывается."""
+        identity.get_identity()
+        path = self.key_file()
+        blob = path.read_bytes()
+        identity.reset_cache()
+        with mock.patch.object(identity.google_auth, "decrypt",
+                               side_effect=OSError("DPAPI: сбой")), \
+                mock.patch.object(identity, "_log"):
+            identity.get_identity()
+        backups = list(Path(self._tmp.name).glob(identity.KEY_FILE + ".bak-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), blob,
+                         "старый ключ сохранён байт в байт")
+        self.assertTrue(path.is_file())
+
     def test_node_id_is_20_bytes(self):
         self.assertEqual(len(identity.node_id()), 20)
 

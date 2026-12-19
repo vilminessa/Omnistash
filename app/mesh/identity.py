@@ -9,12 +9,17 @@
 (google_auth.encrypt): файл в профиле бесполезен без учётки Windows.
 Потеря ключа = новая идентичность в сети (старые заявления остаются
 у других узлов, но мы их больше не подтверждаем) - это осознанно.
+Нечитаемый файл (сменилась учётка Windows, сбой DPAPI) НЕ удаляется:
+он откладывается рядом как mesh_key.bin.bak-<ts>, чтобы ключ можно
+было вернуть, а мы продолжаем с новой идентичностью.
 """
 
 from __future__ import annotations
 
 import hashlib
+import sys
 import threading
+import time
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -43,6 +48,45 @@ def _load(pem: bytes) -> Ed25519PrivateKey:
     return serialization.load_pem_private_key(pem, password=None)
 
 
+def _log(message: str) -> None:
+    """Одна строка в stderr: у identity нет своего журнала.
+
+    В pythonw stderr может отсутствовать - диагностика не должна
+    валить загрузку ключа.
+    """
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        print(f"mesh: {message}", file=stream)
+    except Exception:  # noqa: BLE001 - диагностика не валит ключ
+        pass
+
+
+def _quarantine(path: Path) -> Path | None:
+    """Нечитаемый файл ключа - в .bak-<ts>; НИКОГДА не удалять.
+
+    Потеря ключа = новая идентичность без возврата. А нечитаемым файл
+    бывает и по временной причине (другая учётка Windows, сбой DPAPI) -
+    исходник обязан пережить это, чтобы ключ можно было вернуть.
+    """
+    stamp = int(time.time())
+    backup = path.with_name(f"{path.name}.bak-{stamp}")
+    suffix = 1
+    while backup.exists():
+        backup = path.with_name(f"{path.name}.bak-{stamp}-{suffix}")
+        suffix += 1
+    try:
+        path.replace(backup)
+    except OSError as exc:
+        _log(f"ключ идентичности не расшифрован, отложить не удалось "
+             f"({exc}) - файл оставлен как есть")
+        return None
+    _log(f"ключ идентичности не расшифрован - сохранён как "
+         f"{backup.name}, будет создан новый")
+    return backup
+
+
 def get_identity() -> tuple[Ed25519PrivateKey, bytes]:
     """(приватный ключ, сырой публичный 32 байта); создаёт при первом
     обращении. Кэшируется в памяти - DPAPI не дёргаем на каждый манифест.
@@ -66,12 +110,12 @@ def get_identity() -> tuple[Ed25519PrivateKey, bytes]:
             if blob is not None:
                 try:
                     key = _load(google_auth.decrypt(blob))
-                except Exception:  # noqa: BLE001 - битый/чужой файл: пересоздаём
+                except Exception:  # noqa: BLE001 - битый/чужой файл
+                    # НЕ удаляем: нечитаемость бывает временной (смена
+                    # учётки, сбой DPAPI), а потеря идентичности
+                    # необратима. Откладываем в .bak-<ts> и заводим новый.
                     key = None
-                    try:
-                        path.unlink()
-                    except OSError:
-                        pass
+                    _quarantine(path)
         if key is None:
             key = Ed25519PrivateKey.generate()
             pem = key.private_bytes(

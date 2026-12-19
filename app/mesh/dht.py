@@ -29,6 +29,7 @@ import os
 import socket
 import threading
 import time
+from collections import OrderedDict
 
 from ..util import read_json, write_json
 from . import bencode, identity
@@ -50,6 +51,11 @@ REANNOUNCE = 20 * 60
 MAINTENANCE = 60.0
 QUERY_TIMEOUT = 4.0
 MAX_QUERY_RETRIES = 2
+# Потолок собственных объявлений (_mine): ключи копятся за всю сессию
+# (файлы удаляются, ники меняются), а maintenance обслуживает каждый.
+# LRU: вытесняется то, что дольше всего не объявлялось; локальная
+# самозапись в _peers живёт отдельно по PEER_TTL.
+MINE_LIMIT = 256
 
 # Живость адресов в get_peers: объявление идёт каждые REANNOUNCE,
 # запас - полтора интервала; просроченные записи выкидываются на лету.
@@ -388,7 +394,9 @@ class DHTNode:
         self.hello_rx = 0            # сколько LAN-приветствий получили
         self._pending = {}
         self._peers = {}      # info_hash -> [(ip, port, ts)] - наши пиры
-        self._mine = {}       # key -> (tcp-порт, срок переобъявления)
+        # key -> (tcp-порт, срок переобъявления); OrderedDict - LRU-потолок.
+        self._mine = OrderedDict()
+        self._announcing = {}  # key -> asyncio.Task фонового переобъявления
         self._tasks = []
         self._loop = None
         self._thread = None
@@ -490,6 +498,11 @@ class DHTNode:
         for task in self._tasks:
             task.cancel()
         self._tasks = []
+        # Фоновые переобъявления - тоже задачи: без отмены они продолжат
+        # слать запросы уже после закрытия транспорта.
+        for task in list(self._announcing.values()):
+            task.cancel()
+        self._announcing.clear()
         transport = self._transport
         self._transport = None
         if transport is not None:
@@ -847,6 +860,13 @@ class DHTNode:
 
     async def _query(self, host: str, port: int, method: str,
                      args: dict):
+        """RPC с повтором на таймаут; отмена задачи не перехватывается.
+
+        Таймаут - повод повторить запрос, а CancelledError (stop() отменяет
+        задачи) - нет: перехваченная отмена продолжала серию запросов, и
+        узел «останавливался» ещё N таймаутов. pending снимается в finally -
+        и при таймауте, и при отмене.
+        """
         for attempt in range(MAX_QUERY_RETRIES):
             txid = self._txid()
             future = self._loop.create_future()
@@ -856,12 +876,12 @@ class DHTNode:
             self._send(payload, (host, port))
             try:
                 reply = await asyncio.wait_for(future, timeout=QUERY_TIMEOUT)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                self._pending.pop(txid, None)
+            except asyncio.TimeoutError:
                 if attempt + 1 >= MAX_QUERY_RETRIES:
                     return None
                 continue
-            self._pending.pop(txid, None)
+            finally:
+                self._pending.pop(txid, None)
             if reply.get(b"y") == b"e":
                 return None
             body = reply.get(b"r")
@@ -1018,7 +1038,13 @@ class DHTNode:
         спрашивая напрямую, получали мёртвый публичный адрес.
         """
         port = int(tcp_port)
+        # LRU-потолок: объявленные ключи копятся за всю сессию, и
+        # maintenance обслуживал бы всё более длинный хвост (включая
+        # удалённые файлы и старые ники). Свежий ключ - в конец.
         self._mine[key] = (port, time.time() + REANNOUNCE)
+        self._mine.move_to_end(key)
+        while len(self._mine) > MINE_LIMIT:
+            self._mine.popitem(last=False)
         for ip in self._announce_ips():
             self._store_peer(key, ip, port)
         if not self.publish_public:
@@ -1197,30 +1223,59 @@ class DHTNode:
                   "- переобъявляю свои ключи")
         return True
 
+    def _schedule_announce(self, key: bytes, port: int) -> None:
+        """Переобъявление ключа ФОНОМ: maintenance не ждёт сеть.
+
+        Раньше maintenance ждал каждый _announce (обход сети - до минут на
+        ключ): десяток ключей превращал обслуживание в вечный
+        последовательный анонс, а пинг/сохранение таблицы не выполнялись.
+        due сдвигается сразу, дубль на тот же ключ не запускается.
+        """
+        if key in self._announcing:
+            return
+        self._mine[key] = (port, time.time() + REANNOUNCE)
+        self._mine.move_to_end(key)
+        task = asyncio.ensure_future(self._announce_background(key, port))
+        self._announcing[key] = task
+        task.add_done_callback(
+            lambda _task, k=key: self._announcing.pop(k, None))
+
+    async def _announce_background(self, key: bytes, port: int) -> None:
+        try:
+            await self._announce(key, port)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - фон не должен падать молча
+            self._log("DHT: переобъявление не удалось: %s" % exc)
+
+    async def _maintenance_once(self) -> None:
+        """Один проход обслуживания (вынесен из цикла ради теста)."""
+        now = time.time()
+        if self._refresh_on_ip_change():
+            for key, (port, _due) in list(self._mine.items()):
+                self._schedule_announce(key, port)
+        for key, (port, due) in list(self._mine.items()):
+            if now >= due:
+                self._schedule_announce(key, port)
+        stale = sorted(self.table.all(),
+                       key=lambda c: c.last_seen)[:3]
+        for contact in stale:
+            if not await self.ping(contact):
+                self.table.remove(contact.node)
+        # Сеть дала мало узлов (старт/провал bootstrap) - пробуем
+        # снова: однократного выхода при старте мало, сеть
+        # поднимается не всегда вместе с программой.
+        if (len(self.table) < 12
+                and now - self._last_bootstrap > REBOOTSTRAP_INTERVAL):
+            await self._bootstrap_once()
+        if self._persist:
+            save_peers(self._persist, self.table.all())
+
     async def _maintenance_loop(self) -> None:
         while True:
             await asyncio.sleep(MAINTENANCE)
             try:
-                now = time.time()
-                if self._refresh_on_ip_change():
-                    for key, (port, _due) in list(self._mine.items()):
-                        await self._announce(key, port)
-                for key, (port, due) in list(self._mine.items()):
-                    if now >= due:
-                        await self._announce(key, port)
-                stale = sorted(self.table.all(),
-                               key=lambda c: c.last_seen)[:3]
-                for contact in stale:
-                    if not await self.ping(contact):
-                        self.table.remove(contact.node)
-                # Сеть дала мало узлов (старт/провал bootstrap) - пробуем
-                # снова: однократного выхода при старте мало, сеть
-                # поднимается не всегда вместе с программой.
-                if (len(self.table) < 12
-                        and now - self._last_bootstrap > REBOOTSTRAP_INTERVAL):
-                    await self._bootstrap_once()
-                if self._persist:
-                    save_peers(self._persist, self.table.all())
+                await self._maintenance_once()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

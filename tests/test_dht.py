@@ -284,6 +284,89 @@ class TestPeerStore(IdentityCase):
         self.assertIsNone(node._call(never(), 0.1))
 
 
+class TestQueryCancellation(unittest.TestCase):
+    """stop() отменяет задачи - серия запросов обязана оборваться сразу."""
+
+    def test_cancel_is_not_swallowed(self):
+        node = dht.DHTNode(multicast=False, port=0, own=b"\x01" * 20)
+        sent = []
+        node._send = lambda payload, addr: sent.append(addr)
+
+        async def scenario():
+            node._loop = asyncio.get_running_loop()
+            with mock.patch.object(dht, "QUERY_TIMEOUT", 0.5):
+                task = asyncio.ensure_future(
+                    node._query("127.0.0.1", 9, "ping", {}))
+                await asyncio.sleep(0.05)     # запрос ушёл, ждём ответ
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        asyncio.run(scenario())
+        self.assertEqual(len(sent), 1,
+                         "после отмены не должно быть повторного запроса")
+        self.assertEqual(node._pending, {}, "pending обязан очиститься")
+
+
+class TestMineBookkeeping(IdentityCase):
+    """_mine: LRU-потолок и фоновое переобъявление в maintenance."""
+
+    def _node(self) -> dht.DHTNode:
+        node = dht.DHTNode(multicast=False, port=0, own=b"\x07" * 20)
+        node.set_publish_public(False)        # сеть тут не нужна
+        return node
+
+    def test_mine_is_lru_capped(self):
+        node = self._node()
+        keys = [bytes([index]) * 20 for index in range(5)]
+        with mock.patch.object(dht, "MINE_LIMIT", 3), \
+                mock.patch.object(dht, "local_ip", lambda: "127.0.0.1"), \
+                mock.patch.object(socket, "getaddrinfo", return_value=[]):
+            async def announce_all():
+                for index, key in enumerate(keys):
+                    await node._announce(key, 4000 + index)
+            asyncio.run(announce_all())
+        self.assertEqual(list(node._mine), keys[-3:],
+                         "старые ключи вытесняются, свежие остаются")
+
+    def test_maintenance_announces_in_background(self):
+        """due-ключи объявляются фоном: один проход не ждёт сеть."""
+        node = self._node()
+        node._last_bootstrap = time.time()    # не лезть в bootstrap
+        released = asyncio.Event()
+        calls = []
+
+        async def slow_announce(key, port):
+            calls.append(key)
+            await released.wait()
+
+        key_a, key_b = b"\x01" * 20, b"\x02" * 20
+
+        async def scenario():
+            node._mine[key_a] = (4001, 0.0)   # due в прошлом
+            node._mine[key_b] = (4002, 0.0)
+            with mock.patch.object(node, "_announce", slow_announce), \
+                    mock.patch.object(node, "_refresh_on_ip_change",
+                                      lambda: False):
+                await asyncio.wait_for(node._maintenance_once(), timeout=2)
+                await asyncio.sleep(0)    # дать фоновым задачам стартовать
+                self.assertEqual(sorted(calls), sorted([key_a, key_b]),
+                                 "due-ключи запущены")
+                # Пока анонс в работе, повторный проход дублей не плодит.
+                await asyncio.wait_for(node._maintenance_once(), timeout=2)
+                await asyncio.sleep(0)
+                self.assertEqual(len(calls), 2)
+                self.assertGreater(node._mine[key_a][1], time.time(),
+                                   "due сдвинут: анонс не перезапустится")
+                released.set()
+                await asyncio.gather(*list(node._announcing.values()),
+                                     return_exceptions=True)
+
+        asyncio.run(scenario())
+        self.assertEqual(node._announcing, {},
+                         "после завершения фоновые задачи сняты")
+
+
 class TestNameRecords(IdentityCase):
     """Каталог имён (B1): ключ и правила ника.
 

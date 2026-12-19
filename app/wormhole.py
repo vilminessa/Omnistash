@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from .paths import profile_dir
@@ -102,28 +103,56 @@ def _spawn(args: list, cwd: str | None = None):
 
 
 def _pump(proc, log, on_code=None) -> int:
-    """Читать вывод до конца (код - колбэку), ждать завершения."""
+    """Читать вывод до конца (код - колбэку), ждать завершения.
+
+    RUN_TIMEOUT - предел ВСЕЙ передачи, а не одной операции: чтение
+    stdout блокируется навсегда, если процесс завис молча (`for raw in
+    proc.stdout` ждёт строку без таймаута). Поэтому сторож-таймер убивает
+    процесс по RUN_TIMEOUT; после kill чтение упирается в EOF, и цикл
+    завершается сам.
+    """
     code_shown = False
+    started = time.monotonic()
+    timed_out = threading.Event()
+
+    def on_timeout() -> None:
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(RUN_TIMEOUT, on_timeout)
+    timer.daemon = True
+    timer.start()
     try:
-        for raw in proc.stdout:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line:
-                continue
-            log(f"wormhole: {_console_safe(line)}")
-            match = CODE_RE.search(line)
-            if match and not code_shown:
-                code_shown = True
-                if on_code:
-                    on_code(match.group(0))
-        proc.wait(timeout=RUN_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        log("wormhole: передача зависла - процесс убит")
-        return 1
-    except OSError as exc:
-        log(f"wormhole: вывод оборвался: {exc}")
-        return 1
+        try:
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                log(f"wormhole: {_console_safe(line)}")
+                match = CODE_RE.search(line)
+                if match and not code_shown:
+                    code_shown = True
+                    if on_code:
+                        on_code(match.group(0))
+            if timed_out.is_set():
+                log("wormhole: передача зависла - процесс убит")
+                return 1
+            remaining = max(0.0, RUN_TIMEOUT
+                            - (time.monotonic() - started))
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                log("wormhole: передача зависла - процесс убит")
+                return 1
+        except OSError as exc:
+            log(f"wormhole: вывод оборвался: {exc}")
+            return 1
     finally:
+        timer.cancel()
         for stream in (getattr(proc, "stdin", None),
                        getattr(proc, "stdout", None)):
             if stream is not None:

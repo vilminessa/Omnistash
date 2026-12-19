@@ -19,11 +19,17 @@ BODY = 8 * 1024 * 1024
 class _FakeHandler:
     """Только то, что читает _read_body: headers, rfile, connection, флаг."""
 
+    _watchdog = None
+
     def __init__(self, body: bytes):
         self.headers = {"Content-Length": str(len(body))}
         self.rfile = io.BytesIO(body)
         self.connection = mock.Mock()
         self.close_connection = False
+
+    def _disarm_watchdog(self) -> None:
+        """Сторож запроса - часть контракта _read_body (тут его нет)."""
+        self._watchdog = None
 
 
 class TestOversizedBody(unittest.TestCase):

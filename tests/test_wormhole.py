@@ -166,6 +166,39 @@ class TestSendReceive(WormholeCase):
         self.assertEqual(proc.returncode, -9)
         self.assertTrue(any("зависла" in line for line in self.notes))
 
+    def test_pump_kills_when_stdout_hangs(self):
+        """Молча зависший процесс: само чтение stdout не ограничено - сторож убивает."""
+        released = threading.Event()
+
+        class BlockingStdout:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                released.wait(30)       # висим, пока процесс не убьют
+                raise StopIteration
+
+            def close(self):
+                pass
+
+        class HangingProc(FakeProc):
+            def __init__(self):
+                super().__init__([])
+                self.stdout = BlockingStdout()
+
+            def kill(self):
+                super().kill()
+                released.set()
+
+        proc = HangingProc()
+        with mock.patch.object(wormhole, "RUN_TIMEOUT", 0.1):
+            started = time.monotonic()
+            code = wormhole._pump(proc, self.notes.append)
+            elapsed = time.monotonic() - started
+        self.assertEqual(code, 1)
+        self.assertLess(elapsed, 5, "чтение stdout ждало вечно")
+        self.assertTrue(any("зависла" in line for line in self.notes))
+
 
 class TestCli(WormholeCase):
     def test_setup_command_when_installed(self):
