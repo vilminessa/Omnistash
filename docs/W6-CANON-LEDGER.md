@@ -32,7 +32,9 @@ aliases: [W6-CANON-LEDGER, Леджер канона]
   (`файл.py` или `файл.py::Класс.метод`) в `tests/` или `ui_flutter/test/`.
 - `fixture` - проверка переезжает на снимок канона; замена - ключ JSON из
   `docs/w6_canon_fixtures.json`, `tests/fixtures/w6_canon/*.json` или
-  `tests/canon/*.json`.
+  `tests/canon/*.json`. Сейчас существует только `tests/canon/*.json`
+  (`ui_texts.json`); первые два пути - **будущие**: появятся, когда начнётся
+  перенос проверок на снимки.
 - `widget` - проверка становится widget-тестом Flutter-окна; замена - имя
   теста в `ui_flutter/test/`.
 - `retire` - проверка снимается осознанно: замена «нет», причина обязана
@@ -42,7 +44,7 @@ aliases: [W6-CANON-LEDGER, Леджер канона]
 - `python tools/w6_canon_ledger.py --check` проверяет таблицу,
   `--report` печатает сводку до/после удаления канона.
 
-Grep по `tests/` (`app.js|index.html`) даёт 23 модуля - все названы строками
+Grep по `tests/` (`app.js|index.html`) даёт 24 модуля - все названы строками
 `T-`; новый модуль, сославшийся на канон, `--check` не пропустит без строки.
 
 ## Группы mirror-стража (tools/check_flutter_mirror.py)

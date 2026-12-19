@@ -31,6 +31,7 @@ tags: [area/architecture, kind/design, status/current]
 - `area/legal` - лицензии, правила использования, юр-аудит.
 - `area/adapters` - адаптеры площадок.
 - `area/audit` - аудит, ревью, оптимизации, журналы работ.
+- `area/archive` - архивные заметки (`docs/archive/*`).
 
 ## kind/ - тип документа
 
@@ -40,11 +41,24 @@ tags: [area/architecture, kind/design, status/current]
 - `kind/legal` - правовой документ или текст лицензии.
 - `kind/adapter` - заметка об адаптере площадки.
 - `kind/log` - журнал работ и летопись.
+- `kind/note` - заметка-пояснение.
+- `kind/reference` - справочник: API, тесты, адаптеры, релиз-процесс.
+- `kind/snapshot` - снимок канона; только вместе с `status/historical`.
+
+## platform/ - площадка
+
+- `platform/<id>` - id записи реестра `app/platforms.py` (`youtube`, `vk`,
+  `hitomi`, `hentaichan`, `pixiv`, `kemono`, `adult-site`, `x`, `instagram`).
+  Ставится только на заметке адаптера и только id реестра - никогда публичное
+  имя площадки.
 
 ## Правила
 
 - У заметки один `status/` и один `kind/`; `area/` - по одной на область.
-- MOC-заметки несут `area/<область>`; исключение - MOC-Archive: архив охватывает разные области, у него только `status/historical`.
+- MOC-заметки несут `area/<область>` и **не ставят `kind/`** (это карта
+  области, а не документ); исключение - MOC-Archive: у него только `status/historical`.
 - INDEX и TAGS - только `status/current`.
-- Архивные заметки - `status/historical` плюс `area/audit` или `area/plans` по содержанию.
-- Тег не дублирует папку: `docs/adapters/*` получают `area/adapters`, а не отдельный тег на площадку.
+- Архивные заметки - `status/historical` плюс `area/audit`, `area/plans` или
+  `area/archive` по содержанию.
+- Тег не дублирует папку: `docs/adapters/*` получают `area/adapters`;
+  `platform/<id>` называет площадку по реестру, а не папку.

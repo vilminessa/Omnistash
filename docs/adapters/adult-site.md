@@ -37,7 +37,7 @@ aliases: [adult-site, Взрослая площадка]
 
 `video`, `playlist`, `channel`, `tag` классифицируются; add-flow принимает
 `playlist`/`channel`/`video`, а также `tag` у площадок с листингом
-(`sources.SUPPORTED`). У PornHub листинга в add-flow нет: тег-страница
+(`sources.SUPPORTED`). У взрослой площадки листинга в add-flow нет: тег-страница
 отклоняется честным `unsupported` («добавляется через каталог»), а не
 уходит в общий yt-dlp путь.
 

@@ -94,7 +94,7 @@ media_kind  "audio" у аудио-площадок, иначе None
 Ссылка вида `tag` - обычный источник: `fetch_snapshot` маршрутизирует её на
 листинг площадки (`fetch_kemono_listing`, `fetch_hitomi_listing`,
 `fetch_hentaichan_listing`), поэтому тег синкается как плейлист. Площадка без
-листинга (тег-страница PornHub) отклоняется честным `unsupported`, в yt-dlp
+листинга (тег-страница взрослой площадки) отклоняется честным `unsupported`, в yt-dlp
 такая ссылка не уходит. Поиск площадки остаётся точкой входа каталога.
 
 ### Чанки, глубина, лимиты
@@ -153,9 +153,11 @@ media_kind  "audio" у аудио-площадок, иначе None
   ниже. Дороги подтверждения (visitor-info, PO-токен, куки подтверждения)
   включаются только если `token_capability` площадки - `"po"` или `"age"`.
   Обхода DPI здесь нет.
-- Куки аккаунта подключаются только на yt-dlp-пути. У Kemono/Hitomi/HentaiChan
-  свои HTTP-адаптеры, и `account_id` туда не передаётся (у HentaiChan запись
-  реестра при этом `account: true` - см. `hentaichan.md`).
+- Куки аккаунта подключаются на yt-dlp-пути и в HTTP-адаптерах HentaiChan и
+  Pixiv: `account_id` источника передаётся в `_hentaichan_get` и
+  `_pixiv_work`/`_pixiv_get_json` через `_account_cookiefile`. У Kemono/Hitomi
+  `account_id` не передаётся (у HentaiChan запись реестра при этом
+  `account: true` - см. `hentaichan.md`).
 
 ### Чего нет
 

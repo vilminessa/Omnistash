@@ -164,9 +164,11 @@ mirror-страж, §7.2), а расхождение названо здесь, 
 - Уход: обе поверхности, 120 мс, `opacity`, без сдвига; возврат фокуса - после
   снятия маршрута (существующий post-frame).
 - Содержимое диалога не анимируется: поля не «выстраиваются» по очереди.
-- Сегодня: `AnimationStyle(durationExpand() = 400 мс, expressive)` в пяти местах
-  (`library_view.dart`, `bulk_bar.dart`); подложка живёт тем же переходом, а
-  CSS-канон держит 700/400. Это выше полос и названо в §9.1.
+- Сегодня: `AnimationStyle(durationExpand() = 400 мс, expressive)` в шести
+  местах (5 в `library_view.dart`, 1 в `bulk_bar.dart`); `DialogScaffold`
+  входит через `MotionName.long` (240 мс, `--dur-moderate-02`), уходит через
+  `MotionName.exit` (110 мс, `--dur-fast-02`), а подложка живёт тем же
+  переходом; CSS-канон держит 700/400. Это выше полос и названо в §9.1.
 - Разрушительное подтверждение и возрастной/legal-диалог - §6: без хореографии.
 
 ### 3.4 Смена вкладки
@@ -229,8 +231,10 @@ mirror-страж, §7.2), а расхождение названо здесь, 
 
 ### 4.1 Сигнал
 
-- Flutter: `MediaQuery.of(context).disableAnimations` (из
-  `AccessibilityFeatures.disableAnimations` платформы).
+- Flutter: `MediaQuery.maybeDisableAnimationsOf(context)` (из
+  `AccessibilityFeatures.disableAnimations` платформы) - так флаг читает
+  `motion.dart::reducedMotionOf`; `MediaQuery.of(context).disableAnimations` -
+  тот же флаг, но без null-дефолта.
 - Web-превью: `prefers-reduced-motion: reduce` (CSS-канон, `DESIGN-UI` §4.3).
 - Режим - свойство дерева, а не отдельная сборка: тот же layout, та же
   семантика, другие длительности.
@@ -273,6 +277,8 @@ mirror-страж, §7.2), а расхождение названо здесь, 
   ширина полосы прогресса (это данные).
 - `RepaintBoundary`: вокруг панели диалога, тоста, полосы прогресса и каждой
   обложки. Анимируемый слой не должен перерисовывать список.
+  **Долг:** в `ui_flutter/lib` вызовов `RepaintBoundary` сейчас нет - это
+  требование, а не факт.
 - Перестройки: `AnimatedBuilder` с `child`, а не `setState` всего экрана на
   кадр. Список на 120 строк не перестраивается из-за анимации.
 - Тени: не анимировать blur/offset на больших списках; на строке таблицы -
@@ -352,11 +358,13 @@ mirror-страж, §7.2), а расхождение названо здесь, 
    `Cubic`, длительности > 0 (кроме явного нуля).
 
 ```dart
-// эскиз: имена - по API motion.dart
+// эскиз: имена - по API motion.dart (MotionName: fast/medium/long/exit);
+// это целевые полосы после сведения шкалы (§9.1): сейчас fast/medium/long =
+// 70/150/240 мс и все три ниже своих полос
 test('шаг в полосе', () {
-  expect(feedback.inMilliseconds, inInclusiveRange(90, 120));
-  expect(transition.inMilliseconds, inInclusiveRange(180, 220));
-  expect(large.inMilliseconds, inInclusiveRange(260, 300));
+  expect(motionDuration(MotionName.fast).inMilliseconds, inInclusiveRange(90, 120));
+  expect(motionDuration(MotionName.medium).inMilliseconds, inInclusiveRange(180, 220));
+  expect(motionDuration(MotionName.long).inMilliseconds, inInclusiveRange(260, 300));
 });
 ```
 

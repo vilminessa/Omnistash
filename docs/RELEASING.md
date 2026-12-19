@@ -1,3 +1,10 @@
+---
+title: RELEASING - выпуск релиза
+tags: [area/product, kind/reference, status/current]
+updated: 2026-12-19
+aliases: [RELEASING, Релиз, Release]
+---
+
 # Выпуск релиза
 
 Релиз - это тег в `main`, за которым идёт workflow GitHub Actions; никаких коммитов с бампом
@@ -29,7 +36,8 @@
    `<publish-url>`; `tools/fetch_window_deps.py` (и `--check`) честно отказывает, поэтому
    сборка окна в beta/release останавливается до публикации бандла. Нужно опубликовать
    архив (libmpv-2.dll, mpv.lib, include/mpv, runtime DLL MSYS2 clang64, юр-тексты) и
-   вписать в пин `url`, `sha256` и `bytes`. До этого тег создавать бессмысленно:
+   вписать в пин `url` (`sha256` и `bytes` уже заполнены в
+   `tools/mpv_bundle_pin.json`). До этого тег создавать бессмысленно:
    workflow упадёт на шаге бандла.
 2. **Подпись кода отложена** (решение человека 13.12.2026). Бинарники не подписаны:
    SmartScreen покажет предупреждение - это известное поведение, а не дефект сборки.

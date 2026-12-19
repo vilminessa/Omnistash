@@ -30,6 +30,9 @@ exe.
 upstream по URL), его имя лицензии и дату сбора. Вшивание нужно для того,
 чтобы условия получили и те, кто получил копию exe мимо релиза: MIT, BSD,
 Apache-2.0, MIT-0 и MPL требуют текст условий в каждой копии программы.
+Абсолютные пути в `source.detail` карты - провенанс машины сборки (каталог
+Choreia - `D:\projs\Choreia` по `vendor/choreia/VENDOR.md`, MSYS2 -
+`C:\msys64`): для сборки из репозитория они не нужны.
 Состав exe сверяется по TOC: `python tools/check_exe_contents.py` требует
 каждый файл карты внутри exe, отказывает, если каталога текстов нет, и
 отказывает записям сверх известного состава (нативный файл вне allow-list,
@@ -44,7 +47,7 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 
 | Компонент | Лицензия | Что это |
 |---|---|---|
-| Python (python314.dll, стандартная библиотека) | PSF License Agreement | интерпретатор, внутр которого живёт программа |
+| Python (python314.dll, стандартная библиотека) | PSF License Agreement | интерпретатор, внутри которого живёт программа |
 | OpenSSL (libcrypto-3.dll, libssl-3.dll) | Apache-2.0 | криптография для TLS и хранения ключей |
 | SQLite (_sqlite3.pyd) | Public Domain | индекс библиотеки (library.db) |
 
@@ -128,7 +131,7 @@ Apache-2.0, MIT-0 и MPL требуют текст условий в каждо�
 
 | Компонент | Лицензия | Что это |
 |---|---|---|
-| Flutter SDK (framework, engine, Dart) | не проверено (Flutter SDK в этом worktree не установлен) | окно и движок; версия закреплена в `tools/flutter_pin.json` (3.47.9) |
+| Flutter SDK (framework, engine, Dart) | BSD-3-Clause (текст - upstream LICENSE; SDK в этом worktree не установлен) | окно и движок; версия закреплена в `tools/flutter_pin.json` (3.47.9) |
 | Пакеты Dart из `ui_flutter/pubspec.lock` | BSD-3-Clause (большинство), Apache-2.0 (`clock`, `fake_async`, `material_color_utilities`), MIT (`cupertino_icons`) | зависимости окна из pub.dev; тексты сверены по pub cache |
 | Choreia (`vendor/choreia`) | MIT | вендоренная копия плеера (коммит-источник и патчи - `vendor/choreia/VENDOR.md`); текст - `licenses/choreia/LICENSE` |
 
@@ -159,7 +162,8 @@ Copyright (C) 2026 vilminessa (см. [NOTICE](NOTICE)). Сторонний ко�
 
 Тексты условий, которые передаются вместе с копией, лежат в репозитории и
 кладутся в релизный пакет: `LICENSE`, `NOTICE`, `SOURCE-OFFER.md`, `README.md`,
-этот файл, `docs/ACCEPTABLE_USE.md` и `docs/LEGAL_FAQ.md`. Канонический текст
+этот файл, `docs/ACCEPTABLE_USE.md`, `docs/LEGAL_FAQ.md` и
+`ui_src/vendor/hls.js.LICENSE.txt`. Канонический текст
 лицензии сохранён как якорь сверки — `docs/GPL-3.0.txt` (получен с
 gnu.org и закреплён по sha256 в `tools/build_legal_pack.py`). Исторический текст
 PolyForm Noncommercial для старых релизов остаётся в
@@ -201,8 +205,10 @@ PolyForm Noncommercial для старых релизов остаётся в
   положите свою совместимую `libmpv-2.dll` рядом с `omnistash_ui.exe` -
   она будет загружена вместо поставляемой.
 - **Что именно из mpv**: сборка содержит компоненты FFmpeg и прочих
-  библиотек под их собственными лицензиями - тексты в
-  `vendor/choreia/notices/`.
+  библиотек под их собственными лицензиями - тексты mpv/FFmpeg лежат в
+  `licenses/libmpv/` (`LICENSE.LGPL`, `Copyright`, `mpv-LGPL-2.1-or-later.txt`,
+  `ffmpeg-LGPL-2.1-or-later.txt`); `vendor/choreia/notices/` держит общие
+  тексты LGPL-2.1, BSD-3-Clause и Apache-2.0.
 
 ### Runtime libmpv: MinGW-замыкание (MSYS2 clang64)
 

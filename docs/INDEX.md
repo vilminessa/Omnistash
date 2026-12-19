@@ -31,7 +31,7 @@ aliases: [Главная, Home]
 
 - [[SUBTITLES-ENGINES]] - движки субтитров: faster-whisper и OPUS-MT, модели в профиле, лицензии.
 - [[RELEASING]] - релиз-процесс R1-R5: сборка, версия, CHANGELOG, тег.
-- [[../CHANGELOG|CHANGELOG]] - летопись выпусков (файл в корне репозитория).
+- `CHANGELOG.md` - летопись выпусков (файл в корне репозитория, вне vault).
 - [[W6-CANON-LEDGER]] - леджер канона `ui_src` при удалении в W6.
 - [[CLEANUP-AUDIT]] - аудит состояния проекта на 13.12.2026.
 - [[adapters/README|README адаптеров]] - база знаний по площадкам (`docs/adapters/`).
