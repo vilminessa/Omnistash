@@ -791,6 +791,23 @@ class TestCropCache(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._crop(b"face-a", cap=0)
 
+    def test_remove_cached_crops_stays_inside_the_cache(self):
+        inside = self.cache / "inside.jpg"
+        inside.parent.mkdir(parents=True, exist_ok=True)
+        inside.write_bytes(b"crop")
+        outside = self.root / "outside.jpg"
+        outside.write_bytes(b"keep")
+        index = self.cache / faces.CROP_INDEX
+        index.write_text("{}", encoding="utf-8")
+        removed = faces.remove_cached_crops(
+            [str(inside), str(outside), str(self.cache / "missing.jpg")],
+            self.cache)
+        self.assertEqual(removed, 1)
+        self.assertFalse(inside.exists())
+        self.assertTrue(outside.exists(), "удалён файл вне папки кэша")
+        self.assertTrue(index.exists(), "индекс кэша - не кроп")
+        self.assertEqual(faces.remove_cached_crops([], self.cache), 0)
+
 
 def _tiny_png(width=2, height=2):
     """Минимальный PNG без PIL/numpy: RGB-строки с фильтром 0."""

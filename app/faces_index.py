@@ -531,7 +531,11 @@ def _detect(data: bytes, models: faces.FaceModels, crops, ts: float | None,
             # Кроп-кэш Ф3 требует пикселей; индексатор отдаёт их только на
             # время кадра, поэтому кроп пишется сразу, а лучший из трека
             # сохранит свой путь в faces.crop_path.
-            face["crop_path"] = crops(data, face["bbox"])
+            try:
+                face["crop_path"] = crops(data, face["bbox"])
+            except faces.FaceError as exc:
+                raise FacesIndexError(
+                    f"{where}: кроп лица не сохранён: {exc}") from exc
     return found
 
 

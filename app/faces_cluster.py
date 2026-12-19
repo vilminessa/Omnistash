@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
 from typing import TypeVar
 
 from . import faces
@@ -663,16 +664,24 @@ def delete_person(conn: sqlite3.Connection, person_id: int) -> dict:
     return _transaction(conn, work)
 
 
-def wipe_all(conn: sqlite3.Connection) -> dict:
-    """Стереть все лица, людей и кэш скана (кропы на диске не трогаются).
+def wipe_all(conn: sqlite3.Connection, *,
+             crops_dir: str | Path | None = None) -> dict:
+    """Стереть все лица, людей, кэш скана и (если папка дана) кропы на диске.
 
     face_files чистится вместе с ними: иначе повторный скан считал бы
-    файлы уже просканированными, а лиц в базе нет. Кропы - отдельный
-    кэш профиля; их папку знает вызывающий, поэтому стирание файлов
-    остаётся его решением (осиротевшие файлы уберёт GC кэша).
-    Отчёт: {'persons','faces','files'} - сколько строк удалено.
+    файлы уже просканированными, а лиц в базе нет. Пути кропов собираются
+    ДО удаления строк, а файлы удаляются уже после успешной транзакции и
+    только внутри crops_dir - путь из базы не даёт права удалить что-то
+    ещё. Ошибка удаления отдельного файла не отменяет остальные.
+    Отчёт: {'persons','faces','files'} - сколько строк удалено; 'crops' -
+    сколько файлов удалено, только если crops_dir передан.
     """
+    crop_paths: list[str] = []
+
     def work() -> dict:
+        crop_paths[:] = [str(row[0]) for row in conn.execute(
+            "SELECT crop_path FROM faces "
+            "WHERE crop_path IS NOT NULL AND crop_path <> ''")]
         counts = conn.execute(
             "SELECT (SELECT COUNT(*) FROM faces) AS faces, "
             "(SELECT COUNT(*) FROM persons) AS persons, "
@@ -684,4 +693,7 @@ def wipe_all(conn: sqlite3.Connection) -> dict:
                 "faces": int(counts["faces"]),
                 "files": int(counts["files"])}
 
-    return _transaction(conn, work)
+    report = _transaction(conn, work)
+    if crops_dir is not None:
+        report["crops"] = faces.remove_cached_crops(crop_paths, crops_dir)
+    return report
