@@ -5,6 +5,7 @@
 """
 
 import json
+import re
 import struct
 import tempfile
 import threading
@@ -736,6 +737,85 @@ class TestHitomiSnapshots(HitomiCase):
         with mock.patch.object(sources.time, "sleep") as sleep:
             sources._hitomi_pause()
         sleep.assert_called_once()
+
+
+class RangeNozomi:
+    """Nozomi с Range как у сервера: 416, когда начало за концом файла."""
+
+    def __init__(self, data: bytes):
+        self.data = data
+        self.calls = []
+
+    def __call__(self, url, headers, timeout):
+        self.calls.append((url, dict(headers)))
+        match = re.match(r"bytes=(\d+)-(\d*)", headers.get("Range") or "")
+        start = int(match.group(1)) if match else 0
+        end = (int(match.group(2)) + 1 if match and match.group(2)
+               else len(self.data))
+        if start >= len(self.data):
+            raise urllib.error.HTTPError(url, 416, "Range Not Satisfiable",
+                                        {}, None)
+        return _Reply(self.data[start:end])
+
+
+class IgnoreRangeNozomi:
+    """Сервер игнорирует Range: всегда отдаёт весь файл."""
+
+    def __init__(self, data: bytes, limit: int = 10):
+        self.data = data
+        self.limit = limit
+        self.calls = 0
+
+    def __call__(self, url, headers, timeout):
+        self.calls += 1
+        if self.calls > self.limit:
+            raise AssertionError("fetch_hitomi_nozomi_all зациклился")
+        return _Reply(self.data)
+
+
+class TestHitomiNozomiPaging(HitomiCase):
+    """Куски nozomi: конец списка и сервер, игнорирующий Range."""
+
+    def serve_fake(self, fake):
+        patcher = mock.patch.object(sources, "_hitomi_open", new=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+    def test_range_past_end_is_empty(self):
+        """416 за концом - пустой ответ: это конец списка, а не блокировка."""
+        fake = self.serve_fake(RangeNozomi(struct.pack(">II", 7, 8)))
+        self.assertEqual(
+            sources.fetch_hitomi_nozomi("tag", "x", start=2, count=2), [])
+        self.assertEqual(fake.calls[0][1]["Range"], "bytes=8-15")
+
+    def test_range_past_end_on_exact_multiple_ends_the_list(self):
+        """Длина ровно кратна чанку: следующий Range за концом - конец."""
+        data = struct.pack(">IIII", 1, 2, 3, 4)   # ровно два куска по 2
+        fake = self.serve_fake(RangeNozomi(data))
+        with mock.patch.object(sources, "HITOMI_NOZOMI_CHUNK", 2):
+            ids = sources.fetch_hitomi_nozomi_all("tag", "x")
+        self.assertEqual(ids, ["1", "2", "3", "4"])
+        self.assertEqual(fake.calls[-1][1]["Range"], "bytes=16-23",
+                         "запрос за концом всё ещё с Range")
+
+    def test_ignored_range_on_chunk_multiple_terminates(self):
+        """Сервер отдаёт тот же кусок: цикл кончается по повтору первого id."""
+        data = struct.pack(">II", 7, 8)           # ровно один кусок при CHUNK=2
+        fake = self.serve_fake(IgnoreRangeNozomi(data))
+        with mock.patch.object(sources, "HITOMI_NOZOMI_CHUNK", 2):
+            ids = sources.fetch_hitomi_nozomi_all("tag", "x")
+        self.assertEqual(ids, ["7", "8"], "повторный кусок не задвоился")
+        self.assertEqual(fake.calls, 2, "повтор куска - конец, не вечный цикл")
+
+    def test_ignored_range_oversized_chunk_terminates(self):
+        """Range проигнорирован и список длиннее куска - один ответ и конец."""
+        data = struct.pack(">III", 1, 2, 3)       # больше куска при CHUNK=2
+        fake = self.serve_fake(IgnoreRangeNozomi(data))
+        with mock.patch.object(sources, "HITOMI_NOZOMI_CHUNK", 2):
+            ids = sources.fetch_hitomi_nozomi_all("tag", "x")
+        self.assertEqual(ids, ["1", "2", "3"])
+        self.assertEqual(fake.calls, 1)
 
 
 class TestHitomiErrors(HitomiCase):

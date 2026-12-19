@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 from app import catalog
 from app import legal as legal_mod
@@ -182,7 +183,7 @@ class TestCards(CatalogCase):
                           force=True)
             catalog.fetch(platform="pornhub", mode="search", query="кошки",
                           page=2, force=True)
-        self.assertIn("search=кошки", urls[0])
+        self.assertIn("search=" + quote("кошки", safe=""), urls[0])
         self.assertIn("page=2", urls[1], "вторая страница - параметр страницы")
 
     def test_dedup_by_video_id(self):
@@ -297,7 +298,8 @@ class TestPagination(CatalogCase):
             res = catalog.fetch(platform="youtube", mode="search",
                                 query="кошки")
         self.assertEqual(fake.calls[0][0],
-                         "https://www.youtube.com/results?search_query=кошки")
+                         "https://www.youtube.com/results?search_query="
+                         + quote("кошки", safe=""))
         self.assertEqual(res["mode"], "search")
 
     def test_empty_query_falls_to_trending(self):
@@ -957,7 +959,7 @@ class ApiCatalogCase(unittest.TestCase):
                 return False
 
             def extract_info(self, url, download=False):
-                if "search_query=клип" in str(url):
+                if f"search_query={quote('клип', safe='')}" in str(url):
                     return {"entries": [entry("newvid")]}
                 time.sleep(0.4)               # «тренды» читаются долго
                 return {"entries": [entry("oldvid")]}

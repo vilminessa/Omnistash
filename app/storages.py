@@ -71,10 +71,13 @@ def split_path(storages: list[dict], path: str) -> tuple[dict | None, str]:
         if not root:
             continue
         low_root = root.lower()
+        # Корень диска нормализуется в "D:\" - уже с разделителем: не
+        # удваиваем его, иначе файлы этого хранилища не матчились бы.
+        prefix = low_root if low_root.endswith(os.sep) else low_root + os.sep
         if low == low_root:
             rel = ""
-        elif low.startswith(low_root + os.sep):
-            rel = needle[len(root) + 1:]
+        elif low.startswith(prefix):
+            rel = needle[len(prefix):]
         else:
             continue
         if len(low_root) > len(best_root):

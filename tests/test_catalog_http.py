@@ -374,6 +374,56 @@ class TestHentaiChanCatalog(ListingCase):
         self.assertEqual(ctx.exception.kind, "unsupported")
 
 
+class TestRequestDetails(ListingCase):
+    """Адрес запроса и продолжение листа: экранирование query, start_page."""
+
+    def test_next_page_continues_from_start_page(self):
+        """«Загрузить ещё» после start_page=9 продолжает с 10, а не с 2."""
+        for page, has_more in ((9, True), (10, False)):
+            catalog._cache_set("kemono", "tag", "test", page, {
+                "ok": True, "has_more": has_more,
+                "items": [{"video_id": f"p{page}", "title": f"стр. {page}"}]})
+        peeked = catalog.peek_all("kemono", mode="tag", query="test",
+                                  start_page=9)
+        self.assertEqual(peeked["pages"], 2)
+        self.assertEqual(peeked["next_page"], 11)
+        fetched = catalog.fetch_all("kemono", mode="tag", query="test",
+                                    start_page=9)
+        self.assertEqual(fetched["pages"], 2)
+        self.assertEqual(fetched["next_page"], 11)
+        self.assertEqual([item["video_id"] for item in fetched["items"]],
+                         ["p9", "p10"])
+
+    def test_youtube_search_query_is_url_escaped(self):
+        """& и пробел в запросе не режут URL и не превращают его в пусто."""
+        urls = []
+
+        def fake_extract(candidates, opts, start, end, settings, log=None):
+            urls.extend(candidates)
+            return [], False
+
+        with mock.patch.object(catalog, "_extract_candidates", fake_extract):
+            catalog._fetch_youtube("search", "rock & roll", 1, None)
+        self.assertEqual(
+            urls, ["https://www.youtube.com/results"
+                   "?search_query=rock%20%26%20roll"])
+
+    def test_pornhub_query_is_url_escaped(self):
+        urls = []
+
+        def record(url, settings):
+            urls.append(url)
+            return ""
+
+        with mock.patch.object(catalog, "_http_get", record):
+            catalog._fetch_pornhub("tag", "rock & roll", 2, None)
+            catalog._fetch_pornhub("search", "rock & roll", 2, None)
+        self.assertEqual(urls[0], "https://www.pornhub.com/video/tag/"
+                                  "rock%20%26%20roll?page=2")
+        self.assertEqual(urls[1], "https://www.pornhub.com/video/search"
+                                  "?search=rock%20%26%20roll&page=2")
+
+
 class ApiCatalogHttpCase(unittest.TestCase):
     """Api: взрослый гейт, поддержка каталога, пометка и статус прогона."""
 

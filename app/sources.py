@@ -919,6 +919,7 @@ HITOMI_REFERER = HITOMI_FRONT + "/"
 HITOMI_USER_AGENT = KEMONO_USER_AGENT
 HITOMI_INTERVAL = 1.0      # секунд между запросами: не чаще 1 rps
 HITOMI_NOZOMI_CHUNK = 1000  # id за один Range-запрос nozomi (4 байта на id)
+HITOMI_NOZOMI_MAX_CHUNKS = 10_000  # потолок кусков: защита от вечного цикла
 
 _hitomi_last_request = 0.0
 
@@ -958,6 +959,10 @@ def _hitomi_get(url: str, settings: dict | None = None,
     except urllib.error.HTTPError as exc:
         code = int(exc.code)
         exc.close()       # тело ошибки не читаем: не держим ответ открытым
+        if code == 416 and range_header:
+            # Range за концом файла: сервер честно говорит «здесь пусто» -
+            # это конец списка, а не блокировка.
+            return b""
         if code == 404:
             raise FetchError(
                 "Hitomi не нашёл галерею (404): удалена или ссылка неверна",
@@ -1173,19 +1178,28 @@ def fetch_hitomi_nozomi_all(area, name, language="all",
                             stop=None) -> list[str]:
     """Весь nozomi Range-кусками: большой каталог не тянется одним ответом.
 
-    Сервер может игнорировать Range и отдать всё сразу - тогда кусок будет
-    длиннее HITOMI_NOZOMI_CHUNK, и цикл честно заканчивается после него.
+    Сервер может игнорировать Range и отдавать один и тот же кусок снова -
+    тогда цикл останавливается по повтору первого id (или по куску длиннее
+    запрошенного), а не крутится вечно на кратном чанку размере.
     """
     ids: list[str] = []
     start = 0
-    while True:
+    first_id: str | None = None
+    for _ in range(HITOMI_NOZOMI_MAX_CHUNKS):
         if stop_requested(stop):
             raise Aborted()
         chunk = fetch_hitomi_nozomi(area, name, language, settings,
                                     start=start, count=HITOMI_NOZOMI_CHUNK)
+        if not chunk:
+            break                    # конец списка (в т.ч. 416 за концом)
+        if first_id is not None and chunk[0] == first_id:
+            break                    # Range проигнорирован: кусок повторён
+        first_id = chunk[0]
         ids.extend(chunk)
+        if len(chunk) > HITOMI_NOZOMI_CHUNK:
+            break                    # Range проигнорирован: отдан весь список
         if len(chunk) != HITOMI_NOZOMI_CHUNK:
-            break
+            break                    # последний неполный кусок
         start += len(chunk)
     return ids
 

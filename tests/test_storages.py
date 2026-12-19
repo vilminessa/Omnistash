@@ -10,6 +10,7 @@ import os
 import shutil
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from app import repo, settings as settings_mod, storages
 from app.indexer import SIDECAR_SUFFIX
@@ -48,6 +49,39 @@ class TestPaths(unittest.TestCase):
         storage, rel = storages.split_path([{"path": "D:\\lib"}], "D:\\lib")
         self.assertIsNotNone(storage)
         self.assertEqual(rel, "")
+
+    def test_split_of_disk_root(self):
+        """Корень диска ("D:\\") - префикс своих файлов, а не только сам себя.
+
+        normalize_path оставляет корню диска завершающий разделитель,
+        поэтому проверка префикса не должна требовать ещё один (двойной).
+        """
+        import ntpath
+
+        def win_normalize(path):
+            # Та же нормализация, что normalize_path, но по правилам Windows:
+            # тест не зависит от ОС, на которой гоняется.
+            text = str(path or "").strip().strip('"')
+            if not text:
+                return ""
+            normalized = ntpath.normpath(text)
+            if len(normalized) > 3:   # корень диска ("D:\\") остаётся целым
+                normalized = normalized.rstrip("\\/")
+            return normalized
+
+        with mock.patch.object(storages, "normalize_path", win_normalize), \
+                mock.patch.object(storages, "os", mock.Mock(sep="\\")):
+            storage, rel = storages.split_path([{"path": "D:\\"}],
+                                               "D:\\lib\\a.mp4")
+            exact, exact_rel = storages.split_path([{"path": "D:\\"}], "D:\\")
+            nested, nested_rel = storages.split_path(
+                [{"path": "D:\\"}, {"path": "D:\\lib"}], "D:\\lib\\a.mp4")
+        self.assertIsNotNone(storage)
+        self.assertEqual(rel, "lib\\a.mp4")
+        self.assertIsNotNone(exact)
+        self.assertEqual(exact_rel, "")
+        self.assertEqual(nested["path"], "D:\\lib", "вложенная длиннее - её и берём")
+        self.assertEqual(nested_rel, "a.mp4")
 
     def test_label_defaults_to_folder_name(self):
         self.assertEqual(storages.label_for("D:\\видео\\Фильмы"), "Фильмы")
