@@ -1,7 +1,7 @@
 ---
 title: "Omnistash Mesh: как устроен обмен между участниками"
 tags: [area/architecture, kind/reference]
-updated: 2026-12-13
+updated: 2026-12-19
 aliases: [mesh-platform, Mesh, Mesh-обмен]
 ---
 
@@ -47,6 +47,13 @@ Ed25519-идентичности, подписанные манифесты, н�
 | UPnP/SSDP (опция) | `239.255.255.250:1900` | `app/mesh/nat.py` |
 | Bootstrap-роутеры DHT | `dht.libtorrent.org:25401`, `router.bittorrent.com:6881`, `dht.transmissionbt.com:6881`, `router.utorrent.com:6881` | `dht.BOOTSTRAP` |
 
+При включении участия сервер просит у брандмауэра Windows входящее
+Allow-правило TCP и UDP на `mesh_port` (`app/mesh/firewall.py: ensure_rules`;
+проверка существования — `Get-NetFirewallRule`, без зависимости от локали ОС).
+Без прав администратора правило не создаётся: сервер не повышается молча, а
+пишет в журнал готовую команду `New-NetFirewallRule` для одноразового ручного
+запуска (`manual_command`).
+
 ### 1.2 HTTP-маршруты mesh-сервера
 
 | Маршрут | Что отдаёт | Кто аутентифицируется |
@@ -63,7 +70,7 @@ Ed25519-идентичности, подписанные манифесты, н�
 
 ### 1.3 Настройки секции «Mesh» и значения по умолчанию
 
-Все ключи — `app/settings_schema.py: schema()` (строки ~466–640).
+Все ключи — `app/settings_schema.py: schema()` (секция «Mesh» — строки 484–661 на HEAD).
 
 | Ключ | По умолчанию | Смысл |
 |---|---|---|
@@ -97,7 +104,9 @@ Ed25519-идентичности, подписанные манифесты, н�
 | v21 | `relay_journal.source` | адрес источника запроса: квоты считаются и по ключу, и по адресу (`relay.usage`) - новый ключ не обходит лимит |
 | v22 | `videos_remote_idx`, узкий FTS-триггер | **не mesh**: оптимизации библиотеки; упомянуты для полноты |
 
-Код: `app/db.py: _migrate_v5..v22` (v20 и v22 - не mesh). `relay_journal`
+Код: `app/db.py: _migrate_v5..v22` (v20 и v22 - не mesh). v23 и v24 новее и к
+mesh не относятся (v23 - задания субтитров, v24 - тип источника `tag`):
+таблица перечисляет только mesh-миграции до v22. `relay_journal`
 по HTTP входит в скоуп `mesh` (`app/http/scopes.py`).
 
 ### 1.5 Файлы на диске
@@ -126,6 +135,7 @@ Ed25519-идентичности, подписанные манифесты, н�
 | одновременных соединений сервера | 32 | `mesh/server.py: MAX_CONNECTIONS` |
 | TLS-рукопожатие | 10 с | `mesh/channel.py: HANDSHAKE_TIMEOUT` |
 | чтение запроса сервером | 30 с (раздача файла снимает таймаут) | `mesh/server.py: REQUEST_TIMEOUT` |
+| отдача файла сервером | простой на запись 120 с; общего дедлайна нет — файл может идти минутами | `mesh/server.py: FILE_SEND_TIMEOUT` |
 | клиент: connect / read | 6 с / 60 с | `mesh/client.py: CONNECT_TIMEOUT/READ_TIMEOUT` |
 | манифест | 64 КиБ | `mesh/client.py: MAX_MANIFEST_BYTES` |
 | ответ каталога | 4 МиБ на клиенте; до 5000 строк на сервере | `MAX_CATALOG_BYTES`, `mesh/catalog.py: MAX_ENTRIES` |
