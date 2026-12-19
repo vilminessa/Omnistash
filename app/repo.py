@@ -2341,14 +2341,25 @@ def catalog_apply(conn: sqlite3.Connection, origin: str,
                 "UPDATE mesh_catalog SET addr=?, fetched_at=? "
                 "WHERE origin=? AND remote_id=?",
                 (str(addr or ""), now, origin, remote_id))
+    removed = 0
     if seen:
-        marks = ",".join("?" * len(seen))
-        cursor = conn.execute(
-            f"DELETE FROM mesh_catalog WHERE origin=? "
-            f"AND remote_id NOT IN ({marks})", (origin, *sorted(seen)))
+        # Сначала ушедшие, потом DELETE пачками: каталог участника -
+        # десятки тысяч записей, и один NOT IN со всеми id упирается в
+        # лимит ?-параметров SQLite. Пачки NOT IN нельзя - строка из
+        # второй пачки не входит в первую и удалялась бы ею же.
+        stale = [row["remote_id"] for row in conn.execute(
+            "SELECT remote_id FROM mesh_catalog WHERE origin=?",
+            (origin,)) if row["remote_id"] not in seen]
+        for chunk in chunked(stale):
+            marks = ",".join("?" * len(chunk))
+            cursor = conn.execute(
+                f"DELETE FROM mesh_catalog WHERE origin=? "
+                f"AND remote_id IN ({marks})", (origin, *chunk))
+            removed += int(cursor.rowcount or 0)
     else:
         cursor = conn.execute("DELETE FROM mesh_catalog WHERE origin=?",
                               (origin,))
+        removed = int(cursor.rowcount or 0)
     if stamp is not None:
         conn.execute(
             "INSERT INTO mesh_catalog_snapshots "
@@ -2358,7 +2369,7 @@ def catalog_apply(conn: sqlite3.Connection, origin: str,
             "fetched_at=excluded.fetched_at",
             (origin, str(generated_at), str(addr or ""), now))
     return {"origin": origin, "added": added, "updated": updated,
-            "unchanged": unchanged, "removed": int(cursor.rowcount or 0),
+            "unchanged": unchanged, "removed": removed,
             "stale": False}
 
 

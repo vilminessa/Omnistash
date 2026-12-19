@@ -225,7 +225,9 @@ class _Lookups:
     def __init__(self, conn, compute_hash: bool = True):
         self.by_path: dict[str, dict] = {}
         self.by_hash: dict[str, tuple[int, str]] = {}
-        self.ids: set[str] = set()
+        # remote_id -> [(platform, key)]: один и тот же id может быть у
+        # разных площадок - привязка только при единственном кандидате.
+        self.ids: dict[str, list[tuple[str, str]]] = {}
         self.titles: dict[str, list[int]] = {}
         self.by_key: dict[str, int] = {}
         self.compute_hash = compute_hash
@@ -254,7 +256,8 @@ class _Lookups:
                 "SELECT id, key, remote_id, title, platform FROM videos"):
             self.by_key[row["key"]] = row["id"]
             if row["platform"] != "local":
-                self.ids.add(row["remote_id"])
+                self.ids.setdefault(row["remote_id"], []).append(
+                    (row["platform"], row["key"]))
                 title = norm_title(row["title"])
                 if title:
                     # Две записи с одинаковым названием - совпадение больше
@@ -711,23 +714,27 @@ def _index_one(conn, lookups: _Lookups, file_path: str, size: int, mtime: float,
 
     # 3. ID площадки токеном в имени файла
     for token in _TOKEN_RE.findall(stem):
-        if token in lookups.ids:
-            key = video_key(PLATFORM, token)
-            vid = lookups.by_key.get(key)
-            if vid:
-                _register_media(conn, vid, file_path, size, mtime, None,
-                                lookups.storages, format_json=meta_json)
-                digest_for_sidecar = _ensure_hash(conn, lookups, file_path, vid,
-                                                  compute_hash)
-                heal(vid, file_path, digest_for_sidecar)
-                if audio:
-                    _apply_audio_duration(conn, vid, meta)
-                _attach_aux(conn, vid, media_path, size, mtime, None,
-                            lookups.storages, cover_path=cover_path)
-                report["bound_id"] += 1
-                lookups.by_path[file_path] = {"video_id": vid, "hash": None,
-                                              "size": size, "mtime": mtime}
-                return "id"
+        candidates = lookups.ids.get(token)
+        if not candidates or len(candidates) > 1:
+            # Тот же id у нескольких строк (разные площадки) - чья это
+            # копия, не угадываем: прежний код слепо строил youtube-ключ
+            # и мог привязать файл к чужой строке.
+            continue
+        vid = lookups.by_key.get(candidates[0][1])
+        if vid:
+            _register_media(conn, vid, file_path, size, mtime, None,
+                            lookups.storages, format_json=meta_json)
+            digest_for_sidecar = _ensure_hash(conn, lookups, file_path, vid,
+                                              compute_hash)
+            heal(vid, file_path, digest_for_sidecar)
+            if audio:
+                _apply_audio_duration(conn, vid, meta)
+            _attach_aux(conn, vid, media_path, size, mtime, None,
+                        lookups.storages, cover_path=cover_path)
+            report["bound_id"] += 1
+            lookups.by_path[file_path] = {"video_id": vid, "hash": None,
+                                          "size": size, "mtime": mtime}
+            return "id"
 
     # 4. точное совпадение с названием из индекса
     for variant in _title_variants(stem):

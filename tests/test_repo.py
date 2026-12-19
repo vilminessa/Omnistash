@@ -1107,6 +1107,33 @@ class TestCatalogList(RepoCase):
         self.assertEqual(rows["ccc000000003"]["own"], 0)
 
 
+class TestCatalogApplyLarge(RepoCase):
+    """catalog_apply: уход строк каталога чистится пачками, не одним NOT IN."""
+
+    def test_many_ids_do_not_hit_sql_limit(self):
+        # 33 000 id: один DELETE ... NOT IN (...) с ними - больше лимита
+        # SQLITE_MAX_VARIABLE_NUMBER (32 766) штатной сборки SQLite.
+        origin = "a" * 64
+        total = 33000
+        entries = [{"remote_id": f"vid{i:011d}", "title": "t",
+                    "updated_at": "1"} for i in range(total)]
+        self.conn.execute(
+            "INSERT INTO mesh_catalog (origin, remote_id, fetched_at) "
+            "VALUES (?, 'stale', 'now')", (origin,))
+        # Одна транзакция: иначе 33k отдельных коммитов на диск - минуты.
+        self.conn.execute("BEGIN")
+        try:
+            result = repo.catalog_apply(self.conn, origin, entries)
+        finally:
+            self.conn.execute("COMMIT")
+        self.assertEqual(result["added"], total)
+        self.assertEqual(result["removed"], 1,
+                         "ушедшая строка не удалена (или удалена дважды)")
+        self.assertEqual(self.counts("mesh_catalog"), total)
+        self.assertIsNone(self.conn.execute(
+            "SELECT 1 FROM mesh_catalog WHERE remote_id='stale'").fetchone())
+
+
 class TestSubtitleJobs(RepoCase):
     """S2: задания субтитров - идемпотентность, кэш, GC и каскады."""
 
