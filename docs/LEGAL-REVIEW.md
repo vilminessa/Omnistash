@@ -88,11 +88,17 @@ aliases: [LEGAL-REVIEW, Юридический review, Legal review]
 - YouTube API Services ToS §13 «Publicity»: «You must not make any public statements … that suggests partnership with, or sponsorship or endorsement by, YouTube without YouTube's prior review and written approval» — https://developers.google.com/youtube/terms/api-services-terms-of-service ; §10 Brand Features and Attribution; §11 Proprietary Rights Notices (не удалять/менять notices и ссылки на terms) — тот же документ.
 - YouTube Branding Guidelines для API clients — https://developers.google.com/youtube/terms/branding-guidelines
 - UPX «All trademarks, brands, and names are the property of their respective owners» — https://upx.github.io/
-- Текущее состояние проекта: README содержит «не аффилирован, не одобрен и не спонсируется YouTube и Google» (хорошо). Имя и домены взрослой площадки в публичных текстах и в собранных артефактах **не** используются: `ui_src/app.js` называет вкладку нейтрально («Взрослая площадка», `ADULT_LABEL_RU`), mock-данные идут с placeholder-адресом `adult-site.invalid`, собранный `preview.html` сверяется со стражем `tests/test_public_texts.py` (имя и домены + актуальность сборки). Внутренние id и домены реестра (`app/platforms.py`, `"label": "PornHub"`) остаются и не являются публичным текстом: для взрослой площадки окно подставляет нейтральную подпись, а реестровая label нужна классификатору ссылок и списку источников. Внутренние id/домены для классификации ссылок допустимы, **имя в пользовательском и публичном тексте — нет** (контракт из docs/archive/REVIEW-WAVE1.md, п.4 — закрыт).
+- Текущее состояние проекта: README содержит «не аффилирован, не одобрен и не спонсируется YouTube и Google» (хорошо). Имя и домены взрослой площадки в публичных текстах и в собранных артефактах **не** используются: `ui_src/app.js` называет вкладку нейтрально («Взрослая площадка», `ADULT_LABEL_RU`), mock-данные идут с placeholder-адресом `adult-site.invalid`, собранный `preview.html` сверяется со стражем `tests/test_public_texts.py` (имя и домены + актуальность сборки). Внутренние id и домены реестра (`app/platforms.py`) остаются и не являются публичным текстом: для взрослой площадки окно подставляет нейтральную подпись, а реестровая label нужна классификатору ссылок и списку источников. Внутренние id/домены для классификации ссылок допустимы, **имя в пользовательском и публичном тексте — нет** (контракт из docs/archive/REVIEW-WAVE1.md, п.4 — закрыт).
 
 Оценка: **высокий** по природе риска (trademark + «проект = клиент порно-площадки»), но правка выполнена: публичные тексты и артефакты нейтральны, сверка автоматическая — `tests/test_public_texts.py` для окна/превью и `tools/build_legal_pack.py --check` для текстов релизного пакета.
 
 ## 2. Таблица лицензов: зависимость → лиценз → onefile exe → NOTICE → чего не хватает
+
+> **Historical:** таблица - снимок эпохи PolyForm Noncommercial (01.11.2026).
+> Текущая лицензия проекта - GPL-3.0-or-later. Числа файлов и компонентов
+> устарели: их называет `licenses/manifest.json`, а не этот документ. Строка
+> про собственный код ниже описывает прошлое; актуальное - `LICENSE`, `NOTICE`,
+> `SOURCE-OFFER.md` и `docs/GPL3-TRANSITION.md`.
 
 Проверено по первоисточникам (репозиторий / PyPI / официальный документ проекта), дата проверки — 01.11.2026.
 Столбец «в exe?» — по составу собранного `Omnistash.exe` (по THIRD_PARTY_NOTICES.md и Omnistash.spec).
@@ -416,9 +422,13 @@ aliases: [LEGAL-REVIEW, Юридический review, Legal review]
 
 ## 5. Чек-лист перед релизом
 
+> **Historical:** чек-лист писался под PolyForm Noncommercial. Для текущей
+> GPL-3.0-or-later действующий порядок - `docs/RELEASING.md` и
+> `tools/build_legal_pack.py --check`; пункты ниже сохранены как история.
+
 ### 5.1 Файлы репозитория
 
-- [x] `LICENSE` — текст PolyForm Noncommercial 1.0.0 **совпадает** с каноническим:
+- [x] **Historical (эпоха PolyForm; сейчас GPL-3.0-or-later):** `LICENSE` - текст PolyForm Noncommercial 1.0.0 **совпадал** с каноническим:
       сверка абзац в абзац выполняется офлайн по закреплённому тексту
       `docs/POLYFORM-NONCOMMERCIAL-1.0.0.txt` (источник polyformproject.org,
       получен 2026-11-04, пин по sha256 в `tools/build_legal_pack.py`); строка
@@ -497,8 +507,8 @@ aliases: [LEGAL-REVIEW, Юридический review, Legal review]
       отдавал только exe, и получатель бинарника текстов условий не получал)
       закрыт; бандл и пакет публикуются без провенанса, это сказано в тексте
       релиза.
-- [x] Рядом с exe — тексты лицензий бандла: каталог `licenses/` (28 файлов, 22
-      компонента) уезжает в релизный пакет по карте `licenses/manifest.json`
+- [x] Рядом с exe — тексты лицензий бандла: каталог `licenses/` (число файлов и
+      компонентов называет `licenses/manifest.json`, здесь не дублируется) уезжает в релизный пакет по карте `licenses/manifest.json`
       и вшивается в exe (`Omnistash.spec`: `datas += [("licenses", "licenses")]`) —
       так текст условий получает и тот, кто получил копию exe мимо релиза.
       Каждый текст кладётся байт-в-байт и закреплён по sha256, источник назван:
@@ -641,6 +651,9 @@ aliases: [LEGAL-REVIEW, Юридический review, Legal review]
 
 ## 6. Итоговая рекомендация
 
+> **Historical:** итог ниже - для эпохи PolyForm; текущая лицензия проекта
+> GPL-3.0-or-later (см. `docs/GPL3-TRANSITION.md`).
+
 **Оставить как есть (архитектура и гейты — правильные):**
 - вынос ffmpeg и zeroconf наружу (ставка пользователем / pip) — решает главный
   лицензионный конфликт с PolyForm Noncommercial;
@@ -652,8 +665,9 @@ aliases: [LEGAL-REVIEW, Юридический review, Legal review]
   `first_send_accepted`) и отказ mesh при несогласии — не ослаблять;
 - DPAPI для кук/токенов, loopback OAuth с PKCE без `client_secret`,
   `youtube.readonly`, откат на RSS/скрейп с честной записью отказа;
-- LICENSE = канонический PolyForm Noncommercial 1.0.0 (SPDX
-  `PolyForm-Noncommercial-1.0.0`) с `Required Notice`.
+- LICENSE: историческое - канонический PolyForm Noncommercial 1.0.0 (SPDX
+  `PolyForm-Noncommercial-1.0.0`) с `Required Notice`; сейчас проект под
+  GPL-3.0-or-later (`LICENSE`, `NOTICE`, `SOURCE-OFFER.md`).
 
 **Добавить (обязательно перед релизом):**
 1. Выполнено: юридический пакет рядом с exe - `tools/build_legal_pack.py`
@@ -665,7 +679,8 @@ aliases: [LEGAL-REVIEW, Юридический review, Legal review]
    релиза. Условие «Notices» выполняется для получателя бинарника, а не
    только в репозитории.
 2. Выполнено: тексты лицензий бандла кладутся рядом с exe - каталог
-   `licenses/` (34 файла, 27 компонентов) уезжает в юр-пакет по карте
+   `licenses/` (число файлов и компонентов называет `licenses/manifest.json`)
+   уезжает в юр-пакет по карте
    `licenses/manifest.json` с пинами sha256 и с названным источником каждого
    текста; сверка имени лицензии по тексту файла - в
    `tools/build_legal_pack.py --check`. Тот же набор вшит в exe
@@ -727,7 +742,9 @@ aliases: [LEGAL-REVIEW, Юридический review, Legal review]
     API-клиент (ссылка на YouTube ToS + собственный privacy policy, ссылка на
     Google Privacy Policy, упоминание revoke на security.google.com), и
     III.E.4 (30-дневная ревалидация токена/удаление Authorized Data после
-    отзыва) — сейчас в программе нет revoke-цикла и 30-дневной проверки.
+    отзыва) — на 01.11.2026 в программе не было revoke-цикла и 30-дневной
+    проверки. **Обновление:** отзыв токена при «забыть вход» и 30-дневная
+    ревалидация теперь реализованы (CHANGELOG), пункт исторический.
     Для личного использования человек сам отвечает за свой API Project; для
     публичного распространения — это надо реализовать или честно описать.
 12. **DMCA safe harbor не применим** и не нужен: §512(a)-(d) покрывают
