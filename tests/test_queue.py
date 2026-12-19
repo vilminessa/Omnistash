@@ -6,6 +6,7 @@
 """
 
 import pathlib
+import threading
 import time
 from unittest import mock
 
@@ -191,6 +192,127 @@ class TestWorker(QueueCase):
         result = self.api.queue_start()
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "Очередь пуста")
+        self.assertFalse(self.api.dl.state["running"],
+                         "пустая очередь не должна оставлять running=True")
+
+    def test_parallel_starts_keep_single_worker(self):
+        """Одновременные start не поднимают второй воркер.
+
+        Старый код проверял поток под замком, а присваивал его уже после
+        проверки очереди: оба вызова успевали пройти проверку. Здесь поток
+        подменён заглушкой, а stats нарочно медленный - окно гонки
+        гарантировано.
+        """
+        make_video(self.api, "vid000000020", "Гонка стартов")
+        worker = self.api.dl
+        created = []
+
+        class FakeThread:
+            def __init__(self, *args, **kwargs):
+                created.append(self)
+
+            def start(self):
+                pass
+
+            def is_alive(self):
+                return False
+
+            def join(self, timeout=None):
+                pass
+
+        gate = threading.Barrier(6)
+
+        def call_start():
+            gate.wait(5)
+            worker.start()
+
+        real_stats = repo.stats
+
+        def slow_stats(conn):
+            time.sleep(0.03)
+            return real_stats(conn)
+
+        callers = [threading.Thread(target=call_start) for _ in range(6)]
+        # Подменяем threading только внутри app.queue: глобальный patch
+        # задел бы и фоновые потоки Api (проверку доступности хранилищ).
+        fake_threading = mock.Mock(Thread=FakeThread)
+        with mock.patch("app.queue.threading", fake_threading), \
+                mock.patch("app.queue.repo.stats", side_effect=slow_stats):
+            for caller in callers:
+                caller.start()
+            for caller in callers:
+                caller.join(10)
+
+        self.assertEqual(len(created), 1,
+                         "одновременные start должны дать один воркер")
+
+    def test_record_file_error_marks_row_failed_and_queue_continues(self):
+        """Сбой записи в индекс - упавшая строка, а не мёртвая очередь.
+
+        Без этого строка навсегда оставалась в 'downloading' и не попадала
+        даже в «Повторить упавшие», а воркер умирал целиком.
+        """
+        first = make_video(self.api, "vid000000021", "Сбойная")
+        second = make_video(self.api, "vid000000022", "Следующая")
+        self.fake_download()
+        real_record = repo.record_file
+
+        def flaky_record(conn, video_id, *args, **kwargs):
+            if video_id == first:
+                raise RuntimeError("диск отвалился")
+            return real_record(conn, video_id, *args, **kwargs)
+
+        with mock.patch("app.queue.repo.record_file", side_effect=flaky_record):
+            self.api.queue_start()
+            self.assertTrue(self.api.dl.wait(timeout=15), "воркер не завершился")
+
+        statuses = {row["id"]: row["status"] for row in self.api.db.conn.execute(
+            "SELECT id, status FROM videos")}
+        self.assertEqual(statuses[first], "failed")
+        self.assertEqual(statuses[second], "downloaded",
+                         "очередь должна продолжиться со следующей строки")
+        state = self.api.dl.state
+        self.assertEqual(state["failed"], 1)
+        self.assertEqual(state["done"], 1)
+        error = self.api.db.conn.execute(
+            "SELECT last_error FROM videos WHERE id=?", (first,)).fetchone()
+        self.assertIn("диск отвалился", error["last_error"] or "")
+
+    def test_settings_provider_failure_clears_running(self):
+        """Исключение провайдера настроек - error в состоянии, а не вечный running."""
+        make_video(self.api, "vid000000023", "Настройки")
+
+        def broken_settings():
+            raise RuntimeError("настройки недоступны")
+
+        worker = DownloadWorker(self.api.db, broken_settings)
+        result = worker.start()
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(worker.wait(timeout=15), "воркер не завершился")
+        state = worker.state
+        self.assertFalse(state["running"], "running должен сброситься в finally")
+        self.assertIn("настройки недоступны", state["error"] or "")
+
+    def test_success_without_recorded_files_is_not_counted(self):
+        """Отчёт «файлы есть», а в индекс не записан ни один - это не успех."""
+        vid = make_video(self.api, "vid000000024", "Без файлов")
+
+        def phantom(video, settings, *, stop, on_progress=None, dest=None,
+                    **kwargs):
+            return {"cancelled": False,
+                    "files": [(str(self.dest / "нет-такого-файла.mp4"), "video")],
+                    "info": {}, "error": None, "hash": None}
+
+        self.fake_download(phantom)
+        self.api.queue_start()
+        self.assertTrue(self.api.dl.wait(timeout=15), "воркер не завершился")
+
+        row = self.api.db.conn.execute(
+            "SELECT status FROM videos WHERE id=?", (vid,)).fetchone()
+        self.assertEqual(row["status"], "failed")
+        state = self.api.dl.state
+        self.assertEqual(state["done"], 0, "успех без записанных файлов не засчитывается")
+        self.assertEqual(state["failed"], 1)
 
 
 class TestEnqueueApi(QueueCase):

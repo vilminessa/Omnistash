@@ -60,22 +60,30 @@ class DownloadWorker:
 
     def start(self) -> dict:
         """Запустить цикл (идемпотентно: повторный вызов - no-op)."""
+        # Проверка «уже идёт», проверка очереди, смена состояния и подмена
+        # потока - под одним захватом: иначе два одновременных start оба
+        # видят «потока нет», берут одну и ту же строку и качают в один .part.
         with self._lock:
-            if self._thread and self._thread.is_alive():
+            if self._state["running"] or (
+                    self._thread is not None and self._thread.is_alive()):
                 return {"ok": True, "already": True}
+            pending = repo.stats(self.db.conn)["queued"]
+            if not pending:
+                return {"ok": False, "error": "Очередь пуста", "queued": 0}
             self._stop.clear()
             self._state.update(running=True, error=None)
-        pending = repo.stats(self.db.conn)["queued"]
-        if not pending:
-            with self._lock:
-                self._state["running"] = False
-            return {"ok": False, "error": "Очередь пуста", "queued": 0}
-        self._log(f"Очередь запущена: ждут {pending}")
-        thread = threading.Thread(target=self._run, name="omnistash-queue",
-                                  daemon=True)
-        with self._lock:
+            thread = threading.Thread(target=self._run, name="omnistash-queue",
+                                      daemon=True)
             self._thread = thread
-        thread.start()
+        self._log(f"Очередь запущена: ждут {pending}")
+        try:
+            thread.start()
+        except Exception:
+            # Поток не поднялся - не оставляем очередь «running» навсегда.
+            with self._lock:
+                self._thread = None
+                self._state["running"] = False
+            raise
         return {"ok": True, "queued": pending}
 
     def stop(self) -> dict:
@@ -116,13 +124,21 @@ class DownloadWorker:
 
     def _run(self) -> None:
         conn = self.db.conn
-        settings = dict(self._settings_provider() or {})
         try:
+            # Настройки читаются внутри try: исключение из провайдера не должно
+            # оставить running=True (его сбросит finally, а причина - в error).
+            settings = dict(self._settings_provider() or {})
             while not self._stop.is_set():
                 row = repo.next_queued(conn)
                 if row is None:
                     break
-                self._download_one(conn, row, settings)
+                try:
+                    self._download_one(conn, row, settings)
+                except Exception as exc:  # noqa: BLE001 - одна строка не валит очередь
+                    # Сбой на строке (например, запись в индекс) не должен
+                    # оставлять её навсегда в 'downloading' - иначе она не
+                    # попадёт даже в «Повторить упавшие».
+                    self._fail(conn, row, f"сбой обработки: {exc}")
         except Exception as exc:  # noqa: BLE001 - воркер не должен молча умереть
             self._log(f"Очередь упала: {exc}")
             with self._lock:
@@ -264,7 +280,8 @@ class DownloadWorker:
             return
 
         recorded = 0
-        for path, kind in result.get("files") or []:
+        files = result.get("files") or []
+        for path, kind in files:
             try:
                 stat = os.stat(path)
             except OSError:
@@ -274,17 +291,33 @@ class DownloadWorker:
                              mtime=stat.st_mtime, digest=digest)
             recorded += 1
         # record_file(kind='video') сам переводит запись в downloaded.
-        if not any(kind == "video" for _path, kind in result.get("files") or []):
+        if not any(kind == "video" for _path, kind in files):
             self._fail(conn, row,
                        log_text=f"Файл не найден после загрузки: "
                                 f"{row['title'] or row['key']}")
             return
+        if not recorded:
+            # Качалка отчиталась об успехе, но ни один файл не записался
+            # в индекс (не существует, не читается): это не успех - строка
+            # иначе навсегда останется в 'downloading'.
+            self._fail(conn, row,
+                       log_text=f"Файлы не записаны в индекс: "
+                                f"{row['title'] or row['key']}")
+            return
 
+        # Размер для журнала - до счётчика: сбой stat не должен превращать
+        # уже записанную строку в упавшую.
+        size = 0
+        for path, kind in files:
+            if kind == "video":
+                try:
+                    size = os.path.getsize(path)
+                except OSError:
+                    size = 0
+                break
         with self._lock:
             self._state["done"] += 1
             self._state["current"] = None
-        size = next((os.path.getsize(path) for path, kind in (result.get("files") or [])
-                     if kind == "video"), 0)
         self._log(f"Скачано: {row['title'] or row['key']} ({human_size(size)}, "
                   f"строк в индекс: {recorded})")
 
