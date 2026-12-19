@@ -364,7 +364,10 @@ def _fetch_youtube(mode: str, query: str, page: int,
         urls = [query if query.startswith("http")
                 else f"https://www.youtube.com/channel/{query}/videos"]
     elif mode == "search" and query:
-        urls = [f"https://www.youtube.com/results?search_query={query}"]
+        # Запрос - одним параметром URL: & и # в нём режут строку, пробел
+        # делает адрес невалидным (экранируются, а не теряются).
+        urls = ["https://www.youtube.com/results?search_query="
+                + quote(query, safe="")]
     else:
         # feed/trending мёртв (редирект на главную) - тренды через
         # страницу результатов по «trending».
@@ -480,10 +483,12 @@ def _fetch_pornhub(mode: str, query: str, page: int,
     здесь - одна страница.
     """
     if mode == "tag" and query:
-        url = (f"https://www.pornhub.com/video/tag/{query}"
+        url = ("https://www.pornhub.com/video/tag/"
+               + quote(query, safe="")
                + (f"?page={page}" if page > 1 else ""))
     elif mode == "search" and query:
-        url = (f"https://www.pornhub.com/video/search?search={query}"
+        url = ("https://www.pornhub.com/video/search?search="
+               + quote(query, safe="")
                + (f"&page={page}" if page > 1 else ""))
     else:
         url = ("https://www.pornhub.com/video"
@@ -844,7 +849,9 @@ def peek_all(platform: str, mode: str = "trending", query: str = "",
     steps_total = cached.get("steps_total") if cached else None
     return {"ok": True, "items": items, "has_more": not ended, "end": ended,
             "partial": not ended, "pages": pages, "max_pages": max_pages,
-            "next_page": pages + 1,
+            # Продолжение - от первой прочитанной страницы, а не от 1:
+            # иначе «Загрузить ещё» после start_page=9 снова читал бы 1-2.
+            "next_page": max(int(start_page or 1), 1) + pages,
             "steps_done": steps_done or pages, "steps_total": steps_total or pages,
             "source": "cache",
             "platform": platform, "mode": mode, "query": query}
@@ -1062,7 +1069,10 @@ def fetch_all(platform: str, mode: str = "trending", query: str = "",
             "(попробуйте поиск или «Обновить»)", kind="empty")
     result = {"ok": True, "items": items, "has_more": not ended,
               "end": ended, "partial": partial, "pages": pages,
-              "max_pages": max_pages, "next_page": pages + 1,
+              "max_pages": max_pages,
+              # Продолжение - от первой прочитанной страницы, а не от 1:
+              # иначе «Загрузить ещё» после start_page=9 снова читал бы 1-2.
+              "next_page": max(int(start_page or 1), 1) + pages,
               "steps_done": steps["done"], "steps_total": steps["total"],
               "source": "+".join(sorted(sources)) or "site",
               "platform": platform, "mode": mode, "query": query}
