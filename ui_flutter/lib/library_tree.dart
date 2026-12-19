@@ -164,7 +164,7 @@ const String kCollectionDeleteTitleSuffix = '»?';
 const String kCollectionDeleteBodyHead = 'Убираются только связи папки (';
 const String kCollectionDeleteBodyTail =
     '): строки видео и файлы на диске НЕ трогаются. Папку можно создать '
-    'снова - «В коллекцию…»\nили «Операции…» вернут связи выбранным строкам.';
+    'снова - «В коллекцию…»\n или «Операции…» вернут связи выбранным строкам.';
 const String kCollectionDeleteCheck =
     'Подтверждаю: убрать папку (строки и файлы остаются)';
 const String kCollectionAddedPrefix = 'Добавлено в папку: ';
