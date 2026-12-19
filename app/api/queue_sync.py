@@ -17,14 +17,16 @@ class QueueSyncMixin:
 
     def _scheduled_scan(self) -> bool:
         """Задача таймера: переиндексация. False = «занято, повтор позже»."""
-        if self._busy:
-            return False
+        with self._lock:
+            if self._busy:
+                return False
         return not (self.start_scan() or {}).get("error")
 
     def _scheduled_sync(self) -> bool:
         """Задача таймера: синхронизация источников."""
-        if self._busy:
-            return False
+        with self._lock:
+            if self._busy:
+                return False
         return not (self.sync_start() or {}).get("error")
 
     def queue_start(self) -> dict:
@@ -101,7 +103,7 @@ class QueueSyncMixin:
                           "error": None,
                           # Этап 2 «метаданные»: виден на этой же вкладке.
                           "meta_active": False, "meta": None}
-            self._busy = True
+            self._claim_heavy("sync")
             self._status = f"Синхронизация 0/{len(sources_list)}"
         self._log(f"Синхронизация: источников {len(sources_list)}"
                   + ("" if meta_after else " (только наполнение)"))
@@ -235,7 +237,7 @@ class QueueSyncMixin:
                                   new_ids=new_ids[:5000],
                                   new_total=len(new_ids),
                                   queued=queued_total)
-                self._busy = False
+                self._release_heavy("sync")
                 self._status = "Синхронизация завершена" if not stopped \
                     else "Синхронизация остановлена"
                 self._heavy_at = 0.0

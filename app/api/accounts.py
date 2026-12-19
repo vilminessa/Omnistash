@@ -101,16 +101,18 @@ class AccountsMixin:
             return {"error": "Не задано OAuth client_id: настройка "
                              "«OAuth client_id» (публичный client_id "
                              "desktop-приложения)"}
-        state = self._oauth_state()
-        if state.get("phase") in ("waiting", "exchanging"):
-            return {"error": "Вход уже идёт: дождитесь окончания или "
-                             "«Забыть вход»"}
-        state.update({"phase": "waiting", "url": "", "error": None,
-                      "reason": "Запуск OAuth-цикла"})
-        thread = threading.Thread(target=self._oauth_worker,
-                                  args=(client_id, state), daemon=True,
-                                  name="omnistash-oauth")
         with self._lock:
+            # Проверка фазы и установка waiting - один захват: два старта
+            # иначе оба видели «idle» и поднимали два OAuth-цикла.
+            state = self._oauth_state()
+            if state.get("phase") in ("waiting", "exchanging"):
+                return {"error": "Вход уже идёт: дождитесь окончания или "
+                                 "«Забыть вход»"}
+            state.update({"phase": "waiting", "url": "", "error": None,
+                          "reason": "Запуск OAuth-цикла"})
+            thread = threading.Thread(target=self._oauth_worker,
+                                      args=(client_id, state), daemon=True,
+                                      name="omnistash-oauth")
             self._oauth_thread = thread
         thread.start()
         return {"ok": True}

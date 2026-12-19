@@ -38,7 +38,7 @@ class VerifyMixin:
                             "broken": [], "broken_total": 0,
                             "missing": [], "missing_total": 0,
                             "summary": None, "error": None}
-            self._busy = True
+            self._claim_heavy("verify")
             self._status = "Проверка целостности…"
             thread = threading.Thread(
                 target=self._verify_worker,
@@ -90,39 +90,47 @@ class VerifyMixin:
                 self._status = f"Проверка {done}/{total}"
 
         try:
-            result = verify_mod.verify(self.db.conn, selection,
-                                       progress=progress,
-                                       stop=self._verify_stop)
-        except Exception as exc:  # noqa: BLE001 - фон не должен молча умереть
-            self._log(f"Проверка упала: {exc}")
-            with self._lock:
-                self._verify.update(running=False, error=str(exc),
-                                    summary=f"Ошибка: {exc}")
-                self._busy = False
-            return
+            try:
+                result = verify_mod.verify(self.db.conn, selection,
+                                           progress=progress,
+                                           stop=self._verify_stop)
+            except Exception as exc:  # noqa: BLE001 - фон не должен молча умереть
+                self._log(f"Проверка упала: {exc}")
+                with self._lock:
+                    self._verify.update(running=False, error=str(exc),
+                                        summary=f"Ошибка: {exc}")
+                    self._release_heavy("verify")
+                return
 
-        if result.get("error"):
-            summary = result["error"]
-        else:
-            summary = (f"Проверено {result['checked']} из {result['total']}"
-                       f" · битых {result['broken_total']}"
-                       f" · без хеша {result['filled']}"
-                       f" · нет файла {result['missing_total']}")
-            if result.get("stopped"):
-                summary = "Остановлено: " + summary
-        with self._lock:
-            self._verify.update(
-                running=False, checked=result.get("checked", 0),
-                filled=result.get("filled", 0),
-                broken=result.get("broken") or [],
-                broken_total=result.get("broken_total", 0),
-                missing=result.get("missing") or [],
-                missing_total=result.get("missing_total", 0),
-                summary=summary, error=result.get("error"), current="")
-            self._busy = False
-            self._status = "Готово"
-            self._heavy_at = 0.0
-        self._log(summary)
+            if result.get("error"):
+                summary = result["error"]
+            else:
+                summary = (f"Проверено {result['checked']} из {result['total']}"
+                           f" · битых {result['broken_total']}"
+                           f" · без хеша {result['filled']}"
+                           f" · нет файла {result['missing_total']}")
+                if result.get("stopped"):
+                    summary = "Остановлено: " + summary
+            with self._lock:
+                self._verify.update(
+                    running=False, checked=result.get("checked", 0),
+                    filled=result.get("filled", 0),
+                    broken=result.get("broken") or [],
+                    broken_total=result.get("broken_total", 0),
+                    missing=result.get("missing") or [],
+                    missing_total=result.get("missing_total", 0),
+                    summary=summary, error=result.get("error"), current="")
+                self._release_heavy("verify")
+                self._status = "Готово"
+                self._heavy_at = 0.0
+            self._log(summary)
+        finally:
+            with self._lock:
+                if self._verify.get("running"):
+                    # Исключение мимо веток: резерв не должен остаться навсегда.
+                    self._verify.update(running=False,
+                                        summary="Ошибка: проверка прервана")
+                    self._release_heavy("verify")
 
     def refresh_meta_start(self, request=None) -> dict:
         """Обойти все площадочные видео полным запросом и освежить строки.
@@ -131,29 +139,48 @@ class VerifyMixin:
         меняются только колонки (лайки, комменты, даты, обложки) и
         synced_at. Плоский синк таких полей не приносит - здесь приходят.
         """
+        # Проверка и резерв - один захват: иначе два старта оба видят
+        # «свободно», и clear() одного обнуляет стоп другого. Запрос строк
+        # идёт уже под резервом running=True (быстрый отказ «нечего
+        # обновлять» снимает его).
         with self._lock:
             if self._refresh.get("running"):
                 return {"error": "Обновление метаданных уже идёт"}
             if self._sync.get("running"):
                 return {"error": "Идёт синхронизация - дождитесь, она сама "
                                  "обновит метаданные источников"}
-        rows = [dict(r) for r in self.db.conn.execute(
-            """SELECT id, remote_id, platform, webpage_url FROM videos
-                WHERE platform <> 'local'
-                ORDER BY id""")]
-        if not rows:
-            return {"error": "Обновлять нечего: площадочных видео нет"}
-        self._refresh_stop.clear()
-        with self._lock:
-            self._refresh = {"running": True, "done": 0, "total": len(rows),
+            self._refresh_stop.clear()
+            self._refresh = {"running": True, "done": 0, "total": 0,
                              "current": "", "errors": 0, "summary": None}
-            self._busy = True
+            self._claim_heavy("refresh")
             self._status = "Обновление метаданных…"
+        try:
+            rows = [dict(r) for r in self.db.conn.execute(
+                """SELECT id, remote_id, platform, webpage_url FROM videos
+                    WHERE platform <> 'local'
+                    ORDER BY id""")]
+        except BaseException:
+            with self._lock:
+                self._refresh["running"] = False
+                self._release_heavy("refresh")
+            raise
+        if not rows:
+            with self._lock:
+                self._refresh["running"] = False
+                self._release_heavy("refresh")
+            return {"error": "Обновлять нечего: площадочных видео нет"}
         thread = threading.Thread(target=self._refresh_worker, args=(rows,),
                                   daemon=True, name="omnistash-refresh-meta")
         with self._lock:
+            self._refresh["total"] = len(rows)
             self._refresh_thread = thread
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError as exc:  # поток не поднялся - резерв снимается
+            with self._lock:
+                self._refresh.update(running=False, summary=f"Ошибка: {exc}")
+                self._release_heavy("refresh")
+            return {"error": f"поток не запустился: {exc}"}
         self._log(f"Обновление метаданных: {len(rows)} видео "
                   "(без перекачки файлов)")
         return {"ok": True, "total": len(rows)}
@@ -194,71 +221,83 @@ class VerifyMixin:
         done = errors = consecutive = 0
         stopped = False
         total = len(rows)
-        for row in rows:
-            if self._refresh_stop.is_set():
-                stopped = True
-                break
-            url = row["webpage_url"] or _fallback_url(row)
-            current = ""
-            try:
-                info = sources.fetch_video(url, settings=config,
-                                           stop=self._refresh_stop)
-                data = normalize_video(info,
-                                       platform=row.get("platform")
-                                       or "youtube", origin="yt-dlp")
-                vid, _created = repo.upsert_video(conn, data, full=True)
-                if vid:
-                    # Данные только что пришли с площадки - вот честное
-                    # «время синка» для этой строки.
-                    conn.execute("UPDATE videos SET synced_at=? WHERE id=?",
-                                 (now_iso(), vid))
-                    # Если строка была помечена «удалено» - метка снимается.
-                    self._restore_unavailable(conn, vid)
-                current = data.get("title") or row["remote_id"]
-                consecutive = 0
-            except Exception as exc:  # noqa: BLE001 - строка не валит обход
-                errors += 1
-                consecutive += 1
-                current = f"ошибка: {exc}"
-                if downloader_mod.unavailable_error(str(exc)):
-                    # Удалено/приватное: помечаем строку архивной и НИЧЕГО
-                    # не пишем поверх - последние известные данные (raw_json,
-                    # колонки, файл) остаются как были.
-                    try:
-                        repo.set_status(conn, [row["id"]], "unavailable")
-                        self._log(f"{row['remote_id'] or row['id']}: "
-                                  "удалено на площадке - строка помечена, "
-                                  "данные сохранены")
-                    except Exception:  # noqa: BLE001 - пометка не должна валить обход
-                        pass
-                elif consecutive <= 3 or consecutive % 20 == 0:
-                    self._log(f"Метаданные {row['remote_id']}: {exc}")
-                if consecutive >= 3 and done < 2:
-                    # С первых же строк ничего не идёт - связи нет, дальше
-                    # мучать площадку бессмысленно.
-                    self._log("Обновление метаданных прервано: "
-                              "площадка не отвечает с самого начала")
+        crashed: Exception | None = None
+        try:
+            for row in rows:
+                if self._refresh_stop.is_set():
                     stopped = True
                     break
-            done += 1
+                url = row["webpage_url"] or _fallback_url(row)
+                current = ""
+                try:
+                    info = sources.fetch_video(url, settings=config,
+                                               stop=self._refresh_stop)
+                    data = normalize_video(info,
+                                           platform=row.get("platform")
+                                           or "youtube", origin="yt-dlp")
+                    vid, _created = repo.upsert_video(conn, data, full=True)
+                    if vid:
+                        # Данные только что пришли с площадки - вот честное
+                        # «время синка» для этой строки.
+                        conn.execute("UPDATE videos SET synced_at=? WHERE id=?",
+                                     (now_iso(), vid))
+                        # Если строка была помечена «удалено» - метка снимается.
+                        self._restore_unavailable(conn, vid)
+                    current = data.get("title") or row["remote_id"]
+                    consecutive = 0
+                except Exception as exc:  # noqa: BLE001 - строка не валит обход
+                    errors += 1
+                    consecutive += 1
+                    current = f"ошибка: {exc}"
+                    if downloader_mod.unavailable_error(str(exc)):
+                        # Удалено/приватное: помечаем строку архивной и НИЧЕГО
+                        # не пишем поверх - последние известные данные (raw_json,
+                        # колонки, файл) остаются как были.
+                        try:
+                            repo.set_status(conn, [row["id"]], "unavailable")
+                            self._log(f"{row['remote_id'] or row['id']}: "
+                                      "удалено на площадке - строка помечена, "
+                                      "данные сохранены")
+                        except Exception:  # noqa: BLE001 - пометка не должна валить обход
+                            pass
+                    elif consecutive <= 3 or consecutive % 20 == 0:
+                        self._log(f"Метаданные {row['remote_id']}: {exc}")
+                    if consecutive >= 3 and done < 2:
+                        # С первых же строк ничего не идёт - связи нет, дальше
+                        # мучать площадку бессмысленно.
+                        self._log("Обновление метаданных прервано: "
+                                  "площадка не отвечает с самого начала")
+                        stopped = True
+                        break
+                done += 1
+                with self._lock:
+                    self._refresh.update(done=done, current=current,
+                                         errors=errors)
+                    self._status = f"Метаданные {done}/{total}"
+                    if self._sync.get("meta_active"):
+                        # Этап 2 синка: счётчики дублируются в состояние sync,
+                        # чтобы вкладка «Источники» показывала прогресс этапа.
+                        self._sync["meta"] = {"done": done, "total": total,
+                                              "current": current,
+                                              "errors": errors}
+        except Exception as exc:  # noqa: BLE001 - фон не должен умереть молча
+            crashed = exc
+            self._log(f"Обновление метаданных упало: {exc}")
+        finally:
+            if crashed is not None:
+                summary = f"Ошибка: {crashed}"
+            else:
+                summary = (f"Метаданные обновлены: {done} из {total}"
+                           f" · ошибок {errors}")
+                if stopped:
+                    summary = "Остановлено: " + summary
             with self._lock:
-                self._refresh.update(done=done, current=current, errors=errors)
-                self._status = f"Метаданные {done}/{total}"
-                if self._sync.get("meta_active"):
-                    # Этап 2 синка: счётчики дублируются в состояние sync,
-                    # чтобы вкладка «Источники» показывала прогресс этапа.
-                    self._sync["meta"] = {"done": done, "total": total,
-                                          "current": current,
-                                          "errors": errors}
-
-        summary = (f"Метаданные обновлены: {done} из {total}"
-                   f" · ошибок {errors}")
-        if stopped:
-            summary = "Остановлено: " + summary
-        with self._lock:
-            self._refresh.update(running=False, summary=summary, current="")
-            if final:
-                self._busy = False
-                self._status = "Готово"
-            self._heavy_at = 0.0
-        self._log(summary)
+                self._refresh.update(running=False, summary=summary,
+                                     current="")
+                if final:
+                    # Только своё: этап внутри синка держит владельцем
+                    # сам sync-воркер.
+                    self._release_heavy("refresh")
+                    self._status = "Готово"
+                self._heavy_at = 0.0
+            self._log(summary)

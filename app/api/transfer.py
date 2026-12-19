@@ -79,7 +79,7 @@ class TransferMixin:
             self._migrate.update(
                 running=True, done=0, total=plan["count"], bytes_done=0,
                 bytes_total=plan["bytes"], current="", summary=None, errors=[])
-            self._busy = True
+            self._claim_heavy("migrate")
             self._status = f"Перенос {plan['count']} файл(ов)"
             thread = threading.Thread(target=self._migrate_worker,
                                       args=(plan, target), daemon=True,
@@ -168,7 +168,7 @@ class TransferMixin:
                 running=True, done=0,
                 total=sum(1 + len(i["aux"]) for i in plan["items"]),
                 current="", summary=None, error=None, errors=[])
-            self._busy = True
+            self._claim_heavy("repack")
             self._status = f"Переупаковка {plan['count']} файл(ов)"
             thread = threading.Thread(target=self._repack_worker,
                                       args=(plan,), daemon=True,
@@ -196,6 +196,6 @@ class TransferMixin:
         with self._lock:
             self._repack.update(running=False, summary=summary,
                                 current="", errors=errors)
-            self._busy = False
+            self._release_heavy("repack")
             self._status = "Готово"
             self._heavy_at = 0.0

@@ -361,11 +361,17 @@ class PeersMixin:
         storage, error = storages_mod.resolve_for_row(conn, row, config)
         if not storage:
             return {"error": error}
-        self._mesh_stop.clear()
+        # Повтор проверки в том же захвате, что и резерв (как catalog_restore):
+        # между ранней проверкой выше и этим блоком мог вклиниться второй
+        # запрос; без повтора оба стартовали бы и делили одно событие остановки.
         with self._lock:
+            if self._mesh.get("running"):
+                return {"error": "Запрос к участникам уже идёт"}
+            self._mesh_stop.clear()
             self._mesh = {"running": True, "video_id": video_id,
                           "title": row.get("title") or "", "error": None,
                           "summary": None}
+            self._claim_heavy("mesh")
         thread = threading.Thread(target=self._mesh_worker,
                                   args=(row, config, storage["path"]),
                                   name="omnistash-mesh-fetch", daemon=True)

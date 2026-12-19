@@ -27,6 +27,25 @@ class MeshMixin:
     """Участие в mesh: сервер, DHT, mDNS, health-check и проброс."""
 
     def _mesh_apply(self) -> None:
+        """Применить настройки mesh под общим замком.
+
+        Цикл stop->build->start (сервер, DHT, UPnP, mDNS) целиком под одним
+        замком, как у слушателя доступа: два одновременных вызова (окно и
+        HTTP с server_config) не могут поднять два PeerServer/DHT на одном
+        порту или снять только что поднятый.
+        """
+        with self._mesh_lock:
+            closing = getattr(self, "_closing", None)
+            if closing is not None and closing.is_set():
+                # Закрытие уже идёт: поднимать сервер заново нельзя -
+                # он пережил бы закрытие базы.
+                return
+            try:
+                self._mesh_apply_locked()
+            except Exception as exc:  # noqa: BLE001 - окно не падает из-за mesh
+                self._log(f"Mesh: сбой применения настроек: {exc}")
+
+    def _mesh_apply_locked(self) -> None:
         """Поднять/остановить mesh-сервер, DHT-узел И UPnP-проброс.
 
         Сервер отдаёт только проверенные файлы (с известным sha256) и
@@ -218,7 +237,7 @@ class MeshMixin:
             self._mesh = {"running": True, "video_id": None,
                           "title": f"сеть: {remote_id}", "error": None,
                           "summary": None}
-            self._busy = True
+            self._claim_heavy("mesh")
         dest = str(config.get("dest_dir") or profile_dir())
 
         def work() -> None:
@@ -241,7 +260,7 @@ class MeshMixin:
                              else f"Сеть не смогла: {result.get('reason')}"),
                     error=None if result.get("ok")
                     else result.get("reason"))
-                self._busy = False
+                self._release_heavy("mesh")
 
         thread = threading.Thread(target=work, name="omnistash-net-fetch",
                                   daemon=True)
@@ -527,6 +546,7 @@ class MeshMixin:
             with self._lock:
                 self._mesh.update(running=False, error=str(exc),
                                   summary=f"Ошибка: {exc}")
+                self._release_heavy("mesh")
             return
         if self._mesh_stop.is_set():
             summary = "Остановлено"
@@ -537,5 +557,6 @@ class MeshMixin:
         with self._lock:
             self._mesh.update(running=False, summary=summary,
                               error=None if ok else summary)
+            self._release_heavy("mesh")
             if ok:
                 self._heavy_at = 0.0

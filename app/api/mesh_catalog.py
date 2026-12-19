@@ -173,6 +173,7 @@ class MeshCatalogMixin:
             self._mesh = {"running": True, "video_id": row["id"],
                           "title": row.get("title") or "", "error": None,
                           "summary": None}
+            self._claim_heavy("mesh")
         thread = threading.Thread(target=self._mesh_worker,
                                   args=(row, config, storage["path"]),
                                   name="omnistash-catalog-fetch", daemon=True)
@@ -216,6 +217,7 @@ class MeshCatalogMixin:
             self._mesh_stop.clear()
             self._mesh = {"running": True, "video_id": None, "title": title,
                           "error": None, "summary": None}
+            self._claim_heavy("mesh")
 
         def work() -> None:
             try:
@@ -233,11 +235,13 @@ class MeshCatalogMixin:
                 with self._lock:
                     self._mesh.update(running=False, summary=summary,
                                       error=None if ok else summary)
+                    self._release_heavy("mesh")
             except Exception as exc:  # noqa: BLE001 - воркер не валит
                 self._log(f"Mesh: забор у друга упал: {exc}")
                 with self._lock:
                     self._mesh.update(running=False, error=str(exc),
                                       summary=f"Ошибка: {exc}")
+                    self._release_heavy("mesh")
 
         thread = threading.Thread(target=work, name="omnistash-friend-fetch",
                                   daemon=True)

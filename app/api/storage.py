@@ -134,9 +134,10 @@ class StorageMixin:
 
     def storage_check(self) -> dict:
         """Перепроверить доступность всех хранилищ (в фоне: сеть виснет)."""
-        if getattr(self, "_storage_checking", False):
-            return {"ok": True, "busy": True}
-        self._storage_checking = True
+        with self._lock:
+            if getattr(self, "_storage_checking", False):
+                return {"ok": True, "busy": True}
+            self._storage_checking = True
 
         def work():
             try:
@@ -146,7 +147,8 @@ class StorageMixin:
             except Exception as exc:  # noqa: BLE001
                 self._log(f"Проверка хранилищ не удалась: {exc}")
             finally:
-                self._storage_checking = False
+                with self._lock:
+                    self._storage_checking = False
                 self._touch()
 
         thread = threading.Thread(target=work, name="omnistash-probe",

@@ -54,6 +54,31 @@ class CoreMixin:
         with self._lock:
             self._status = text
 
+    def _claim_heavy(self, name: str) -> None:
+        """Отметить тяжёлую операцию владельцем общего «занято» (_busy).
+
+        _busy - не флаг одной операции: владельцев может быть несколько
+        (скан и добавление живут параллельно), и «занято» истинно, пока
+        держится хоть один. Иначе воркер, закончивший первым, гасил бы
+        флаг под ещё живой операцией - и faces/субтитры стартовали бы
+        поверх неё. Гейт «занято?» читает self._busy под self._lock ДО
+        захвата: проверка и захват не разъезжаются на два захвата.
+        """
+        with self._lock:
+            self._heavy_owners.add(name)
+            self._busy = True
+
+    def _release_heavy(self, name: str) -> None:
+        """Отпустить только своё имя: чужой владелец оставляет «занято».
+
+        Зовётся из finally воркера в том же захвате self._lock, где
+        сбрасывается его running-флаг: новый старт того же имени не может
+        вклиниться между «свободно» и отпусканием.
+        """
+        with self._lock:
+            self._heavy_owners.discard(name)
+            self._busy = bool(self._heavy_owners)
+
     def _current_settings(self) -> dict:
         with self._lock:
             return settings.reload_if_changed(self._settings_cache)
@@ -278,26 +303,39 @@ class CoreMixin:
                 attempt("слушатель доступа", self._serve_server.stop,
                         timeout=min(10.0, remaining()))
             # 2. Соседи и сеть: mDNS, health-check, mesh-сервер, DHT, UPnP.
-            self._mesh_stop.set()
-            attempt("mDNS", self._mdns_stop_all)
-            if self._health is not None:
-                # 5 с - один probe с таймаутом 4 с должен успеть завершиться.
-                attempt("health-check", self._health.stop,
+            #    Под тем же замком, что и _mesh_apply: остановка не должна
+            #    разминуться с одновременным подъёмом из смены настроек.
+            with self._mesh_lock:
+                self._mesh_stop.set()
+                attempt("mDNS", self._mdns_stop_all)
+                if self._health is not None:
+                    # 5 с - один probe с таймаутом 4 с должен успеть завершиться.
+                    attempt("health-check", self._health.stop,
+                            timeout=min(5.0, remaining()))
+                attempt("mesh-сервер", self._mesh_server.stop)
+                attempt("DHT-узел", self._mesh_dht.stop_sync,
                         timeout=min(5.0, remaining()))
-            attempt("mesh-сервер", self._mesh_server.stop)
-            attempt("DHT-узел", self._mesh_dht.stop_sync,
-                    timeout=min(5.0, remaining()))
-            if self._mesh_dht.running:
-                self._log("Закрытие: DHT-узел не остановился за отведённое "
-                          "время")
-            mesh_dht.set_current(None)
-            attempt("UPnP", self._nat_stop)
+                if self._mesh_dht.running:
+                    self._log("Закрытие: DHT-узел не остановился за отведённое "
+                              "время")
+                mesh_dht.set_current(None)
+                attempt("UPnP", self._nat_stop)
             # 3. Воркеры: сначала сигналы остановки, потом ограниченное
             #    ожидание (общий срок, а не 15 с на каждый поток).
-            for event in (self._stop_scan, self._add_stop, self._add_cancel,
-                          self._sync_stop, self._migrate_stop, self._repack_stop,
-                          self._verify_stop, self._refresh_stop,
-                          self._ffmpeg_stop, self._cat_stop):
+            events = [self._stop_scan, self._add_stop, self._add_cancel,
+                      self._sync_stop, self._migrate_stop, self._repack_stop,
+                      self._verify_stop, self._refresh_stop,
+                      self._ffmpeg_stop, self._cat_stop]
+            # Домены лиц и субтитров живут отдельными миксинами: их
+            # стоп-события взводятся так же, если домен поднят (без него
+            # getattr молчит). Раньше субтитры останавливались до
+            # _closing.set() отдельным join 5 с без журнала, а лиц не
+            # останавливали вовсе - база закрывалась под живым потоком.
+            for name in ("_faces_stop", "_faces_models_stop", "_subs_stop"):
+                event = getattr(self, name, None)
+                if event is not None:
+                    events.append(event)
+            for event in events:
                 event.set()
             attempt("очередь", self.dl.stop)
             attempt("расписание", self.sched.stop,
@@ -311,6 +349,9 @@ class CoreMixin:
                 getattr(self, "_oauth_thread", None),
                 getattr(self, "_avail_thread", None),
                 getattr(self, "_check_thread", None),
+                getattr(self, "_faces_thread", None),
+                getattr(self, "_faces_models_thread", None),
+                getattr(self, "_subs_thread", None),
             )
             current = threading.current_thread()
             for thread in threads:
