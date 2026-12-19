@@ -22,6 +22,7 @@ TLS 1.3 минимум), отказ handshake не валит сервер, от
 
 from __future__ import annotations
 
+import inspect
 import json
 import hashlib
 import socket
@@ -154,8 +155,21 @@ class _ServeServer(ThreadingHTTPServer):
         super().__init__(*args, **kwargs)
 
     def server_bind(self) -> None:
+        """Привязка без getfqdn; на Windows порт - эксклюзивно за слушателем.
+
+        SO_REUSEADDR на Windows, в отличие от POSIX, позволяет ВТОРОМУ сокету
+        сесть на уже занятый порт: два слушателя делят один порт, и фолбэк
+        «занят -> свободный» (ServeServer._open_server) не срабатывает.
+        SO_EXCLUSIVEADDRUSE держит порт за одним сокетом, а занятость честно
+        приходит как OSError. На POSIX остаётся SO_REUSEADDR.
+        """
         if self.allow_reuse_address:
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                self.socket.setsockopt(socket.SOL_SOCKET,
+                                      socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                self.socket.setsockopt(socket.SOL_SOCKET,
+                                      socket.SO_REUSEADDR, 1)
         self.socket.bind(self.server_address)
         self.server_address = self.socket.getsockname()
 
@@ -218,6 +232,76 @@ class _ServeServer(ThreadingHTTPServer):
                  f"отклонено: {type(error).__name__}: {error}")
 
 
+class _DeadlineReader:
+    """rfile под общим сроком запроса: заголовки не растягиваются на recv.
+
+    REQUEST_TIMEOUT ограничивает ОДНО чтение сокета, а строка запроса и
+    заголовки читаются множеством readline: клиент, присылающий по байту
+    внутри таймаута, держал бы поток (и слот из MAX_CONNECTIONS) сколько
+    угодно. Здесь перед каждым приёмом срок сокета = min(REQUEST_TIMEOUT,
+    остаток бюджета запроса): заголовки обязаны прийти целиком за
+    REQUEST_TIMEOUT от начала запроса. Тело живёт под своим сроком
+    (BODY_TIMEOUT в _Handler._read_exact) и читается через read1.
+    """
+
+    CHUNK = 8192
+
+    def __init__(self, stream, connection, deadline: float):
+        self._stream = stream
+        self._connection = connection
+        self._deadline = deadline
+        self._pending = b""
+
+    def _arm(self) -> None:
+        """Срок сокета на следующее чтение: не больше остатка бюджета."""
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise socket.timeout("срок запроса истёк")
+        self._connection.settimeout(min(REQUEST_TIMEOUT, remaining))
+
+    def _fill(self) -> bool:
+        """Один приём под сроком; False - конец потока."""
+        self._arm()
+        piece = self._stream.read1(self.CHUNK)
+        if not piece:
+            return False
+        self._pending += piece
+        return True
+
+    def readline(self, limit: int = -1) -> bytes:
+        """Строка из буфера; новые байты читаются кусками под сроком."""
+        bounded = None if limit is None or limit < 0 else int(limit)
+        while True:
+            newline = self._pending.find(b"\n")
+            if newline >= 0 and (bounded is None or newline < bounded):
+                cut = newline + 1
+                break
+            if bounded is not None and len(self._pending) >= bounded:
+                cut = bounded
+                break
+            if not self._fill():
+                cut = len(self._pending) if bounded is None \
+                    else min(bounded, len(self._pending))
+                break
+        line, self._pending = self._pending[:cut], self._pending[cut:]
+        return line
+
+    def read1(self, size: int = -1) -> bytes:
+        """Тело: сначала байты, уже прочитанные под заголовки (порядок цел)."""
+        if self._pending:
+            if size is None or size < 0:
+                size = len(self._pending)
+            piece, self._pending = self._pending[:size], self._pending[size:]
+            return piece
+        return self._stream.read1(size)
+
+    def close(self) -> None:
+        self._stream.close()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "OmnistashServe/1"
     protocol_version = "HTTP/1.1"     # Range и keep-alive (S2/S3) читаются так
@@ -262,6 +346,31 @@ class _Handler(BaseHTTPRequestHandler):
             db = getattr(self.api, "db", None)
             if db is not None and hasattr(db, "close_thread"):
                 db.close_thread()
+
+    def handle_one_request(self) -> None:
+        """Запрос под общим сроком: строка и заголовки не растягиваются recv.
+
+        Каждое чтение заголовков получает min(REQUEST_TIMEOUT, остаток
+        бюджета), а не новый полный таймаут: медленный клиент не держит
+        поток и слот соединения. Тело и ответ живут под обычным сроком
+        (parse_request возвращает сокету REQUEST_TIMEOUT после заголовков).
+        """
+        deadline = time.monotonic() + REQUEST_TIMEOUT
+        raw = self.rfile
+        self.rfile = _DeadlineReader(raw, self.connection, deadline)
+        try:
+            super().handle_one_request()
+        finally:
+            self.rfile = raw
+
+    def parse_request(self) -> bool:
+        """После заголовков - обычный срок сокета для тела и отдачи ответа."""
+        ok = super().parse_request()
+        try:
+            self.connection.settimeout(REQUEST_TIMEOUT)
+        except OSError:
+            pass
+        return ok
 
     # -- запись ответа -------------------------------------------------------
 
@@ -485,7 +594,9 @@ class _Handler(BaseHTTPRequestHandler):
         """
         if self.pairing is None:
             # Реестра кодов нет (слушатель поднят без привязки): отказ назван,
-            # а не «тихий успех» или пустое тело.
+            # а не «тихий успех» или пустое тело. Тело не читаем - соединение
+            # закрывается, чтобы остаток не стал следующим keep-alive запросом.
+            self.close_connection = True
             self._answer(409, {"error": self.text("http.pair_no_code"),
                                "code": "pairing"}, name="pair")
             return
@@ -654,6 +765,8 @@ class _Handler(BaseHTTPRequestHandler):
         addr = self.addr()
         try:
             if not self._client_allowed():
+                # Отказ по адресу тоже не читает тело: соединение закрывается.
+                self.close_connection = True
                 return
             if path == "/pair":
                 # Привязка по короткому коду (§5): без ключа, поэтому до
@@ -662,6 +775,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._serve_pair()
                 return
             if not name:
+                # Ранний отказ (405/404) не читает тело: закрываем соединение,
+                # чтобы остаток тела не разобрался как следующий keep-alive
+                # запрос (то же - во всех отказах ниже до чтения тела).
+                self.close_connection = True
                 if path == "/whoami":
                     # Права ключа читаются GET; POST сюда - не вызов метода.
                     self._answer(405, {"error": self.text("http.get_only"),
@@ -674,6 +791,7 @@ class _Handler(BaseHTTPRequestHandler):
             token = self.tokens.verify(self._bearer()) if self.tokens else None
             if token is None:
                 # Ключа нет или он не из нашего реестра: привязка не завершена.
+                self.close_connection = True
                 self._answer(401, {"error": self.text("http.pairing"),
                                    "code": "pairing"}, name=name)
                 return
@@ -686,6 +804,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # (09.11.2026): список NATIVE держит честный 403 для
                 # устаревших клиентов - «не найдено» был бы молчанием о том,
                 # почему цель не выполняется (тост читает res.error как есть).
+                self.close_connection = True
                 self._answer(403, {"error": self.text("http.desktop"),
                                    "code": "desktop", "target": name},
                              name=name, scope="desktop", label=label)
@@ -694,6 +813,7 @@ class _Handler(BaseHTTPRequestHandler):
             scope = scopes.scope_for(name)
             if scope is None:
                 # Цели нет по HTTP (локальная или внутренняя) - честный 404.
+                self.close_connection = True
                 code = "local" if scopes.is_local(name) else "missing"
                 self._answer(404, {"error": self.text("http.missing"),
                                    "code": code, "target": name},
@@ -701,6 +821,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
 
             if scope not in token.scopes:
+                self.close_connection = True
                 self._answer(403, {"error": self.text("http.scope_denied") + " " + scope,
                                    "code": "scope", "scope": scope},
                              name=name, scope=scope, label=label)
@@ -815,6 +936,20 @@ class _Handler(BaseHTTPRequestHandler):
         if problem is not None:
             return (413 if problem.get("code") == "too_large" else 400), problem, ""
 
+        # Аргументы сверяются с сигнатурой ДО вызова: «битый запрос» - это
+        # только несовпадение с сигнатурой. TypeError из тела самого метода -
+        # ошибка сервера (500), а не 400 (раньше оба ловились одним except).
+        try:
+            signature = inspect.signature(method)
+        except (TypeError, ValueError):
+            signature = None
+        if signature is not None:
+            try:
+                signature.bind(*args, **kwargs)
+            except TypeError as exc:
+                return 400, {"error": f"битый запрос для {name}: {exc}",
+                             "code": "bad_json"}, ""
+
         try:
             # Поток помечается как HTTP-вызов с адресом клиента и скоупами
             # ключа: цели, которые решает только человек у сервера (согласие
@@ -824,11 +959,6 @@ class _Handler(BaseHTTPRequestHandler):
             with http_call(peer=self.addr(),
                            scopes=getattr(self, "_token_scopes", ())):
                 result = method(*args, **kwargs)
-        except TypeError as exc:
-            # Аргументы не подходят сигнатуре метода: причину называем,
-            # «метод молча вернул null» для клиента не читается как отказ.
-            return 400, {"error": f"битый запрос для {name}: {exc}",
-                         "code": "bad_json"}, ""
         except Exception as exc:  # noqa: BLE001 - причину называем, не глотаем
             return 500, {"error": f"{type(exc).__name__}: {exc}",
                          "code": "server"}, ""

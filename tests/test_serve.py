@@ -154,6 +154,11 @@ class FakeApi:
     def theme_set(self, value=None):
         return {"ok": True}
 
+    def platforms_list(self):
+        # TypeError из ТЕЛА метода: сервер обязан ответить 500, а не 400
+        # (400 - только несовпадение аргументов с сигнатурой).
+        raise TypeError("падение в теле метода")
+
 class ServeCase(unittest.TestCase):
     """Слушатель на loopback с тестовым профилем (токены, аудит, идентичность)."""
 
@@ -281,6 +286,32 @@ class ServeCase(unittest.TestCase):
         self.port = actual
         status, _, text, _ = self.get("/")
         self.assertEqual(status, 200, text[:80])
+
+    def test_reuseaddr_does_not_share_a_busy_port(self):
+        """Второй слушатель не садится на занятый порт (Windows SO_REUSEADDR).
+
+        Держатель - слушающий сокет с SO_REUSEADDR (так привязываются многие
+        серверы, в том числе прежний код): на Windows второй bind с
+        SO_REUSEADDR на тот же порт удаётся, два слушателя делят порт, и
+        фолбэк «занят -> свободный» не срабатывает.
+        """
+        holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        holder.bind(("127.0.0.1", 0))
+        holder.listen(1)
+        self.addCleanup(holder.close)
+        busy = holder.getsockname()[1]
+        notes: list[str] = []
+        server = serve_http.ServeServer(
+            FakeApi(), bind="127.0.0.1", port=busy,
+            tokens=self.store, audit=self.journal, language=lambda: "ru",
+            log=notes.append)
+        self.addCleanup(server.stop)
+        actual = server.start()
+        self.assertNotEqual(actual, busy,
+                            "второй слушатель сел на занятый порт (SO_REUSEADDR)")
+        self.assertIn(f"выбран свободный {actual}", "\n".join(notes),
+                      "фолбэк на свободный порт не назван в журнале")
 
     def test_free_configured_port_is_used_as_before(self):
         """Свободный настроенный порт - прежнее поведение, без подмены."""
@@ -642,6 +673,21 @@ class ServeCase(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(payload.get("code"), "bad_json")
 
+    def test_type_error_inside_the_method_is_500_not_400(self):
+        """TypeError из тела метода - 500; 400 остаётся за аргументами.
+
+        Раньше оба TypeError ловились одним except: падение внутри метода
+        выдавалось клиенту за «битый запрос».
+        """
+        status, payload, _, _ = self.post("platforms_list")
+        self.assertEqual(status, 500, payload)
+        self.assertEqual(payload.get("code"), "server")
+        self.assertIn("TypeError", payload.get("error", ""))
+        # Несовпадение аргументов с сигнатурой - по-прежнему 400.
+        status, payload, _, _ = self.post("platforms_list", body=[1])
+        self.assertEqual(status, 400, payload)
+        self.assertEqual(payload.get("code"), "bad_json")
+
     def test_answer_shapes_mirror_the_facade(self):
         """Тело = то, что возвращает фасад: список списком, None - null.
 
@@ -988,6 +1034,74 @@ class ServeCase(unittest.TestCase):
         self.assertLess(elapsed, 8.0, f"недочитанное тело держало поток {elapsed:.1f} с")
         self.assertIn(b"400", data.split(b"\r\n", 1)[0],
                       f"обрыв тела не назван 400: {data[:120]!r}")
+
+    def test_dribbled_headers_are_closed_by_the_request_deadline(self):
+        """Строка и заголовки читаются под ОБЩИМ сроком запроса.
+
+        Клиент, присылающий по байту чаще recv-таймаута, раньше держал поток
+        и слот соединения сколько угодно: каждое чтение получало новый полный
+        срок. Теперь бюджет один на запрос, и дриблинг закрывается по сроку.
+        """
+        import time
+        with mock.patch.object(serve_http, "REQUEST_TIMEOUT", 0.5):
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+            tls = self.ctx.wrap_socket(sock, server_hostname="localhost")
+            started = time.monotonic()
+            closed = False
+            try:
+                tls.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Drip: ")
+                tls.settimeout(0.05)
+                for _ in range(40):        # 2 с дриблинга при сроке 0.5 с
+                    try:
+                        tls.sendall(b"a")
+                    except (OSError, ssl.SSLError):
+                        closed = True
+                        break
+                    try:
+                        if tls.recv(4096) == b"":
+                            closed = True
+                            break
+                    except TimeoutError:
+                        pass               # соединение ещё живо - дриблим дальше
+                    except (ssl.SSLError, OSError):
+                        closed = True
+                        break
+                    time.sleep(0.05)
+                elapsed = time.monotonic() - started
+            finally:
+                tls.close()
+        self.assertTrue(closed, "дриблинг заголовков держал соединение весь цикл")
+        self.assertLess(elapsed, 2.0,
+                        f"срок запроса не ограничил заголовки ({elapsed:.1f} с)")
+
+    def test_early_post_refusal_closes_the_connection(self):
+        """Ранний отказ POST не оставляет тело для следующего keep-alive запроса.
+
+        Отказ по ключу/скоупу отвечает до чтения тела: без close_connection
+        остаток тела разбирался бы как следующий запрос на том же соединении.
+        Тело здесь - валидный HTTP-запрос: без закрытия он был бы выполнен.
+        """
+        smuggled = (b"POST /api/poll HTTP/1.1\r\nHost: localhost\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+        cases = (
+            ("/api/enqueue", self.read_token.value, 403),
+            ("/api/poll", "", 401),
+            ("/pair", "", 409),
+            ("/api/pick_folder", self.full_token.value, 403),
+            ("/api/theme_set", self.full_token.value, 404),
+        )
+        for path, token, expected in cases:
+            headers = (b"Authorization: Bearer " + token.encode() + b"\r\n"
+                       if token else b"")
+            request = (f"POST {path} HTTP/1.1\r\nHost: localhost\r\n".encode()
+                       + headers
+                       + f"Content-Length: {len(smuggled)}\r\n\r\n".encode()
+                       + smuggled)
+            data = self.raw(request)
+            statuses = re.findall(rb"HTTP/1\.1 (\d{3})", data)
+            self.assertEqual(statuses, [str(expected).encode()],
+                             f"{path}: остаток тела стал вторым запросом: "
+                             f"{statuses}")
 
     def test_audit_attribution_does_not_leak_between_keep_alive_requests(self):
         conn = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=10,

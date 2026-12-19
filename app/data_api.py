@@ -121,12 +121,19 @@ def _open(request: urllib.request.Request) -> dict:
     """GET на endpoint API; JSON-ответ. HTTP-ошибка -> FetchError с kind."""
     try:
         with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
-            return json.loads(response.read().decode("utf-8", "replace"))
+            raw = response.read()
     except urllib.error.HTTPError as exc:       # subclass OSError — ветка раньше
         raise _api_http_error(exc) from exc
     except OSError as exc:
         raise FetchError(f"Data API не ответила: {clean_text(exc)}",
                          kind="blocked") from exc
+    try:
+        return json.loads(raw.decode("utf-8", "replace"))
+    except json.JSONDecodeError as exc:
+        # Не-JSON ответ - отказ площадки: meta() откатывается на скрейп,
+        # а не падает AttributeError ниже по коду.
+        raise FetchError(f"Data API ответила не-JSON: {clean_text(exc)}",
+                         kind="network") from exc
 
 
 def _get(path: str, params: dict, settings: dict) -> dict:
@@ -191,11 +198,26 @@ def video_meta(video_id: str, settings: dict) -> dict:
     """Карточка одиночного видео из videos.list (нормализация metadata.py)."""
     payload = _get("videos", {"part": PARTS, "id": video_id, "maxResults": "1"},
                    settings)
-    items = payload.get("items") if isinstance(payload.get("items"), list) else []
+    if not isinstance(payload, dict):
+        # Ответ не объект: это не «видео не найдено», а мусор от API.
+        raise FetchError(f"Data API вернула не объект (id {video_id}): "
+                         f"{type(payload).__name__}", kind="empty")
+    items = payload.get("items")
+    if items is None:
+        items = []
+    if not isinstance(items, list):
+        raise FetchError(f"Data API вернула items не списком (id {video_id}): "
+                         f"{type(items).__name__}", kind="empty")
     if not items:
         raise FetchError(f"Data API не нашла видео (id {video_id}): возможно, "
                          "удалено или приватное", kind="unavailable")
-    info = _to_info(items[0])
+    first = items[0]
+    if not isinstance(first, dict) or not first:
+        # Элемент не запись видео: честное empty вместо AttributeError из
+        # _to_info (meta() ловит FetchError и откатывается на скрейп).
+        raise FetchError(f"Data API вернула не описание видео (id {video_id})",
+                         kind="empty")
+    info = _to_info(first)
     normalized = metadata.normalize_video(info, origin="data-api")
     if not normalized.get("remote_id"):
         raise FetchError("Data API вернула описание без id видео", kind="empty")

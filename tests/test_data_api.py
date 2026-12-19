@@ -184,6 +184,43 @@ class TestHttpErrorMapping(unittest.TestCase):
         self.assertIn("не ответила", str(caught.exception))
 
 
+class TestBrokenAnswers(unittest.TestCase):
+    """Не-JSON ответ и мусор в items - FetchError, а не необработанное падение."""
+
+    SETTINGS = {"data_api_enabled": True, "data_api_key": "K-1"}
+
+    def test_non_json_answer_is_a_fetch_error(self):
+        response = mock.MagicMock()
+        response.read.return_value = b"<html>not JSON</html>"
+        response.__enter__.return_value = response
+        request = urllib.request.Request("https://www.googleapis.com/youtube/v3/videos")
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            with self.assertRaises(FetchError) as caught:
+                data_api._open(request)
+        self.assertEqual(caught.exception.kind, "network")
+
+    def test_non_object_item_is_empty_not_attribute_error(self):
+        # Строка/None вместо записи видео и список вместо объекта ответа:
+        # раньше это был AttributeError, который meta() не ловил.
+        for payload in ({"items": ["строка"]}, {"items": [None]}, ["не объект"]):
+            with mock.patch.object(data_api, "_get", return_value=payload):
+                with self.assertRaises(FetchError) as caught:
+                    data_api.video_meta("dQw4w9WgXcQ", self.SETTINGS)
+            self.assertEqual(caught.exception.kind, "empty", payload)
+
+    def test_meta_falls_back_on_broken_data_api_answer(self):
+        logs = []
+        with mock.patch.object(data_api, "_get", return_value={"items": [None]}), \
+             mock.patch.object(sources, "fetch_video",
+                               return_value={"id": "dQw4w9WgXcQ",
+                                             "title": "Название", "duration": 98}):
+            result = data_api.meta("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                                   self.SETTINGS, log=logs.append)
+        self.assertEqual(result["source"], "scrape")
+        self.assertEqual(result["api_kind"], "empty")
+        self.assertIn("Data API не доступна, использован скрейп", logs[0])
+
+
 class TestMetaFallback(unittest.TestCase):
     URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     SCRAPE_INFO = {"id": "dQw4w9WgXcQ", "title": "Название", "duration": 98,
