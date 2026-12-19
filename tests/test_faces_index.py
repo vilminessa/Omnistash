@@ -413,6 +413,37 @@ class TestLibraryFiles(_DbCase):
         self.assertEqual(faces_index.library_files(self.conn), [])
 
 
+class TestCropWiring(_DbCase):
+    """crops= индексатора: кроп лучшего лица трека попадает в faces.crop_path."""
+
+    def test_crop_is_stored_for_the_kept_face(self):
+        row = self.add_file(self.root / "photo.jpg", media_kind="image")
+        calls = []
+
+        def crops(data, bbox):
+            calls.append((data, tuple(bbox)))
+            return "C:/crops/face.jpg"
+
+        report = self.run_index([row], crops=crops)
+        self.assertEqual(report["files_indexed"], 1)
+        self.assertTrue(calls, "crops не вызывался на найденном лице")
+        stored = self.conn.execute("SELECT crop_path FROM faces").fetchall()
+        self.assertEqual([item["crop_path"] for item in stored],
+                         ["C:/crops/face.jpg"])
+
+    def test_crop_error_is_a_named_file_error(self):
+        row = self.add_file(self.root / "photo.jpg", media_kind="image")
+
+        def crops(_data, _bbox):
+            raise faces.CropCacheError("диск полон")
+
+        report = self.run_index([row], crops=crops)
+        self.assertEqual(report["files_failed"], 1)
+        self.assertIn("кроп", report["errors"][0]["reason"])
+        self.assertIn("диск полон", report["errors"][0]["reason"])
+        self.assertEqual(self.count("faces"), 0)
+
+
 # ---------------------------------------------------------------------- #
 #  Полный конвейер на настоящем видео
 # ---------------------------------------------------------------------- #

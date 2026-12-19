@@ -7,6 +7,7 @@
 
 import importlib.util
 import sys
+import tempfile
 import threading
 import types
 import unittest
@@ -99,6 +100,52 @@ class TestRefusals(unittest.TestCase):
         self.assertTrue(issubclass(asr.FasterWhisperEngine, AsrEngine))
         self.assertEqual(asr.FasterWhisperEngine.name, "faster-whisper")
         self.assertTrue(asr.FasterWhisperEngine.version)
+
+
+class TestModelPath(unittest.TestCase):
+    """Модель опознаётся как whisper: одного model.bin мало (там же OPUS-MT)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / SUBTITLE_MODELS_DIR_NAME
+        self.root.mkdir()
+        patcher = mock.patch.object(asr, "_models_dir", return_value=self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _model(self, folder, files):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in files:
+            (folder / name).write_bytes(b"x")
+        return folder
+
+    def test_opus_translation_model_is_not_taken(self):
+        self._model(self.root / "opus-mt-en-ru",
+                    ("model.bin", "shared_vocabulary.json", "source.spm"))
+        self.assertIsNone(asr._model_path(),
+                          "модель перевода принята за распознавание")
+
+    def test_whisper_subfolder_wins_over_opus_folder(self):
+        self._model(self.root / "opus-mt-en-ru",
+                    ("model.bin", "shared_vocabulary.json"))
+        whisper = self._model(self.root / "whisper-large-v3",
+                              ("model.bin", "vocabulary.json"))
+        self.assertEqual(asr._model_path(), whisper)
+
+    def test_model_right_in_the_root_with_tokenizer(self):
+        self._model(self.root, ("model.bin", "tokenizer.json"))
+        self.assertEqual(asr._model_path(), self.root)
+
+    def test_refusal_names_the_foreign_folder(self):
+        opus = self._model(self.root / "opus-mt-en-ru",
+                           ("model.bin", "shared_vocabulary.json"))
+        with mock.patch.object(asr, "_installed", return_value=True):
+            ready, reason = asr.FasterWhisperEngine.availability()
+        self.assertFalse(ready)
+        self.assertIn(str(opus), reason,
+                      "чужая папка не названа в отказе")
+        self.assertIn("whisper", reason.lower())
 
 
 class TestTranscribeWiring(unittest.TestCase):

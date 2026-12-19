@@ -489,6 +489,15 @@ class FacesMixin:
             "errors": [item["reason"] for item in report["errors"]],
         }
 
+    def _face_crops(self):
+        """crops= для faces_index: кадр -> кроп в кэше профиля под LRU-потолком."""
+        folder = faces_mod.crops_dir()
+
+        def write(data, bbox):
+            return faces_mod.crop_frame_to_cache(
+                data, bbox, folder, faces_mod.CROPS_LRU_BYTES)
+        return write
+
     def _faces_index_worker(self) -> None:
         """Фон: отбор файлов, модели один раз, index_files, итог в runs.
 
@@ -512,9 +521,11 @@ class FacesMixin:
                 # Модели - один раз на прогон, не на файл: загрузка
                 # YuNet+SFace дороже самих кадров.
                 models = faces_mod.FaceModels.load(_models_dir())
+                # Кроп-кэш Ф3 подключён здесь, а не только в тестах:
+                # get_face_thumbs отдаёт обложки людей из faces.crop_path.
                 report = faces_index.index_files(
                     self.db.conn, rows, models, stop=stop,
-                    progress=self._faces_progress)
+                    progress=self._faces_progress, crops=self._face_crops())
         except faces_mod.FaceError as exc:
             error = str(exc)
         except Exception as exc:  # noqa: BLE001 - фон не должен молча умереть
@@ -626,9 +637,10 @@ class FacesMixin:
         Право - read (обложки - чтение, не байты медиа). Лимиты: число id
         (тот же THUMB_BATCH_LIMIT, что у get_thumbs) и суммарный размер
         отдаваемых кропов (FACE_THUMBS_MAX_BYTES); сверх любого - честный
-        отказ, пусть окно дробит само. Кропы человека со взрослой площадки
-        не отдаются до подтверждения 18+ (тот же adult_confirm, что у
-        массовых операций); пути файлов в ответ не попадают никогда.
+        отказ, пусть окно дробит само. Кропы лиц со взрослой площадки не
+        отдаются до подтверждения 18+ (тот же adult_confirm, что у
+        массовых операций): гейт решает по платформе видео каждого лица,
+        а не только по человеку; пути файлов в ответ не попадают никогда.
         """
         request = request or {}
         try:
@@ -645,12 +657,13 @@ class FacesMixin:
                     "error": f"слишком много id за раз: {len(ids)} "
                              f"(максимум {THUMB_BATCH_LIMIT})"}
         marks = ",".join("?" * len(ids))
+        # Платформа - у каждого лица своя (JOIN videos): гейт ниже решает
+        # по ней, а не только по человеку запрошенных лиц.
         rows = self.db.conn.execute(
-            f"SELECT id, crop_path, person_id FROM faces "
-            f"WHERE id IN ({marks}) ORDER BY id", ids).fetchall()
-        gate = self._face_adult_gate(
-            [int(row["person_id"]) for row in rows
-             if row["person_id"] is not None])
+            f"SELECT f.id, f.crop_path, f.person_id, v.platform AS platform "
+            f"FROM faces f LEFT JOIN videos v ON v.id = f.video_id "
+            f"WHERE f.id IN ({marks}) ORDER BY f.id", ids).fetchall()
+        gate = self._face_adult_gate(rows)
         if gate:
             return gate
         thumbs = {}
@@ -671,19 +684,31 @@ class FacesMixin:
             thumbs[str(row["id"])] = data
         return {"ok": True, "thumbs": thumbs}
 
-    def _face_adult_gate(self, person_ids: Iterable[int]) -> dict | None:
-        """Гейт 18+ для кропов: None - можно, иначе отказ с adult_confirm."""
-        if not person_ids:
+    def _face_adult_gate(self, rows) -> dict | None:
+        """Гейт 18+ для кропов: None - можно, иначе отказ с adult_confirm.
+
+        Каждое лицо гейтится по платформе СВОЕГО видео (faces JOIN videos):
+        лицо без человека и лицо смешанного человека со взрослой площадки
+        тоже не отдаются без adult_ok. Взрослость человека (все его лица на
+        взрослых площадках) - дополнительная проверка, а не единственная.
+        """
+        if not rows:
             return None
         if legal_mod.state().get("adult_ok"):
             return None
-        adult = _adult_person_ids(self.db.conn, person_ids)
-        if not adult:
+        adult_platforms = _adult_platform_ids()
+        adult_faces = [row for row in rows
+                       if str(row["platform"] or "") in adult_platforms]
+        person_ids = [int(row["person_id"]) for row in rows
+                      if row["person_id"] is not None]
+        adult_people = _adult_person_ids(self.db.conn, person_ids)
+        if not adult_faces and not adult_people:
             return None
-        self._log("Кропы лиц: человек со взрослой площадки - нужно "
+        self._log(f"Кропы лиц: {len(adult_faces)} со взрослой площадки "
+                  f"(взрослых людей {len(adult_people)}) - нужно "
                   "подтверждение 18+")
         return {"ok": False, "adult_confirm": True,
-                "error": "Лица человека со взрослой площадки: подтвердите, "
+                "error": "Лица со взрослой площадки: подтвердите, "
                          "что вам есть 18 лет"}
 
     # ------------------------------------------------------------------ #
@@ -811,10 +836,11 @@ class FacesMixin:
             lambda: faces_cluster.delete_person(self.db.conn, person_id))
 
     def faces_wipe_all(self, request=None) -> dict:
-        """Стереть ВСЕ лица, людей и кэш скана: нужен ввод-подтверждение.
+        """Стереть ВСЕ лица, людей, кэш скана и кропы: нужен ввод-подтверждение.
 
-        Кропы на диске не трогаются: их папка - решение вызывающего, а
-        стирание строк делает их сиротами для следующего GC кэша.
+        Кропы на диске удаляются вместе со строками (файлы только из папки
+        кэша профиля): «биометрия при удалении стирается полностью», а не
+        оставляет JPEG-сирот.
         """
         request = request or {}
         confirm = request.get("confirm")
@@ -825,4 +851,5 @@ class FacesMixin:
                              f"«{WIPE_CONFIRM}» для подтверждения"}
         return self._faces_apply(
             "Лица: все данные стёрты",
-            lambda: faces_cluster.wipe_all(self.db.conn))
+            lambda: faces_cluster.wipe_all(
+                self.db.conn, crops_dir=faces_mod.crops_dir()))

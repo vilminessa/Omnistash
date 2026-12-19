@@ -28,6 +28,8 @@ import sys
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
+from .paths import profile_dir
+
 # Косинусная дистанция соседства DBSCAN: 1 - cos.
 EPS = 0.5
 # Минимум точек в eps-окрестности, включая саму точку (как в sklearn).
@@ -53,6 +55,11 @@ MAX_SIDE = 1280
 # Папка профиля, куда человек кладёт веса (сеть не нужна):
 # %LOCALAPPDATA%\Omnistash\face-models.
 MODELS_DIR_NAME = "face-models"
+# Кэш кропов лиц (112x112 JPEG) в профиле: %LOCALAPPDATA%\Omnistash\face-crops.
+CROPS_DIR_NAME = "face-crops"
+# Потолок кэша кропов: 112x112 JPEG - единицы-десятки КБ, 256 МиБ хватает
+# на десятки тысяч лиц, а старые кропы вытесняет LRU (не диск без границ).
+CROPS_LRU_BYTES = 256 * 1024 * 1024
 # Веса моделей OpenCV: YuNet (детекция, MIT) и SFace (эмбеддинг, Apache-2.0).
 DETECTOR_MODEL = "face_detection_yunet_2023mar.onnx"
 EMBEDDER_MODEL = "face_recognition_sface_2021dec.onnx"
@@ -479,7 +486,6 @@ class FaceModels:
         """
         cv2 = _import_cv2()
         if model_dir is None:
-            from .paths import profile_dir
             model_dir = profile_dir() / MODELS_DIR_NAME
         folder = Path(model_dir)
         detector_path = folder / DETECTOR_MODEL
@@ -799,6 +805,11 @@ def _apply_orientation(cv2, image, orientation: int):
 #  Кроп-кэш профиля: 112x112, LRU-потолок, GC осиротевших
 # ---------------------------------------------------------------------- #
 
+def crops_dir() -> Path:
+    """Папка кэша кропов лиц в профиле (%LOCALAPPDATA%\\Omnistash\\face-crops)."""
+    return profile_dir() / CROPS_DIR_NAME
+
+
 def crop_to_cache(image, bbox: Sequence[float], cache_dir: str | Path,
                   lru_bytes: int) -> str:
     """112x112-кроп лица -> файл кэша профиля; возвращает путь.
@@ -817,6 +828,39 @@ def crop_to_cache(image, bbox: Sequence[float], cache_dir: str | Path,
     crop = _crop_112(image, bbox)
     blob = _encode_crop(crop)
     return _store_crop(Path(cache_dir), blob, lru_bytes)
+
+
+def crop_frame_to_cache(image_bytes: bytes, bbox: Sequence[float],
+                        cache_dir: str | Path, lru_bytes: int) -> str:
+    """Кадр (байты) -> кроп лица в кэше: декодирование и запись.
+
+    Мост индексатора к кэшу: кадр уже прочитан как байты, а кэш кропов
+    работает с пикселями. Ошибки декодирования и записи - FaceError.
+    """
+    return crop_to_cache(_decode_image(image_bytes), bbox, cache_dir,
+                         lru_bytes)
+
+
+def remove_cached_crops(paths: Iterable[str | Path],
+                        cache_dir: str | Path) -> int:
+    """Удалить кропы, лежащие ТОЛЬКО внутри папки кэша; вернуть число.
+
+    Путь из базы - не приглашение удалить что угодно: файл вне папки
+    кэша (чужая папка, профиль, медиатека) остаётся нетронутым. Ошибка
+    удаления одного файла не валит остальные: вернувшееся число - факт.
+    """
+    root = Path(cache_dir).resolve()
+    removed = 0
+    for value in paths:
+        try:
+            path = Path(value).resolve()
+            if not path.is_relative_to(root) or not path.is_file():
+                continue
+            path.unlink()
+        except OSError:
+            continue
+        removed += 1
+    return removed
 
 
 def _crop_112(image, bbox: Sequence[float]):

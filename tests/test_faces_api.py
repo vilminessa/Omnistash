@@ -100,7 +100,8 @@ class FacesApiCase(GuiCase):
         super().setUp()
         for target, value in (
                 ("app.legal.legal_path", self.dir / "legal.json"),
-                ("app.faces_models.profile_dir", self.dir / "profile")):
+                ("app.faces_models.profile_dir", self.dir / "profile"),
+                ("app.faces.profile_dir", self.dir / "profile")):
             patcher = mock.patch(target, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -195,7 +196,12 @@ class FacesApiCase(GuiCase):
         legal_mod.set_faces_enabled(True)
 
     def patch_models(self, detector=None, embedder=None):
-        """Подмены моделей и cv2-частей: FaceModels.load -> готовые фейки."""
+        """Подмены моделей и cv2-частей: FaceModels.load -> готовые фейки.
+
+        Кроп-кэш тоже подменён: 112x112-кроп требует cv2, а его в
+        requirements нет. Вызовы записываются в self.crop_calls
+        (папка, потолок, bbox), файл-заглушка пишется в папку кэша.
+        """
         detector = detector or _FakeDetector()
         embedder = embedder or _FakeEmbedder()
         loader = mock.patch(
@@ -203,6 +209,19 @@ class FacesApiCase(GuiCase):
             return_value=faces.FaceModels(detector, embedder))
         loader_mock = loader.start()
         self.addCleanup(loader.stop)
+        self.crop_calls = []
+
+        def fake_crop(image, bbox, cache_dir, lru_bytes):
+            self.crop_calls.append((Path(cache_dir), lru_bytes,
+                                    tuple(bbox)))
+            path = Path(cache_dir) / f"crop-{len(self.crop_calls)}.jpg"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"crop")
+            return str(path)
+
+        crops = mock.patch("app.faces.crop_to_cache", side_effect=fake_crop)
+        crops.start()
+        self.addCleanup(crops.stop)
         for target, value in (
                 ("app.faces._decode_image", _FakeImage(320, 240)),
                 ("app.faces._sharpness", 100.0)):
@@ -498,6 +517,28 @@ class TestFacesIndexWorker(FacesApiCase):
                          "повторный прогон удвоил лица")
         self.assertEqual(loader.call_count, 2,
                          "модели должны грузиться раз на прогон")
+
+    def test_indexer_writes_crops_to_the_profile_cache(self):
+        """Ф3 подключён к воркеру: кроп пишется в кэш профиля под потолком."""
+        self.enable_faces()
+        self.add_photo()
+        self.patch_models()
+        self.assertTrue(self.api.faces_index_start({})["ok"])
+        self.wait_faces(self.api)
+        rows = self.conn.execute(
+            "SELECT crop_path FROM faces WHERE crop_path IS NOT NULL"
+        ).fetchall()
+        self.assertTrue(rows, "кропы не записаны в faces.crop_path")
+        cache = faces.crops_dir().resolve()
+        for row in rows:
+            path = Path(row["crop_path"])
+            self.assertTrue(path.is_file(), f"кропа нет на диске: {path}")
+            self.assertTrue(path.resolve().is_relative_to(cache),
+                            f"кроп вне папки кэша профиля: {path}")
+        self.assertTrue(self.crop_calls, "crop_to_cache не вызывался")
+        folder, cap, _bbox = self.crop_calls[0]
+        self.assertEqual(folder.resolve(), cache)
+        self.assertEqual(cap, faces.CROPS_LRU_BYTES)
 
     def test_changed_file_is_reindexed(self):
         self.enable_faces()
@@ -957,6 +998,42 @@ class TestFaceThumbs(FacesApiCase):
         self.assertTrue(got["ok"], got)
         self.assertIn(str(face_id), got["thumbs"])
 
+    def test_face_without_person_on_adult_platform_needs_18_confirm(self):
+        """Гейт - по платформе видео КАЖДОГО лица, а не только персоны."""
+        face_id = self.add_face(self.video_ph, self.file_ph,
+                                crop=self.add_crop())
+        refused = self.api.get_face_thumbs({"ids": [face_id]})
+        self.assertIs(refused["ok"], False)
+        self.assertIs(refused["adult_confirm"], True)
+        legal_mod.accept(adult=True)
+        got = self.api.get_face_thumbs({"ids": [face_id]})
+        self.assertTrue(got["ok"], got)
+        self.assertIn(str(face_id), got["thumbs"])
+
+    def test_mixed_person_is_gated_per_face_not_by_person(self):
+        """Смешанный человек: взрослый кроп закрыт, обычный - открыт."""
+        person_id = self.add_person()
+        youtube = self.add_face(self.video_yt, self.file_yt,
+                                person_id=person_id, crop=self.add_crop("yt.jpg"))
+        adult = self.add_face(self.video_ph, self.file_ph,
+                              person_id=person_id,
+                              crop=self.add_crop("ph.jpg"))
+        refused = self.api.get_face_thumbs({"ids": [adult]})
+        self.assertIs(refused["ok"], False)
+        self.assertIs(refused["adult_confirm"], True)
+        got = self.api.get_face_thumbs({"ids": [youtube]})
+        self.assertTrue(got["ok"], got)
+        self.assertIn(str(youtube), got["thumbs"])
+
+    def test_person_heuristic_is_additional_to_the_platform_gate(self):
+        """Взрослый человек закрывает пачку, даже если платформа обычная."""
+        rows = [{"id": 1, "platform": "youtube", "person_id": 7}]
+        with mock.patch("app.api.faces._adult_person_ids",
+                        return_value={7}):
+            refused = self.api._face_adult_gate(rows)
+        self.assertIsNotNone(refused)
+        self.assertIs(refused["adult_confirm"], True)
+
     def test_total_crop_size_limit_is_named(self):
         """Пачка крупных кропов сверх предела - отказ с названным лимитом."""
         first = self.add_face(self.video_yt, self.file_yt,
@@ -1108,9 +1185,30 @@ class TestFacesSources(FacesApiCase):
         got = self.api.faces_wipe_all({"confirm": " удалить "})
         self.assertTrue(got["ok"], got)
         self.assertEqual(got, {"ok": True, "persons": 1, "faces": 1,
-                               "files": 0})
+                               "files": 0, "crops": 0})
         for table in ("faces", "persons", "face_files"):
             self.assertEqual(self.count(table), 0, table)
+
+    def test_wipe_deletes_crop_files_only_inside_the_cache(self):
+        """Кропы кэша уходят вместе со строками; файл вне кэша - нет."""
+        cache = faces.crops_dir()
+        cache.mkdir(parents=True, exist_ok=True)
+        inside = cache / "inside.jpg"
+        inside.write_bytes(b"crop")
+        index = cache / faces.CROP_INDEX
+        index.write_text("{}", encoding="utf-8")
+        outside = self.dir / "outside.jpg"
+        outside.write_bytes(b"keep")
+        person_id = self.add_person()
+        self.add_face(self.video_id, self.file_id, person_id=person_id,
+                      crop=str(inside))
+        self.add_face(self.video_id, self.file_id, crop=str(outside))
+        got = self.api.faces_wipe_all({"confirm": "УДАЛИТЬ"})
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(got["crops"], 1)
+        self.assertFalse(inside.exists(), "кроп кэша остался сиротой")
+        self.assertTrue(outside.exists(), "удалён файл вне папки кэша")
+        self.assertTrue(index.exists(), "индекс кэша - не кроп, его не трогаем")
 
 
 class TestScopesAreDeclared(unittest.TestCase):

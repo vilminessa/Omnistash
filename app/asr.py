@@ -24,6 +24,11 @@ PACKAGE = "faster_whisper"
 NAME = "faster-whisper"
 LICENSE = "MIT"
 
+# Файлы, которые есть у CTranslate2-модели whisper и которых нет у модели
+# перевода OPUS-MT: одного model.bin мало, иначе распознавание взяло бы
+# чужую папку перевода (shared_vocabulary.json у неё, а не vocabulary.json).
+WHISPER_FILES = ("tokenizer.json", "vocabulary.json", "vocabulary.txt")
+
 
 def _installed(name: str) -> bool:
     """Пакет установлен в это окружение (без импорта - дешёвая проверка)."""
@@ -38,23 +43,59 @@ def _models_dir() -> Path:
     return paths.profile_dir() / SUBTITLE_MODELS_DIR_NAME
 
 
-def _model_path() -> Path | None:
-    """Локальная модель CTranslate2: сама папка или подпапка с model.bin.
-
-    Имена моделей человек выбирает сам, поэтому смотрим subtitle-models
-    и одну вложенность: раскладка «модель прямо в папке» и «модель в
-    подпапке» одинаково годятся. Сеть не трогаем - только диск.
-    """
+def _model_candidates() -> list[Path]:
+    """Где искать модель: сама subtitle-models и одна вложенность папок."""
     root = _models_dir()
     candidates = [root]
     try:
         candidates += sorted(path for path in root.iterdir() if path.is_dir())
     except OSError:
         pass
-    for candidate in candidates:
-        if (candidate / "model.bin").is_file():
+    return candidates
+
+
+def _is_whisper_model(folder: Path) -> bool:
+    """Папка - веса whisper, а не чужой CTranslate2-модели.
+
+    model.bin есть и у OPUS-MT перевода; whisper опознаётся по своим
+    файлам токенизатора/словаря, которых у перевода нет.
+    """
+    if not (folder / "model.bin").is_file():
+        return False
+    return any((folder / name).is_file() for name in WHISPER_FILES)
+
+
+def _foreign_models() -> list[Path]:
+    """Папки с model.bin, но не whisper: их называем в отказе по именам."""
+    return [path for path in _model_candidates()
+            if (path / "model.bin").is_file() and not _is_whisper_model(path)]
+
+
+def _model_path() -> Path | None:
+    """Локальная whisper-модель CTranslate2 или None.
+
+    Имена моделей человек выбирает сам, поэтому смотрим subtitle-models
+    и одну вложенность: раскладка «модель прямо в папке» и «модель в
+    подпапке» одинаково годятся. Но папка должна быть whisper-моделью
+    (model.bin + файлы из WHISPER_FILES): первая попавшаяся model.bin
+    могла бы оказаться моделью перевода OPUS-MT. Сеть не трогаем.
+    """
+    for candidate in _model_candidates():
+        if _is_whisper_model(candidate):
             return candidate
     return None
+
+
+def _missing_model_reason() -> str:
+    """Отказ «модели нет»: чужая папка называется, а не молчит."""
+    reason = (f"движок {NAME}: модель не найдена - положите веса "
+              f"CTranslate2 в {_models_dir()} (нужен model.bin и файлы "
+              f"whisper: {', '.join(WHISPER_FILES)})")
+    foreign = _foreign_models()
+    if foreign:
+        reason += ("; не whisper-модели (например, перевод OPUS-MT): "
+                   + ", ".join(str(path) for path in foreign))
+    return reason
 
 
 def _refusal() -> str:
@@ -105,9 +146,7 @@ class FasterWhisperEngine(AsrEngine):
         if not _installed(PACKAGE):
             return False, _refusal()
         if _model_path() is None:
-            return False, (f"движок {NAME}: модель не найдена - положите "
-                           f"веса CTranslate2 в {_models_dir()} "
-                           f"(нужен model.bin)")
+            return False, _missing_model_reason()
         return True, ""
 
     def transcribe(self, audio_path, *, lang=None, stop=None,
@@ -117,8 +156,7 @@ class FasterWhisperEngine(AsrEngine):
             raise EngineUnavailable(reason)
         model_path = _model_path()
         if model_path is None:      # модель пропала между проверкой и запуском
-            raise EngineUnavailable(
-                f"движок {NAME}: модель не найдена - {_models_dir()}")
+            raise EngineUnavailable(_missing_model_reason())
         from faster_whisper import WhisperModel
         model = WhisperModel(str(model_path), device="cpu",
                              compute_type="int8")
