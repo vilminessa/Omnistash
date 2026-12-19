@@ -56,8 +56,91 @@ REQUEST_TIMEOUT = 30.0
 # нет), но если клиент перестал читать и TCP-окно не двигается - соединение
 # закрывается, а не висит вечно в wfile.write.
 FILE_SEND_TIMEOUT = 120.0
+# Минимальная скорость отдачи: за FILE_SEND_WINDOW секунд должно уйти не
+# меньше FILE_SEND_MIN_BYTES. Таймаут одной записи не ловит клиента, который
+# вычитывает по чуть-чуть (каждая send успевает, а файл «идёт» часами и
+# держит слот из MAX_CONNECTIONS); окно ловит именно это. Минимум занижен
+# намеренно (≈273 байт/с): даже самый медленный канал проходит, рвётся
+# только вырожденный «по байту в минуту».
+FILE_SEND_WINDOW = 60.0
+FILE_SEND_MIN_BYTES = 16 * 1024
+# Запас к REQUEST_TIMEOUT для сторожа запроса: штатный ответ (408) должен
+# успеть уйти раньше, чем сторож закроет сокет.
+WATCHDOG_GRACE = 1.0
 # Предел одновременных соединений: поток на соединение не бесконечен.
 MAX_CONNECTIONS = 32
+
+
+class _Watchdog:
+    """Абсолютный дедлайн запроса: закрывает сокет, если не успели.
+
+    Таймаут сокета действует на ОДИН recv, а readline/read буферизованного
+    файла делают их много: клиент, присылающий заголовки по байту, держал
+    бы рабочий поток (и слот из MAX_CONNECTIONS) бесконечно. Таймер - предел
+    на весь запрос целиком; запас WATCHDOG_GRACE оставляет штатному ответу
+    (408) время уйти раньше принудительного закрытия.
+    """
+
+    def __init__(self, sock, timeout: float, log) -> None:
+        self._sock = sock
+        self._timeout = float(timeout)
+        self._log = log
+        self._timer: threading.Timer | None = None
+
+    def arm(self) -> None:
+        self.disarm()
+        timer = threading.Timer(max(0.1, self._timeout), self._fire)
+        timer.daemon = True
+        timer.start()
+        self._timer = timer
+
+    def disarm(self) -> None:
+        timer, self._timer = self._timer, None
+        if timer is not None:
+            timer.cancel()
+
+    def _fire(self) -> None:
+        try:
+            self._log(f"Mesh-сервер: запрос не дочитан за "
+                      f"{self._timeout:g} с - соединение закрыто")
+        except Exception:  # noqa: BLE001 - журнал не валит сторож
+            pass
+        try:
+            # shutdown, а не close: блокирующийся recv в рабочем потоке
+            # просыпается с EOF/ошибкой, и поток освобождает слот сам.
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+class _SendWindow:
+    """Окно минимальной скорости отдачи: за W секунд - не меньше M байт.
+
+    Таймаут одной записи не ловит клиента, который вычитывает понемногу:
+    каждая send возвращается, а перенос идёт часами. Скорость меряется
+    окном от последней удачной проверки; окно без минимума - отдача
+    прерывается (TimeoutError ловит вызывающий и пишет в журнал).
+    """
+
+    def __init__(self, window: float, minimum: int, clock=time.monotonic):
+        self._window = float(window)
+        self._minimum = int(minimum)
+        self._clock = clock
+        self._start = clock()
+        self._sent = 0
+
+    def add(self, count: int) -> None:
+        self._sent += int(count)
+        now = self._clock()
+        elapsed = now - self._start
+        if elapsed < self._window:
+            return
+        if self._sent < self._minimum:
+            raise TimeoutError(
+                f"за {elapsed:.0f} с отдано {self._sent} байт - меньше "
+                f"{self._minimum} (клиент почти не читает)")
+        self._start = now
+        self._sent = 0
 
 
 class _Server(ThreadingHTTPServer):
@@ -162,6 +245,34 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args) -> None:   # noqa: D102 - в stderr не пишем
         pass
+
+    # -- дедлайн запроса ----------------------------------------------------
+
+    _watchdog: _Watchdog | None = None
+
+    def _disarm_watchdog(self) -> None:
+        watchdog = getattr(self, "_watchdog", None)
+        self._watchdog = None
+        if watchdog is not None:
+            watchdog.disarm()
+
+    def handle_one_request(self) -> None:
+        """Один запрос под абсолютным дедлайном (см. _Watchdog).
+
+        Таймаут сокета ограничивает один recv, но не запрос: заголовки
+        читаются readline (много recv), тело - read1-циклом со своим
+        дедлайном. Сторож - последняя линия для заголовков и всего, что
+        не уложилось: сокет закрывается, поток и слот освобождаются.
+        """
+        watchdog = _Watchdog(self.connection,
+                             REQUEST_TIMEOUT + WATCHDOG_GRACE,
+                             self.server.log)
+        self._watchdog = watchdog
+        watchdog.arm()
+        try:
+            super().handle_one_request()
+        finally:
+            self._disarm_watchdog()
 
     # -- разбор ------------------------------------------------------------
 
@@ -291,6 +402,9 @@ class _Handler(BaseHTTPRequestHandler):
     # -- маршруты ----------------------------------------------------------
 
     def do_GET(self) -> None:  # noqa: N802 - имя из http.server
+        # Заголовки прочитаны, тела у GET нет: дальше - работа и ответ,
+        # сторож запроса больше не нужен (отдача файла живёт по окну).
+        self._disarm_watchdog()
         raw_path = self.path or ""
         path, _, query = raw_path.partition("?")
         try:
@@ -360,6 +474,9 @@ class _Handler(BaseHTTPRequestHandler):
 
         Дедлайн ОДИН на всё тело (REQUEST_TIMEOUT), а не на каждый recv:
         медленный клиент не может удлинить ожидание, присылая по байту.
+        Для этого читаем read1 (один recv за вызов) и перед каждым куском
+        сверяемся с дедлайном: буферизованный read(n) внутри крутит recv,
+        пока не наберёт n, и таймаут одного recv его не ограничивает.
         Больше лимита тело дочитывается и выбрасывается: иначе остаток
         «съел» бы следующий запрос в том же соединении; не успели
         дочитать - соединение закрывается (close_connection).
@@ -372,18 +489,22 @@ class _Handler(BaseHTTPRequestHandler):
         if length <= 0:
             return None, 400, "пустое тело запроса"
 
+        def read_piece(count: int) -> bytes | None:
+            """Один кусок до count байт в пределах дедлайна; None - не успели."""
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            self.connection.settimeout(left)
+            try:
+                return self.rfile.read1(min(CHUNK, count))
+            except (TimeoutError, OSError):
+                return None           # дедлайн или обрыв - тело не получено
+
         def read_exact(count: int) -> bytes | None:
             """Прочитать count байт до общего дедлайна; None - не успели."""
             chunks: list[bytes] = []
             while count > 0:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    return None
-                self.connection.settimeout(left)
-                try:
-                    piece = self.rfile.read(min(CHUNK, count))
-                except (TimeoutError, OSError):
-                    return None       # дедлайн или обрыв - тело не получено
+                piece = read_piece(count)
                 if not piece:
                     return None
                 chunks.append(piece)
@@ -398,32 +519,29 @@ class _Handler(BaseHTTPRequestHandler):
             ревью 12.12). Здесь память - один кусок CHUNK.
             """
             while count > 0:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    return False
-                self.connection.settimeout(left)
-                try:
-                    piece = self.rfile.read(min(CHUNK, count))
-                except (TimeoutError, OSError):
-                    return False
+                piece = read_piece(count)
                 if not piece:
                     return False
                 count -= len(piece)
             return True
 
-        if length > limit:
-            if not discard(length):
-                # Остаток не дочитан: следующий запрос в этом соединении
-                # разбирать уже нельзя - закрываем.
+        try:
+            if length > limit:
+                if not discard(length):
+                    # Остаток не дочитан: следующий запрос в этом
+                    # соединении разбирать уже нельзя - закрываем.
+                    self.close_connection = True
+                return None, 413, f"тело больше лимита {limit} байт"
+            body = read_exact(length)
+            if body is None:
                 self.close_connection = True
-            return None, 413, f"тело больше лимита {limit} байт"
-        body = read_exact(length)
-        if body is None:
-            self.close_connection = True
-            return None, 408, f"тело не получено за {REQUEST_TIMEOUT:g} с"
-        # Ответ надо успеть записать: read_exact оставил таймаут «до дедлайна».
-        self.connection.settimeout(REQUEST_TIMEOUT)
-        return body, 0, ""
+                return None, 408, f"тело не получено за {REQUEST_TIMEOUT:g} с"
+            # Ответ надо успеть записать: чтение оставило таймаут «до дедлайна».
+            self.connection.settimeout(REQUEST_TIMEOUT)
+            return body, 0, ""
+        finally:
+            # Тело прочитано/отброшено: сторож запроса больше не нужен.
+            self._disarm_watchdog()
 
     def _relay_request(self) -> None:
         """POST /request: друг просит файл у меня как у ретранслятора.
@@ -604,10 +722,12 @@ class _Handler(BaseHTTPRequestHandler):
                 # учитывает байты, не меняя crypt-код. Лимитер общий на
                 # сервер - параллельные отдачи делят одну полосу.
                 limiter = self.server.rate_limiter
+                window = _SendWindow(FILE_SEND_WINDOW, FILE_SEND_MIN_BYTES)
 
                 def writer(data: bytes) -> None:
                     self.wfile.write(data)
                     limiter.consume(len(data))
+                    window.add(len(data))
 
                 crypt_mod.seal_file(writer, path, envelope, eph)
             except TimeoutError:
@@ -657,10 +777,12 @@ class _Handler(BaseHTTPRequestHandler):
                                  f"bytes {start}-{end}/{total}")
             self.end_headers()
             # Отдача файла может идти минутами - общего дедлайна нет, но
-            # простой на запись ограничен: нечитающий клиент не блокирует
-            # поток навсегда.
+            # простой на запись ограничен (FILE_SEND_TIMEOUT), а скорость -
+            # окном минимума: клиент, вычитывающий по чуть-чуть, не держит
+            # поток и слот часами.
             self.connection.settimeout(FILE_SEND_TIMEOUT)
             limiter = self.server.rate_limiter
+            window = _SendWindow(FILE_SEND_WINDOW, FILE_SEND_MIN_BYTES)
             left = length
             try:
                 while left > 0:
@@ -669,6 +791,7 @@ class _Handler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     limiter.consume(len(chunk))
+                    window.add(len(chunk))
                     left -= len(chunk)
             except TimeoutError:
                 self.server.log("Mesh-сервер: отдача прервана - клиент "

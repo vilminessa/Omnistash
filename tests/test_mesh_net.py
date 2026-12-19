@@ -390,6 +390,130 @@ class TestServerAccept(MeshNetCase):
             finally:
                 tls.close()
 
+    def test_trickled_headers_closed_by_watchdog(self):
+        """Заголовки по байту: таймаут recv их не ограничивает - сторож рвёт.
+
+        readline буферизованного файла делает много recv, и пока байты
+        приходят чаще таймаута, запрос длится бесконечно. Абсолютный
+        дедлайн обязан закрыть соединение, пока клиент ещё шлёт.
+        """
+        import select
+        import time
+        self.seed_holder()
+        with mock.patch.object(server, "REQUEST_TIMEOUT", 0.3):
+            tls = self._tls()
+            try:
+                tls.settimeout(5)
+                tls.sendall(b"GET /manifest/vid000000001 HTTP/1.1\r\n"
+                            b"Host: x\r\nX-Slow: ")
+                started = time.monotonic()
+                closed = False
+                while time.monotonic() - started < 4:
+                    try:
+                        tls.sendall(b"a")     # заголовок не кончается
+                    except OSError:
+                        closed = True
+                        break
+                    time.sleep(0.05)
+                    readable, _, _ = select.select([tls], [], [], 0)
+                    if not readable:
+                        continue
+                    try:
+                        if tls.recv(16) == b"":
+                            closed = True
+                            break
+                    except OSError:
+                        closed = True
+                        break
+                elapsed = time.monotonic() - started
+            finally:
+                tls.close()
+        self.assertTrue(closed, "сторож обязан закрыть соединение")
+        self.assertLess(elapsed, 3.0,
+                        "закрытие по дедлайну, а не по концу отправки")
+
+    def test_trickled_body_hits_overall_deadline(self):
+        """Тело по байту БЕЗ пауз: дедлайн общий, а не на каждый recv.
+
+        Пока байты приходят чаще таймаута, буферизованный read(n) тянул
+        чтение дольше дедлайна. read1 в цикле обязан ответить 408 вовремя.
+        """
+        import select
+        import time
+        self.seed_holder()
+        with mock.patch.object(server, "REQUEST_TIMEOUT", 0.5):
+            tls = self._tls()
+            try:
+                tls.settimeout(5)
+                tls.sendall(b"POST /request HTTP/1.1\r\nHost: x\r\n"
+                            b"Content-Length: 1000\r\n\r\n")
+                started = time.monotonic()
+                data = b""
+                while time.monotonic() - started < 4 and not data:
+                    try:
+                        tls.sendall(b"x")     # медленно, но НЕПРЕРЫВНО
+                    except OSError:
+                        break
+                    time.sleep(0.05)
+                    readable, _, _ = select.select([tls], [], [], 0)
+                    if not readable:
+                        continue
+                    try:
+                        data = tls.recv(4096)
+                    except OSError:
+                        break
+                elapsed = time.monotonic() - started
+            finally:
+                tls.close()
+        self.assertIn(b"408", data.split(b"\r\n", 1)[0], data[:200])
+        self.assertLess(elapsed, 3.0,
+                        "Ответ обязан прийти по дедлайну, а не после "
+                        "прекращения отправки")
+
+    def test_slow_drain_aborts_file_by_min_rate_window(self):
+        """Клиент вычитывает по чуть-чуть: окно минимума рвёт отдачу.
+
+        Таймаут одной записи такой перенос не ловит (каждая send
+        успевает), и слот остаётся занятым часами.
+        """
+        import socket
+        import ssl
+        import time
+        holder = self.seed_holder()
+        holder["path"].write_bytes(b"x" * (8 * 1024 * 1024))
+        logs: list = []
+        self.server.stop()
+        self.server = server.PeerServer(self.db_a, port=0, log=logs.append)
+        self.port = self.server.start()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        # Минимум заведомо недостижим: проверяется САМО окно, а
+        # семантика минимума покрыта TestSendWindow.
+        with mock.patch.object(server, "FILE_SEND_WINDOW", 0.1), \
+                mock.patch.object(server, "FILE_SEND_MIN_BYTES", 10 ** 9):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            sock.settimeout(5)
+            sock.connect(("127.0.0.1", self.port))
+            tls = context.wrap_socket(sock)
+            try:
+                tls.sendall(b"GET /file/vid000000001 HTTP/1.1\r\n"
+                            b"Host: x\r\n\r\n")
+                deadline = time.time() + 8
+                while time.time() < deadline and not any(
+                        "отдача" in line for line in logs):
+                    # Читаем понемногу, но регулярно: send'ы не виснут.
+                    try:
+                        tls.recv(4096)
+                    except OSError:
+                        break
+                    time.sleep(0.02)
+            finally:
+                tls.close()
+        self.assertTrue(any("отдача" in line for line in logs),
+                        f"отдача должна прерваться по окну: {logs}")
+
     def test_connection_limit_refuses_extra_and_recovers(self):
         """Семафор: сверх предела соединение отклоняется, после обрыва - снова."""
         import socket
@@ -416,6 +540,32 @@ class TestServerAccept(MeshNetCase):
                 time.sleep(0.05)
             status, _headers, _body = self.raw_get("/manifest/vid000000001")
             self.assertEqual(status, 200, "слот не освободился после обрыва")
+
+
+class TestSendWindow(unittest.TestCase):
+    """Окно минимальной скорости отдачи (таймаут записи его не заменяет)."""
+
+    def test_window_requires_minimum(self):
+        now = [0.0]
+        window = server._SendWindow(10.0, 100, clock=lambda: now[0])
+        window.add(30)
+        now[0] = 5.0
+        window.add(30)          # 60 за 5 с - окно ещё не истекло
+        now[0] = 10.0
+        with self.assertRaises(TimeoutError):
+            window.add(30)      # 90 за 10 с - меньше минимума 100
+
+    def test_fast_window_passes_and_resets(self):
+        now = [0.0]
+        window = server._SendWindow(10.0, 100, clock=lambda: now[0])
+        window.add(60)
+        now[0] = 10.0
+        window.add(60)          # 120 за 10 с - окно сброшено
+        now[0] = 15.0
+        window.add(10)          # новое окно: 10 за 5 с - проверки ещё нет
+        now[0] = 20.0
+        with self.assertRaises(TimeoutError):
+            window.add(10)      # 20 за 10 с нового окна - мало
 
 
 class TestClient(MeshNetCase):
